@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as BacktestsIndexRouteImport } from './routes/backtests.index'
+import { Route as BacktestsBacktestIdRouteImport } from './routes/backtests.$backtestId'
 import { Route as BacktestsNewRouteImport } from './routes/backtests.new'
 import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
 import { Route as StrategiesStrategyIdRouteImport } from './routes/strategies.$strategyId'
@@ -36,6 +37,11 @@ const OnboardingRoute = OnboardingRouteImport.update({
 const BacktestsIndexRoute = BacktestsIndexRouteImport.update({
   id: '/backtests/',
   path: '/backtests/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BacktestsBacktestIdRoute = BacktestsBacktestIdRouteImport.update({
+  id: '/backtests/$backtestId',
+  path: '/backtests/$backtestId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BacktestsNewRoute = BacktestsNewRouteImport.update({
@@ -63,6 +69,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -73,6 +80,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -84,6 +92,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -96,6 +105,7 @@ export interface FileRouteTypes {
     | '/'
     | '/dashboard'
     | '/onboarding'
+    | '/backtests/$backtestId'
     | '/backtests/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -106,6 +116,7 @@ export interface FileRouteTypes {
     | '/'
     | '/dashboard'
     | '/onboarding'
+    | '/backtests/$backtestId'
     | '/backtests/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -116,6 +127,7 @@ export interface FileRouteTypes {
     | '/'
     | '/dashboard'
     | '/onboarding'
+    | '/backtests/$backtestId'
     | '/backtests/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -127,6 +139,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DashboardRoute: typeof DashboardRoute
   OnboardingRoute: typeof OnboardingRoute
+  BacktestsBacktestIdRoute: typeof BacktestsBacktestIdRoute
   BacktestsNewRoute: typeof BacktestsNewRoute
   StrategiesStrategyIdRoute: typeof StrategiesStrategyIdRoute
   StrategiesNewRoute: typeof StrategiesNewRoute
@@ -164,6 +177,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BacktestsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/backtests/$backtestId': {
+      id: '/backtests/$backtestId'
+      path: '/backtests/$backtestId'
+      fullPath: '/backtests/$backtestId'
+      preLoaderRoute: typeof BacktestsBacktestIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/backtests/new': {
       id: '/backtests/new'
       path: '/backtests/new'
@@ -199,6 +219,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DashboardRoute: DashboardRoute,
   OnboardingRoute: OnboardingRoute,
+  BacktestsBacktestIdRoute: BacktestsBacktestIdRoute,
   BacktestsNewRoute: BacktestsNewRoute,
   StrategiesStrategyIdRoute: StrategiesStrategyIdRoute,
   StrategiesNewRoute: StrategiesNewRoute,
