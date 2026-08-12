@@ -18,6 +18,7 @@ import { Route as BacktestsIndexRouteImport } from './routes/backtests.index'
 import { Route as BacktestsBacktestIdRouteImport } from './routes/backtests.$backtestId'
 import { Route as BacktestsNewRouteImport } from './routes/backtests.new'
 import { Route as JournalIndexRouteImport } from './routes/journal.index'
+import { Route as JournalNewRouteImport } from './routes/journal.new'
 import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
 import { Route as StrategiesStrategyIdRouteImport } from './routes/strategies.$strategyId'
 import { Route as StrategiesNewRouteImport } from './routes/strategies.new'
@@ -67,6 +68,11 @@ const JournalIndexRoute = JournalIndexRouteImport.update({
   path: '/journal/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const JournalNewRoute = JournalNewRouteImport.update({
+  id: '/journal/new',
+  path: '/journal/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StrategiesIndexRoute = StrategiesIndexRouteImport.update({
   id: '/strategies/',
   path: '/strategies/',
@@ -90,6 +96,7 @@ export interface FileRoutesByFullPath {
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
+  '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
   '/alerts/': typeof AlertsIndexRoute
@@ -104,6 +111,7 @@ export interface FileRoutesByTo {
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
+  '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
   '/alerts': typeof AlertsIndexRoute
@@ -119,6 +127,7 @@ export interface FileRoutesById {
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
+  '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
   '/alerts/': typeof AlertsIndexRoute
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/new'
+    | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
     | '/alerts/'
@@ -149,6 +159,7 @@ export interface FileRouteTypes {
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/new'
+    | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
     | '/alerts'
@@ -163,6 +174,7 @@ export interface FileRouteTypes {
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/new'
+    | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
     | '/alerts/'
@@ -178,6 +190,7 @@ export interface RootRouteChildren {
   AlertsNewRoute: typeof AlertsNewRoute
   BacktestsBacktestIdRoute: typeof BacktestsBacktestIdRoute
   BacktestsNewRoute: typeof BacktestsNewRoute
+  JournalNewRoute: typeof JournalNewRoute
   StrategiesStrategyIdRoute: typeof StrategiesStrategyIdRoute
   StrategiesNewRoute: typeof StrategiesNewRoute
   AlertsIndexRoute: typeof AlertsIndexRoute
@@ -251,6 +264,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof JournalIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/journal/new': {
+      id: '/journal/new'
+      path: '/journal/new'
+      fullPath: '/journal/new'
+      preLoaderRoute: typeof JournalNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/strategies/': {
       id: '/strategies/'
       path: '/strategies'
@@ -282,6 +302,7 @@ const rootRouteChildren: RootRouteChildren = {
   AlertsNewRoute: AlertsNewRoute,
   BacktestsBacktestIdRoute: BacktestsBacktestIdRoute,
   BacktestsNewRoute: BacktestsNewRoute,
+  JournalNewRoute: JournalNewRoute,
   StrategiesStrategyIdRoute: StrategiesStrategyIdRoute,
   StrategiesNewRoute: StrategiesNewRoute,
   AlertsIndexRoute: AlertsIndexRoute,
