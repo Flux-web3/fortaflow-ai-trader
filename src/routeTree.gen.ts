@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
+import { Route as StrategiesNewRouteImport } from './routes/strategies.new'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -34,17 +35,24 @@ const StrategiesIndexRoute = StrategiesIndexRouteImport.update({
   path: '/strategies/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StrategiesNewRoute = StrategiesNewRouteImport.update({
+  id: '/strategies/new',
+  path: '/strategies/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/strategies/new': typeof StrategiesNewRoute
   '/strategies/': typeof StrategiesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/strategies/new': typeof StrategiesNewRoute
   '/strategies': typeof StrategiesIndexRoute
 }
 export interface FileRoutesById {
@@ -52,20 +60,29 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/strategies/new': typeof StrategiesNewRoute
   '/strategies/': typeof StrategiesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/dashboard' | '/onboarding' | '/strategies/'
+  fullPaths:
+    '/' | '/dashboard' | '/onboarding' | '/strategies/new' | '/strategies/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/dashboard' | '/onboarding' | '/strategies'
-  id: '__root__' | '/' | '/dashboard' | '/onboarding' | '/strategies/'
+  to: '/' | '/dashboard' | '/onboarding' | '/strategies/new' | '/strategies'
+  id:
+    | '__root__'
+    | '/'
+    | '/dashboard'
+    | '/onboarding'
+    | '/strategies/new'
+    | '/strategies/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DashboardRoute: typeof DashboardRoute
   OnboardingRoute: typeof OnboardingRoute
+  StrategiesNewRoute: typeof StrategiesNewRoute
   StrategiesIndexRoute: typeof StrategiesIndexRoute
 }
 
@@ -99,6 +116,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StrategiesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/strategies/new': {
+      id: '/strategies/new'
+      path: '/strategies/new'
+      fullPath: '/strategies/new'
+      preLoaderRoute: typeof StrategiesNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -106,6 +130,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DashboardRoute: DashboardRoute,
   OnboardingRoute: OnboardingRoute,
+  StrategiesNewRoute: StrategiesNewRoute,
   StrategiesIndexRoute: StrategiesIndexRoute,
 }
 export const routeTree = rootRouteImport
