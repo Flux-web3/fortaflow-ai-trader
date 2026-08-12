@@ -14,6 +14,7 @@ import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as CopilotRouteImport } from './routes/copilot'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AlertsIndexRouteImport } from './routes/alerts.index'
 import { Route as AlertsNewRouteImport } from './routes/alerts.new'
 import { Route as BacktestsIndexRouteImport } from './routes/backtests.index'
@@ -48,6 +49,11 @@ const DashboardRoute = DashboardRouteImport.update({
 const OnboardingRoute = OnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AlertsIndexRoute = AlertsIndexRouteImport.update({
@@ -107,6 +113,7 @@ export interface FileRoutesByFullPath {
   '/copilot': typeof CopilotRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/settings': typeof SettingsRoute
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
@@ -124,6 +131,7 @@ export interface FileRoutesByTo {
   '/copilot': typeof CopilotRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/settings': typeof SettingsRoute
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
@@ -142,6 +150,7 @@ export interface FileRoutesById {
   '/copilot': typeof CopilotRoute
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
+  '/settings': typeof SettingsRoute
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/new': typeof BacktestsNewRoute
@@ -161,6 +170,7 @@ export interface FileRouteTypes {
     | '/copilot'
     | '/dashboard'
     | '/onboarding'
+    | '/settings'
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/new'
@@ -178,6 +188,7 @@ export interface FileRouteTypes {
     | '/copilot'
     | '/dashboard'
     | '/onboarding'
+    | '/settings'
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/new'
@@ -195,6 +206,7 @@ export interface FileRouteTypes {
     | '/copilot'
     | '/dashboard'
     | '/onboarding'
+    | '/settings'
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/new'
@@ -213,6 +225,7 @@ export interface RootRouteChildren {
   CopilotRoute: typeof CopilotRoute
   DashboardRoute: typeof DashboardRoute
   OnboardingRoute: typeof OnboardingRoute
+  SettingsRoute: typeof SettingsRoute
   AlertsNewRoute: typeof AlertsNewRoute
   BacktestsBacktestIdRoute: typeof BacktestsBacktestIdRoute
   BacktestsNewRoute: typeof BacktestsNewRoute
@@ -260,6 +273,13 @@ declare module '@tanstack/react-router' {
       path: '/onboarding'
       fullPath: '/onboarding'
       preLoaderRoute: typeof OnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/alerts/': {
@@ -341,6 +361,7 @@ const rootRouteChildren: RootRouteChildren = {
   CopilotRoute: CopilotRoute,
   DashboardRoute: DashboardRoute,
   OnboardingRoute: OnboardingRoute,
+  SettingsRoute: SettingsRoute,
   AlertsNewRoute: AlertsNewRoute,
   BacktestsBacktestIdRoute: BacktestsBacktestIdRoute,
   BacktestsNewRoute: BacktestsNewRoute,
