@@ -242,8 +242,8 @@ export const alertService = {
     const alert: Alert = {
       id: `alr-${Date.now().toString(36)}`,
       name: input.name,
-      strategyId: input.strategyId,
-      strategyName: input.strategyName,
+      ...(input.strategyId ? { strategyId: input.strategyId } : {}),
+      ...(input.strategyName ? { strategyName: input.strategyName } : {}),
       instrument: input.instrument,
       timeframe: input.timeframe,
       status: "active",
