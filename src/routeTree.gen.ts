@@ -17,6 +17,7 @@ import { Route as AlertsNewRouteImport } from './routes/alerts.new'
 import { Route as BacktestsIndexRouteImport } from './routes/backtests.index'
 import { Route as BacktestsBacktestIdRouteImport } from './routes/backtests.$backtestId'
 import { Route as BacktestsNewRouteImport } from './routes/backtests.new'
+import { Route as JournalIndexRouteImport } from './routes/journal.index'
 import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
 import { Route as StrategiesStrategyIdRouteImport } from './routes/strategies.$strategyId'
 import { Route as StrategiesNewRouteImport } from './routes/strategies.new'
@@ -61,6 +62,11 @@ const BacktestsNewRoute = BacktestsNewRouteImport.update({
   path: '/backtests/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const JournalIndexRoute = JournalIndexRouteImport.update({
+  id: '/journal/',
+  path: '/journal/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StrategiesIndexRoute = StrategiesIndexRouteImport.update({
   id: '/strategies/',
   path: '/strategies/',
@@ -88,6 +94,7 @@ export interface FileRoutesByFullPath {
   '/strategies/new': typeof StrategiesNewRoute
   '/alerts/': typeof AlertsIndexRoute
   '/backtests/': typeof BacktestsIndexRoute
+  '/journal/': typeof JournalIndexRoute
   '/strategies/': typeof StrategiesIndexRoute
 }
 export interface FileRoutesByTo {
@@ -101,6 +108,7 @@ export interface FileRoutesByTo {
   '/strategies/new': typeof StrategiesNewRoute
   '/alerts': typeof AlertsIndexRoute
   '/backtests': typeof BacktestsIndexRoute
+  '/journal': typeof JournalIndexRoute
   '/strategies': typeof StrategiesIndexRoute
 }
 export interface FileRoutesById {
@@ -115,6 +123,7 @@ export interface FileRoutesById {
   '/strategies/new': typeof StrategiesNewRoute
   '/alerts/': typeof AlertsIndexRoute
   '/backtests/': typeof BacktestsIndexRoute
+  '/journal/': typeof JournalIndexRoute
   '/strategies/': typeof StrategiesIndexRoute
 }
 export interface FileRouteTypes {
@@ -130,6 +139,7 @@ export interface FileRouteTypes {
     | '/strategies/new'
     | '/alerts/'
     | '/backtests/'
+    | '/journal/'
     | '/strategies/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -143,6 +153,7 @@ export interface FileRouteTypes {
     | '/strategies/new'
     | '/alerts'
     | '/backtests'
+    | '/journal'
     | '/strategies'
   id:
     | '__root__'
@@ -156,6 +167,7 @@ export interface FileRouteTypes {
     | '/strategies/new'
     | '/alerts/'
     | '/backtests/'
+    | '/journal/'
     | '/strategies/'
   fileRoutesById: FileRoutesById
 }
@@ -170,6 +182,7 @@ export interface RootRouteChildren {
   StrategiesNewRoute: typeof StrategiesNewRoute
   AlertsIndexRoute: typeof AlertsIndexRoute
   BacktestsIndexRoute: typeof BacktestsIndexRoute
+  JournalIndexRoute: typeof JournalIndexRoute
   StrategiesIndexRoute: typeof StrategiesIndexRoute
 }
 
@@ -231,6 +244,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BacktestsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/journal/': {
+      id: '/journal/'
+      path: '/journal'
+      fullPath: '/journal/'
+      preLoaderRoute: typeof JournalIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/strategies/': {
       id: '/strategies/'
       path: '/strategies'
@@ -266,6 +286,7 @@ const rootRouteChildren: RootRouteChildren = {
   StrategiesNewRoute: StrategiesNewRoute,
   AlertsIndexRoute: AlertsIndexRoute,
   BacktestsIndexRoute: BacktestsIndexRoute,
+  JournalIndexRoute: JournalIndexRoute,
   StrategiesIndexRoute: StrategiesIndexRoute,
 }
 export const routeTree = rootRouteImport
