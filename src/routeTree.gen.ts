@@ -10,33 +10,232 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AnalyticsRouteImport } from './routes/analytics'
+import { Route as CopilotRouteImport } from './routes/copilot'
+import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as AlertsIndexRouteImport } from './routes/alerts.index'
+import { Route as AlertsNewRouteImport } from './routes/alerts.new'
+import { Route as BacktestsIndexRouteImport } from './routes/backtests.index'
+import { Route as BacktestsBacktestIdRouteImport } from './routes/backtests.$backtestId'
+import { Route as BacktestsNewRouteImport } from './routes/backtests.new'
+import { Route as JournalIndexRouteImport } from './routes/journal.index'
+import { Route as JournalNewRouteImport } from './routes/journal.new'
+import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
+import { Route as StrategiesStrategyIdRouteImport } from './routes/strategies.$strategyId'
+import { Route as StrategiesNewRouteImport } from './routes/strategies.new'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AnalyticsRoute = AnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CopilotRoute = CopilotRouteImport.update({
+  id: '/copilot',
+  path: '/copilot',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DashboardRoute = DashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnboardingRoute = OnboardingRouteImport.update({
+  id: '/onboarding',
+  path: '/onboarding',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AlertsIndexRoute = AlertsIndexRouteImport.update({
+  id: '/alerts/',
+  path: '/alerts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AlertsNewRoute = AlertsNewRouteImport.update({
+  id: '/alerts/new',
+  path: '/alerts/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BacktestsIndexRoute = BacktestsIndexRouteImport.update({
+  id: '/backtests/',
+  path: '/backtests/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BacktestsBacktestIdRoute = BacktestsBacktestIdRouteImport.update({
+  id: '/backtests/$backtestId',
+  path: '/backtests/$backtestId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BacktestsNewRoute = BacktestsNewRouteImport.update({
+  id: '/backtests/new',
+  path: '/backtests/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JournalIndexRoute = JournalIndexRouteImport.update({
+  id: '/journal/',
+  path: '/journal/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JournalNewRoute = JournalNewRouteImport.update({
+  id: '/journal/new',
+  path: '/journal/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StrategiesIndexRoute = StrategiesIndexRouteImport.update({
+  id: '/strategies/',
+  path: '/strategies/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StrategiesStrategyIdRoute = StrategiesStrategyIdRouteImport.update({
+  id: '/strategies/$strategyId',
+  path: '/strategies/$strategyId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StrategiesNewRoute = StrategiesNewRouteImport.update({
+  id: '/strategies/new',
+  path: '/strategies/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/analytics': typeof AnalyticsRoute
+  '/copilot': typeof CopilotRoute
+  '/dashboard': typeof DashboardRoute
+  '/onboarding': typeof OnboardingRoute
+  '/settings': typeof SettingsRoute
+  '/alerts/new': typeof AlertsNewRoute
+  '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
+  '/backtests/new': typeof BacktestsNewRoute
+  '/journal/new': typeof JournalNewRoute
+  '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
+  '/strategies/new': typeof StrategiesNewRoute
+  '/alerts/': typeof AlertsIndexRoute
+  '/backtests/': typeof BacktestsIndexRoute
+  '/journal/': typeof JournalIndexRoute
+  '/strategies/': typeof StrategiesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/analytics': typeof AnalyticsRoute
+  '/copilot': typeof CopilotRoute
+  '/dashboard': typeof DashboardRoute
+  '/onboarding': typeof OnboardingRoute
+  '/settings': typeof SettingsRoute
+  '/alerts/new': typeof AlertsNewRoute
+  '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
+  '/backtests/new': typeof BacktestsNewRoute
+  '/journal/new': typeof JournalNewRoute
+  '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
+  '/strategies/new': typeof StrategiesNewRoute
+  '/alerts': typeof AlertsIndexRoute
+  '/backtests': typeof BacktestsIndexRoute
+  '/journal': typeof JournalIndexRoute
+  '/strategies': typeof StrategiesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/analytics': typeof AnalyticsRoute
+  '/copilot': typeof CopilotRoute
+  '/dashboard': typeof DashboardRoute
+  '/onboarding': typeof OnboardingRoute
+  '/settings': typeof SettingsRoute
+  '/alerts/new': typeof AlertsNewRoute
+  '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
+  '/backtests/new': typeof BacktestsNewRoute
+  '/journal/new': typeof JournalNewRoute
+  '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
+  '/strategies/new': typeof StrategiesNewRoute
+  '/alerts/': typeof AlertsIndexRoute
+  '/backtests/': typeof BacktestsIndexRoute
+  '/journal/': typeof JournalIndexRoute
+  '/strategies/': typeof StrategiesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/analytics'
+    | '/copilot'
+    | '/dashboard'
+    | '/onboarding'
+    | '/settings'
+    | '/alerts/new'
+    | '/backtests/$backtestId'
+    | '/backtests/new'
+    | '/journal/new'
+    | '/strategies/$strategyId'
+    | '/strategies/new'
+    | '/alerts/'
+    | '/backtests/'
+    | '/journal/'
+    | '/strategies/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/'
+    | '/analytics'
+    | '/copilot'
+    | '/dashboard'
+    | '/onboarding'
+    | '/settings'
+    | '/alerts/new'
+    | '/backtests/$backtestId'
+    | '/backtests/new'
+    | '/journal/new'
+    | '/strategies/$strategyId'
+    | '/strategies/new'
+    | '/alerts'
+    | '/backtests'
+    | '/journal'
+    | '/strategies'
+  id:
+    | '__root__'
+    | '/'
+    | '/analytics'
+    | '/copilot'
+    | '/dashboard'
+    | '/onboarding'
+    | '/settings'
+    | '/alerts/new'
+    | '/backtests/$backtestId'
+    | '/backtests/new'
+    | '/journal/new'
+    | '/strategies/$strategyId'
+    | '/strategies/new'
+    | '/alerts/'
+    | '/backtests/'
+    | '/journal/'
+    | '/strategies/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AnalyticsRoute: typeof AnalyticsRoute
+  CopilotRoute: typeof CopilotRoute
+  DashboardRoute: typeof DashboardRoute
+  OnboardingRoute: typeof OnboardingRoute
+  SettingsRoute: typeof SettingsRoute
+  AlertsNewRoute: typeof AlertsNewRoute
+  BacktestsBacktestIdRoute: typeof BacktestsBacktestIdRoute
+  BacktestsNewRoute: typeof BacktestsNewRoute
+  JournalNewRoute: typeof JournalNewRoute
+  StrategiesStrategyIdRoute: typeof StrategiesStrategyIdRoute
+  StrategiesNewRoute: typeof StrategiesNewRoute
+  AlertsIndexRoute: typeof AlertsIndexRoute
+  BacktestsIndexRoute: typeof BacktestsIndexRoute
+  JournalIndexRoute: typeof JournalIndexRoute
+  StrategiesIndexRoute: typeof StrategiesIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +247,131 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/analytics': {
+      id: '/analytics'
+      path: '/analytics'
+      fullPath: '/analytics'
+      preLoaderRoute: typeof AnalyticsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/copilot': {
+      id: '/copilot'
+      path: '/copilot'
+      fullPath: '/copilot'
+      preLoaderRoute: typeof CopilotRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dashboard': {
+      id: '/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/onboarding': {
+      id: '/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof OnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/alerts/': {
+      id: '/alerts/'
+      path: '/alerts'
+      fullPath: '/alerts/'
+      preLoaderRoute: typeof AlertsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/alerts/new': {
+      id: '/alerts/new'
+      path: '/alerts/new'
+      fullPath: '/alerts/new'
+      preLoaderRoute: typeof AlertsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/backtests/': {
+      id: '/backtests/'
+      path: '/backtests'
+      fullPath: '/backtests/'
+      preLoaderRoute: typeof BacktestsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/backtests/$backtestId': {
+      id: '/backtests/$backtestId'
+      path: '/backtests/$backtestId'
+      fullPath: '/backtests/$backtestId'
+      preLoaderRoute: typeof BacktestsBacktestIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/backtests/new': {
+      id: '/backtests/new'
+      path: '/backtests/new'
+      fullPath: '/backtests/new'
+      preLoaderRoute: typeof BacktestsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/journal/': {
+      id: '/journal/'
+      path: '/journal'
+      fullPath: '/journal/'
+      preLoaderRoute: typeof JournalIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/journal/new': {
+      id: '/journal/new'
+      path: '/journal/new'
+      fullPath: '/journal/new'
+      preLoaderRoute: typeof JournalNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/strategies/': {
+      id: '/strategies/'
+      path: '/strategies'
+      fullPath: '/strategies/'
+      preLoaderRoute: typeof StrategiesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/strategies/$strategyId': {
+      id: '/strategies/$strategyId'
+      path: '/strategies/$strategyId'
+      fullPath: '/strategies/$strategyId'
+      preLoaderRoute: typeof StrategiesStrategyIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/strategies/new': {
+      id: '/strategies/new'
+      path: '/strategies/new'
+      fullPath: '/strategies/new'
+      preLoaderRoute: typeof StrategiesNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AnalyticsRoute: AnalyticsRoute,
+  CopilotRoute: CopilotRoute,
+  DashboardRoute: DashboardRoute,
+  OnboardingRoute: OnboardingRoute,
+  SettingsRoute: SettingsRoute,
+  AlertsNewRoute: AlertsNewRoute,
+  BacktestsBacktestIdRoute: BacktestsBacktestIdRoute,
+  BacktestsNewRoute: BacktestsNewRoute,
+  JournalNewRoute: JournalNewRoute,
+  StrategiesStrategyIdRoute: StrategiesStrategyIdRoute,
+  StrategiesNewRoute: StrategiesNewRoute,
+  AlertsIndexRoute: AlertsIndexRoute,
+  BacktestsIndexRoute: BacktestsIndexRoute,
+  JournalIndexRoute: JournalIndexRoute,
+  StrategiesIndexRoute: StrategiesIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

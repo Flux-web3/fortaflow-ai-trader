@@ -1,0 +1,261 @@
+/** Core FortaFlow domain types. Shared by strategies, backtests, alerts and journal. */
+
+export type Direction = "long" | "short";
+export type StrategyStatus = "active" | "draft" | "archived" | "testing";
+export type Session = "Asia" | "London" | "New York" | "Sydney";
+export type Timeframe = "M1" | "M5" | "M15" | "M30" | "H1" | "H4" | "D1" | "W1";
+
+export type ConditionCategory =
+  | "instrument"
+  | "session"
+  | "price"
+  | "indicator"
+  | "structure"
+  | "liquidity"
+  | "volume"
+  | "volatility"
+  | "confirmation"
+  | "risk"
+  | "time";
+
+export type ConditionOperator =
+  | "equals"
+  | "above"
+  | "below"
+  | "crosses_above"
+  | "crosses_below"
+  | "breaks"
+  | "sweeps"
+  | "within"
+  | "is_true";
+
+/** A single structured predicate. Never free text — this feeds backtests and alerts. */
+export interface StrategyCondition {
+  id: string;
+  category: ConditionCategory;
+  /** Left-hand subject, e.g. "RSI(14)", "Price", "Session". */
+  subject: string;
+  operator: ConditionOperator;
+  /** Right-hand value, e.g. "55", "Previous Day High", "London". */
+  value: string;
+  /** How this joins the preceding condition in the group. */
+  join: "IF" | "AND" | "OR";
+  note?: string;
+}
+
+export interface StrategyAction {
+  id: string;
+  /** e.g. "Enter", "Exit", "Scale out". */
+  kind: "entry" | "exit" | "stop" | "target" | "size";
+  label: string;
+  detail: string;
+}
+
+export interface RiskRules {
+  riskPerTradePct: number;
+  maxConcurrentPositions: number;
+  maxDailyLossPct: number;
+  stopLoss: string;
+  takeProfit: string;
+  positionSizing: string;
+}
+
+export interface StrategyVersion {
+  version: string;
+  createdAt: string;
+  changeSummary: string;
+  winRateSnapshot?: number;
+  netReturnSnapshot?: number;
+}
+
+export interface Strategy {
+  id: string;
+  name: string;
+  description: string;
+  market: string;
+  instruments: string[];
+  timeframe: Timeframe;
+  sessions: Session[];
+  status: StrategyStatus;
+  tags: string[];
+  entryConditions: StrategyCondition[];
+  exitConditions: StrategyCondition[];
+  actions: StrategyAction[];
+  risk: RiskRules;
+  createdAt: string;
+  updatedAt: string;
+  version: string;
+  versions: StrategyVersion[];
+  backtestIds: string[];
+  alertIds: string[];
+  /** Rolled-up live stats shown in the library. */
+  stats: {
+    trades: number;
+    winRate: number;
+    profitFactor: number;
+    netReturnPct: number;
+    expectancyR: number;
+  };
+}
+
+export interface EquityPoint {
+  index: number;
+  date: string;
+  equity: number;
+  drawdownPct: number;
+}
+
+export interface RBucket {
+  bucket: string;
+  count: number;
+}
+
+export interface BacktestTrade {
+  id: string;
+  date: string;
+  instrument: string;
+  direction: Direction;
+  entry: number;
+  exit: number;
+  rMultiple: number;
+  pnl: number;
+  session: Session;
+}
+
+export interface BacktestMetrics {
+  totalTrades: number;
+  winRate: number;
+  profitFactor: number;
+  netReturnPct: number;
+  avgR: number;
+  avgWin: number;
+  avgLoss: number;
+  maxDrawdownPct: number;
+  maxLosingStreak: number;
+  maxWinningStreak: number;
+  expectancy: number;
+  riskReward: number;
+}
+
+export type BacktestStatus = "queued" | "running" | "complete" | "failed";
+
+export interface Backtest {
+  id: string;
+  strategyId: string;
+  strategyName: string;
+  strategyVersion: string;
+  instrument: string;
+  timeframe: Timeframe;
+  periodStart: string;
+  periodEnd: string;
+  initialCapital: number;
+  riskPerTradePct: number;
+  status: BacktestStatus;
+  runAt: string;
+  metrics: BacktestMetrics;
+  equityCurve: EquityPoint[];
+  rDistribution: RBucket[];
+  trades: BacktestTrade[];
+  sessionBreakdown: { session: Session; trades: number; winRate: number; netR: number }[];
+  aiSummary: string;
+}
+
+export interface StrategyDNA {
+  strengths: string[];
+  weaknesses: string[];
+  bestConditions: string[];
+  worstConditions: string[];
+  bestSession: Session;
+  bestTimeframe: Timeframe;
+  consistencyScore: number;
+  robustnessScore: number;
+  volatilityFit: string;
+  tradeFrequency: string;
+}
+
+export type AlertStatus = "active" | "triggered" | "paused" | "expired";
+
+export interface AlertConditionState {
+  id: string;
+  label: string;
+  state: "pending" | "waiting" | "met" | "failed";
+  detail?: string;
+  metAt?: string;
+}
+
+export interface Alert {
+  id: string;
+  name: string;
+  strategyId?: string;
+  strategyName?: string;
+  instrument: string;
+  timeframe: Timeframe;
+  status: AlertStatus;
+  createdAt: string;
+  lastCheckedAt: string;
+  triggeredAt?: string;
+  naturalLanguage: string;
+  conditions: AlertConditionState[];
+  channels: ("push" | "email" | "in-app")[];
+}
+
+export type TradeOutcome = "win" | "loss" | "breakeven";
+
+export interface JournalEntry {
+  id: string;
+  date: string;
+  instrument: string;
+  direction: Direction;
+  strategyId?: string;
+  strategyName: string;
+  entry: number;
+  exit: number;
+  positionSize: number;
+  riskPct: number;
+  rMultiple: number;
+  pnl: number;
+  outcome: TradeOutcome;
+  session: Session;
+  adherenceScore: number;
+  rulesFollowed: { rule: string; followed: boolean }[];
+  notes: string;
+  marketConditions: string;
+  aiReview: string;
+  screenshotAlt?: string;
+}
+
+export interface DashboardSnapshot {
+  accountEquity: number;
+  netPnl: number;
+  winRate: number;
+  profitFactor: number;
+  avgR: number;
+  maxDrawdownPct: number;
+  equityCurve: EquityPoint[];
+  performanceStats: {
+    avgWin: number;
+    avgLoss: number;
+    longestWinStreak: number;
+    longestLossStreak: number;
+    totalTrades: number;
+  };
+  topStrategies: { id: string; name: string; trades: number; winRate: number; netPnl: number }[];
+  aiInsight: { headline: string; body: string; metrics: { label: string; value: string }[] };
+  activeSession: Session;
+}
+
+export interface AnalyticsSnapshot {
+  heatmap: { day: string; hour: string; pnl: number }[];
+  sessionPerformance: { session: Session; netR: number; winRate: number; trades: number }[];
+  strategyDistribution: { name: string; trades: number }[];
+  volatilityExpectancy: { volatility: number; expectancy: number; label: string }[];
+  monthlyReturns: { month: string; returnPct: number }[];
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  initials: string;
+  onboarded: boolean;
+}
