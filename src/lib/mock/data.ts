@@ -52,7 +52,7 @@ function buildRDistribution(seed: number): RBucket[] {
   const weights = [2, 5, 26, 8, 30, 18, 9, 4];
   return buckets.map((bucket, i) => ({
     bucket,
-    count: Math.max(1, Math.round(weights[i] * (0.75 + rand() * 0.5))),
+    count: Math.max(1, Math.round(weights[i]! * (0.75 + rand() * 0.5))),
   }));
 }
 
@@ -77,7 +77,7 @@ function buildTrades(seed: number, count: number, instrument: string): BacktestT
       exit: Math.round((entry * (1 + r * 0.0018)) * 100000) / 100000,
       rMultiple: r,
       pnl: Math.round(r * 250 * 100) / 100,
-      session: SESSIONS[Math.floor(rand() * SESSIONS.length)],
+      session: SESSIONS[Math.floor(rand() * SESSIONS.length)]!,
     } satisfies BacktestTrade;
   });
 }
@@ -459,7 +459,7 @@ function makeBacktest(
   overrides: Partial<Backtest> & { seed: number },
 ): Backtest {
   const { seed, ...rest } = overrides;
-  const instrument = strategy.instruments[0] ?? INSTRUMENTS[0];
+  const instrument = strategy.instruments[0] ?? INSTRUMENTS[0]!;
   const metrics = {
     totalTrades: strategy.stats.trades || 84,
     winRate: strategy.stats.winRate || 52.1,
@@ -505,9 +505,9 @@ function makeBacktest(
 }
 
 export const mockBacktests: Backtest[] = [
-  makeBacktest("bt-1001", mockStrategies[0], { seed: 11 }),
-  makeBacktest("bt-1002", mockStrategies[1], { seed: 27, runAt: "2025-06-28T15:10:00Z" }),
-  makeBacktest("bt-1003", mockStrategies[2], {
+  makeBacktest("bt-1001", mockStrategies[0]!, { seed: 11 }),
+  makeBacktest("bt-1002", mockStrategies[1]!, { seed: 27, runAt: "2025-06-28T15:10:00Z" }),
+  makeBacktest("bt-1003", mockStrategies[2]!, {
     seed: 43,
     runAt: "2025-07-09T11:45:00Z",
     metrics: {
@@ -525,7 +525,7 @@ export const mockBacktests: Backtest[] = [
       riskReward: 1.06,
     },
   }),
-  makeBacktest("bt-1004", mockStrategies[0], {
+  makeBacktest("bt-1004", mockStrategies[0]!, {
     seed: 59,
     runAt: "2025-05-24T09:05:00Z",
     strategyVersion: "1.1",
