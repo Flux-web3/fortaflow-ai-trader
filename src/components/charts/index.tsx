@@ -214,3 +214,62 @@ export function VolatilityScatter({
     </ResponsiveContainer>
   );
 }
+
+export const comparisonColors = [
+  "var(--color-primary)",
+  "var(--color-secondary)",
+  "var(--color-warning)",
+];
+
+/** Overlays several equity curves normalised to % growth so runs of different sizes compare fairly. */
+export function ComparisonEquityChart({
+  series,
+  height = 300,
+}: {
+  series: { key: string; name: string; points: EquityPoint[] }[];
+  height?: number;
+}) {
+  const length = Math.max(0, ...series.map((s) => s.points.length));
+  const rows = Array.from({ length }, (_, index) => {
+    const row: Record<string, number | string> = { index };
+    for (const s of series) {
+      const base = s.points[0]?.equity ?? 0;
+      const point = s.points[index];
+      if (point && base) row[s.key] = Math.round(((point.equity - base) / base) * 1000) / 10;
+    }
+    return row;
+  });
+
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <XAxis dataKey="index" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={48} />
+        <YAxis
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          width={52}
+          tickFormatter={(v: number) => `${v}%`}
+        />
+        <Tooltip
+          contentStyle={tooltipStyle}
+          formatter={(value: number, name: string) => [`${Number(value).toFixed(1)}%`, name]}
+          labelFormatter={(label) => `Trade ${label}`}
+        />
+        {series.map((s, i) => (
+          <Line
+            key={s.key}
+            type="monotone"
+            dataKey={s.key}
+            name={s.name}
+            dot={false}
+            strokeWidth={2}
+            connectNulls
+            stroke={comparisonColors[i % comparisonColors.length]}
+          />
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}

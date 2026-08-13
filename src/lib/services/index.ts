@@ -477,3 +477,39 @@ export const aiService = {
     );
   },
 };
+
+export interface ComparisonVerdict {
+  winnerId: string;
+  headline: string;
+  body: string;
+  notes: string[];
+}
+
+/** Ranks compared runs on a blended score. Swap for a real model/analysis later. */
+export const comparisonService = {
+  score(backtest: Backtest): number {
+    const m = backtest.metrics;
+    return (
+      m.profitFactor * 30 + m.netReturnPct * 0.6 + m.winRate * 0.4 + m.maxDrawdownPct * 1.2 + m.avgR * 12
+    );
+  },
+
+  async verdict(ids: string[]): Promise<ComparisonVerdict | null> {
+    const runs = db.backtests.filter((b) => ids.includes(b.id));
+    if (runs.length < 2) return null;
+    const ranked = [...runs].sort((a, b) => comparisonService.score(b) - comparisonService.score(a));
+    const best = ranked[0]!;
+    const worst = ranked[ranked.length - 1]!;
+    const notes = [
+      `${best.strategyName} v${best.strategyVersion} leads on profit factor (${best.metrics.profitFactor.toFixed(2)} vs ${worst.metrics.profitFactor.toFixed(2)}).`,
+      `Drawdown spread is ${Math.abs(best.metrics.maxDrawdownPct - worst.metrics.maxDrawdownPct).toFixed(1)} points — the deeper curve needs a smaller position size to match risk.`,
+      `Expectancy per trade differs by ${Math.abs(best.metrics.avgR - worst.metrics.avgR).toFixed(2)}R across ${runs.reduce((s, r) => s + r.metrics.totalTrades, 0)} simulated trades.`,
+    ];
+    return wait({
+      winnerId: best.id,
+      headline: `${best.strategyName} v${best.strategyVersion} is the stronger run`,
+      body: `On a blended score of profit factor, net return, win rate and drawdown, ${best.strategyName} v${best.strategyVersion} on ${best.instrument} ${best.timeframe} outperforms ${worst.strategyName} v${worst.strategyVersion}. The edge comes mainly from ${best.metrics.winRate >= worst.metrics.winRate ? "a higher win rate" : "a larger average winner"}, and it holds that edge with ${Math.abs(best.metrics.maxDrawdownPct) <= Math.abs(worst.metrics.maxDrawdownPct) ? "shallower" : "deeper"} drawdowns. Sample sizes differ, so treat this as directional rather than conclusive.`,
+      notes,
+    });
+  },
+};
