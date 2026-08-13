@@ -16,6 +16,7 @@ import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AlertsIndexRouteImport } from './routes/alerts.index'
+import { Route as AlertsAlertIdRouteImport } from './routes/alerts.$alertId'
 import { Route as AlertsNewRouteImport } from './routes/alerts.new'
 import { Route as BacktestsIndexRouteImport } from './routes/backtests.index'
 import { Route as BacktestsBacktestIdRouteImport } from './routes/backtests.$backtestId'
@@ -60,6 +61,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const AlertsIndexRoute = AlertsIndexRouteImport.update({
   id: '/alerts/',
   path: '/alerts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AlertsAlertIdRoute = AlertsAlertIdRouteImport.update({
+  id: '/alerts/$alertId',
+  path: '/alerts/$alertId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AlertsNewRoute = AlertsNewRouteImport.update({
@@ -120,6 +126,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
+  '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
@@ -139,6 +146,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
+  '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
@@ -159,6 +167,7 @@ export interface FileRoutesById {
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
+  '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
@@ -180,6 +189,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/onboarding'
     | '/settings'
+    | '/alerts/$alertId'
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/compare'
@@ -199,6 +209,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/onboarding'
     | '/settings'
+    | '/alerts/$alertId'
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/compare'
@@ -218,6 +229,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/onboarding'
     | '/settings'
+    | '/alerts/$alertId'
     | '/alerts/new'
     | '/backtests/$backtestId'
     | '/backtests/compare'
@@ -238,6 +250,7 @@ export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRoute
   OnboardingRoute: typeof OnboardingRoute
   SettingsRoute: typeof SettingsRoute
+  AlertsAlertIdRoute: typeof AlertsAlertIdRoute
   AlertsNewRoute: typeof AlertsNewRoute
   BacktestsBacktestIdRoute: typeof BacktestsBacktestIdRoute
   BacktestsCompareRoute: typeof BacktestsCompareRoute
@@ -300,6 +313,13 @@ declare module '@tanstack/react-router' {
       path: '/alerts'
       fullPath: '/alerts/'
       preLoaderRoute: typeof AlertsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/alerts/$alertId': {
+      id: '/alerts/$alertId'
+      path: '/alerts/$alertId'
+      fullPath: '/alerts/$alertId'
+      preLoaderRoute: typeof AlertsAlertIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/alerts/new': {
@@ -382,6 +402,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRoute,
   OnboardingRoute: OnboardingRoute,
   SettingsRoute: SettingsRoute,
+  AlertsAlertIdRoute: AlertsAlertIdRoute,
   AlertsNewRoute: AlertsNewRoute,
   BacktestsBacktestIdRoute: BacktestsBacktestIdRoute,
   BacktestsCompareRoute: BacktestsCompareRoute,
