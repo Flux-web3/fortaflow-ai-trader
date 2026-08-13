@@ -23,6 +23,7 @@ import { Route as BacktestsBacktestIdRouteImport } from './routes/backtests.$bac
 import { Route as BacktestsCompareRouteImport } from './routes/backtests.compare'
 import { Route as BacktestsNewRouteImport } from './routes/backtests.new'
 import { Route as JournalIndexRouteImport } from './routes/journal.index'
+import { Route as JournalEntryIdRouteImport } from './routes/journal.$entryId'
 import { Route as JournalNewRouteImport } from './routes/journal.new'
 import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
 import { Route as StrategiesStrategyIdRouteImport } from './routes/strategies.$strategyId'
@@ -98,6 +99,11 @@ const JournalIndexRoute = JournalIndexRouteImport.update({
   path: '/journal/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const JournalEntryIdRoute = JournalEntryIdRouteImport.update({
+  id: '/journal/$entryId',
+  path: '/journal/$entryId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const JournalNewRoute = JournalNewRouteImport.update({
   id: '/journal/new',
   path: '/journal/new',
@@ -131,6 +137,7 @@ export interface FileRoutesByFullPath {
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
+  '/journal/$entryId': typeof JournalEntryIdRoute
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -151,6 +158,7 @@ export interface FileRoutesByTo {
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
+  '/journal/$entryId': typeof JournalEntryIdRoute
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -172,6 +180,7 @@ export interface FileRoutesById {
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
+  '/journal/$entryId': typeof JournalEntryIdRoute
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -194,6 +203,7 @@ export interface FileRouteTypes {
     | '/backtests/$backtestId'
     | '/backtests/compare'
     | '/backtests/new'
+    | '/journal/$entryId'
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -214,6 +224,7 @@ export interface FileRouteTypes {
     | '/backtests/$backtestId'
     | '/backtests/compare'
     | '/backtests/new'
+    | '/journal/$entryId'
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -234,6 +245,7 @@ export interface FileRouteTypes {
     | '/backtests/$backtestId'
     | '/backtests/compare'
     | '/backtests/new'
+    | '/journal/$entryId'
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -255,6 +267,7 @@ export interface RootRouteChildren {
   BacktestsBacktestIdRoute: typeof BacktestsBacktestIdRoute
   BacktestsCompareRoute: typeof BacktestsCompareRoute
   BacktestsNewRoute: typeof BacktestsNewRoute
+  JournalEntryIdRoute: typeof JournalEntryIdRoute
   JournalNewRoute: typeof JournalNewRoute
   StrategiesStrategyIdRoute: typeof StrategiesStrategyIdRoute
   StrategiesNewRoute: typeof StrategiesNewRoute
@@ -364,6 +377,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof JournalIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/journal/$entryId': {
+      id: '/journal/$entryId'
+      path: '/journal/$entryId'
+      fullPath: '/journal/$entryId'
+      preLoaderRoute: typeof JournalEntryIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/journal/new': {
       id: '/journal/new'
       path: '/journal/new'
@@ -407,6 +427,7 @@ const rootRouteChildren: RootRouteChildren = {
   BacktestsBacktestIdRoute: BacktestsBacktestIdRoute,
   BacktestsCompareRoute: BacktestsCompareRoute,
   BacktestsNewRoute: BacktestsNewRoute,
+  JournalEntryIdRoute: JournalEntryIdRoute,
   JournalNewRoute: JournalNewRoute,
   StrategiesStrategyIdRoute: StrategiesStrategyIdRoute,
   StrategiesNewRoute: StrategiesNewRoute,
