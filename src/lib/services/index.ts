@@ -1,4 +1,5 @@
 import type {
+  AdherenceTrendPoint,
   Alert,
   AlertStatus,
   AnalyticsSnapshot,
@@ -8,8 +9,21 @@ import type {
   Strategy,
   StrategyCondition,
   StrategyDNA,
+  StrategyDNAProfile,
+  StressTest,
+  StressTestScenario,
   Timeframe,
+  TradeAdherence,
+  ViolationSummary,
 } from "@/lib/types";
+import {
+  buildAdherence,
+  buildAdherenceTrend,
+  buildDNAProfile,
+  buildStressTest,
+  buildViolationSummary,
+  stressScenarios,
+} from "@/lib/analysis";
 import {
   buildEquityCurve,
   buildRDistribution,
@@ -511,5 +525,63 @@ export const comparisonService = {
       body: `On a blended score of profit factor, net return, win rate and drawdown, ${best.strategyName} v${best.strategyVersion} on ${best.instrument} ${best.timeframe} outperforms ${worst.strategyName} v${worst.strategyVersion}. The edge comes mainly from ${best.metrics.winRate >= worst.metrics.winRate ? "a higher win rate" : "a larger average winner"}, and it holds that edge with ${Math.abs(best.metrics.maxDrawdownPct) <= Math.abs(worst.metrics.maxDrawdownPct) ? "shallower" : "deeper"} drawdowns. Sample sizes differ, so treat this as directional rather than conclusive.`,
       notes,
     });
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Stress testing, Strategy DNA and Adherence                          */
+/* ------------------------------------------------------------------ */
+
+export const stressTestService = {
+  scenarios(): StressTestScenario[] {
+    return clone(stressScenarios);
+  },
+
+  /** Runs every default scenario against an existing backtest's trade set. */
+  async run(backtestId: string): Promise<StressTest | undefined> {
+    const backtest = db.backtests.find((b) => b.id === backtestId);
+    if (!backtest) return wait(undefined);
+    return wait(clone(buildStressTest(backtest)), 700);
+  },
+
+  async get(backtestId: string): Promise<StressTest | undefined> {
+    return stressTestService.run(backtestId);
+  },
+};
+
+export const dnaService = {
+  async profile(strategyId: string): Promise<StrategyDNAProfile | undefined> {
+    const strategy = db.strategies.find((s) => s.id === strategyId);
+    if (!strategy) return wait(undefined);
+    let runs = db.backtests.filter((b) => b.strategyId === strategyId && b.trades.length);
+    if (!runs.length) runs = db.backtests.filter((b) => b.trades.length).slice(0, 1);
+    return wait(clone(buildDNAProfile(strategy.name, strategy.timeframe, runs)), 420);
+  },
+};
+
+export const adherenceService = {
+  async forTrade(entryId: string): Promise<TradeAdherence | undefined> {
+    const entry = db.journal.find((e) => e.id === entryId);
+    if (!entry) return wait(undefined);
+    return wait(clone(buildAdherence(entry)), 220);
+  },
+
+  async trend(): Promise<AdherenceTrendPoint[]> {
+    return wait(clone(buildAdherenceTrend(db.journal)));
+  },
+
+  async violationSummary(): Promise<ViolationSummary[]> {
+    return wait(clone(buildViolationSummary(db.journal)));
+  },
+
+  async distribution(): Promise<{ bucket: string; count: number }[]> {
+    const buckets = ["<60%", "60–74%", "75–84%", "85–94%", "95–100%"];
+    const counts = buckets.map((bucket) => ({ bucket, count: 0 }));
+    for (const entry of db.journal) {
+      const s = entry.adherenceScore;
+      const i = s < 60 ? 0 : s < 75 ? 1 : s < 85 ? 2 : s < 95 ? 3 : 4;
+      counts[i]!.count += 1;
+    }
+    return wait(counts);
   },
 };
