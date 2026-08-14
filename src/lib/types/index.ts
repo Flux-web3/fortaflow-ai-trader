@@ -259,3 +259,131 @@ export interface AuthUser {
   initials: string;
   onboarded: boolean;
 }
+
+/* ---------------- Stress testing ---------------- */
+
+export type StressScenarioCategory = "edge" | "cost" | "execution" | "exit" | "regime";
+
+export interface StressTestScenario {
+  id: string;
+  name: string;
+  description: string;
+  category: StressScenarioCategory;
+}
+
+export interface StressTestScenarioResult {
+  scenario: StressTestScenario;
+  trades: number;
+  winRate: number;
+  expectancy: number;
+  profitFactor: number;
+  netReturnPct: number;
+  maxDrawdownPct: number;
+  deltaExpectancyPct: number;
+  status: "pass" | "warning" | "fail";
+}
+
+export type RobustnessBand =
+  | "Robust"
+  | "Moderately Robust"
+  | "Fragile"
+  | "Experimental"
+  | "Overfit Risk";
+
+export interface StressTest {
+  backtestId: string;
+  strategyName: string;
+  strategyVersion: string;
+  runAt: string;
+  baseline: {
+    trades: number;
+    winRate: number;
+    expectancy: number;
+    profitFactor: number;
+    netReturnPct: number;
+    maxDrawdownPct: number;
+  };
+  results: StressTestScenarioResult[];
+  robustnessScore: number;
+  band: RobustnessBand;
+  summary: string;
+  disclaimer: string;
+}
+
+/* ---------------- Strategy DNA ---------------- */
+
+export interface StrategyDNAProfile {
+  strategyName: string;
+  performance: {
+    trades: number;
+    winRate: number;
+    expectancy: number;
+    profitFactor: number;
+    avgR: number;
+  };
+  timing: {
+    bestSession: Session;
+    bestHour: number;
+    bestDay: string;
+    bestMonth: string;
+    sessions: { session: Session; netR: number; winRate: number; trades: number }[];
+    hours: { hour: number; netR: number; trades: number }[];
+    days: { day: string; netR: number; trades: number }[];
+    months: { month: string; netR: number; trades: number }[];
+  };
+  market: { regime: string; trades: number; winRate: number; netR: number; expectancy: number }[];
+  risk: {
+    maxDrawdownR: number;
+    maxDrawdownPct: number;
+    longestLosingStreak: number;
+    recoveryTrades: number;
+    avgLossR: number;
+  };
+  execution: {
+    label: string;
+    expectancy: number;
+    deltaPct: number;
+    sensitivity: "low" | "medium" | "high";
+  }[];
+  narrative: string;
+}
+
+/* ---------------- Adherence ---------------- */
+
+export type AdherenceCategory = "entry" | "risk" | "exit" | "session" | "condition";
+
+export interface AdherenceViolation {
+  id: string;
+  category: AdherenceCategory;
+  type: string;
+  rule: string;
+  explanation: string;
+  rCost: number;
+}
+
+export interface TradeAdherence {
+  entryId: string;
+  overallScore: number;
+  entryScore: number;
+  riskScore: number;
+  exitScore: number;
+  sessionScore: number;
+  conditionScore: number;
+  violations: AdherenceViolation[];
+  aiExplanation: string;
+}
+
+export interface AdherenceTrendPoint {
+  date: string;
+  score: number;
+  rMultiple: number;
+  instrument: string;
+}
+
+export interface ViolationSummary {
+  type: string;
+  category: AdherenceCategory;
+  count: number;
+  avgRCost: number;
+  totalRCost: number;
+}
