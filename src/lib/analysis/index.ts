@@ -471,11 +471,12 @@ export function buildAdherence(entry: JournalEntry): TradeAdherence {
   return {
     entryId: entry.id,
     overallScore: entry.adherenceScore,
-    entryScore: scores.entry,
-    riskScore: scores.risk,
-    exitScore: scores.exit,
-    sessionScore: scores.session,
-    conditionScore: scores.condition,
+    entryScore: scoreFor("entry"),
+    riskScore: scoreFor("risk"),
+    exitScore: scoreFor("exit"),
+    sessionScore: scoreFor("session"),
+    conditionScore: scoreFor("condition"),
+
     violations,
     aiExplanation: explanation,
   };
