@@ -455,21 +455,12 @@ export function buildAdherence(entry: JournalEntry): TradeAdherence {
     };
   });
 
-  const categories: TradeAdherence["violations"][number]["category"][] = [
-    "entry",
-    "risk",
-    "exit",
-    "session",
-    "condition",
-  ];
-  const scores = Object.fromEntries(
-    categories.map((c) => {
-      const hits = violations.filter((v) => v.category === c).length;
-      const jitter = Math.round(hash01(`${entry.id}-${c}`) * 6);
-      const value = hits ? Math.max(30, 78 - hits * 22 - jitter) : Math.min(100, entry.adherenceScore + jitter);
-      return [c, value];
-    }),
-  ) as Record<(typeof categories)[number], number>;
+  const scoreFor = (c: TradeAdherence["violations"][number]["category"]) => {
+    const hits = violations.filter((v) => v.category === c).length;
+    const jitter = Math.round(hash01(`${entry.id}-${c}`) * 6);
+    return hits ? Math.max(30, 78 - hits * 22 - jitter) : Math.min(100, entry.adherenceScore + jitter);
+  };
+
 
   const explanation = violations.length
     ? `${violations.length === 1 ? "One rule was broken" : `${violations.length} rules were broken`} on this trade. ` +
