@@ -199,7 +199,7 @@ function StrategyDetail() {
                 Full DNA profile — timing, market regime, risk and execution fingerprints.
               </p>
               <Button asChild size="sm">
-                <Link to="/strategies/$strategyId_/dna" params={{ strategyId }}>
+                <Link to="/strategies/$strategyId/dna" params={{ strategyId }}>
                   Open Strategy DNA
                 </Link>
               </Button>

@@ -121,7 +121,7 @@ function BacktestList() {
                       <div className="flex items-center gap-3">
                         <StatusPill status={backtest.status} />
                         <Link
-                          to="/backtests/$backtestId_/stress-test"
+                          to="/backtests/$backtestId/stress-test"
                           params={{ backtestId: backtest.id }}
                           className="whitespace-nowrap text-[12px] text-on-surface-variant hover:text-primary"
                         >

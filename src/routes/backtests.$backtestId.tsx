@@ -86,7 +86,7 @@ function BacktestDetail() {
                 </Link>
               </Button>
               <Button asChild size="sm">
-                <Link to="/backtests/$backtestId_/stress-test" params={{ backtestId: data.id }}>
+                <Link to="/backtests/$backtestId/stress-test" params={{ backtestId: data.id }}>
                   Stress test
                 </Link>
               </Button>
