@@ -2,11 +2,14 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { MonthlyReturnsChart, VolatilityScatter } from "@/components/charts";
-import { analyticsService } from "@/lib/services";
+import { AdherenceTrendChart, MonthlyReturnsChart, VolatilityScatter } from "@/components/charts";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { MetricCard } from "@/components/ui/metric-card";
+import { adherenceService, analyticsService } from "@/lib/services";
 import { percent, rMultiple } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { AdherenceTrendPoint, ViolationSummary } from "@/lib/types";
 
 export const Route = createFileRoute("/analytics")({
   head: () => ({
@@ -32,6 +35,15 @@ function heatColor(pnl: number, max: number) {
 
 function AnalyticsPage() {
   const { data, isLoading } = useQuery({ queryKey: ["analytics"], queryFn: () => analyticsService.analytics() });
+  const trend = useQuery({ queryKey: ["adherence-trend"], queryFn: () => adherenceService.trend() });
+  const violations = useQuery({
+    queryKey: ["adherence-violations"],
+    queryFn: () => adherenceService.violationSummary(),
+  });
+  const distribution = useQuery({
+    queryKey: ["adherence-distribution"],
+    queryFn: () => adherenceService.distribution(),
+  });
 
   if (isLoading || !data) {
     return (
@@ -48,6 +60,13 @@ function AnalyticsPage() {
 
   return (
     <AppShell title="Analytics">
+      <Tabs defaultValue="overview">
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="adherence">Adherence</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="mt-4">
       <div className="flex flex-col gap-6">
         <Panel padded={false}>
           <div className="p-5">
@@ -154,6 +173,127 @@ function AnalyticsPage() {
           </Panel>
         </div>
       </div>
+        </TabsContent>
+
+        <TabsContent value="adherence" className="mt-4">
+          <AdherenceTab
+            trend={trend.data ?? []}
+            violations={violations.data ?? []}
+            distribution={distribution.data ?? []}
+          />
+        </TabsContent>
+      </Tabs>
     </AppShell>
+  );
+}
+
+function AdherenceTab({
+  trend,
+  violations,
+  distribution,
+}: {
+  trend: AdherenceTrendPoint[];
+  violations: ViolationSummary[];
+  distribution: { bucket: string; count: number }[];
+}) {
+  if (!trend.length) return <Skeleton className="h-96 rounded-lg" />;
+
+  const avg = Math.round(trend.reduce((s, t) => s + t.score, 0) / trend.length);
+  const clean = trend.filter((t) => t.score >= 95).length;
+  const worstViolation = violations[0];
+  const maxBucket = Math.max(...distribution.map((d) => d.count), 1);
+  const totalRCost = violations.reduce((s, v) => s + v.totalRCost, 0);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard
+          label="Average adherence"
+          value={`${avg}%`}
+          tone={avg >= 90 ? "positive" : avg >= 75 ? "accent" : "negative"}
+        />
+        <MetricCard label="Clean trades" value={`${clean}/${trend.length}`} />
+        <MetricCard
+          label="Cost of violations"
+          value={`${totalRCost.toFixed(2)}R`}
+          tone="negative"
+          hint="estimated"
+        />
+        <MetricCard
+          label="Most common breach"
+          value={worstViolation ? `${worstViolation.count}×` : "None"}
+          hint={worstViolation?.type ?? "—"}
+        />
+      </div>
+
+      <Panel>
+        <PanelHeader title="Adherence over time" subtitle="Rule-following score per logged trade" />
+        <div className="pt-4">
+          <AdherenceTrendChart data={trend} />
+        </div>
+      </Panel>
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        <Panel>
+          <PanelHeader title="Score distribution" subtitle="How often you execute by the book" />
+          <div className="flex flex-col gap-4 pt-5">
+            {distribution.map((row) => (
+              <div key={row.bucket}>
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                  <span className="min-w-0 truncate text-[13px] text-on-surface">{row.bucket}</span>
+                  <span className="data-mono shrink-0 text-[13px] text-on-surface-variant">
+                    {row.count}
+                  </span>
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-container-high">
+                  <div
+                    className="h-full rounded-full bg-primary"
+                    style={{ width: `${(row.count / maxBucket) * 100}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </Panel>
+
+        <Panel padded={false}>
+          <div className="p-5">
+            <PanelHeader title="Most common violations" subtitle="Ranked by frequency, with average R cost" />
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] text-left">
+              <thead>
+                <tr className="border-y border-outline-variant bg-surface-container-low">
+                  {["Violation", "Category", "Count", "Avg R cost"].map((h) => (
+                    <th key={h} className="label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {violations.map((v) => (
+                  <tr key={v.type} className="border-b border-outline-variant last:border-0">
+                    <td className="px-5 py-3 text-[13px] text-on-surface">{v.type}</td>
+                    <td className="px-5 py-3 text-[12px] uppercase text-on-surface-variant">{v.category}</td>
+                    <td className="data-mono px-5 py-3 text-[13px] text-on-surface">{v.count}</td>
+                    <td className="data-mono px-5 py-3 text-[13px] text-destructive">
+                      {v.avgRCost.toFixed(2)}R
+                    </td>
+                  </tr>
+                ))}
+                {!violations.length ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-[13px] text-on-surface-variant">
+                      No rule violations logged yet.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      </div>
+    </div>
   );
 }

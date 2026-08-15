@@ -194,6 +194,16 @@ function StrategyDetail() {
           </TabsContent>
 
           <TabsContent value="dna" className="mt-4">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant bg-surface-container-low px-4 py-3">
+              <p className="text-[13px] text-on-surface-variant">
+                Full DNA profile — timing, market regime, risk and execution fingerprints.
+              </p>
+              <Button asChild size="sm">
+                <Link to="/strategies/$strategyId/dna" params={{ strategyId }}>
+                  Open Strategy DNA
+                </Link>
+              </Button>
+            </div>
             {dna ? (
               <div className="grid gap-6 xl:grid-cols-3">
                 <Panel className="border-primary/30 bg-primary/5">

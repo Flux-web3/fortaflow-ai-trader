@@ -273,3 +273,75 @@ export function ComparisonEquityChart({
     </ResponsiveContainer>
   );
 }
+
+/** Adherence score over time — used on the Analytics "Adherence" tab. */
+export function AdherenceTrendChart({
+  data,
+  height = 260,
+}: {
+  data: { date: string; score: number }[];
+  height?: number;
+}) {
+  const points = data.map((d) => ({
+    ...d,
+    label: new Date(d.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+  }));
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={points} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <XAxis dataKey="label" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={32} />
+        <YAxis
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          width={44}
+          domain={[40, 100]}
+          tickFormatter={(v: number) => `${v}%`}
+        />
+        <Tooltip contentStyle={tooltipStyle} formatter={(value: number) => [`${value}%`, "Adherence"]} />
+        <Line
+          type="monotone"
+          dataKey="score"
+          stroke="var(--color-primary)"
+          strokeWidth={2}
+          dot={{ r: 2, fill: "var(--color-primary)" }}
+        />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+/** Generic labelled net-R bar chart — session / weekday / month DNA views. */
+export function NetRBarChart({
+  data,
+  height = 220,
+}: {
+  data: { label: string; netR: number }[];
+  height?: number;
+}) {
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <XAxis dataKey="label" tick={axisStyle} tickLine={false} axisLine={false} />
+        <YAxis
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          width={44}
+          tickFormatter={(v: number) => `${v}R`}
+        />
+        <Tooltip contentStyle={tooltipStyle} formatter={(value: number) => [`${value}R`, "Net R"]} />
+        <Bar dataKey="netR" radius={[3, 3, 0, 0]}>
+          {data.map((entry) => (
+            <Cell
+              key={entry.label}
+              fill={entry.netR >= 0 ? "var(--color-secondary)" : "var(--color-destructive)"}
+            />
+          ))}
+        </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}

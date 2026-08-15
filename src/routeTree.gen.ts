@@ -28,6 +28,8 @@ import { Route as JournalNewRouteImport } from './routes/journal.new'
 import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
 import { Route as StrategiesStrategyIdRouteImport } from './routes/strategies.$strategyId'
 import { Route as StrategiesNewRouteImport } from './routes/strategies.new'
+import { Route as BacktestsBacktestIdStressTestRouteImport } from './routes/backtests.$backtestId_.stress-test'
+import { Route as StrategiesStrategyIdDnaRouteImport } from './routes/strategies.$strategyId_.dna'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -124,6 +126,17 @@ const StrategiesNewRoute = StrategiesNewRouteImport.update({
   path: '/strategies/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BacktestsBacktestIdStressTestRoute =
+  BacktestsBacktestIdStressTestRouteImport.update({
+    id: '/backtests/$backtestId_/stress-test',
+    path: '/backtests/$backtestId/stress-test',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const StrategiesStrategyIdDnaRoute = StrategiesStrategyIdDnaRouteImport.update({
+  id: '/strategies/$strategyId_/dna',
+  path: '/strategies/$strategyId/dna',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -145,6 +158,8 @@ export interface FileRoutesByFullPath {
   '/backtests/': typeof BacktestsIndexRoute
   '/journal/': typeof JournalIndexRoute
   '/strategies/': typeof StrategiesIndexRoute
+  '/backtests/$backtestId/stress-test': typeof BacktestsBacktestIdStressTestRoute
+  '/strategies/$strategyId/dna': typeof StrategiesStrategyIdDnaRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -166,6 +181,8 @@ export interface FileRoutesByTo {
   '/backtests': typeof BacktestsIndexRoute
   '/journal': typeof JournalIndexRoute
   '/strategies': typeof StrategiesIndexRoute
+  '/backtests/$backtestId/stress-test': typeof BacktestsBacktestIdStressTestRoute
+  '/strategies/$strategyId/dna': typeof StrategiesStrategyIdDnaRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -188,6 +205,8 @@ export interface FileRoutesById {
   '/backtests/': typeof BacktestsIndexRoute
   '/journal/': typeof JournalIndexRoute
   '/strategies/': typeof StrategiesIndexRoute
+  '/backtests/$backtestId_/stress-test': typeof BacktestsBacktestIdStressTestRoute
+  '/strategies/$strategyId_/dna': typeof StrategiesStrategyIdDnaRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -211,6 +230,8 @@ export interface FileRouteTypes {
     | '/backtests/'
     | '/journal/'
     | '/strategies/'
+    | '/backtests/$backtestId/stress-test'
+    | '/strategies/$strategyId/dna'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -232,6 +253,8 @@ export interface FileRouteTypes {
     | '/backtests'
     | '/journal'
     | '/strategies'
+    | '/backtests/$backtestId/stress-test'
+    | '/strategies/$strategyId/dna'
   id:
     | '__root__'
     | '/'
@@ -253,6 +276,8 @@ export interface FileRouteTypes {
     | '/backtests/'
     | '/journal/'
     | '/strategies/'
+    | '/backtests/$backtestId_/stress-test'
+    | '/strategies/$strategyId_/dna'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -275,6 +300,8 @@ export interface RootRouteChildren {
   BacktestsIndexRoute: typeof BacktestsIndexRoute
   JournalIndexRoute: typeof JournalIndexRoute
   StrategiesIndexRoute: typeof StrategiesIndexRoute
+  BacktestsBacktestIdStressTestRoute: typeof BacktestsBacktestIdStressTestRoute
+  StrategiesStrategyIdDnaRoute: typeof StrategiesStrategyIdDnaRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -412,6 +439,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StrategiesNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/backtests/$backtestId_/stress-test': {
+      id: '/backtests/$backtestId_/stress-test'
+      path: '/backtests/$backtestId/stress-test'
+      fullPath: '/backtests/$backtestId/stress-test'
+      preLoaderRoute: typeof BacktestsBacktestIdStressTestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/strategies/$strategyId_/dna': {
+      id: '/strategies/$strategyId_/dna'
+      path: '/strategies/$strategyId/dna'
+      fullPath: '/strategies/$strategyId/dna'
+      preLoaderRoute: typeof StrategiesStrategyIdDnaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -435,6 +476,8 @@ const rootRouteChildren: RootRouteChildren = {
   BacktestsIndexRoute: BacktestsIndexRoute,
   JournalIndexRoute: JournalIndexRoute,
   StrategiesIndexRoute: StrategiesIndexRoute,
+  BacktestsBacktestIdStressTestRoute: BacktestsBacktestIdStressTestRoute,
+  StrategiesStrategyIdDnaRoute: StrategiesStrategyIdDnaRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

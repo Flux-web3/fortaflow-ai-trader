@@ -79,11 +79,18 @@ function BacktestDetail() {
                 {currency(data.initialCapital)} start · {percent(data.riskPerTradePct)} risk
               </p>
             </div>
-            <Button asChild size="sm" variant="outline" className="hidden shrink-0 md:inline-flex">
-              <Link to="/strategies/$strategyId" params={{ strategyId: data.strategyId }}>
-                View strategy
-              </Link>
-            </Button>
+            <div className="hidden shrink-0 gap-2 md:flex">
+              <Button asChild size="sm" variant="outline">
+                <Link to="/strategies/$strategyId" params={{ strategyId: data.strategyId }}>
+                  View strategy
+                </Link>
+              </Button>
+              <Button asChild size="sm">
+                <Link to="/backtests/$backtestId/stress-test" params={{ backtestId: data.id }}>
+                  Stress test
+                </Link>
+              </Button>
+            </div>
           </div>
         </Panel>
 
