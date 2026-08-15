@@ -192,6 +192,13 @@ function JournalPage() {
                           <span className="label-caps block text-on-surface-variant">Market context</span>
                           {entry.marketConditions}
                         </p>
+                        <Link
+                          to="/journal/$entryId"
+                          params={{ entryId: entry.id }}
+                          className="mt-4 inline-flex text-[12px] font-semibold text-primary hover:underline"
+                        >
+                          Open full review & adherence →
+                        </Link>
                       </div>
                     </div>
                   ) : null}
