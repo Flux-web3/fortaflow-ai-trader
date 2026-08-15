@@ -8,7 +8,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import { journalService } from "@/lib/services";
+import { adherenceService, journalService } from "@/lib/services";
 import { currency, percent, rMultiple, shortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +33,10 @@ function TradeReview() {
   const { data, isLoading } = useQuery({
     queryKey: ["journal-entry", entryId],
     queryFn: () => journalService.get(entryId),
+  });
+  const adherence = useQuery({
+    queryKey: ["trade-adherence", entryId],
+    queryFn: () => adherenceService.forTrade(entryId),
   });
 
   if (isLoading) {
@@ -104,6 +108,92 @@ function TradeReview() {
             tone={data.adherenceScore >= 90 ? "positive" : data.adherenceScore >= 70 ? "accent" : "negative"}
           />
         </div>
+
+        {adherence.data ? (
+          <section className="flex flex-col gap-4">
+            <h2 className="label-caps text-on-surface-variant">Strategy adherence</h2>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+              {(
+                [
+                  ["Entry", adherence.data.entryScore],
+                  ["Risk", adherence.data.riskScore],
+                  ["Exit", adherence.data.exitScore],
+                  ["Session", adherence.data.sessionScore],
+                  ["Conditions", adherence.data.conditionScore],
+                ] as [string, number][]
+              ).map(([label, score]) => (
+                <div
+                  key={label}
+                  className="flex flex-col gap-2 rounded-lg border border-outline-variant bg-surface-container p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="label-caps text-on-surface-variant">{label}</span>
+                    <StatusPill
+                      status={score >= 90 ? "active" : score >= 70 ? "testing" : "triggered"}
+                      label={score >= 90 ? "Clean" : score >= 70 ? "Minor" : "Violation"}
+                      dot={false}
+                    />
+                  </div>
+                  <span
+                    className={cn(
+                      "data-mono text-[20px] leading-none",
+                      score >= 90 ? "text-secondary" : score >= 70 ? "text-primary" : "text-destructive",
+                    )}
+                  >
+                    {score}%
+                  </span>
+                  <Progress value={score} />
+                </div>
+              ))}
+            </div>
+
+            <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <Panel>
+                <PanelHeader
+                  title="Violations"
+                  subtitle={
+                    adherence.data.violations.length
+                      ? `${adherence.data.violations.length} deviation(s) from the strategy definition`
+                      : "No deviations detected on this trade"
+                  }
+                />
+                {adherence.data.violations.length ? (
+                  <ul className="mt-4 flex flex-col gap-3">
+                    {adherence.data.violations.map((v) => (
+                      <li
+                        key={v.id}
+                        className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3"
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[13px] font-medium text-on-surface">{v.type}</span>
+                          <span className="data-mono shrink-0 text-[12px] text-destructive">
+                            {v.rCost.toFixed(2)}R
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[12px] text-on-surface-variant">{v.explanation}</p>
+                        <p className="label-caps mt-2 text-on-surface-variant">{v.category}</p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-4 text-[13px] text-on-surface-variant">
+                    Every rule in the strategy definition was respected on this trade.
+                  </p>
+                )}
+              </Panel>
+
+              <Panel className="border-primary/30 bg-primary/5">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 shrink-0 text-primary" />
+                  <span className="label-caps text-primary">Adherence explanation</span>
+                </div>
+                <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
+                  {adherence.data.aiExplanation}
+                </p>
+              </Panel>
+            </div>
+          </section>
+        ) : null}
 
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
           <Panel>
