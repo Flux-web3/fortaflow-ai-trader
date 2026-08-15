@@ -11,7 +11,7 @@ import { percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { RobustnessBand, StressTestScenarioResult } from "@/lib/types";
 
-export const Route = createFileRoute("/backtests/$backtestId/stress-test")({
+export const Route = createFileRoute("/backtests/$backtestId_/stress-test")({
   head: () => ({
     meta: [
       { title: "Stress test — FortaFlow" },
