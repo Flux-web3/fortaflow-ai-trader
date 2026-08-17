@@ -14,8 +14,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { EquityPoint, RBucket } from "@/lib/types";
-import { compactCurrency } from "@/lib/format";
+import type { AdherenceTrendPoint, EquityPoint, RBucket } from "@/lib/types";
+import { compactCurrency, shortDate } from "@/lib/format";
 
 const axisStyle = {
   fontSize: 11,
@@ -274,57 +274,31 @@ export function ComparisonEquityChart({
   );
 }
 
-/** Adherence score over time — used on the Analytics "Adherence" tab. */
-export function AdherenceTrendChart({
-  data,
-  height = 260,
-}: {
-  data: { date: string; score: number }[];
-  height?: number;
-}) {
-  const points = data.map((d) => ({
-    ...d,
-    label: new Date(d.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-  }));
-  return (
-    <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={points} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
-        <XAxis dataKey="label" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={32} />
-        <YAxis
-          tick={axisStyle}
-          tickLine={false}
-          axisLine={false}
-          width={44}
-          domain={[40, 100]}
-          tickFormatter={(v: number) => `${v}%`}
-        />
-        <Tooltip contentStyle={tooltipStyle} formatter={(value: number) => [`${value}%`, "Adherence"]} />
-        <Line
-          type="monotone"
-          dataKey="score"
-          stroke="var(--color-primary)"
-          strokeWidth={2}
-          dot={{ r: 2, fill: "var(--color-primary)" }}
-        />
-      </LineChart>
-    </ResponsiveContainer>
-  );
-}
-
-/** Generic labelled net-R bar chart — session / weekday / month DNA views. */
+/** Signed net-R bars over an arbitrary label axis — the DNA timing grids (hour, weekday, month)
+ *  all share this shape. Callers normalise to { label, netR } first rather than passing a dataKey,
+ *  which keeps the axis and the Cell colouring in agreement. formatLabel defaults to identity
+ *  rather than staying undefined: exactOptionalPropertyTypes rejects forwarding `T | undefined`
+ *  into recharts' tickFormatter, which declares no undefined of its own. */
 export function NetRBarChart({
   data,
-  height = 220,
+  height = 200,
+  formatLabel = (label: string) => label,
 }: {
   data: { label: string; netR: number }[];
   height?: number;
+  formatLabel?: (label: string) => string;
 }) {
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
         <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
-        <XAxis dataKey="label" tick={axisStyle} tickLine={false} axisLine={false} />
+        <XAxis
+          dataKey="label"
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          tickFormatter={formatLabel}
+        />
         <YAxis
           tick={axisStyle}
           tickLine={false}
@@ -332,12 +306,107 @@ export function NetRBarChart({
           width={44}
           tickFormatter={(v: number) => `${v}R`}
         />
-        <Tooltip contentStyle={tooltipStyle} formatter={(value: number) => [`${value}R`, "Net R"]} />
+        <Tooltip
+          cursor={{ fill: "var(--color-surface-container-high)" }}
+          contentStyle={tooltipStyle}
+          formatter={(value: number) => [`${value > 0 ? "+" : ""}${value.toFixed(2)}R`, "Net R"]}
+          labelFormatter={(label: string) => formatLabel(label)}
+        />
         <Bar dataKey="netR" radius={[3, 3, 0, 0]}>
-          {data.map((entry) => (
+          {data.map((d) => (
             <Cell
-              key={entry.label}
-              fill={entry.netR >= 0 ? "var(--color-secondary)" : "var(--color-destructive)"}
+              key={d.label}
+              fill={d.netR >= 0 ? "var(--color-secondary)" : "var(--color-destructive)"}
+            />
+          ))}
+        </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+/** Rule-adherence score per logged trade, oldest to newest. Fixed 0–100 domain so the
+ *  slope reads as discipline drift rather than being rescaled by the visible range. */
+export function AdherenceTrendChart({
+  data,
+  height = 240,
+}: {
+  data: AdherenceTrendPoint[];
+  height?: number;
+}) {
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <XAxis
+          dataKey="date"
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          minTickGap={32}
+          tickFormatter={(value: string) => shortDate(value)}
+        />
+        <YAxis
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          width={44}
+          domain={[0, 100]}
+          tickFormatter={(value: number) => `${value}%`}
+        />
+        <Tooltip
+          contentStyle={tooltipStyle}
+          formatter={(value: number) => [`${value}%`, "Adherence"]}
+          labelFormatter={(label: string) => shortDate(label)}
+        />
+        <Line
+          type="monotone"
+          dataKey="score"
+          strokeWidth={2}
+          stroke="var(--color-primary)"
+          dot={{ r: 3, fill: "var(--color-primary)", strokeWidth: 0 }}
+        />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+/** How many logged trades fall in each adherence band. Red below 75%, green at 85%+. */
+export function AdherenceDistributionChart({
+  data,
+  height = 200,
+}: {
+  data: { bucket: string; count: number }[];
+  height?: number;
+}) {
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <XAxis dataKey="bucket" tick={axisStyle} tickLine={false} axisLine={false} />
+        <YAxis
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          width={32}
+          allowDecimals={false}
+        />
+        <Tooltip
+          cursor={{ fill: "var(--color-surface-container-high)" }}
+          contentStyle={tooltipStyle}
+          formatter={(value: number) => [value, "Trades"]}
+        />
+        <Bar dataKey="count" radius={[3, 3, 0, 0]}>
+          {data.map((entry, i) => (
+            <Cell
+              key={entry.bucket}
+              fill={
+                i <= 1
+                  ? "var(--color-destructive)"
+                  : i === 2
+                    ? "var(--color-outline)"
+                    : "var(--color-secondary)"
+              }
             />
           ))}
         </Bar>
