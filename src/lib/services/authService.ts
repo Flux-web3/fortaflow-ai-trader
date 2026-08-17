@@ -32,23 +32,34 @@ interface ProfileRow {
   onboarded: boolean;
 }
 
-/** "alex.morgan@x.com" -> "Alex Morgan". Used only when a profile row is absent. */
+/**
+ * "alex.morgan@x.com" -> "Alex Morgan". Used only when a profile row is absent.
+ *
+ * Mirrors the derivation in the handle_new_user trigger (migration 0003) so the
+ * fallback and the stored value agree instead of drifting apart.
+ */
 function nameFromEmail(email: string): string {
   const local = email.split("@")[0] ?? email;
   return local
-    .split(/[._-]/)
+    .split(/[._+-]+/)
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 }
 
+/**
+ * Two characters where possible: first letters of the first two words, or the
+ * first two letters of a single-word name. The avatar in AppShell is a
+ * fixed-size circle sized for two, so one character looks like a bug.
+ */
 function initialsFrom(name: string): string {
-  return name
-    .split(" ")
-    .filter(Boolean)
+  const words = name.split(" ").filter(Boolean);
+  if (words.length === 0) return "";
+  if (words.length === 1) return (words[0] ?? "").slice(0, 2).toUpperCase();
+  return words
+    .slice(0, 2)
     .map((part) => part.charAt(0))
     .join("")
-    .slice(0, 2)
     .toUpperCase();
 }
 
