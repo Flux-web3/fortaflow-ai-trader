@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Sparkles } from "lucide-react";
+import { ArrowLeft, ShieldCheck, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard, StatRow } from "@/components/ui/metric-card";
@@ -79,15 +79,15 @@ function BacktestDetail() {
                 {currency(data.initialCapital)} start · {percent(data.riskPerTradePct)} risk
               </p>
             </div>
-            <div className="hidden shrink-0 gap-2 md:flex">
-              <Button asChild size="sm" variant="outline">
+            <div className="flex shrink-0 gap-2">
+              <Button asChild size="sm" variant="outline" className="hidden md:inline-flex">
                 <Link to="/strategies/$strategyId" params={{ strategyId: data.strategyId }}>
                   View strategy
                 </Link>
               </Button>
               <Button asChild size="sm">
-                <Link to="/backtests/$backtestId/stress-test" params={{ backtestId: data.id }}>
-                  Stress test
+                <Link to="/backtests/$backtestId/stress-test" params={{ backtestId }}>
+                  <ShieldCheck className="h-4 w-4" /> Stress test
                 </Link>
               </Button>
             </div>
