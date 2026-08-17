@@ -19,3 +19,10 @@ is `src/routes/__root.tsx`.
 | `__root.tsx` | app shell — wraps every page; preserve `<Outlet />` |
 
 `routeTree.gen.ts` is auto-generated. Don't edit it by hand.
+
+## Auth
+
+Routes are **gated by default**. `AuthGate` (`src/lib/auth/AuthGate.tsx`) wraps `<Outlet />` in
+`__root.tsx`, so a file added here demands a session the moment it exists: signed-out visitors go
+to `/`, and visitors who have not finished onboarding go to `/onboarding`. To make a route public,
+add its path to `publicPaths` in that file — there is no per-route guard to forget.
