@@ -36,3 +36,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Vercel CLI: .vercel holds the project link and a short-lived OIDC token.
+# It also writes .env.local, which the .env.* rule above already covers.
+# Do not re-add a bare `.env*` rule here — a later pattern wins, so it would
+# silently cancel the !.env.example exception above.
+.vercel
