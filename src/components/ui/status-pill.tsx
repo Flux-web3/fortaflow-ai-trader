@@ -15,6 +15,9 @@ const toneMap = {
   win: "bg-secondary/15 text-secondary border-secondary/30",
   loss: "bg-destructive/15 text-destructive border-destructive/30",
   breakeven: "bg-surface-container-high text-on-surface-variant border-outline-variant",
+  // Severity tone rather than a domain status — for "degraded but not broken" results,
+  // e.g. a stress scenario that keeps a positive edge but loses most of its expectancy.
+  warning: "bg-warning/15 text-warning border-warning/30",
 } as const;
 
 export type StatusTone = keyof typeof toneMap;
