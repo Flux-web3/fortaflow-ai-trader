@@ -33,16 +33,11 @@ function BacktestList() {
     <AppShell
       title="Backtests"
       action={
-        <div className="flex items-center gap-2">
-          <Button asChild size="sm" variant="outline">
-            <Link to="/backtests/compare">Compare</Link>
-          </Button>
-          <Button asChild size="sm">
-            <Link to="/backtests/new">
-              <Plus className="h-4 w-4" /> Run backtest
-            </Link>
-          </Button>
-        </div>
+        <Button asChild size="sm">
+          <Link to="/backtests/new">
+            <Plus className="h-4 w-4" /> Run backtest
+          </Link>
+        </Button>
       }
     >
       {isLoading ? (
@@ -118,16 +113,7 @@ function BacktestList() {
                       {percent(backtest.metrics.maxDrawdownPct)}
                     </td>
                     <td className="px-5 py-3">
-                      <div className="flex items-center gap-3">
-                        <StatusPill status={backtest.status} />
-                        <Link
-                          to="/backtests/$backtestId/stress-test"
-                          params={{ backtestId: backtest.id }}
-                          className="whitespace-nowrap text-[12px] text-on-surface-variant hover:text-primary"
-                        >
-                          Stress test
-                        </Link>
-                      </div>
+                      <StatusPill status={backtest.status} />
                     </td>
                   </tr>
                 ))}

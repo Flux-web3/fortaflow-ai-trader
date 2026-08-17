@@ -94,13 +94,9 @@ function AlertsPage() {
               <Panel key={alert.id} className="flex flex-col">
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                   <div className="min-w-0">
-                    <Link
-                      to="/alerts/$alertId"
-                      params={{ alertId: alert.id }}
-                      className="block truncate font-display text-base font-semibold text-on-surface hover:text-primary"
-                    >
+                    <h3 className="truncate font-display text-base font-semibold text-on-surface">
                       {alert.name}
-                    </Link>
+                    </h3>
                     <p className="data-mono mt-1 text-[12px] text-on-surface-variant">
                       {alert.instrument} · {alert.timeframe}
                       {alert.strategyName ? ` · ${alert.strategyName}` : ""}
