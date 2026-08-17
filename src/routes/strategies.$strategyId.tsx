@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, PlayCircle, Bell, Sparkles } from "lucide-react";
+import { ArrowLeft, PlayCircle, Bell, Network, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard, StatRow } from "@/components/ui/metric-card";
@@ -194,16 +194,6 @@ function StrategyDetail() {
           </TabsContent>
 
           <TabsContent value="dna" className="mt-4">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant bg-surface-container-low px-4 py-3">
-              <p className="text-[13px] text-on-surface-variant">
-                Full DNA profile — timing, market regime, risk and execution fingerprints.
-              </p>
-              <Button asChild size="sm">
-                <Link to="/strategies/$strategyId/dna" params={{ strategyId }}>
-                  Open Strategy DNA
-                </Link>
-              </Button>
-            </div>
             {dna ? (
               <div className="grid gap-6 xl:grid-cols-3">
                 <Panel className="border-primary/30 bg-primary/5">
@@ -232,6 +222,13 @@ function StrategyDetail() {
                       <StatRow label="Volatility fit" value={dna.volatilityFit} />
                       <StatRow label="Trade frequency" value={dna.tradeFrequency} />
                     </div>
+                    {/* The summary above is a qualitative profile. The full page derives its
+                        numbers from the strategy's own backtested trades. */}
+                    <Button asChild variant="outline" size="sm" className="w-full">
+                      <Link to="/strategies/$strategyId/dna" params={{ strategyId: strategy.id }}>
+                        <Network className="h-4 w-4" /> Full DNA profile
+                      </Link>
+                    </Button>
                   </div>
                 </Panel>
 
