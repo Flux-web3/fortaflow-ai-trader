@@ -37,9 +37,10 @@ function AuthPage() {
   const { signInWithEmail, signUpWithEmail, signInWithProvider, user, isLoading } = useAuth();
   const navigate = useNavigate();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [email, setEmail] = useState("alex@fortaflow.io");
-  const [password, setPassword] = useState("demo1234");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmEmail, setConfirmEmail] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isLoading && user) {
@@ -50,12 +51,24 @@ function AuthPage() {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
+    setConfirmEmail(null);
     try {
-      const account =
-        mode === "signin"
-          ? await signInWithEmail(email, password)
-          : await signUpWithEmail(email, password);
-      navigate({ to: account.onboarded ? "/dashboard" : "/onboarding" });
+      if (mode === "signin") {
+        const account = await signInWithEmail(email, password);
+        navigate({ to: account.onboarded ? "/dashboard" : "/onboarding" });
+        return;
+      }
+
+      const result = await signUpWithEmail(email, password);
+      if (result.status === "confirmation-required") {
+        // The account exists but cannot sign in until the emailed link is
+        // clicked, so there is nowhere to navigate to yet.
+        setConfirmEmail(result.email);
+        setMode("signin");
+        setPassword("");
+        return;
+      }
+      navigate({ to: result.user.onboarded ? "/dashboard" : "/onboarding" });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not sign in");
     } finally {
@@ -65,10 +78,13 @@ function AuthPage() {
 
   async function provider(kind: "google" | "apple") {
     setBusy(true);
+    setConfirmEmail(null);
     try {
-      const account = await signInWithProvider(kind);
-      navigate({ to: account.onboarded ? "/dashboard" : "/onboarding" });
-    } finally {
+      // Redirects to the provider and returns to /dashboard already signed in,
+      // so there is no account object to act on here.
+      await signInWithProvider(kind);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not sign in");
       setBusy(false);
     }
   }
@@ -141,6 +157,15 @@ function AuthPage() {
           </div>
 
           <form onSubmit={submit} className="flex flex-col gap-4">
+            {confirmEmail && (
+              <div className="rounded-lg border border-primary/30 bg-primary/10 p-3">
+                <p className="text-[13px] font-semibold text-on-surface">Confirm your email</p>
+                <p className="mt-1 text-[13px] leading-relaxed text-on-surface-variant">
+                  We sent a link to <span className="font-medium text-on-surface">{confirmEmail}</span>.
+                  Click it, then sign in below.
+                </p>
+              </div>
+            )}
             <div className="flex flex-col gap-2">
               <Label htmlFor="email">Email</Label>
               <Input
