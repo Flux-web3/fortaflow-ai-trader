@@ -16,6 +16,12 @@ dist-ssr
 .nitro
 *.local
 
+# Env files — these hold Supabase keys. Never commit them.
+# .env.example is the exception: placeholders only, no real values.
+.env
+.env.*
+!.env.example
+
 # Wrangler / Cloudflare
 .wrangler/
 .dev.vars
