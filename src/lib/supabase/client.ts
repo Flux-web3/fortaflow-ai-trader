@@ -48,3 +48,25 @@ export function getSupabase(): SupabaseClient {
   client ??= createClient(url, publishableKey);
   return client;
 }
+
+/**
+ * The signed-in user's id, for writes that have to stamp user_id themselves.
+ *
+ * Reads never need this — every table's RLS policy already restricts SELECT to
+ * the caller's own rows, so filtering by user_id in the query would only repeat
+ * what the database is doing.
+ *
+ * Taken from the locally stored session rather than auth.getUser(), which makes a
+ * network round trip to re-verify the JWT. That verification would be redundant:
+ * the WITH CHECK half of each policy compares auth.uid() to the user_id being
+ * written, server-side, so a stale or tampered id fails the insert instead of
+ * writing into someone else's data.
+ *
+ * @throws if there is no session, which is the correct answer for a write.
+ */
+export async function requireUserId(): Promise<string> {
+  const { data } = await getSupabase().auth.getSession();
+  const id = data.session?.user.id;
+  if (!id) throw new Error("You need to be signed in to save changes.");
+  return id;
+}

@@ -1,5 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { authService, type SignUpResult } from "@/lib/services/authService";
+import { seedService } from "@/lib/services/seedService";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
 import type { AuthUser } from "@/lib/types";
 
@@ -67,6 +76,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const completeOnboarding = useCallback(async () => {
+    // Seed before flipping the flag, not after. Marking the profile onboarded is
+    // what lets AuthGate release the user to /dashboard, and a dashboard that
+    // renders while the starter rows are still being written shows empty panels
+    // that nothing invalidates. Doing it in this order means the tables are
+    // populated by the time anything queries them.
+    //
+    // A failed seed must not trap someone in onboarding, so it is deliberately
+    // swallowed: the account is still perfectly usable, it just starts empty.
+    try {
+      await seedService.seedStarterLibrary();
+    } catch (error) {
+      console.error("Could not create the starter library:", error);
+    }
     const session = await authService.completeOnboarding();
     if (session) setUser(session.user);
   }, []);
@@ -87,7 +109,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeOnboarding,
       signOut,
     }),
-    [user, isLoading, signInWithEmail, signUpWithEmail, signInWithProvider, completeOnboarding, signOut],
+    [
+      user,
+      isLoading,
+      signInWithEmail,
+      signUpWithEmail,
+      signInWithProvider,
+      completeOnboarding,
+      signOut,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
