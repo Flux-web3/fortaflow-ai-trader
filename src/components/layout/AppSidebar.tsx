@@ -4,7 +4,6 @@ import {
   BookOpen,
   Bot,
   CircleHelp,
-  Droplet,
   History,
   LayoutDashboard,
   LineChart,
@@ -12,6 +11,7 @@ import {
   Settings,
   UserRound,
 } from "lucide-react";
+import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
 import { cn } from "@/lib/utils";
 
 export const primaryNav = [
@@ -30,11 +30,9 @@ export function AppSidebar() {
     <nav className="fixed left-0 top-0 z-50 hidden h-full w-[280px] flex-col border-r border-outline-variant bg-surface-container-low py-5 lg:flex">
       <div className="mb-8 px-4">
         <Link to="/dashboard" className="flex items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary">
-            <Droplet className="h-5 w-5 text-on-primary" strokeWidth={2.4} />
-          </span>
+          <FortaFlowMark className="h-9 w-9" />
           <span className="min-w-0">
-            <span className="block font-display text-xl font-bold text-primary">FortaFlow</span>
+            <FortaFlowWordmark className="block text-xl" />
             <span className="block text-[13px] text-on-surface-variant">Trading Intelligence</span>
           </span>
         </Link>
