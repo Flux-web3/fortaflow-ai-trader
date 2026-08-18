@@ -49,6 +49,45 @@ export function getSupabase(): SupabaseClient {
   return client;
 }
 
+/** Which sign-in methods the project has switched on, keyed by provider name. */
+export type EnabledProviders = Readonly<Record<string, boolean>>;
+
+let enabledProviders: Promise<EnabledProviders> | null = null;
+
+/**
+ * Which OAuth providers this project actually has configured.
+ *
+ * Needed because `signInWithOAuth` cannot fail for a provider that is switched
+ * off. It builds the authorize URL locally and hands the browser to it without
+ * asking the server anything, so a provider with no client ID yet is not rejected
+ * until the browser has already left the app — and what it lands on is a bare
+ * JSON error page on supabase.co with no heading, no styling and no way back.
+ * Asking first keeps that failure inside the app, where it can be explained.
+ *
+ * `/auth/v1/settings` is the right endpoint for it: public, CORS-enabled, and
+ * side-effect-free. The obvious alternative — probing `/authorize` — would start a
+ * real OAuth flow to answer a question about configuration.
+ *
+ * Cached for the lifetime of the tab. The answer only changes when someone edits
+ * the dashboard, and being one edit stale is harmless in both directions: a stale
+ * `true` just lets the redirect proceed as it would have anyway, and a stale
+ * `false` costs a reload.
+ *
+ * Resolves to `{}` if the call fails, which fails *open* by design — a diagnostic
+ * that could not be reached must not be the reason a working sign-in is blocked.
+ */
+export function getEnabledProviders(): Promise<EnabledProviders> {
+  if (!url || !publishableKey) throw new Error(configurationError);
+  enabledProviders ??= fetch(`${url}/auth/v1/settings`, { headers: { apikey: publishableKey } })
+    .then((response) => (response.ok ? (response.json() as Promise<unknown>) : null))
+    .then((body) => {
+      const external = (body as { external?: EnabledProviders } | null)?.external;
+      return external ?? {};
+    })
+    .catch(() => ({}));
+  return enabledProviders;
+}
+
 /**
  * The signed-in user's id, for writes that have to stamp user_id themselves.
  *

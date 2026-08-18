@@ -1,5 +1,5 @@
 import type { AuthUser } from "@/lib/types";
-import { getSupabase } from "@/lib/supabase/client";
+import { getEnabledProviders, getSupabase } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 
 /**
@@ -21,8 +21,7 @@ export interface AuthSession {
  * until the link in the email is clicked, and there is no user to redirect.
  */
 export type SignUpResult =
-  | { status: "active"; user: AuthUser }
-  | { status: "confirmation-required"; email: string };
+  { status: "active"; user: AuthUser } | { status: "confirmation-required"; email: string };
 
 interface ProfileRow {
   id: string;
@@ -154,16 +153,46 @@ export const authService = {
 
   /**
    * Starts an OAuth redirect. Never resolves with a user: the browser leaves the
-   * page and comes back signed in, at which point onAuthStateChange fires.
+   * page and comes back to /auth/callback, which turns the returned code into a
+   * session and routes onward.
    *
-   * Requires the provider to be enabled under Authentication -> Providers in the
-   * Supabase dashboard, which needs a client ID and secret from Google/Apple.
-   * Until then Supabase rejects this with "provider is not enabled".
+   * Two pieces of dashboard configuration stand behind this, and the failure for
+   * each is mapped in friendlyAuthError below:
+   *
+   *  - The provider must be enabled under Authentication -> Providers, which needs
+   *    a client ID and secret from Google Cloud Console / Apple Developer.
+   *    Until then Supabase rejects the call with "provider is not enabled".
+   *  - Every origin the app is served from must be listed under Authentication ->
+   *    URL Configuration -> Redirect URLs, or the redirect back is refused.
+   *
+   * Someone who registered with a password does not need a second account here.
+   * Supabase matches the address the provider vouches for against existing users
+   * and attaches the new identity to the one it finds, so the same person keeps
+   * one account and one strategy library whichever button they press — no code
+   * on this side arranges that. It is only safe, and only leaves the password
+   * working afterwards, when the address was confirmed; see supabase/README.md.
    */
   async signInWithProvider(provider: "google" | "apple"): Promise<void> {
+    // Asked before the redirect rather than handled after it: signInWithOAuth
+    // builds the URL locally and always succeeds, so a provider that is switched
+    // off is only rejected once the browser has left the app, and the rejection
+    // arrives as raw JSON on supabase.co. See getEnabledProviders.
+    //
+    // Compared against `false` rather than tested for truthiness, so an unknown
+    // provider — including every key when the settings call itself failed — falls
+    // through and lets Supabase have the final say.
+    const enabled = await getEnabledProviders();
+    if (enabled[provider] === false) throw new Error(friendlyAuthError("provider is not enabled"));
+
     const { error } = await getSupabase().auth.signInWithOAuth({
       provider,
-      options: { redirectTo: `${window.location.origin}/dashboard` },
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+        // Without this Google signs straight back in as whoever the browser is
+        // already holding, which is the wrong account for anyone with a personal
+        // and a work login, and gives them no way to say so.
+        ...(provider === "google" ? { queryParams: { prompt: "select_account" } } : {}),
+      },
     });
     if (error) throw new Error(friendlyAuthError(error.message));
   },
@@ -207,6 +236,12 @@ function friendlyAuthError(message: string): string {
   }
   if (lower.includes("provider is not enabled") || lower.includes("unsupported provider")) {
     return "That sign-in provider isn't switched on yet. Enable it under Authentication -> Providers in your Supabase dashboard, or use email and password.";
+  }
+  if (lower.includes("redirect") && lower.includes("not allowed")) {
+    return "This site's address isn't on the Supabase redirect allowlist. Add it under Authentication -> URL Configuration -> Redirect URLs.";
+  }
+  if (lower.includes("identity is already linked") || lower.includes("identity_already_exists")) {
+    return "That account is already connected to a different FortaFlow login.";
   }
   if (lower.includes("password should be at least")) {
     return "Password is too short — use at least 6 characters.";

@@ -18,6 +18,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AlertsIndexRouteImport } from './routes/alerts.index'
 import { Route as AlertsAlertIdRouteImport } from './routes/alerts.$alertId'
 import { Route as AlertsNewRouteImport } from './routes/alerts.new'
+import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
 import { Route as BacktestsIndexRouteImport } from './routes/backtests.index'
 import { Route as BacktestsBacktestIdRouteImport } from './routes/backtests.$backtestId'
 import { Route as BacktestsCompareRouteImport } from './routes/backtests.compare'
@@ -74,6 +75,11 @@ const AlertsAlertIdRoute = AlertsAlertIdRouteImport.update({
 const AlertsNewRoute = AlertsNewRouteImport.update({
   id: '/alerts/new',
   path: '/alerts/new',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthCallbackRoute = AuthCallbackRouteImport.update({
+  id: '/auth/callback',
+  path: '/auth/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BacktestsIndexRoute = BacktestsIndexRouteImport.update({
@@ -147,6 +153,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
+  '/auth/callback': typeof AuthCallbackRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
@@ -170,6 +177,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
+  '/auth/callback': typeof AuthCallbackRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
@@ -194,6 +202,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
+  '/auth/callback': typeof AuthCallbackRoute
   '/backtests/$backtestId': typeof BacktestsBacktestIdRoute
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
@@ -219,6 +228,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/alerts/$alertId'
     | '/alerts/new'
+    | '/auth/callback'
     | '/backtests/$backtestId'
     | '/backtests/compare'
     | '/backtests/new'
@@ -242,6 +252,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/alerts/$alertId'
     | '/alerts/new'
+    | '/auth/callback'
     | '/backtests/$backtestId'
     | '/backtests/compare'
     | '/backtests/new'
@@ -265,6 +276,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/alerts/$alertId'
     | '/alerts/new'
+    | '/auth/callback'
     | '/backtests/$backtestId'
     | '/backtests/compare'
     | '/backtests/new'
@@ -289,6 +301,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   AlertsAlertIdRoute: typeof AlertsAlertIdRoute
   AlertsNewRoute: typeof AlertsNewRoute
+  AuthCallbackRoute: typeof AuthCallbackRoute
   BacktestsBacktestIdRoute: typeof BacktestsBacktestIdRoute
   BacktestsCompareRoute: typeof BacktestsCompareRoute
   BacktestsNewRoute: typeof BacktestsNewRoute
@@ -367,6 +380,13 @@ declare module '@tanstack/react-router' {
       path: '/alerts/new'
       fullPath: '/alerts/new'
       preLoaderRoute: typeof AlertsNewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/callback': {
+      id: '/auth/callback'
+      path: '/auth/callback'
+      fullPath: '/auth/callback'
+      preLoaderRoute: typeof AuthCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/backtests/': {
@@ -465,6 +485,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   AlertsAlertIdRoute: AlertsAlertIdRoute,
   AlertsNewRoute: AlertsNewRoute,
+  AuthCallbackRoute: AuthCallbackRoute,
   BacktestsBacktestIdRoute: BacktestsBacktestIdRoute,
   BacktestsCompareRoute: BacktestsCompareRoute,
   BacktestsNewRoute: BacktestsNewRoute,

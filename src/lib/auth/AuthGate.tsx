@@ -1,11 +1,17 @@
 import { useEffect, type ReactNode } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useAuth } from "./AuthProvider";
+import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
 import type { AuthUser } from "@/lib/types";
 
 /** Paths reachable without a session. Anything absent from this table is gated, so a route added
- *  later is protected the moment its file exists — forgetting this table fails closed. */
-const publicPaths = new Set(["/"]);
+ *  later is protected the moment its file exists — forgetting this table fails closed.
+ *
+ *  /auth/callback has to be here even though it exists only to *produce* a session: the visitor
+ *  arrives back from Google or Apple with a code in the URL and no session yet, and gating that
+ *  path would bounce them to sign-in before the code could be exchanged. The route redirects the
+ *  moment the session lands, so nothing behind the gate is reachable through it. */
+const publicPaths = new Set(["/", "/auth/callback"]);
 
 /** Onboarding needs a session but not a completed one, or it could never be finished. */
 const onboardingPath = "/onboarding";
@@ -72,8 +78,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
 function SessionSplash() {
   return (
     <div role="status" className="flex min-h-screen items-center justify-center bg-background">
-      <div className="flex flex-col items-center gap-3">
-        <span className="font-display text-2xl font-bold text-primary">FortaFlow</span>
+      <div className="flex flex-col items-center gap-4">
+        <FortaFlowMark className="h-11 w-11" />
+        <FortaFlowWordmark />
         <span className="text-[13px] text-on-surface-variant">Checking your session…</span>
       </div>
     </div>
