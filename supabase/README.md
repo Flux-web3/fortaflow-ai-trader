@@ -33,8 +33,13 @@ Read from `GET /auth/v1/settings`, which reports this project's live auth config
 | `external.email` | `true` | — |
 | `external.google` | **`false`** | Yes — [enable Google](#1-enable-google) |
 | `external.apple` | **`false`** | Yes — [enable Apple](#2-enable-apple) |
-| `mailer_autoconfirm` | **`true`** | Yes — [confirm email addresses](#4-turn-on-email-confirmation) |
+| `mailer_autoconfirm` | **`true`** | Yes — [confirm email addresses](#4-turn-on-email-confirmation-as-a-6-digit-code) |
 | `disable_signup` | `false` | — |
+
+`mailer_autoconfirm: true` means confirmation is switched *off* — every signup is
+treated as already confirmed. The endpoint does not report which email template is
+in use or whether custom SMTP is set, so those two are worth checking by eye in the
+dashboard; both are covered in step 4.
 
 To re-check at any time, without a dashboard login:
 
@@ -124,47 +129,86 @@ Set **Site URL** on the same page to the production origin. It is the fallback
 Supabase uses when a redirect target is missing or rejected, and leaving it at
 `http://localhost:3000` sends real users to a dead address.
 
-## 4. Turn on email confirmation
+## 4. Turn on email confirmation, as a 6-digit code
 
-**Authentication** → Providers → Email → enable *Confirm email*.
+Two settings, and they belong together. The first makes confirmation happen at
+all; the second decides whether it arrives as a link or as a code. This app is
+built for the code.
 
-This is the one item here that is a correctness issue rather than a missing
-feature, and it is worth understanding before deciding when to do it.
+**a. Require confirmation.** Authentication → Providers → Email → enable
+*Confirm email*.
 
-### How signing in with Google works for an account that has a password
+**b. Send a code instead of a link.** Authentication → Emails → *Confirm signup*
+template. Replace the `{{ .ConfirmationURL }}` link with `{{ .Token }}`, which
+renders as a 6-digit number:
 
-No application code arranges this. Supabase links identities that share an email
-address to a single user automatically: someone who registered with a password and
-later presses *Continue with Google* keeps one account, one profile row and one
-strategy library, and does not need the password to get in. That is the behaviour
-this app relies on, and it is Supabase's default.
+```html
+<h2>Confirm your email</h2>
+<p>Enter this code in FortaFlow to finish creating your account:</p>
+<p style="font-size:28px;font-weight:bold;letter-spacing:4px">{{ .Token }}</p>
+<p>If you didn't create an account, you can ignore this email.</p>
+```
 
-### Why `mailer_autoconfirm: true` makes that unsafe
+Both variables are always available — the template alone decides which the
+recipient sees, so nothing else has to change to switch back.
 
-With *Confirm email* off, every signup is marked confirmed the moment it is
-created — nobody has to prove they can read the inbox. Automatic linking then
-matches on an address that was never verified, and two things follow:
+**c. Set up custom SMTP, or accept two signups an hour.** Authentication → Emails
+→ SMTP Settings. The built-in shared mail service allows **2 emails per hour for
+the entire project**, and that ceiling cannot be raised — it is the one limit
+Supabase marks "Custom SMTP Only". The third person to sign up in an hour gets a
+429 and no email. Fine while you are testing alone; a hard outage the day you show
+this to more than one person. Resend, Postmark and SendGrid all have free tiers
+that cover this, and once SMTP is yours the per-hour cap becomes editable under
+Authentication → Rate Limits.
+
+Independent of that ceiling, one address may only request a code once every 60
+seconds. The app already counts that down rather than letting the user hit it.
+
+### Why codes rather than links
+
+The user's call, and the better one. A confirmation link is a single-use URL sent
+into an inbox, where corporate scanners — Microsoft Defender Safe Links most
+often — fetch it before the recipient ever clicks. The link is then spent, and the
+real user gets "Token has expired or is invalid" on their first attempt. A code
+cannot be consumed by something merely reading the message. It also keeps the user
+in the tab they started in, which matters on mobile, where the link tends to open
+a different browser with none of the original session.
+
+### Why confirmation matters here at all
+
+This is the one item that is a correctness issue rather than a missing feature.
+
+Supabase links identities that share an email address to a single user
+automatically. That is what lets someone who registered with a password press
+*Continue with Google* later and land in the same account, with the same strategy
+library and no password required. It needs no code on our side, and it is the
+behaviour you asked for.
+
+With *Confirm email* off, though, every signup is marked confirmed the moment it
+is created — nobody proves they can read the inbox. Automatic linking then matches
+on an address that was never verified, and two things follow:
 
 - **Pre-account takeover.** Anyone can register `victim@gmail.com` with a password
-  of their choosing. When the real owner later signs in with Google, Supabase links
-  the two identities into one account — and the attacker's password now opens it.
-- **The password can vanish.** Supabase removes other *unconfirmed* identities when
-  it links to an existing user. An unverified email identity is exactly that, so a
-  user's password sign-in can be dropped the first time they use Google.
+  of their choosing. When the real owner later signs in with Google, Supabase
+  links the two identities into one account — and the attacker's password now
+  opens it.
+- **The password can vanish.** Supabase removes other *unconfirmed* identities
+  when it links to an existing user. An unverified email identity is exactly that,
+  so a user's password sign-in can be dropped the first time they use Google.
 
-Turning *Confirm email* on fixes both: the address is proven before anything links
-to it, and the email identity is confirmed, so it survives.
+Turning it on closes both: the address is proven before anything links to it, and
+the email identity is confirmed, so it survives being linked to.
 
-### What changes when you turn it on
+### What changes in the app
 
-New signups must click a link before they can sign in. The app already handles
-that path — `signUpWithEmail` returns `confirmation-required` and the login page
-shows a "Confirm your email" notice naming the address. Existing accounts are
-unaffected; they are already marked confirmed and stay signed in.
+Nothing to deploy — the flow is already built. `signUpWithEmail` returns
+`confirmation-required`, the sign-in page swaps to a code screen naming the
+address, and `confirmSignUpCode` calls `verifyOtp({ type: "email" })`. Verifying
+returns a session, so confirming *is* signing in: the user goes straight to
+onboarding rather than being sent back to the form to type their password again.
 
-Also check **Authentication** → Emails that the confirmation template's link
-points at the production Site URL, since that is the address people will be
-clicking from their inbox.
+Existing accounts are unaffected. They are already marked confirmed and stay
+signed in.
 
 ### The caveat linking cannot solve
 
@@ -174,4 +218,4 @@ hands over the *same* address. Google always does. Apple, when the user picks
 matches nothing, and creates a second, separate account with an empty library.
 Nothing in Supabase or in this app can join those two, because the whole point of
 the relay is that the real address is never disclosed. It is a reason to lead with
-Google in the UI, which the login page does.
+Google in the UI, which the sign-in page does.

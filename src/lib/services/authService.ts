@@ -17,8 +17,9 @@ export interface AuthSession {
 
 /**
  * Signing up does not always produce a session. If the project requires email
- * confirmation — the Supabase default — the account exists but stays unusable
- * until the link in the email is clicked, and there is no user to redirect.
+ * confirmation the account exists but stays unusable until the emailed code is
+ * entered, and there is no user to redirect yet — hence the email in this branch,
+ * which is what confirmSignUpCode needs to verify against.
  */
 export type SignUpResult =
   { status: "active"; user: AuthUser } | { status: "confirmation-required"; email: string };
@@ -197,6 +198,46 @@ export const authService = {
     if (error) throw new Error(friendlyAuthError(error.message));
   },
 
+  /**
+   * Turns the code from the confirmation email into a confirmed, signed-in
+   * account.
+   *
+   * `type: "email"` is the signup case. Supabase reuses one verifyOtp entry point
+   * for several unrelated flows — recovery, email change, magic link — and passing
+   * the wrong type fails against a code that is perfectly valid.
+   *
+   * Confirming *is* signing in: a verified OTP returns a session, so there is no
+   * second step and no need to ask for the password again. That matters beyond
+   * convenience — a confirmed email identity is what stops Supabase pruning the
+   * password login when a Google identity is later linked to the same address.
+   */
+  async confirmSignUpCode(email: string, token: string): Promise<AuthSession> {
+    const { data, error } = await getSupabase().auth.verifyOtp({
+      email,
+      // Whitespace is what a pasted code arrives with, and the digits either side
+      // of it are correct — rejecting that would be our bug, not the user's.
+      token: token.replace(/\s+/g, ""),
+      type: "email",
+    });
+    if (error) throw new Error(friendlyAuthError(error.message));
+    if (!data.user) throw new Error("That code was accepted but returned no account.");
+    return sessionFor(data.user);
+  },
+
+  /**
+   * Sends a fresh confirmation code.
+   *
+   * Rate limits make this the most likely call here to fail for a reason that is
+   * nobody's fault: the shared SMTP service allows two signup emails an hour
+   * across the whole project, and a single address may only ask once a minute.
+   * friendlyAuthError translates both, since "over_email_send_rate_limit" tells
+   * the user nothing about what to do next.
+   */
+  async resendSignUpCode(email: string): Promise<void> {
+    const { error } = await getSupabase().auth.resend({ type: "signup", email });
+    if (error) throw new Error(friendlyAuthError(error.message));
+  },
+
   async completeOnboarding(): Promise<AuthSession | null> {
     const supabase = getSupabase();
     const { data: accountData } = await supabase.auth.getUser();
@@ -229,7 +270,19 @@ function friendlyAuthError(message: string): string {
     return "That email and password combination doesn't match an account. If you haven't registered yet, use \"Create an account\".";
   }
   if (lower.includes("email not confirmed")) {
-    return "This account still needs confirming. Check your inbox for the confirmation link.";
+    return 'This account still needs confirming. Use "Create an account" with the same email to get a fresh code.';
+  }
+  // Covers a mistyped code, a stale one, and a code already spent — Supabase
+  // reports all three identically, and deliberately so: saying which it was would
+  // tell someone guessing codes whether the address exists.
+  if (lower.includes("token has expired") || lower.includes("invalid token")) {
+    return "That code is wrong or has expired. Check the newest email, or ask for another below.";
+  }
+  if (lower.includes("only request this after")) {
+    return "A code was just sent. Give it a minute before asking for another.";
+  }
+  if (lower.includes("email rate limit") || lower.includes("over_email_send_rate_limit")) {
+    return "Too many emails have gone out from this project in the last hour. Wait an hour, or set up custom SMTP to lift the limit — see supabase/README.md.";
   }
   if (lower.includes("user already registered") || lower.includes("already been registered")) {
     return "An account with that email already exists. Try signing in instead.";

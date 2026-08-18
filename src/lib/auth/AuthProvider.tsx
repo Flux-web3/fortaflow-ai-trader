@@ -18,6 +18,8 @@ interface AuthContextValue {
   isLoading: boolean;
   signInWithEmail: (email: string, password: string) => Promise<AuthUser>;
   signUpWithEmail: (email: string, password: string) => Promise<SignUpResult>;
+  confirmSignUpCode: (email: string, token: string) => Promise<AuthUser>;
+  resendSignUpCode: (email: string) => Promise<void>;
   signInWithProvider: (provider: "google" | "apple") => Promise<void>;
   completeOnboarding: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -70,6 +72,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return result;
   }, []);
 
+  // Verifying the code also signs the user in, so this updates state the same way
+  // signInWithEmail does rather than leaving them on the sign-in form.
+  const confirmSignUpCode = useCallback(async (email: string, token: string) => {
+    const session = await authService.confirmSignUpCode(email, token);
+    setUser(session.user);
+    return session.user;
+  }, []);
+
+  const resendSignUpCode = useCallback(async (email: string) => {
+    await authService.resendSignUpCode(email);
+  }, []);
+
   const signInWithProvider = useCallback(async (provider: "google" | "apple") => {
     // Redirects away from the page; the session arrives via onAuthStateChange.
     await authService.signInWithProvider(provider);
@@ -105,6 +119,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       signInWithEmail,
       signUpWithEmail,
+      confirmSignUpCode,
+      resendSignUpCode,
       signInWithProvider,
       completeOnboarding,
       signOut,
@@ -114,6 +130,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       signInWithEmail,
       signUpWithEmail,
+      confirmSignUpCode,
+      resendSignUpCode,
       signInWithProvider,
       completeOnboarding,
       signOut,
