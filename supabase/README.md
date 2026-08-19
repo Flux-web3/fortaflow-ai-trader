@@ -24,37 +24,168 @@ install, not for a project with data in it.
 
 ---
 
-## Status as verified 2026-08-18
+## Status as verified 2026-08-19
 
 Read from `GET /auth/v1/settings`, which reports this project's live auth config:
 
 | Setting | Value | Needs action |
 | --- | --- | --- |
 | `external.email` | `true` | — |
-| `external.google` | **`false`** | Yes — [enable Google](#1-enable-google) |
-| `external.apple` | **`false`** | Yes — [enable Apple](#2-enable-apple) |
-| `mailer_autoconfirm` | **`true`** | Yes — [confirm email addresses](#4-turn-on-email-confirmation-as-a-6-digit-code) |
+| `external.google` | **`false`** | Yes — [enable Google](#3-google-10-min) |
+| `external.apple` | **`false`** | Yes — [enable Apple](#4-apple-30-min) |
+| `mailer_autoconfirm` | `false` | Done — confirmation is on |
 | `disable_signup` | `false` | — |
 
-`mailer_autoconfirm: true` means confirmation is switched *off* — every signup is
-treated as already confirmed. The endpoint does not report which email template is
-in use or whether custom SMTP is set, so those two are worth checking by eye in the
-dashboard; both are covered in step 4.
+`mailer_autoconfirm` reads backwards: `false` means confirmation is **on**. It was
+`true` on 2026-08-18 and has since been switched, so new signups now have to prove
+they can read the inbox.
 
-To re-check at any time, without a dashboard login:
+To re-check at any time, without a dashboard login. The header is required — the
+endpoint returns `"No API key found in request"` without it — and the key is the
+same public `VITE_SUPABASE_ANON_KEY` from `.env`:
 
 ```bash
-curl -s https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/settings
+curl -s -H "apikey: <VITE_SUPABASE_ANON_KEY>" https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/settings
 ```
 
-The app reads that same endpoint before starting an OAuth redirect, so while a
+What it cannot tell you: which email template is in use, and whether custom SMTP
+is configured. Both matter, and both are step 2 below.
+
+The app reads this same endpoint before starting an OAuth redirect, so while a
 provider is off its button explains that instead of failing. See
 `getEnabledProviders` in `src/lib/supabase/client.ts` for why the check has to
 happen before the redirect rather than after it.
 
+### Testing signups now that confirmation is on
+
+`@example.com` no longer works. With confirmation off, Supabase never had to send
+anything and accepted the address; now it validates deliverability up front and
+rejects it with `Email address "..." is invalid` before creating anything. Use a
+real mailbox you control — or a Gmail `+tag` alias, which routes to your inbox and
+counts as a distinct account.
+
 ---
 
-## 1. Enable Google
+The four steps below are ordered by what unblocks what. The first two need no
+accounts anywhere else and take about seven minutes between them; the last two are
+gated on Google Cloud Console and a paid Apple Developer membership. Steps 3 and 4
+both fail at their final redirect without step 1, which is the most confusing place
+to debug, so do step 1 first even though it looks like the least interesting.
+
+## 1. Redirect URLs (2 min)
+
+**Authentication** → URL Configuration → Redirect URLs. Every origin the app is
+served from needs its own entry, or the trip back from the provider is refused:
+
+```
+http://localhost:8080/auth/callback
+https://<your-vercel-domain>/auth/callback
+https://*-<your-vercel-team>.vercel.app/auth/callback
+```
+
+Vercel preview deployments get a fresh subdomain per commit, so the wildcard on the
+third line is the practical way to cover them. Without it, OAuth works in
+production and silently breaks on every preview.
+
+Set **Site URL** on the same page to the production origin. It is the fallback
+Supabase uses when a redirect target is missing or rejected, and leaving it at
+`http://localhost:3000` sends real users to a dead address.
+
+## 2. Email confirmation, as a 6-digit code (5 min)
+
+Three sub-steps. All are needed, and (a) on its own gives you a link rather than a
+code. **(a) is already done** — `mailer_autoconfirm` is now `false`.
+
+**a. Require confirmation.** ✅ Authentication → Providers → Email → *Confirm
+email*, enabled.
+
+**b. Send a code instead of a link.** Authentication → Emails → *Confirm signup*
+template. It ships with a `{{ .ConfirmationURL }}` link. Replace it with
+`{{ .Token }}`, which renders as a 6-digit number:
+
+```html
+<h2>Confirm your email</h2>
+<p>Enter this code in FortaFlow to finish creating your account:</p>
+<p style="font-size:28px;font-weight:bold;letter-spacing:4px">{{ .Token }}</p>
+<p>If you didn't create an account, you can ignore this email.</p>
+```
+
+Both variables are always available — the template alone decides which the
+recipient sees, so nothing else has to change to switch back.
+
+Until this is done the flow is half-configured: the app asks for six digits and the
+email contains a link, so nobody can get in. This is the one remaining step that
+blocks new signups outright.
+
+**c. Set up custom SMTP, or accept two signups an hour.** Authentication → Emails
+→ SMTP Settings. The built-in shared mail service allows **2 emails per hour for
+the entire project**, and that ceiling cannot be raised — it is the one limit
+Supabase marks "Custom SMTP Only". The third person to sign up in an hour gets a
+429 and no email. Fine while you are testing alone; a hard outage the day you show
+this to more than two people. Resend, Postmark and SendGrid all have free tiers
+that cover it, and once SMTP is yours the per-hour cap becomes editable under
+Authentication → Rate Limits.
+
+Independent of that ceiling, one address may only request a code once every 60
+seconds. The app already counts that down rather than letting the user hit it.
+
+### Why codes rather than links
+
+A confirmation link is a single-use URL sent into an inbox, where corporate
+scanners — Microsoft Defender Safe Links most often — fetch it before the recipient
+ever clicks. The link is then spent, and the real user gets "Token has expired or
+is invalid" on their first attempt. Nothing consumes a code by merely reading the
+message. A code also keeps the user in the tab they started in, which matters on
+mobile, where a link tends to open a different browser with none of the original
+session.
+
+### Why confirmation matters here at all
+
+This is the one item that is a correctness issue rather than a missing feature.
+
+Supabase links identities that share an email address to a single user
+automatically. That is what lets someone who registered with a password press
+*Continue with Google* later and land in the same account, with the same strategy
+library and no password required. It needs no code on our side.
+
+With *Confirm email* off, though, every signup was marked confirmed the moment it
+was created — nobody proved they could read the inbox. Automatic linking then
+matched on an address that was never verified, and two things followed:
+
+- **Pre-account takeover.** Anyone could register `victim@gmail.com` with a
+  password of their choosing. When the real owner later signed in with Google,
+  Supabase linked the two identities into one account — and the attacker's password
+  opened it.
+- **The password could vanish.** Supabase removes other *unconfirmed* identities
+  when it links to an existing user. An unverified email identity is exactly that,
+  so a user's password sign-in could be dropped the first time they used Google.
+
+Turning it on closed both: the address is proven before anything links to it, and
+the email identity is confirmed, so it survives being linked to.
+
+### What the app already does
+
+Nothing to deploy — the flow is built. `signUpWithEmail` returns
+`confirmation-required`, the sign-in page swaps to a code screen naming the
+address, and `confirmSignUpCode` calls `verifyOtp({ type: "email" })`. Verifying
+returns a session, so confirming *is* signing in: the user goes straight to
+onboarding rather than being sent back to the form to retype the password they just
+chose.
+
+Accounts created before confirmation was switched on are unaffected. They are
+already marked confirmed and stay signed in.
+
+### The caveat linking cannot solve
+
+Linking matches on the email address, so it only merges accounts when the provider
+hands over the *same* address. Google always does. Apple, when the user picks
+*Hide My Email*, hands over a `privaterelay.appleid.com` address instead — which
+matches nothing, and creates a second, separate account with an empty library.
+Nothing in Supabase or in this app can join those two, because the whole point of
+the relay is that the real address is never disclosed. It is a reason to lead with
+Google in the UI, which the sign-in page does.
+
+## 3. Google (10 min)
 
 **Google Cloud Console** → APIs & Services → Credentials → Create credentials →
 OAuth client ID → Web application.
@@ -65,9 +196,9 @@ OAuth client ID → Web application.
   https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/callback
   ```
 
-  This is Supabase's endpoint, not the app's. The app's own
-  `/auth/callback` route is where Supabase forwards the visitor afterwards, and it
-  belongs in the redirect allowlist in step 3 instead.
+  This is Supabase's endpoint, not the app's. The app's own `/auth/callback` route
+  is where Supabase forwards the visitor afterwards, and it belongs in step 1's
+  allowlist instead. Confusing the two is the most common way this fails.
 
 - On the OAuth consent screen, request only the `email` and `profile` scopes.
   Nothing here needs more, and anything more triggers Google's verification review.
@@ -78,10 +209,10 @@ Providers → Google, and enable it.
 Google supplies `full_name`, so the `handle_new_user` trigger stores a real display
 name and correct initials for accounts created this way.
 
-## 2. Enable Apple
+## 4. Apple (30 min)
 
-More involved than Google, and it needs an Apple Developer account. Five things
-come from **Apple Developer** → Certificates, Identifiers & Profiles:
+More involved than Google, and it needs a paid Apple Developer membership. Five
+things come from **Apple Developer** → Certificates, Identifiers & Profiles:
 
 1. **Team ID** — the 10-character string in the top-right account menu.
 2. **App ID** — an identifier in reverse-domain form, e.g. `com.fortaflow.app`,
@@ -110,112 +241,4 @@ Two things to plan for, both Apple-specific:
 - **Apple's web flow returns no name.** The trigger falls back to deriving one from
   the email, so a *Hide My Email* signup gets a display name derived from a relay
   address like `a1b2c3d4e5@privaterelay.appleid.com`. Cosmetic, not broken — but
-  see the linking caveat below, which is not cosmetic.
-
-## 3. Add the redirect URLs
-
-**Authentication** → URL Configuration → Redirect URLs. Every origin the app is
-served from needs its own entry, or the trip back from the provider is refused:
-
-```
-http://localhost:8080/auth/callback
-https://<your-vercel-domain>/auth/callback
-```
-
-Vercel preview deployments get a fresh subdomain per commit, so a wildcard entry
-(`https://*-<team>.vercel.app/auth/callback`) is the practical way to cover them.
-
-Set **Site URL** on the same page to the production origin. It is the fallback
-Supabase uses when a redirect target is missing or rejected, and leaving it at
-`http://localhost:3000` sends real users to a dead address.
-
-## 4. Turn on email confirmation, as a 6-digit code
-
-Two settings, and they belong together. The first makes confirmation happen at
-all; the second decides whether it arrives as a link or as a code. This app is
-built for the code.
-
-**a. Require confirmation.** Authentication → Providers → Email → enable
-*Confirm email*.
-
-**b. Send a code instead of a link.** Authentication → Emails → *Confirm signup*
-template. Replace the `{{ .ConfirmationURL }}` link with `{{ .Token }}`, which
-renders as a 6-digit number:
-
-```html
-<h2>Confirm your email</h2>
-<p>Enter this code in FortaFlow to finish creating your account:</p>
-<p style="font-size:28px;font-weight:bold;letter-spacing:4px">{{ .Token }}</p>
-<p>If you didn't create an account, you can ignore this email.</p>
-```
-
-Both variables are always available — the template alone decides which the
-recipient sees, so nothing else has to change to switch back.
-
-**c. Set up custom SMTP, or accept two signups an hour.** Authentication → Emails
-→ SMTP Settings. The built-in shared mail service allows **2 emails per hour for
-the entire project**, and that ceiling cannot be raised — it is the one limit
-Supabase marks "Custom SMTP Only". The third person to sign up in an hour gets a
-429 and no email. Fine while you are testing alone; a hard outage the day you show
-this to more than one person. Resend, Postmark and SendGrid all have free tiers
-that cover this, and once SMTP is yours the per-hour cap becomes editable under
-Authentication → Rate Limits.
-
-Independent of that ceiling, one address may only request a code once every 60
-seconds. The app already counts that down rather than letting the user hit it.
-
-### Why codes rather than links
-
-The user's call, and the better one. A confirmation link is a single-use URL sent
-into an inbox, where corporate scanners — Microsoft Defender Safe Links most
-often — fetch it before the recipient ever clicks. The link is then spent, and the
-real user gets "Token has expired or is invalid" on their first attempt. A code
-cannot be consumed by something merely reading the message. It also keeps the user
-in the tab they started in, which matters on mobile, where the link tends to open
-a different browser with none of the original session.
-
-### Why confirmation matters here at all
-
-This is the one item that is a correctness issue rather than a missing feature.
-
-Supabase links identities that share an email address to a single user
-automatically. That is what lets someone who registered with a password press
-*Continue with Google* later and land in the same account, with the same strategy
-library and no password required. It needs no code on our side, and it is the
-behaviour you asked for.
-
-With *Confirm email* off, though, every signup is marked confirmed the moment it
-is created — nobody proves they can read the inbox. Automatic linking then matches
-on an address that was never verified, and two things follow:
-
-- **Pre-account takeover.** Anyone can register `victim@gmail.com` with a password
-  of their choosing. When the real owner later signs in with Google, Supabase
-  links the two identities into one account — and the attacker's password now
-  opens it.
-- **The password can vanish.** Supabase removes other *unconfirmed* identities
-  when it links to an existing user. An unverified email identity is exactly that,
-  so a user's password sign-in can be dropped the first time they use Google.
-
-Turning it on closes both: the address is proven before anything links to it, and
-the email identity is confirmed, so it survives being linked to.
-
-### What changes in the app
-
-Nothing to deploy — the flow is already built. `signUpWithEmail` returns
-`confirmation-required`, the sign-in page swaps to a code screen naming the
-address, and `confirmSignUpCode` calls `verifyOtp({ type: "email" })`. Verifying
-returns a session, so confirming *is* signing in: the user goes straight to
-onboarding rather than being sent back to the form to type their password again.
-
-Existing accounts are unaffected. They are already marked confirmed and stay
-signed in.
-
-### The caveat linking cannot solve
-
-Linking matches on the email address, so it only merges accounts when the provider
-hands over the *same* address. Google always does. Apple, when the user picks
-*Hide My Email*, hands over a `privaterelay.appleid.com` address instead — which
-matches nothing, and creates a second, separate account with an empty library.
-Nothing in Supabase or in this app can join those two, because the whole point of
-the relay is that the real address is never disclosed. It is a reason to lead with
-Google in the UI, which the sign-in page does.
+  see [the linking caveat](#the-caveat-linking-cannot-solve) above, which is not.
