@@ -1,10 +1,14 @@
 import type {
+  Alert,
+  AlertConditionState,
+  AlertStatus,
   Backtest,
   BacktestMetrics,
   BacktestStatus,
   BacktestTrade,
   Direction,
   EquityPoint,
+  JournalEntry,
   RBucket,
   RiskRules,
   Session,
@@ -14,6 +18,7 @@ import type {
   StrategyStatus,
   StrategyVersion,
   Timeframe,
+  TradeOutcome,
 } from "@/lib/types";
 
 /**
@@ -316,4 +321,192 @@ export function toBacktestTradeInserts(
     pnl: trade.pnl,
     session: trade.session,
   }));
+}
+
+/* ------------------------------------------------------------------ */
+/* strategy names on child records                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Which strategy name to show on an alert or a journal entry.
+ *
+ * Both tables reference strategies with `on delete set null` and also keep a
+ * `strategy_name` snapshot (migration 0004). The live joined name wins so that
+ * renaming a strategy updates every record that points at it; the snapshot is
+ * the fallback for a strategy that has since been deleted, which is the case
+ * the join cannot cover.
+ *
+ * @returns undefined when neither is available — the record never had a strategy.
+ */
+function strategyNameOf(row: {
+  strategy_name?: string | null;
+  strategies?: { name: string } | null;
+}): string | undefined {
+  return row.strategies?.name || row.strategy_name || undefined;
+}
+
+/* ------------------------------------------------------------------ */
+/* alerts                                                              */
+/* ------------------------------------------------------------------ */
+
+export interface AlertRow {
+  id: string;
+  user_id: string;
+  strategy_id: string | null;
+  strategy_name: string;
+  name: string;
+  instrument: string;
+  timeframe: Timeframe;
+  status: AlertStatus;
+  natural_language: string;
+  conditions: AlertConditionState[];
+  channels: Alert["channels"];
+  created_at: string;
+  last_checked_at: string | null;
+  triggered_at: string | null;
+  strategies?: { name: string } | null;
+}
+
+export const ALERT_COLUMNS =
+  "id, user_id, strategy_id, strategy_name, name, instrument, timeframe, status, " +
+  "natural_language, conditions, channels, created_at, last_checked_at, triggered_at, " +
+  "strategies (name)";
+
+export function toAlert(row: AlertRow): Alert {
+  const strategyName = strategyNameOf(row);
+  return {
+    id: row.id,
+    name: row.name,
+    // strategyId is dropped when the strategy is gone rather than kept as null:
+    // the pages render the "view strategy" link off its presence, and a link to
+    // a deleted row is worse than no link.
+    ...(row.strategy_id === null ? {} : { strategyId: row.strategy_id }),
+    ...(strategyName === undefined ? {} : { strategyName }),
+    instrument: row.instrument,
+    timeframe: row.timeframe,
+    status: row.status,
+    createdAt: row.created_at,
+    // last_checked_at is nullable because nothing has evaluated the alert yet.
+    // The domain type requires a string, and "created, never checked" is most
+    // honestly rendered as the creation time.
+    lastCheckedAt: row.last_checked_at ?? row.created_at,
+    ...(row.triggered_at === null ? {} : { triggeredAt: row.triggered_at }),
+    naturalLanguage: row.natural_language,
+    conditions: row.conditions ?? [],
+    channels: row.channels ?? ["in-app"],
+  };
+}
+
+/** Column payload for inserting an alert. `id` and `created_at` are the database's. */
+export function toAlertInsert(
+  alert: Omit<Alert, "id" | "createdAt" | "lastCheckedAt" | "triggeredAt">,
+  userId: string,
+): Record<string, unknown> {
+  return {
+    user_id: userId,
+    strategy_id: alert.strategyId ?? null,
+    strategy_name: alert.strategyName ?? "",
+    name: alert.name,
+    instrument: alert.instrument,
+    timeframe: alert.timeframe,
+    status: alert.status,
+    natural_language: alert.naturalLanguage,
+    conditions: alert.conditions,
+    channels: alert.channels,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* journal_entries                                                     */
+/* ------------------------------------------------------------------ */
+
+export interface JournalEntryRow {
+  id: string;
+  user_id: string;
+  strategy_id: string | null;
+  strategy_name: string;
+  traded_at: string;
+  instrument: string;
+  direction: Direction;
+  entry_price: number | string;
+  exit_price: number | string;
+  position_size: number | string;
+  risk_pct: number | string;
+  r_multiple: number | string;
+  pnl: number | string;
+  outcome: TradeOutcome;
+  session: Session;
+  adherence_score: number;
+  rules_followed: JournalEntry["rulesFollowed"];
+  notes: string;
+  market_conditions: string;
+  ai_review: string;
+  screenshot_path: string | null;
+  created_at: string;
+  strategies?: { name: string } | null;
+}
+
+export const JOURNAL_ENTRY_COLUMNS =
+  "id, user_id, strategy_id, strategy_name, traded_at, instrument, direction, entry_price, " +
+  "exit_price, position_size, risk_pct, r_multiple, pnl, outcome, session, adherence_score, " +
+  "rules_followed, notes, market_conditions, ai_review, screenshot_path, created_at, " +
+  "strategies (name)";
+
+/** A trade taken without a strategy attached. Matches what the log-trade form sends. */
+export const DISCRETIONARY = "Discretionary";
+
+export function toJournalEntry(row: JournalEntryRow): JournalEntry {
+  return {
+    id: row.id,
+    date: row.traded_at,
+    instrument: row.instrument,
+    direction: row.direction,
+    ...(row.strategy_id === null ? {} : { strategyId: row.strategy_id }),
+    // Required by the domain type, unlike on Alert — a trade always happened
+    // under *something*, and "Discretionary" is what the form calls no strategy.
+    strategyName: strategyNameOf(row) ?? DISCRETIONARY,
+    entry: num(row.entry_price),
+    exit: num(row.exit_price),
+    positionSize: num(row.position_size),
+    riskPct: num(row.risk_pct),
+    rMultiple: num(row.r_multiple),
+    pnl: num(row.pnl),
+    outcome: row.outcome,
+    session: row.session,
+    adherenceScore: num(row.adherence_score),
+    rulesFollowed: row.rules_followed ?? [],
+    notes: row.notes,
+    marketConditions: row.market_conditions,
+    aiReview: row.ai_review,
+  };
+}
+
+/** Column payload for inserting a journal entry. `id` is left to the database. */
+export function toJournalEntryInsert(
+  entry: Omit<JournalEntry, "id">,
+  userId: string,
+): Record<string, unknown> {
+  return {
+    user_id: userId,
+    strategy_id: entry.strategyId ?? null,
+    // Not snapshotted when it is only the "no strategy" placeholder — an empty
+    // column means the same thing and keeps the fallback logic in one place.
+    strategy_name: entry.strategyName === DISCRETIONARY ? "" : entry.strategyName,
+    traded_at: entry.date,
+    instrument: entry.instrument,
+    direction: entry.direction,
+    entry_price: entry.entry,
+    exit_price: entry.exit,
+    position_size: entry.positionSize,
+    risk_pct: entry.riskPct,
+    r_multiple: entry.rMultiple,
+    pnl: entry.pnl,
+    outcome: entry.outcome,
+    session: entry.session,
+    adherence_score: entry.adherenceScore,
+    rules_followed: entry.rulesFollowed,
+    notes: entry.notes,
+    market_conditions: entry.marketConditions,
+    ai_review: entry.aiReview,
+  };
 }

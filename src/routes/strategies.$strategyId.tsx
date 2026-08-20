@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { LogicTree } from "@/components/strategy/LogicTree";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
-import { strategyService, backtestService } from "@/lib/services";
+import { strategyService, backtestService, dnaService } from "@/lib/services";
 import { percent, shortDate, rMultiple } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -37,7 +37,7 @@ function StrategyDetail() {
   });
   const { data: dna } = useQuery({
     queryKey: ["strategy-dna", strategyId],
-    queryFn: () => strategyService.dna(strategyId),
+    queryFn: () => dnaService.summary(strategyId),
   });
   const { data: backtests } = useQuery({
     queryKey: ["backtests", strategyId],

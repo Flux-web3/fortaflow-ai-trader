@@ -210,9 +210,15 @@ function TradeReview() {
                   <MetricCard
                     key={c.label}
                     label={c.label}
-                    value={`${c.score}%`}
-                    tone={scoreTone(c.score)}
-                    hint={<StatusPill {...scorePill(c.score)} dot={false} />}
+                    // A null score means the checklist had no rule in this category, so
+                    // there is nothing to score — a dash, not a zero and not a pass.
+                    value={c.score === null ? "—" : `${c.score}%`}
+                    tone={c.score === null ? "neutral" : scoreTone(c.score)}
+                    hint={
+                      c.score === null ? undefined : (
+                        <StatusPill {...scorePill(c.score)} dot={false} />
+                      )
+                    }
                   />
                 ))}
               </div>

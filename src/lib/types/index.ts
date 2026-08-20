@@ -226,11 +226,14 @@ export interface JournalEntry {
 
 export interface DashboardSnapshot {
   accountEquity: number;
+  /** Sum of P&L over the last 30 days — the card is labelled with that period. */
   netPnl: number;
   winRate: number;
   profitFactor: number;
   avgR: number;
   maxDrawdownPct: number;
+  /** Return since the journal began, against the starting balance. */
+  equityChangePct: number;
   equityCurve: EquityPoint[];
   performanceStats: {
     avgWin: number;
@@ -364,11 +367,17 @@ export interface AdherenceViolation {
 export interface TradeAdherence {
   entryId: string;
   overallScore: number;
-  entryScore: number;
-  riskScore: number;
-  exitScore: number;
-  sessionScore: number;
-  conditionScore: number;
+  /**
+   * Share of this category's rules that were followed, or null when the trade's
+   * checklist had no rule in that category. null is not 0 and not 100 — a plan
+   * with no exit rule has neither failed nor passed on exits, and the review page
+   * shows a dash for it rather than inventing a score.
+   */
+  entryScore: number | null;
+  riskScore: number | null;
+  exitScore: number | null;
+  sessionScore: number | null;
+  conditionScore: number | null;
   violations: AdherenceViolation[];
   aiExplanation: string;
 }

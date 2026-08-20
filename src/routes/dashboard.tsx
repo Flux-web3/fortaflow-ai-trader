@@ -69,15 +69,30 @@ function Dashboard() {
             <Panel>
               <PanelHeader
                 title="Equity curve"
-                subtitle="Last 90 days, all strategies"
+                subtitle="Every logged trade, all strategies"
                 action={
-                  <span className="data-mono text-sm text-secondary">
-                    {percent(5.6, { sign: true })}
+                  <span
+                    className={`data-mono text-sm ${
+                      data.equityChangePct >= 0 ? "text-secondary" : "text-destructive"
+                    }`}
+                  >
+                    {percent(data.equityChangePct, { sign: true })}
                   </span>
                 }
               />
               <div className="pt-4">
-                <EquityCurveChart data={data.equityCurve} />
+                {data.equityCurve.length ? (
+                  <EquityCurveChart data={data.equityCurve} />
+                ) : (
+                  <div className="flex h-64 flex-col items-center justify-center gap-3 text-center">
+                    <p className="text-[13px] text-on-surface-variant">
+                      The curve starts with your first logged trade.
+                    </p>
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/journal/new">Log a trade</Link>
+                    </Button>
+                  </div>
+                )}
               </div>
             </Panel>
 
@@ -152,6 +167,11 @@ function Dashboard() {
                     </Link>
                   </li>
                 ))}
+                {!data.topStrategies.length ? (
+                  <li className="py-6 text-center text-[13px] text-on-surface-variant">
+                    Ranked once your journal has trades tagged to a strategy.
+                  </li>
+                ) : null}
               </ul>
             </Panel>
 
@@ -209,6 +229,11 @@ function Dashboard() {
                     </span>
                   </li>
                 ))}
+                {!journal?.length ? (
+                  <li className="py-6 text-center text-[13px] text-on-surface-variant">
+                    No trades logged yet.
+                  </li>
+                ) : null}
               </ul>
             </Panel>
           </div>

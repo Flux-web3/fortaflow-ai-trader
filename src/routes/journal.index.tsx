@@ -37,7 +37,10 @@ function JournalPage() {
     queryKey: ["journal", outcome],
     queryFn: () => journalService.list({ outcome }),
   });
-  const { data: stats } = useQuery({ queryKey: ["journal-stats"], queryFn: () => journalService.weeklyStats() });
+  const { data: stats } = useQuery({
+    queryKey: ["journal-stats"],
+    queryFn: () => journalService.stats(),
+  });
   const [openId, setOpenId] = useState<string | null>(null);
 
   return (

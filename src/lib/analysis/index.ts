@@ -1,14 +1,21 @@
 import type {
+  AdherenceCategory,
   AdherenceTrendPoint,
+  AnalyticsSnapshot,
   Backtest,
   BacktestTrade,
+  DashboardSnapshot,
+  EquityPoint,
   JournalEntry,
   RobustnessBand,
   Session,
   StressTest,
   StressTestScenario,
   StressTestScenarioResult,
+  Strategy,
+  StrategyDNA,
   StrategyDNAProfile,
+  Timeframe,
   TradeAdherence,
   ViolationSummary,
 } from "@/lib/types";
@@ -17,17 +24,20 @@ import type {
 /* Shared helpers — all deterministic, no randomness.                  */
 /* ------------------------------------------------------------------ */
 
+const MS_PER_DAY = 86_400_000;
+
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const round = (value: number, digits = 2) => Number(value.toFixed(digits));
+const mean = (values: number[]) => (values.length ? sum(values) / values.length : 0);
 
-/** Stable pseudo-random in [0,1) derived from a string — keeps mock data reproducible. */
-export function hash01(seed: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < seed.length; i += 1) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 10000) / 10000;
+/** Linear-interpolated quantile of an already-ascending list. */
+function quantile(ascending: number[], q: number): number {
+  if (!ascending.length) return 0;
+  const position = (ascending.length - 1) * q;
+  const low = Math.floor(position);
+  const high = Math.ceil(position);
+  if (low === high) return ascending[low]!;
+  return ascending[low]! + (ascending[high]! - ascending[low]!) * (position - low);
 }
 
 export interface RStats {
@@ -170,6 +180,33 @@ export function robustnessBand(score: number): RobustnessBand {
   return "Overfit Risk";
 }
 
+/**
+ * How much of a trade set's expectancy survives every adverse scenario, 0–100.
+ *
+ * Shared by the stress-test page and the Strategy DNA summary so the two can
+ * never disagree about the same strategy. Each scenario contributes the share of
+ * baseline expectancy it retains, capped just above 1 so a scenario that happens
+ * to improve results cannot inflate the score, and floored at 0 for any scenario
+ * that turns the edge negative.
+ */
+export function robustnessScoreFromTrades(trades: BacktestTrade[]): number {
+  const baseline = statsFromR(trades.map((t) => t.rMultiple));
+  let weighted = 0;
+  let totalWeight = 0;
+
+  for (const scenario of stressScenarios) {
+    const weight = scenarioWeight[scenario.id] ?? 1;
+    const stressed = statsFromR(transform(scenario.id, trades));
+    const ratio = baseline.expectancy === 0 ? 0 : stressed.expectancy / baseline.expectancy;
+    weighted += Math.max(0, Math.min(1.05, stressed.expectancy > 0 ? ratio : 0)) * weight;
+    totalWeight += weight;
+  }
+
+  return totalWeight === 0
+    ? 0
+    : Math.max(0, Math.min(100, Math.round((weighted / totalWeight) * 100)));
+}
+
 export function buildStressTest(backtest: Backtest): StressTest {
   const baseline = statsFromR(backtest.trades.map((t) => t.rMultiple));
   const scale = backtest.metrics.netReturnPct / (baseline.netR || 1);
@@ -196,15 +233,7 @@ export function buildStressTest(backtest: Backtest): StressTest {
     };
   });
 
-  const totalWeight = sum(results.map((r) => scenarioWeight[r.scenario.id] ?? 1));
-  const weighted = sum(
-    results.map((r) => {
-      const ratio = baseline.expectancy === 0 ? 0 : r.expectancy / baseline.expectancy;
-      const survival = Math.max(0, Math.min(1.05, r.expectancy > 0 ? ratio : 0));
-      return survival * (scenarioWeight[r.scenario.id] ?? 1);
-    }),
-  );
-  const robustnessScore = Math.max(0, Math.min(100, Math.round((weighted / totalWeight) * 100)));
+  const robustnessScore = robustnessScoreFromTrades(backtest.trades);
   const band = robustnessBand(robustnessScore);
 
   const weakest = [...results].sort((a, b) => a.deltaExpectancyPct - b.deltaExpectancyPct).slice(0, 2);
@@ -269,6 +298,40 @@ function groupNetR<T extends string | number>(
   }));
 }
 
+/**
+ * Buckets trades by how far price actually travelled between entry and exit,
+ * as a fraction of the entry price, split at the sample's own terciles.
+ *
+ * This replaced a split on `hash01(trade.id)`. That version was deterministic
+ * and stable, which is what the old comment claimed for it — but the bucket a
+ * trade landed in was decided by the characters in its uuid, so the three rows
+ * on the DNA page were a random partition of the sample labelled "High
+ * volatility", "Trending" and "Ranging". They described nothing.
+ *
+ * Realised range is the only volatility signal a trade record actually carries.
+ * It is a measure of the move that happened on that trade, not of market
+ * conditions at the time — a stop-out in a fast market and a stop-out in a quiet
+ * one look the same here. The labels say "range" rather than naming a regime for
+ * that reason, and the page keeps its disclaimer.
+ *
+ * @returns a bucketing function, or a single-bucket one when the sample is too
+ *   uniform (or too small) for terciles to separate anything.
+ */
+function rangeBucketOf(trades: BacktestTrade[]): (trade: BacktestTrade) => string {
+  const moveOf = (t: BacktestTrade) =>
+    t.entry === 0 ? 0 : Math.abs(t.exit - t.entry) / Math.abs(t.entry);
+
+  const ascending = trades.map(moveOf).sort((a, b) => a - b);
+  const lower = quantile(ascending, 1 / 3);
+  const upper = quantile(ascending, 2 / 3);
+
+  if (lower === upper) return () => "All trades";
+  return (trade) => {
+    const move = moveOf(trade);
+    return move >= upper ? "Wide range" : move >= lower ? "Normal range" : "Tight range";
+  };
+}
+
 export function buildDNAProfile(
   strategyName: string,
   timeframe: string,
@@ -287,12 +350,8 @@ export function buildDNAProfile(
   const bestMonth = [...byMonth].sort((a, b) => b.netR - a.netR)[0];
   const bestSession = bySession[0];
 
-  // Deterministic regime split — trades are bucketed by a stable hash of their id.
-  const regimeOf = (t: BacktestTrade) => {
-    const v = hash01(t.id);
-    return v < 0.38 ? "High volatility" : v < 0.72 ? "Trending" : "Ranging";
-  };
-  const market = groupNetR(trades, regimeOf)
+  // Deterministic split by the size of the move each trade actually travelled.
+  const market = groupNetR(trades, rangeBucketOf(trades))
     .map((r) => ({
       regime: String(r.label),
       trades: r.trades,
@@ -346,8 +405,8 @@ export function buildDNAProfile(
 
   const topRegime = market[0];
   const narrative =
-    `Your strategy is primarily a ${topRegime ? topRegime.regime.toLowerCase() : "mixed-regime"} ` +
-    `${bestSession ? `${bestSession.label}-session` : "all-session"} ${timeframe} strategy that makes most of its money ` +
+    `Your strategy is ${topRegime && topRegime.regime !== "All trades" ? `at its best on ${topRegime.regime.toLowerCase()} moves` : "consistent across the range sizes in this sample"} — ` +
+    `a ${bestSession ? `${bestSession.label}-session` : "all-session"} ${timeframe} strategy that makes most of its money ` +
     `in a narrow window: ${bestHour ? `the ${String(bestHour.label).padStart(2, "0")}:00 UTC hour` : "the opening hours"} ` +
     `on ${bestDay ? bestDay.label : "midweek"}s, with ${bestMonth ? bestMonth.label : "no single month"} the strongest month of the sample. ` +
     `It wins ${stats.winRate.toFixed(1)}% of the time at ${stats.expectancy.toFixed(2)}R per trade, so the edge is ` +
@@ -399,74 +458,293 @@ export function buildDNAProfile(
   };
 }
 
+/**
+ * The short qualitative DNA summary shown on the strategy detail page.
+ *
+ * Every bullet is a sentence built around a measured number, and the numbers all
+ * come from this strategy's own backtested trades. What this replaces was a
+ * single hand-written profile in the mock catalogue keyed by one slug, with a
+ * fallback that returned it for every other id — so every strategy in the app,
+ * whatever it traded, was described as a London M15 liquidity sweep with a 68.2%
+ * win rate and sensitivity to "the FVG mitigation threshold".
+ *
+ * @returns undefined when no run has any trades in it. The page has a proper
+ *   empty state for that ("Strategy DNA is generated after the first completed
+ *   backtest"), which is the truthful answer before there is anything to measure.
+ */
+export function buildStrategyDNA(
+  strategy: { name: string; timeframe: Timeframe },
+  backtests: Backtest[],
+): StrategyDNA | undefined {
+  const runs = backtests.filter((run) => run.trades.length);
+  if (!runs.length) return undefined;
+
+  const trades = runs.flatMap((run) => run.trades);
+  const stats = statsFromR(trades.map((trade) => trade.rMultiple));
+  const profile = buildDNAProfile(strategy.name, strategy.timeframe, runs);
+  const robustnessScore = robustnessScoreFromTrades(trades);
+
+  // "Best" among the timeframes actually tested — not a claim about untested
+  // ones. A strategy run on a single timeframe reports that timeframe, because
+  // it is both the best and the only measurement available.
+  const bestTimeframe =
+    [...groupBy(runs, (run) => run.timeframe).entries()]
+      .map(([timeframe, group]) => ({
+        timeframe,
+        expectancy: statsFromR(group.flatMap((run) => run.trades).map((t) => t.rMultiple))
+          .expectancy,
+      }))
+      .sort((a, b) => b.expectancy - a.expectancy)[0]?.timeframe ?? strategy.timeframe;
+
+  // Consistency is the share of calendar months that finished non-negative.
+  // Grouped by year-month rather than by month name, so March 2024 and March 2025
+  // are two observations instead of one.
+  const monthlyNetR = [...groupBy(trades, (trade) => trade.date.slice(0, 7)).values()].map((group) =>
+    sum(group.map((trade) => trade.rMultiple)),
+  );
+  const consistencyScore = monthlyNetR.length
+    ? Math.round((monthlyNetR.filter((netR) => netR >= 0).length / monthlyNetR.length) * 100)
+    : 0;
+
+  const sessions = profile.timing.sessions;
+  const bestSession = sessions[0];
+  const worstSession = sessions.length > 1 ? sessions[sessions.length - 1] : undefined;
+
+  const ranges = profile.market;
+  const split = ranges.length > 1;
+  const bestRange = split ? ranges[0] : undefined;
+  const worstRange = split ? ranges[ranges.length - 1] : undefined;
+
+  const weakestExecution = [...profile.execution].sort((a, b) => a.deltaPct - b.deltaPct)[0];
+
+  const timestamps = trades.map((trade) => new Date(trade.date).getTime()).sort((a, b) => a - b);
+  const spanDays =
+    timestamps.length > 1 ? (timestamps[timestamps.length - 1]! - timestamps[0]!) / MS_PER_DAY : 0;
+  const weeks = spanDays / 7;
+
+  const strengths = [
+    stats.expectancy > 0
+      ? `${stats.expectancy.toFixed(2)}R expectancy per trade at a ${stats.profitFactor.toFixed(2)} profit factor`
+      : null,
+    stats.winRate >= 50
+      ? `Wins ${stats.winRate.toFixed(1)}% of ${stats.trades} backtested trades`
+      : null,
+    bestSession && bestSession.netR > 0
+      ? `Strongest in the ${bestSession.session} session: ${rSuffix(bestSession.netR)} across ${bestSession.trades} trades`
+      : null,
+    robustnessScore >= 70
+      ? `Keeps ${robustnessScore}% of its expectancy across eight adverse scenarios`
+      : null,
+    monthlyNetR.length >= 3 && consistencyScore >= 60
+      ? `${consistencyScore}% of the ${monthlyNetR.length} months in the sample finished positive`
+      : null,
+  ].filter((line): line is string => line !== null);
+
+  const weaknesses = [
+    stats.expectancy <= 0
+      ? `Expectancy is ${stats.expectancy.toFixed(2)}R per trade — the sample has no edge in it yet`
+      : null,
+    stats.winRate < 50
+      ? `Loses more often than it wins (${stats.winRate.toFixed(1)}% win rate), so it depends on the size of its winners`
+      : null,
+    worstSession && worstSession.netR < 0
+      ? `Loses money in the ${worstSession.session} session: ${rSuffix(worstSession.netR)} across ${worstSession.trades} trades`
+      : null,
+    robustnessScore < 70
+      ? `Retains only ${robustnessScore}% of its expectancy under adverse scenarios (${robustnessBand(robustnessScore).toLowerCase()})`
+      : null,
+    `Worst drawdown of ${Math.abs(stats.maxDrawdownR).toFixed(1)}R with a ${profile.risk.longestLosingStreak}-trade losing streak`,
+    weakestExecution && weakestExecution.sensitivity !== "low"
+      ? `${weakestExecution.sensitivity === "high" ? "Highly" : "Moderately"} sensitive to execution: "${weakestExecution.label}" costs ${Math.abs(weakestExecution.deltaPct).toFixed(0)}% of expectancy`
+      : null,
+    monthlyNetR.length >= 3 && consistencyScore < 60
+      ? `Only ${consistencyScore}% of the ${monthlyNetR.length} months in the sample finished positive`
+      : null,
+  ].filter((line): line is string => line !== null);
+
+  const bestConditions = [
+    bestRange
+      ? `${bestRange.regime} moves: ${bestRange.expectancy.toFixed(2)}R over ${bestRange.trades} trades`
+      : null,
+    `${String(profile.timing.bestHour).padStart(2, "0")}:00 UTC on ${profile.timing.bestDay}s`,
+    `${profile.timing.bestMonth} was the strongest month of the sample`,
+    bestSession ? `${bestSession.session} session, ${bestSession.winRate.toFixed(1)}% win rate` : null,
+  ].filter((line): line is string => line !== null);
+
+  const worstConditions = [
+    worstRange
+      ? `${worstRange.regime} moves: ${worstRange.expectancy.toFixed(2)}R over ${worstRange.trades} trades`
+      : null,
+    worstSession
+      ? `${worstSession.session} session, ${worstSession.winRate.toFixed(1)}% win rate`
+      : null,
+    weakestExecution && weakestExecution.deltaPct < 0
+      ? `${weakestExecution.label} — ${weakestExecution.deltaPct.toFixed(0)}% expectancy`
+      : null,
+  ].filter((line): line is string => line !== null);
+
+  return {
+    // Both lists feed panels that render nothing when empty, so each falls back to
+    // a statement of fact rather than a blank column.
+    strengths: strengths.length
+      ? strengths
+      : [`${stats.trades} trades backtested — nothing in this sample stands out as a strength yet`],
+    weaknesses: weaknesses.length ? weaknesses : ["Nothing stands out as a weakness in this sample"],
+    bestConditions,
+    worstConditions: worstConditions.length
+      ? worstConditions
+      : ["No condition in this sample stands out as a losing one"],
+    bestSession: profile.timing.bestSession,
+    bestTimeframe,
+    consistencyScore,
+    robustnessScore,
+    volatilityFit:
+      bestRange && worstRange
+        ? `Best on ${bestRange.regime.toLowerCase()} moves (${bestRange.expectancy.toFixed(2)}R), weakest on ${worstRange.regime.toLowerCase()} ones (${worstRange.expectancy.toFixed(2)}R). Measured from realised range per trade.`
+        : "Trades in this sample are too uniform in size to separate wide-range from tight-range conditions.",
+    tradeFrequency:
+      weeks >= 2
+        ? `${(trades.length / weeks).toFixed(1)} per week (${trades.length} trades over ${Math.round(weeks)} weeks)`
+        : `${trades.length} trades — too short a window to state a weekly rate`,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* 3. Adherence                                                         */
 /* ------------------------------------------------------------------ */
-
-const violationCatalog: {
-  match: RegExp;
-  category: TradeAdherence["violations"][number]["category"];
-  describe: (entry: JournalEntry) => string;
-  type: string;
-}[] = [
+/**
+ * Which part of the plan a rule belongs to, by what the rule says.
+ *
+ * First match wins, so the order is load-bearing in two places:
+ *
+ *   - risk before exit, so "Respected the stop loss" is scored as risk rather
+ *     than as an exit deviation.
+ *   - exit before condition, so "breakeven" is an exit rule while "breaks above"
+ *     is an entry condition. Both contain "break".
+ *
+ * "%" used to be in the risk pattern, which quietly filed "Relative volume above
+ * 120%" — an entry condition — under risk, and then described it as position
+ * sizing above plan. Percent signs appear all over indicator thresholds, so the
+ * character carries no information about category and is gone.
+ */
+const ruleCategories: { match: RegExp; category: AdherenceCategory; type: string }[] = [
   {
-    match: /session/i,
+    match: /session|window|time of day|hours?\b/i,
     category: "session",
-    type: "Traded outside session window",
-    describe: (e) => `Entered ${20 + Math.round(hash01(e.id) * 50)} minutes outside the ${e.session} session window.`,
+    type: "Traded outside the session window",
   },
   {
-    match: /risk|size|%/i,
+    match: /risk|size|sizing|lot|stop loss|daily loss|exposure/i,
     category: "risk",
-    type: "Risk above plan",
-    describe: (e) => `Risked ${e.riskPct.toFixed(2)}% against a planned ${(e.riskPct * 0.7).toFixed(2)}% cap on this setup.`,
+    type: "Risk or position size above plan",
   },
   {
-    match: /stop|exit|target|trail|partial/i,
+    match: /stop|exit|target|trail|partial|take profit|breakeven|scale/i,
     category: "exit",
     type: "Exit deviated from plan",
-    describe: () => "Exit was taken manually before the planned target, cutting the trade short of its rule-defined exit.",
   },
   {
-    match: /confirm|mss|structure|sweep|close|candle/i,
+    match: /confirm|structure|sweep|candle|close|volume|rsi|break|cross|above|below|mss/i,
     category: "condition",
-    type: "Entry condition not fully met",
-    describe: () => "Entry was taken before the confirmation condition printed — the setup was anticipated, not confirmed.",
+    type: "Entry condition not met",
   },
 ];
 
-function categoriseRule(rule: string): TradeAdherence["violations"][number]["category"] {
-  return violationCatalog.find((v) => v.match.test(rule))?.category ?? "entry";
+/** Rules that match nothing are entry rules — "Traded the planned setup" and the like. */
+function categoriseRule(rule: string): AdherenceCategory {
+  return ruleCategories.find((entry) => entry.match.test(rule))?.category ?? "entry";
 }
 
-export function buildAdherence(entry: JournalEntry): TradeAdherence {
-  const broken = entry.rulesFollowed.filter((r) => !r.followed);
+function typeForRule(rule: string): string {
+  return ruleCategories.find((entry) => entry.match.test(rule))?.type ?? "Planned setup not followed";
+}
 
-  const violations = broken.map((r, i) => {
-    const category = categoriseRule(r.rule);
-    const spec = violationCatalog.find((v) => v.category === category);
-    return {
-      id: `${entry.id}-v${i}`,
-      category,
-      type: spec?.type ?? "Rule not followed",
-      rule: r.rule,
-      explanation: spec ? spec.describe(entry) : `The rule "${r.rule}" was not followed on this trade.`,
-      rCost: round(-(0.2 + hash01(`${entry.id}${r.rule}`) * 0.8), 2),
-    };
-  });
+/**
+ * The smallest cohort on each side of a comparison before its average is quoted.
+ *
+ * Three is not a claim of statistical significance. It is the point below which
+ * printing a difference of means would be worse than printing nothing.
+ */
+const MIN_COHORT = 3;
 
-  const scoreFor = (c: TradeAdherence["violations"][number]["category"]) => {
-    const hits = violations.filter((v) => v.category === c).length;
-    const jitter = Math.round(hash01(`${entry.id}-${c}`) * 6);
-    return hits ? Math.max(30, 78 - hits * 22 - jitter) : Math.min(100, entry.adherenceScore + jitter);
+/**
+ * What breaking one specific rule has actually cost, in R, across the journal.
+ *
+ * Measured, not modelled: the mean R of trades where this exact rule was broken,
+ * minus the mean R of trades where it was followed. Negative means breaking it
+ * went with worse outcomes.
+ *
+ * The number this replaces was `-(0.2 + hash01(entryId + rule) * 0.8)` — a
+ * plausible-looking figure between -0.2R and -1.0R derived from the text of the
+ * rule and the trade's uuid. It was then summed on the Analytics page as "Cost of
+ * deviations" and ranked as "average R cost", which made an arbitrary constant
+ * look like the most concrete finding on the screen.
+ *
+ * @returns 0 when either cohort is smaller than MIN_COHORT — an unknown cost, not
+ *   a zero one. Callers say which it is.
+ */
+function measuredRCost(rule: string, history: JournalEntry[]): number {
+  const withRule = (followed: boolean) =>
+    history
+      .filter((entry) => entry.rulesFollowed.some((r) => r.rule === rule && r.followed === followed))
+      .map((entry) => entry.rMultiple);
+
+  const followedR = withRule(true);
+  const brokenR = withRule(false);
+  if (followedR.length < MIN_COHORT || brokenR.length < MIN_COHORT) return 0;
+  return round(mean(brokenR) - mean(followedR));
+}
+
+/**
+ * Scores one trade against its own rule checklist.
+ *
+ * @param history every logged entry, used only to price the violations. Pass the
+ *   whole journal — this trade included, since it is part of the record too.
+ */
+export function buildAdherence(entry: JournalEntry, history: JournalEntry[] = []): TradeAdherence {
+  const broken = entry.rulesFollowed.filter((rule) => !rule.followed);
+
+  const violations = broken.map((rule, index) => ({
+    id: `${entry.id}-v${index}`,
+    category: categoriseRule(rule.rule),
+    type: typeForRule(rule.rule),
+    rule: rule.rule,
+    // States the fact and nothing more. The previous text invented a specific
+    // number for every category — "Entered 43 minutes outside the London session
+    // window", "Risked 1.20% against a planned 0.84% cap" — none of which was
+    // recorded anywhere. The journal knows *that* a rule was broken, because the
+    // trader ticked a box; it does not know by how much.
+    explanation: `Marked as not followed when this trade was logged. The journal records that the rule was broken, not by how much — add the detail in the trade notes if it matters.`,
+    rCost: measuredRCost(rule.rule, history),
+  }));
+
+  /**
+   * Share of this category's rules that were followed, or null when the plan has
+   * no rules in that category.
+   *
+   * null rather than 100: a checklist with no exit rule has not demonstrated
+   * perfect exit discipline, and the old version returned
+   * `min(100, adherenceScore + hash01(...) * 6)` for every untouched category —
+   * five separate scores, each nudged by up to 6 points in a direction decided by
+   * the trade's uuid.
+   */
+  const scoreFor = (category: AdherenceCategory): number | null => {
+    const rules = entry.rulesFollowed.filter((rule) => categoriseRule(rule.rule) === category);
+    if (!rules.length) return null;
+    return Math.round((rules.filter((rule) => rule.followed).length / rules.length) * 100);
   };
 
+  const priced = violations.filter((violation) => violation.rCost !== 0);
+  const cost = sum(priced.map((violation) => violation.rCost));
 
   const explanation = violations.length
-    ? `${violations.length === 1 ? "One rule was broken" : `${violations.length} rules were broken`} on this trade. ` +
-      violations.map((v) => v.explanation).join(" ") +
-      ` Combined, these deviations cost an estimated ${Math.abs(sum(violations.map((v) => v.rCost))).toFixed(2)}R versus a by-the-book execution of the same setup.`
-    : `Clean execution — every rule in the plan was respected, entry timing matched the ${entry.session} session window, and risk stayed at the ${entry.riskPct.toFixed(2)}% cap. Repeatable trades like this are what make the backtest numbers meaningful.`;
+    ? `${violations.length === 1 ? "One rule was broken" : `${violations.length} rules were broken`} on this trade: ` +
+      `${violations.map((violation) => violation.rule).join("; ")}. ` +
+      (priced.length
+        ? `Across your journal, trades that broke ${priced.length === 1 ? "that rule" : "those rules"} have averaged ` +
+          `${cost < 0 ? `${Math.abs(cost).toFixed(2)}R worse` : `${cost.toFixed(2)}R better`} than trades that kept ${priced.length === 1 ? "it" : "them"}.`
+        : `There are not yet enough trades on both sides of ${violations.length === 1 ? "this rule" : "these rules"} to say what breaking ${violations.length === 1 ? "it" : "them"} has cost you.`)
+    : `Every rule on the checklist was followed. The score above is that checklist, not a judgement of the trade — a losing trade can be a perfectly executed one.`;
 
   return {
     entryId: entry.id,
@@ -476,7 +754,6 @@ export function buildAdherence(entry: JournalEntry): TradeAdherence {
     exitScore: scoreFor("exit"),
     sessionScore: scoreFor("session"),
     conditionScore: scoreFor("condition"),
-
     violations,
     aiExplanation: explanation,
   };
@@ -494,22 +771,346 @@ export function buildAdherenceTrend(entries: JournalEntry[]): AdherenceTrendPoin
 }
 
 export function buildViolationSummary(entries: JournalEntry[]): ViolationSummary[] {
-  const map = new Map<string, { count: number; rCost: number; category: string }>();
+  const map = new Map<string, { count: number; rCost: number; category: AdherenceCategory }>();
   for (const entry of entries) {
-    for (const v of buildAdherence(entry).violations) {
-      const bucket = map.get(v.type) ?? { count: 0, rCost: 0, category: v.category };
+    for (const violation of buildAdherence(entry, entries).violations) {
+      const bucket = map.get(violation.type) ?? { count: 0, rCost: 0, category: violation.category };
       bucket.count += 1;
-      bucket.rCost += v.rCost;
-      map.set(v.type, bucket);
+      bucket.rCost += violation.rCost;
+      map.set(violation.type, bucket);
     }
   }
   return [...map.entries()]
     .map(([type, v]) => ({
       type,
-      category: v.category as ViolationSummary["category"],
+      category: v.category,
       count: v.count,
       avgRCost: round(v.rCost / v.count, 2),
       totalRCost: round(v.rCost, 2),
     }))
     .sort((a, b) => b.count - a.count);
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. Dashboard and analytics, derived from the journal                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Everything below is computed from logged trades. The dashboard and analytics
+ * pages used to read two fixed objects (mockDashboard, mockAnalytics) whose
+ * numbers had no relationship to anything the signed-in user had done — a fresh
+ * account was shown a $124,592 balance and 142 trades.
+ *
+ * Where a figure genuinely cannot be derived from a trade record, it is not
+ * derived: account equity needs a starting balance (profiles.starting_equity,
+ * added in migration 0004) and percentage returns are anchored on that same
+ * number so the two always agree.
+ */
+
+/**
+ * Session boundaries in UTC, upper bound exclusive.
+ *
+ * These are approximate by nature — the real sessions overlap and shift with
+ * daylight saving. They are only used to label "what is open right now" on the
+ * dashboard; the per-trade `session` field is whatever the trader selected when
+ * logging, and is never overwritten by this.
+ */
+const sessionBands: { session: Session; until: number }[] = [
+  { session: "Asia", until: 7 },
+  { session: "London", until: 12 },
+  { session: "New York", until: 21 },
+  { session: "Sydney", until: 24 },
+];
+
+export function sessionForHour(utcHour: number): Session {
+  return sessionBands.find((band) => utcHour < band.until)?.session ?? "Sydney";
+}
+
+const ascendingByDate = (entries: JournalEntry[]) =>
+  [...entries].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+
+/** Longest run of consecutive trades satisfying `hit`. Assumes chronological order. */
+function longestStreak(entries: JournalEntry[], hit: (entry: JournalEntry) => boolean): number {
+  let best = 0;
+  let run = 0;
+  for (const entry of entries) {
+    run = hit(entry) ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  return best;
+}
+
+/** How far price travelled between entry and exit, as a fraction of the entry price. */
+const moveFraction = (entry: number, exit: number) =>
+  entry === 0 ? 0 : Math.abs(exit - entry) / Math.abs(entry);
+
+/**
+ * Cumulative account equity, one point per logged trade.
+ *
+ * Anchored on the starting balance from Settings, because currency P&L alone has
+ * no denominator: "+$4,120" describes a different account at $10k than at $500k,
+ * and drawdown as a percentage cannot be expressed without it.
+ */
+export function buildEquityCurve(entries: JournalEntry[], startingEquity: number): EquityPoint[] {
+  let equity = startingEquity;
+  let peak = startingEquity;
+  return ascendingByDate(entries).map((entry, index) => {
+    equity += entry.pnl;
+    peak = Math.max(peak, equity);
+    return {
+      index,
+      date: entry.date.slice(0, 10),
+      equity: round(equity),
+      drawdownPct: peak <= 0 ? 0 : round(((equity - peak) / peak) * 100),
+    };
+  });
+}
+
+function groupBy<T, K>(items: T[], key: (item: T) => K): Map<K, T[]> {
+  const map = new Map<K, T[]>();
+  for (const item of items) {
+    const k = key(item);
+    const bucket = map.get(k);
+    if (bucket) bucket.push(item);
+    else map.set(k, [item]);
+  }
+  return map;
+}
+
+interface PnlStats {
+  trades: number;
+  winRate: number;
+  netPnl: number;
+  netR: number;
+}
+
+function pnlStats(entries: JournalEntry[]): PnlStats {
+  const wins = entries.filter((entry) => entry.outcome === "win").length;
+  return {
+    trades: entries.length,
+    winRate: entries.length ? round((wins / entries.length) * 100, 1) : 0,
+    netPnl: round(sum(entries.map((entry) => entry.pnl))),
+    netR: round(sum(entries.map((entry) => entry.rMultiple))),
+  };
+}
+
+/**
+ * The single read shown in the "Forta AI insight" panel.
+ *
+ * Not a model call — a comparison. It finds the session with the best win rate
+ * against the rest of the journal and reports the gap, or says there is not
+ * enough history to have found anything. The panel is labelled as AI insight and
+ * that overstates what this is; the honest fix is to route it through a real
+ * model (see aiService), and until then it should at least be true.
+ */
+function insightFrom(entries: JournalEntry[]): DashboardSnapshot["aiInsight"] {
+  const bySession = [...groupBy(entries, (entry) => entry.session).entries()]
+    .map(([session, group]) => ({ session, ...pnlStats(group) }))
+    .filter((row) => row.trades >= MIN_COHORT)
+    .sort((a, b) => b.winRate - a.winRate);
+
+  const best = bySession[0];
+  const worst = bySession[bySession.length - 1];
+
+  if (!best || !worst || best.session === worst.session) {
+    return {
+      headline: entries.length ? "Not enough history to compare sessions yet" : "Log your first trade",
+      body: entries.length
+        ? `You have ${entries.length} logged ${entries.length === 1 ? "trade" : "trades"}. Once at least two sessions have ${MIN_COHORT} trades each, this panel compares them and tells you where your edge actually sits.`
+        : "Everything on this page is computed from your own logged trades. Log one and the numbers start filling in — nothing here is sample data.",
+      metrics: [{ label: "Logged trades", value: String(entries.length) }],
+    };
+  }
+
+  return {
+    headline: `${best.session} is outperforming ${worst.session}`,
+    body:
+      `Your ${best.session} trades win ${(best.winRate - worst.winRate).toFixed(1)} percentage points more often than your ${worst.session} trades ` +
+      `(${best.trades} vs ${worst.trades} trades logged), at ${rSuffix(best.netR)} against ${rSuffix(worst.netR)}. ` +
+      `That is an observation about your record, not a recommendation — check the trade count before acting on it.`,
+    metrics: [
+      { label: `${best.session} WR`, value: `${best.winRate.toFixed(1)}%` },
+      { label: `${worst.session} WR`, value: `${worst.winRate.toFixed(1)}%` },
+    ],
+  };
+}
+
+const rSuffix = (value: number) => `${value >= 0 ? "+" : ""}${value.toFixed(2)}R`;
+
+/**
+ * The Command Center, from logged trades.
+ *
+ * @param strategies used only to resolve names and ids for "Top strategies".
+ *   Trades whose strategy has since been deleted are excluded from that panel —
+ *   every row there is a link, and a link to a deleted strategy is worse than
+ *   one fewer row. They still count everywhere else, because they happened.
+ * @param startingEquity profiles.starting_equity — the denominator for equity
+ *   and drawdown.
+ * @param now injected so the 30-day window is testable.
+ */
+export function buildDashboard(
+  entries: JournalEntry[],
+  strategies: Strategy[],
+  startingEquity: number,
+  now: Date = new Date(),
+): DashboardSnapshot {
+  const ordered = ascendingByDate(entries);
+  const equityCurve = buildEquityCurve(ordered, startingEquity);
+
+  const wins = ordered.filter((entry) => entry.pnl > 0);
+  const losses = ordered.filter((entry) => entry.pnl < 0);
+  const grossWin = sum(wins.map((entry) => entry.pnl));
+  const grossLoss = Math.abs(sum(losses.map((entry) => entry.pnl)));
+
+  const since = now.getTime() - 30 * MS_PER_DAY;
+  const last30 = ordered.filter((entry) => new Date(entry.date).getTime() >= since);
+
+  const accountEquity = round(startingEquity + sum(ordered.map((entry) => entry.pnl)));
+  const stats = pnlStats(ordered);
+
+  const byStrategy = [...groupBy(ordered, (entry) => entry.strategyId).entries()]
+    .flatMap(([strategyId, group]) => {
+      const strategy = strategies.find((candidate) => candidate.id === strategyId);
+      if (!strategy) return [];
+      const grouped = pnlStats(group);
+      return [
+        {
+          id: strategy.id,
+          name: strategy.name,
+          trades: grouped.trades,
+          winRate: grouped.winRate,
+          netPnl: grouped.netPnl,
+        },
+      ];
+    })
+    .sort((a, b) => b.netPnl - a.netPnl);
+
+  return {
+    accountEquity,
+    netPnl: round(sum(last30.map((entry) => entry.pnl))),
+    winRate: stats.winRate,
+    // With no losses there is no ratio to take, so profit factor is reported as
+    // the gross win. It is an incomplete figure either way until both sides exist.
+    profitFactor: grossLoss === 0 ? round(grossWin) : round(grossWin / grossLoss),
+    avgR: round(mean(ordered.map((entry) => entry.rMultiple))),
+    maxDrawdownPct: equityCurve.length
+      ? round(Math.min(...equityCurve.map((point) => point.drawdownPct)))
+      : 0,
+    equityChangePct:
+      startingEquity <= 0 ? 0 : round(((accountEquity - startingEquity) / startingEquity) * 100),
+    equityCurve,
+    performanceStats: {
+      avgWin: round(mean(wins.map((entry) => entry.pnl))),
+      avgLoss: round(mean(losses.map((entry) => entry.pnl))),
+      longestWinStreak: longestStreak(ordered, (entry) => entry.outcome === "win"),
+      longestLossStreak: longestStreak(ordered, (entry) => entry.outcome === "loss"),
+      totalTrades: ordered.length,
+    },
+    topStrategies: byStrategy.slice(0, 5),
+    aiInsight: insightFrom(ordered),
+    activeSession: sessionForHour(now.getUTCHours()),
+  };
+}
+
+/** Monday first — the trading week, not the calendar week. */
+const heatmapDayOrder = (utcDay: number) => (utcDay + 6) % 7;
+
+/**
+ * Analytics, from logged trades.
+ *
+ * The heatmap emits only the weekday/hour pairs that have trades in them. The
+ * page builds both axes from the distinct values it receives, so this keeps the
+ * grid to the hours actually traded instead of 24 mostly-empty columns — which
+ * is why the rows come out pre-sorted here rather than in the component.
+ */
+export function buildAnalytics(entries: JournalEntry[], startingEquity: number): AnalyticsSnapshot {
+  const cells = new Map<string, { day: number; hour: number; pnl: number }>();
+  for (const entry of entries) {
+    const at = new Date(entry.date);
+    const day = heatmapDayOrder(at.getUTCDay());
+    const hour = at.getUTCHours();
+    const key = `${day}-${hour}`;
+    const cell = cells.get(key) ?? { day, hour, pnl: 0 };
+    cell.pnl += entry.pnl;
+    cells.set(key, cell);
+  }
+
+  const heatmap = [...cells.values()]
+    .sort((a, b) => a.day - b.day || a.hour - b.hour)
+    .map((cell) => ({
+      day: weekdays[(cell.day + 1) % 7]!,
+      hour: String(cell.hour).padStart(2, "0"),
+      pnl: round(cell.pnl),
+    }));
+
+  const sessionPerformance = [...groupBy(entries, (entry) => entry.session).entries()]
+    .map(([session, group]) => {
+      const stats = pnlStats(group);
+      return { session, netR: stats.netR, winRate: stats.winRate, trades: stats.trades };
+    })
+    .sort((a, b) => b.netR - a.netR);
+
+  const strategyDistribution = [...groupBy(entries, (entry) => entry.strategyName).entries()]
+    .map(([name, group]) => ({ name, trades: group.length }))
+    .sort((a, b) => b.trades - a.trades);
+
+  const monthly = [...groupBy(entries, (entry) => entry.date.slice(0, 7)).entries()].sort(
+    ([a], [b]) => a.localeCompare(b),
+  );
+  const singleYear = new Set(monthly.map(([key]) => key.slice(0, 4))).size <= 1;
+  const monthlyReturns = monthly.map(([key, group]) => {
+    const month = months[Number(key.slice(5, 7)) - 1] ?? key;
+    return {
+      month: singleYear ? month : `${month} ${key.slice(2, 4)}`,
+      // Share of the starting balance, so this and account equity agree. Summing
+      // riskPct × R would be the other defensible choice, but it floats free of
+      // the balance on the card above it.
+      returnPct: startingEquity <= 0 ? 0 : round((sum(group.map((e) => e.pnl)) / startingEquity) * 100),
+    };
+  });
+
+  return {
+    heatmap,
+    sessionPerformance,
+    strategyDistribution,
+    volatilityExpectancy: buildVolatilityExpectancy(entries),
+    monthlyReturns,
+  };
+}
+
+/**
+ * Expectancy against how big the move was, in quintiles of the trader's own
+ * sample.
+ *
+ * The x axis is a percentile of realised range across these trades, not an ATR
+ * percentile — the panel used to be labelled ATR and no ATR was ever computed,
+ * because a journal entry records an entry price and an exit price and nothing
+ * about the volatility around them. Realised range is what can be measured from
+ * that, and it is a property of the trade rather than of the market it was taken
+ * in.
+ *
+ * @returns [] until there are enough trades for quintiles to hold more than one
+ *   trade each — five points built from four trades would be noise drawn as a
+ *   trend.
+ */
+function buildVolatilityExpectancy(entries: JournalEntry[]): AnalyticsSnapshot["volatilityExpectancy"] {
+  const BUCKETS = 5;
+  if (entries.length < BUCKETS * MIN_COHORT) return [];
+
+  const ranked = [...entries].sort(
+    (a, b) => moveFraction(a.entry, a.exit) - moveFraction(b.entry, b.exit),
+  );
+
+  return Array.from({ length: BUCKETS }, (_, bucket) => {
+    const from = Math.floor((ranked.length * bucket) / BUCKETS);
+    const to = Math.floor((ranked.length * (bucket + 1)) / BUCKETS);
+    const slice = ranked.slice(from, to);
+    const lowPct = (bucket * 100) / BUCKETS;
+    const highPct = ((bucket + 1) * 100) / BUCKETS;
+    return {
+      volatility: (lowPct + highPct) / 2,
+      expectancy: round(mean(slice.map((entry) => entry.rMultiple)), 3),
+      label: `${lowPct}–${highPct}th pct · ${slice.length} trades`,
+    };
+  });
 }

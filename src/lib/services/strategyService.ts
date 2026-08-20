@@ -9,13 +9,11 @@ import {
   type StrategyRow,
   type StrategyVersionRow,
 } from "@/lib/supabase/rows";
-import { mockStrategyDNA } from "@/lib/mock/data";
 import type {
   RiskRules,
   Strategy,
   StrategyAction,
   StrategyCondition,
-  StrategyDNA,
   StrategyVersion,
 } from "@/lib/types";
 
@@ -291,19 +289,5 @@ export const strategyService = {
     };
     await insertVersionRow(row.id, userId, version);
     return toStrategy(row, [version]);
-  },
-
-  /**
-   * Still the hand-written profile from the mock catalogue.
-   *
-   * StrategyDNA is a derived read, not a table — migration 0001 leaves it out of
-   * the schema deliberately. The catalogue only ever contained one entry, so every
-   * strategy has always fallen through to the same profile; that is unchanged
-   * here, not introduced by the move to Supabase. The real version is
-   * dnaService.profile(), which computes a StrategyDNAProfile from actual trades.
-   */
-  async dna(id: string): Promise<StrategyDNA> {
-    const profile = mockStrategyDNA[id] ?? mockStrategyDNA["str-london-liquidity-sweep"]!;
-    return Promise.resolve(profile);
   },
 };
