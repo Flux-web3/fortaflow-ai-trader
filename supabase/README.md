@@ -79,17 +79,46 @@ served from needs its own entry, or the trip back from the provider is refused:
 
 ```
 http://localhost:8080/auth/callback
-https://<your-vercel-domain>/auth/callback
-https://*-<your-vercel-team>.vercel.app/auth/callback
+https://fortaflow-ai-trader.vercel.app/auth/callback
+https://*-forta-flow.vercel.app/auth/callback
 ```
 
 Vercel preview deployments get a fresh subdomain per commit, so the wildcard on the
 third line is the practical way to cover them. Without it, OAuth works in
 production and silently breaks on every preview.
 
-Set **Site URL** on the same page to the production origin. It is the fallback
-Supabase uses when a redirect target is missing or rejected, and leaving it at
-`http://localhost:3000` sends real users to a dead address.
+Set **Site URL** on the same page to exactly:
+
+```
+https://fortaflow-ai-trader.vercel.app
+```
+
+It is the fallback Supabase uses when a redirect target is missing or rejected, so
+whatever sits here is where every misconfigured sign-in ends up. Leaving it at
+`http://localhost:3000` sends real users to a dead address; pointing it at a
+localhost port sends phones to one too.
+
+### Use the alias, never a deployment URL
+
+Vercel gives this project three shapes of URL, and only the first is publicly
+reachable. Verified 2026-08-20:
+
+| URL | |
+|---|---|
+| `https://fortaflow-ai-trader.vercel.app` | **200** — the production alias. Use this one. |
+| `https://fortaflow-ai-trader-forta-flow.vercel.app` | 302 → `vercel.com/sso-api` |
+| `https://fortaflow-ai-trader-<hash>-forta-flow.vercel.app` | 302 → `vercel.com/sso-api` |
+
+The team-suffixed and per-commit URLs are covered by Vercel's Deployment Protection
+(*Standard Protection*: the alias stays public, every other URL demands a Vercel
+login). They are also the URLs the Vercel dashboard and deploy emails show you
+most prominently, which is the trap — paste one into **Site URL** and a phone that
+signs in with Google gets bounced to a Vercel login page it can never pass,
+because the visitor is not a member of the `forta-flow` team.
+
+Nothing in this app can detect that. By the time Vercel answers with the SSO
+redirect, the session has already been handed to an origin this code does not run
+on.
 
 **What it looks like when this step is missing.** Google accepts the sign-in, and
 the browser still ends up on an error page — observed on 2026-08-20 as:
