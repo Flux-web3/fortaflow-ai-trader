@@ -149,7 +149,10 @@ function transform(scenarioId: string, trades: BacktestTrade[]): number[] {
       const winners = rs.map((r, i) => ({ r, i })).filter((x) => x.r > 0);
       const flipCount = Math.max(1, Math.round(rs.length * 0.05));
       const flip = new Set(
-        [...winners].sort((a, b) => a.r - b.r).slice(0, flipCount).map((x) => x.i),
+        [...winners]
+          .sort((a, b) => a.r - b.r)
+          .slice(0, flipCount)
+          .map((x) => x.i),
       );
       return rs.map((r, i) => (flip.has(i) ? -1 : r));
     }
@@ -236,7 +239,9 @@ export function buildStressTest(backtest: Backtest): StressTest {
   const robustnessScore = robustnessScoreFromTrades(backtest.trades);
   const band = robustnessBand(robustnessScore);
 
-  const weakest = [...results].sort((a, b) => a.deltaExpectancyPct - b.deltaExpectancyPct).slice(0, 2);
+  const weakest = [...results]
+    .sort((a, b) => a.deltaExpectancyPct - b.deltaExpectancyPct)
+    .slice(0, 2);
   const failing = results.filter((r) => r.status === "fail");
 
   const summary =
@@ -273,9 +278,7 @@ export function buildStressTest(backtest: Backtest): StressTest {
 /* ------------------------------------------------------------------ */
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const months = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function groupNetR<T extends string | number>(
   trades: BacktestTrade[],
@@ -341,7 +344,9 @@ export function buildDNAProfile(
   const stats = statsFromR(trades.map((t) => t.rMultiple));
 
   const bySession = groupNetR(trades, (t) => t.session as Session).sort((a, b) => b.netR - a.netR);
-  const byHour = groupNetR(trades, (t) => new Date(t.date).getUTCHours()).sort((a, b) => a.label - b.label);
+  const byHour = groupNetR(trades, (t) => new Date(t.date).getUTCHours()).sort(
+    (a, b) => a.label - b.label,
+  );
   const byDay = groupNetR(trades, (t) => weekdays[new Date(t.date).getUTCDay()]!);
   const byMonth = groupNetR(trades, (t) => months[new Date(t.date).getUTCMonth()]!);
 
@@ -399,7 +404,8 @@ export function buildDNAProfile(
       label: item.label,
       expectancy: stressed.expectancy,
       deltaPct: delta,
-      sensitivity: delta <= -30 ? ("high" as const) : delta <= -12 ? ("medium" as const) : ("low" as const),
+      sensitivity:
+        delta <= -30 ? ("high" as const) : delta <= -12 ? ("medium" as const) : ("low" as const),
     };
   });
 
@@ -499,8 +505,8 @@ export function buildStrategyDNA(
   // Consistency is the share of calendar months that finished non-negative.
   // Grouped by year-month rather than by month name, so March 2024 and March 2025
   // are two observations instead of one.
-  const monthlyNetR = [...groupBy(trades, (trade) => trade.date.slice(0, 7)).values()].map((group) =>
-    sum(group.map((trade) => trade.rMultiple)),
+  const monthlyNetR = [...groupBy(trades, (trade) => trade.date.slice(0, 7)).values()].map(
+    (group) => sum(group.map((trade) => trade.rMultiple)),
   );
   const consistencyScore = monthlyNetR.length
     ? Math.round((monthlyNetR.filter((netR) => netR >= 0).length / monthlyNetR.length) * 100)
@@ -568,7 +574,9 @@ export function buildStrategyDNA(
       : null,
     `${String(profile.timing.bestHour).padStart(2, "0")}:00 UTC on ${profile.timing.bestDay}s`,
     `${profile.timing.bestMonth} was the strongest month of the sample`,
-    bestSession ? `${bestSession.session} session, ${bestSession.winRate.toFixed(1)}% win rate` : null,
+    bestSession
+      ? `${bestSession.session} session, ${bestSession.winRate.toFixed(1)}% win rate`
+      : null,
   ].filter((line): line is string => line !== null);
 
   const worstConditions = [
@@ -589,7 +597,9 @@ export function buildStrategyDNA(
     strengths: strengths.length
       ? strengths
       : [`${stats.trades} trades backtested — nothing in this sample stands out as a strength yet`],
-    weaknesses: weaknesses.length ? weaknesses : ["Nothing stands out as a weakness in this sample"],
+    weaknesses: weaknesses.length
+      ? weaknesses
+      : ["Nothing stands out as a weakness in this sample"],
     bestConditions,
     worstConditions: worstConditions.length
       ? worstConditions
@@ -656,7 +666,9 @@ function categoriseRule(rule: string): AdherenceCategory {
 }
 
 function typeForRule(rule: string): string {
-  return ruleCategories.find((entry) => entry.match.test(rule))?.type ?? "Planned setup not followed";
+  return (
+    ruleCategories.find((entry) => entry.match.test(rule))?.type ?? "Planned setup not followed"
+  );
 }
 
 /**
@@ -686,7 +698,9 @@ const MIN_COHORT = 3;
 function measuredRCost(rule: string, history: JournalEntry[]): number {
   const withRule = (followed: boolean) =>
     history
-      .filter((entry) => entry.rulesFollowed.some((r) => r.rule === rule && r.followed === followed))
+      .filter((entry) =>
+        entry.rulesFollowed.some((r) => r.rule === rule && r.followed === followed),
+      )
       .map((entry) => entry.rMultiple);
 
   const followedR = withRule(true);
@@ -774,7 +788,11 @@ export function buildViolationSummary(entries: JournalEntry[]): ViolationSummary
   const map = new Map<string, { count: number; rCost: number; category: AdherenceCategory }>();
   for (const entry of entries) {
     for (const violation of buildAdherence(entry, entries).violations) {
-      const bucket = map.get(violation.type) ?? { count: 0, rCost: 0, category: violation.category };
+      const bucket = map.get(violation.type) ?? {
+        count: 0,
+        rCost: 0,
+        category: violation.category,
+      };
       bucket.count += 1;
       bucket.rCost += violation.rCost;
       map.set(violation.type, bucket);
@@ -914,7 +932,9 @@ function insightFrom(entries: JournalEntry[]): DashboardSnapshot["aiInsight"] {
 
   if (!best || !worst || best.session === worst.session) {
     return {
-      headline: entries.length ? "Not enough history to compare sessions yet" : "Log your first trade",
+      headline: entries.length
+        ? "Not enough history to compare sessions yet"
+        : "Log your first trade",
       body: entries.length
         ? `You have ${entries.length} logged ${entries.length === 1 ? "trade" : "trades"}. Once at least two sessions have ${MIN_COHORT} trades each, this panel compares them and tells you where your edge actually sits.`
         : "Everything on this page is computed from your own logged trades. Log one and the numbers start filling in — nothing here is sample data.",
@@ -1065,7 +1085,8 @@ export function buildAnalytics(entries: JournalEntry[], startingEquity: number):
       // Share of the starting balance, so this and account equity agree. Summing
       // riskPct × R would be the other defensible choice, but it floats free of
       // the balance on the card above it.
-      returnPct: startingEquity <= 0 ? 0 : round((sum(group.map((e) => e.pnl)) / startingEquity) * 100),
+      returnPct:
+        startingEquity <= 0 ? 0 : round((sum(group.map((e) => e.pnl)) / startingEquity) * 100),
     };
   });
 
@@ -1093,7 +1114,9 @@ export function buildAnalytics(entries: JournalEntry[], startingEquity: number):
  *   trade each — five points built from four trades would be noise drawn as a
  *   trend.
  */
-function buildVolatilityExpectancy(entries: JournalEntry[]): AnalyticsSnapshot["volatilityExpectancy"] {
+function buildVolatilityExpectancy(
+  entries: JournalEntry[],
+): AnalyticsSnapshot["volatilityExpectancy"] {
   const BUCKETS = 5;
   if (entries.length < BUCKETS * MIN_COHORT) return [];
 

@@ -159,7 +159,10 @@ function StrategyDetail() {
                 />
               </Panel>
               <Panel>
-                <PanelHeader title="Exit conditions" subtitle="First condition met closes the position" />
+                <PanelHeader
+                  title="Exit conditions"
+                  subtitle="First condition met closes the position"
+                />
                 <LogicTree className="pt-5" conditions={strategy.exitConditions} />
               </Panel>
             </div>
@@ -171,8 +174,15 @@ function StrategyDetail() {
                 <PanelHeader title="Risk rules" />
                 <div className="divide-y divide-outline-variant pt-2">
                   <StatRow label="Risk per trade" value={percent(strategy.risk.riskPerTradePct)} />
-                  <StatRow label="Max concurrent positions" value={strategy.risk.maxConcurrentPositions} />
-                  <StatRow label="Max daily loss" value={percent(strategy.risk.maxDailyLossPct)} tone="negative" />
+                  <StatRow
+                    label="Max concurrent positions"
+                    value={strategy.risk.maxConcurrentPositions}
+                  />
+                  <StatRow
+                    label="Max daily loss"
+                    value={percent(strategy.risk.maxDailyLossPct)}
+                    tone="negative"
+                  />
                   <StatRow label="Stop loss" value={strategy.risk.stopLoss} />
                   <StatRow label="Take profit" value={strategy.risk.takeProfit} />
                   <StatRow label="Position sizing" value={strategy.risk.positionSizing} />
@@ -185,7 +195,9 @@ function StrategyDetail() {
                     <li key={action.id} className="py-3">
                       <p className="label-caps text-on-surface-variant">{action.kind}</p>
                       <p className="mt-1 text-sm text-on-surface">{action.label}</p>
-                      <p className="data-mono mt-1 text-[12px] text-on-surface-variant">{action.detail}</p>
+                      <p className="data-mono mt-1 text-[12px] text-on-surface-variant">
+                        {action.detail}
+                      </p>
                     </li>
                   ))}
                 </ul>
@@ -205,7 +217,9 @@ function StrategyDetail() {
                     <div>
                       <div className="flex items-center justify-between text-[13px]">
                         <span className="text-on-surface-variant">Consistency</span>
-                        <span className="data-mono text-on-surface">{dna.consistencyScore}/100</span>
+                        <span className="data-mono text-on-surface">
+                          {dna.consistencyScore}/100
+                        </span>
                       </div>
                       <Progress value={dna.consistencyScore} className="mt-2" />
                     </div>
@@ -279,16 +293,26 @@ function StrategyDetail() {
 
           <TabsContent value="history" className="mt-4">
             <Panel>
-              <PanelHeader title="Version history" subtitle="Definitions are versioned, never overwritten" />
+              <PanelHeader
+                title="Version history"
+                subtitle="Definitions are versioned, never overwritten"
+              />
               <ul className="flex flex-col divide-y divide-outline-variant pt-2">
                 {[...strategy.versions].reverse().map((version) => (
-                  <li key={version.version} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 py-3">
+                  <li
+                    key={version.version}
+                    className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 py-3"
+                  >
                     <span className="data-mono shrink-0 rounded-md border border-outline-variant bg-surface-container-high px-2 py-1 text-[12px] text-primary">
                       v{version.version}
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-[13px] text-on-surface">{version.changeSummary}</p>
-                      <p className="text-[12px] text-on-surface-variant">{shortDate(version.createdAt)}</p>
+                      <p className="truncate text-[13px] text-on-surface">
+                        {version.changeSummary}
+                      </p>
+                      <p className="text-[12px] text-on-surface-variant">
+                        {shortDate(version.createdAt)}
+                      </p>
                     </div>
                     {version.winRateSnapshot ? (
                       <span className="data-mono shrink-0 text-[13px] text-on-surface-variant">

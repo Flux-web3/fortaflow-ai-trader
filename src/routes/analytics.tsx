@@ -25,7 +25,10 @@ export const Route = createFileRoute("/analytics")({
           "Time-of-day heatmap, session performance, volatility expectancy, monthly returns and rule-adherence trends across every strategy you trade.",
       },
       { property: "og:title", content: "Analytics — FortaFlow" },
-      { property: "og:description", content: "Find when, where and under what conditions your edge exists." },
+      {
+        property: "og:description",
+        content: "Find when, where and under what conditions your edge exists.",
+      },
     ],
   }),
   component: AnalyticsPage,
@@ -148,7 +151,9 @@ function OverviewTab() {
             {data.sessionPerformance.map((row) => (
               <div key={row.session}>
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
-                  <span className="min-w-0 truncate text-[13px] text-on-surface">{row.session}</span>
+                  <span className="min-w-0 truncate text-[13px] text-on-surface">
+                    {row.session}
+                  </span>
                   <span
                     className={cn(
                       "data-mono shrink-0 text-[13px]",
@@ -184,7 +189,10 @@ function OverviewTab() {
         </Panel>
 
         <Panel>
-          <PanelHeader title="Strategy distribution" subtitle="Share of trades taken per strategy" />
+          <PanelHeader
+            title="Strategy distribution"
+            subtitle="Share of trades taken per strategy"
+          />
           <div className="flex flex-col gap-4 pt-5">
             {data.strategyDistribution.map((row) => (
               <div key={row.name}>
@@ -223,8 +231,8 @@ function OverviewTab() {
               // the panel stays empty until there are enough trades to split into
               // five quintiles of three, which is not obvious from an empty chart.
               <p className="text-[13px] text-on-surface-variant">
-                Needs at least 15 logged trades — they are split into five bands by how
-                far price actually moved, and a band needs three trades to mean anything.
+                Needs at least 15 logged trades — they are split into five bands by how far price
+                actually moved, and a band needs three trades to mean anything.
               </p>
             )}
           </div>

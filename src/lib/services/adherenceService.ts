@@ -1,8 +1,4 @@
-import {
-  buildAdherence,
-  buildAdherenceTrend,
-  buildViolationSummary,
-} from "@/lib/analysis";
+import { buildAdherence, buildAdherenceTrend, buildViolationSummary } from "@/lib/analysis";
 import { journalService } from "@/lib/services/journalService";
 import type { AdherenceTrendPoint, TradeAdherence, ViolationSummary } from "@/lib/types";
 

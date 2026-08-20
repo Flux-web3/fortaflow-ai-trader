@@ -1,11 +1,4 @@
-import type {
-  Backtest,
-  BacktestTrade,
-  EquityPoint,
-  RBucket,
-  Session,
-  Strategy,
-} from "@/lib/types";
+import type { Backtest, BacktestTrade, EquityPoint, RBucket, Session, Strategy } from "@/lib/types";
 
 /**
  * Sample data — the starter library and the backtest simulator.
@@ -90,7 +83,7 @@ function buildTrades(seed: number, count: number, instrument: string): BacktestT
       instrument,
       direction: rand() > 0.5 ? "long" : "short",
       entry,
-      exit: Math.round((entry * (1 + r * 0.0018)) * 100000) / 100000,
+      exit: Math.round(entry * (1 + r * 0.0018) * 100000) / 100000,
       rMultiple: r,
       pnl: Math.round(r * 250 * 100) / 100,
       session: SESSIONS[Math.floor(rand() * SESSIONS.length)]!,
@@ -216,7 +209,13 @@ export const mockStrategies: Strategy[] = [
     ],
     backtestIds: ["bt-1001", "bt-1004"],
     alertIds: ["alr-01"],
-    stats: { trades: 142, winRate: 62.4, profitFactor: 1.84, netReturnPct: 142.6, expectancyR: 0.41 },
+    stats: {
+      trades: 142,
+      winRate: 62.4,
+      profitFactor: 1.84,
+      netReturnPct: 142.6,
+      expectancyR: 0.41,
+    },
   },
   {
     id: "str-ny-breakout",
@@ -383,7 +382,13 @@ export const mockStrategies: Strategy[] = [
     ],
     backtestIds: ["bt-1003"],
     alertIds: [],
-    stats: { trades: 61, winRate: 41.3, profitFactor: 0.92, netReturnPct: -6.2, expectancyR: -0.05 },
+    stats: {
+      trades: 61,
+      winRate: 41.3,
+      profitFactor: 0.92,
+      netReturnPct: -6.2,
+      expectancyR: -0.05,
+    },
   },
   {
     id: "str-btc-pdh-momentum",

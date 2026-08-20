@@ -22,7 +22,10 @@ export const Route = createFileRoute("/journal/$entryId")({
           "Deep-dive review of a single logged trade: execution numbers, rule adherence breakdown, market context and an AI critique.",
       },
       { property: "og:title", content: "Trade Review — FortaFlow" },
-      { property: "og:description", content: "How closely did you follow your own strategy on this trade?" },
+      {
+        property: "og:description",
+        content: "How closely did you follow your own strategy on this trade?",
+      },
     ],
   }),
   component: TradeReview,
@@ -142,7 +145,9 @@ function TradeReview() {
             <PanelHeader
               title="Rule checklist"
               subtitle={
-                broken.length ? `${broken.length} rule(s) broken` : "Every rule followed on this trade"
+                broken.length
+                  ? `${broken.length} rule(s) broken`
+                  : "Every rule followed on this trade"
               }
             />
             <div className="mt-4 flex items-center gap-3">
@@ -151,7 +156,10 @@ function TradeReview() {
             </div>
             <ul className="mt-4 flex flex-col gap-2">
               {data.rulesFollowed.map((rule) => (
-                <li key={rule.rule} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-[13px]">
+                <li
+                  key={rule.rule}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-[13px]"
+                >
                   <span className="min-w-0 text-on-surface-variant">{rule.rule}</span>
                   <span
                     className={cn(
@@ -172,7 +180,9 @@ function TradeReview() {
                 <Sparkles className="h-4 w-4 shrink-0 text-primary" />
                 <span className="label-caps text-primary">Forta AI review</span>
               </div>
-              <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">{data.aiReview}</p>
+              <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
+                {data.aiReview}
+              </p>
             </Panel>
             <Panel>
               <PanelHeader title="Market context" />

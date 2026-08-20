@@ -37,8 +37,12 @@ function reviewFor(entry: Omit<JournalEntry, "id" | "aiReview">, history: Journa
   const clean = entry.rulesFollowed.every((rule) => rule.followed);
   const broken = entry.rulesFollowed.filter((rule) => !rule.followed);
 
-  const cleanR = history.filter((e) => e.rulesFollowed.every((r) => r.followed)).map((e) => e.rMultiple);
-  const brokenR = history.filter((e) => e.rulesFollowed.some((r) => !r.followed)).map((e) => e.rMultiple);
+  const cleanR = history
+    .filter((e) => e.rulesFollowed.every((r) => r.followed))
+    .map((e) => e.rMultiple);
+  const brokenR = history
+    .filter((e) => e.rulesFollowed.some((r) => !r.followed))
+    .map((e) => e.rMultiple);
 
   // Both cohorts have to exist before a comparison means anything. Three is not a
   // statistically sound threshold, and is not claimed to be — it is the point
@@ -68,7 +72,8 @@ export const journalService = {
       .order("traded_at", { ascending: false });
 
     if (params?.strategyId) request = request.eq("strategy_id", params.strategyId);
-    if (params?.outcome && params.outcome !== "all") request = request.eq("outcome", params.outcome);
+    if (params?.outcome && params.outcome !== "all")
+      request = request.eq("outcome", params.outcome);
 
     const { data, error } = await request;
     if (error) fail("load your journal", error);

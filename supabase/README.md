@@ -18,23 +18,50 @@ Run in order, from the SQL Editor (New query → paste → Run). All are idempot
 | `0001_initial_schema.sql` | Tables, RLS policies, the `on_auth_user_created` trigger |
 | `0002_profile_hardening.sql` | Stops a profile failure aborting signup |
 | `0003_profile_name_derivation.sql` | Readable display names and two-letter initials |
+| `0004_account_equity_and_strategy_names.sql` | **Not yet run.** `profiles.starting_equity`, plus a `strategy_name` snapshot on `journal_entries` and `alerts` |
 
 `0001_rollback.sql` drops everything `0001` created. It is for a failed first
 install, not for a project with data in it.
 
+### 0004 is currently required, not optional
+
+Checked against the live project on 2026-08-20 — all three columns are missing:
+
+```bash
+curl -s -H "apikey: <VITE_SUPABASE_ANON_KEY>" -H "Authorization: Bearer <VITE_SUPABASE_ANON_KEY>" \
+  "https://mviixxdgkwjbkqnsozkr.supabase.co/rest/v1/profiles?select=starting_equity&limit=1"
+```
+
+```json
+{"code":"42703","message":"column profiles.starting_equity does not exist"}
+```
+
+`journal_entries.strategy_name` and `alerts.strategy_name` answer the same way.
+Until the migration runs, the journal and alerts screens fail their query outright
+rather than degrading — the app selects those columns by name. `starting_equity`
+is the softer of the three: `profileService.startingEquity()` swallows the error
+and falls back to 10,000, so the dashboard renders with a placeholder denominator
+instead of breaking.
+
 ---
 
-## Status as verified 2026-08-19
+## Status as verified 2026-08-20
 
 Read from `GET /auth/v1/settings`, which reports this project's live auth config:
 
 | Setting | Value | Needs action |
 | --- | --- | --- |
 | `external.email` | `true` | — |
-| `external.google` | **`false`** | Yes — [enable Google](#3-google-10-min) |
+| `external.google` | `true` | Done — [Google is enabled](#3-google-10-min) |
 | `external.apple` | **`false`** | Yes — [enable Apple](#4-apple-30-min) |
 | `mailer_autoconfirm` | `false` | Done — confirmation is on |
 | `disable_signup` | `false` | — |
+
+Google flipped to `true` on 2026-08-20 and was checked past the settings endpoint:
+`GET /auth/v1/authorize?provider=google` answers `302` to
+`accounts.google.com/o/oauth2/v2/auth` carrying a real `client_id`, a
+Supabase-callback `redirect_uri` and only the `email profile` scopes. Apple still
+answers `400` there, which is what a disabled provider looks like.
 
 `mailer_autoconfirm` reads backwards: `false` means confirmation is **on**. It was
 `true` on 2026-08-18 and has since been switched, so new signups now have to prove
@@ -66,11 +93,11 @@ counts as a distinct account.
 
 ---
 
-The four steps below are ordered by what unblocks what. The first two need no
-accounts anywhere else and take about seven minutes between them; the last two are
-gated on Google Cloud Console and a paid Apple Developer membership. Steps 3 and 4
+The four steps below are ordered by what unblocks what. As of 2026-08-20, step 1
+(redirect URLs) and step 3 (Google) are **done**; what is left is migration `0004`
+above, step 2b/2c (the email template and SMTP) and step 4 (Apple). Steps 3 and 4
 both fail at their final redirect without step 1, which is the most confusing place
-to debug, so do step 1 first even though it looks like the least interesting.
+to debug — worth knowing if the allowlist is ever edited.
 
 ## 1. Redirect URLs (2 min)
 
@@ -299,6 +326,10 @@ the relay is that the real address is never disclosed. It is a reason to lead wi
 Google in the UI, which the sign-in page does.
 
 ## 3. Google (10 min)
+
+✅ **Done as of 2026-08-20** — `external.google` is `true` and the authorize
+endpoint issues a real Google redirect. The rest of this section is the record of
+what was set, for when the credential has to be rotated or rebuilt.
 
 **Google Cloud Console** → APIs & Services → Credentials → Create credentials →
 OAuth client ID → Web application.

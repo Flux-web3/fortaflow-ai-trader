@@ -287,11 +287,7 @@ export interface StressTestScenarioResult {
 }
 
 export type RobustnessBand =
-  | "Robust"
-  | "Moderately Robust"
-  | "Fragile"
-  | "Experimental"
-  | "Overfit Risk";
+  "Robust" | "Moderately Robust" | "Fragile" | "Experimental" | "Overfit Risk";
 
 export interface StressTest {
   backtestId: string;

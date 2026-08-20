@@ -23,7 +23,10 @@ export const Route = createFileRoute("/journal/")({
           "Log every trade with rule adherence scoring, R-multiple, market context and an AI review of your execution.",
       },
       { property: "og:title", content: "Trade Journal — FortaFlow" },
-      { property: "og:description", content: "Did you actually trade your strategy? The journal scores it." },
+      {
+        property: "og:description",
+        content: "Did you actually trade your strategy? The journal scores it.",
+      },
     ],
   }),
   component: JournalPage,
@@ -168,8 +171,13 @@ function JournalPage() {
                         </div>
                         <ul className="mt-4 flex flex-col gap-2">
                           {entry.rulesFollowed.map((rule) => (
-                            <li key={rule.rule} className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-[13px]">
-                              <span className="min-w-0 truncate text-on-surface-variant">{rule.rule}</span>
+                            <li
+                              key={rule.rule}
+                              className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-[13px]"
+                            >
+                              <span className="min-w-0 truncate text-on-surface-variant">
+                                {rule.rule}
+                              </span>
                               <span
                                 className={cn(
                                   "shrink-0 font-semibold",
@@ -192,7 +200,9 @@ function JournalPage() {
                           {entry.aiReview}
                         </p>
                         <p className="mt-4 text-[12px] text-on-surface-variant">
-                          <span className="label-caps block text-on-surface-variant">Market context</span>
+                          <span className="label-caps block text-on-surface-variant">
+                            Market context
+                          </span>
                           {entry.marketConditions}
                         </p>
                         <Button asChild variant="outline" size="sm" className="mt-4 w-full">
@@ -208,7 +218,9 @@ function JournalPage() {
             })}
             {!data?.length ? (
               <Panel className="py-16 text-center">
-                <h3 className="font-display text-lg font-semibold text-on-surface">No trades logged</h3>
+                <h3 className="font-display text-lg font-semibold text-on-surface">
+                  No trades logged
+                </h3>
                 <p className="mt-2 text-[13px] text-on-surface-variant">
                   Log a trade to start measuring how closely you follow your own strategies.
                 </p>

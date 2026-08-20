@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Network, Sparkles } from "lucide-react";
+import { ArrowLeft, Network, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard, StatRow } from "@/components/ui/metric-card";
@@ -92,14 +92,23 @@ function StrategyDNAPage() {
     return (
       <AppShell title="Strategy DNA">
         <Panel className="py-16 text-center">
-          <h2 className="font-display text-lg font-semibold text-on-surface">Strategy not found</h2>
-          <p className="mt-2 text-[13px] text-on-surface-variant">
-            A DNA profile is derived from a strategy's backtested trades, so there is nothing to
-            profile here.
+          <h2 className="font-display text-lg font-semibold text-on-surface">
+            Nothing to profile yet
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-on-surface-variant">
+            A DNA profile is measured from a strategy's own backtested trades. This one has no
+            completed run with trades in it — or no longer exists.
           </p>
-          <Button asChild className="mt-6">
-            <Link to="/strategies">Back to library</Link>
-          </Button>
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            <Button asChild>
+              <Link to="/backtests/new" search={{ strategyId }}>
+                Run a backtest
+              </Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link to="/strategies">Back to library</Link>
+            </Button>
+          </div>
         </Panel>
       </AppShell>
     );
@@ -377,8 +386,8 @@ function StrategyDNAPage() {
           <p className="text-[12px] leading-relaxed text-on-surface-variant">
             <span className="label-caps mr-2 text-on-surface-variant">Disclaimer</span>
             Derived from historical simulation only. Range regimes are this sample's own trades
-            sorted by realised entry-to-exit distance and cut into thirds — not observed
-            volatility data such as ATR. Past performance does not guarantee future results.
+            sorted by realised entry-to-exit distance and cut into thirds — not observed volatility
+            data such as ATR. Past performance does not guarantee future results.
           </p>
         </div>
       </div>

@@ -21,7 +21,10 @@ export const Route = createFileRoute("/dashboard")({
           "Live account equity, win rate, profit factor, active alerts and AI insight across your trading strategies.",
       },
       { property: "og:title", content: "Command Center — FortaFlow" },
-      { property: "og:description", content: "Your trading performance and AI insight at a glance." },
+      {
+        property: "og:description",
+        content: "Your trading performance and AI insight at a glance.",
+      },
     ],
   }),
   component: Dashboard,
@@ -32,8 +35,14 @@ function Dashboard() {
     queryKey: ["dashboard"],
     queryFn: () => analyticsService.dashboard(),
   });
-  const { data: alerts } = useQuery({ queryKey: ["alerts", "active"], queryFn: () => alertService.list("active") });
-  const { data: journal } = useQuery({ queryKey: ["journal"], queryFn: () => journalService.list() });
+  const { data: alerts } = useQuery({
+    queryKey: ["alerts", "active"],
+    queryFn: () => alertService.list("active"),
+  });
+  const { data: journal } = useQuery({
+    queryKey: ["journal"],
+    queryFn: () => journalService.list(),
+  });
 
   return (
     <AppShell
@@ -62,7 +71,11 @@ function Dashboard() {
               tone={data.netPnl >= 0 ? "positive" : "negative"}
             />
             <MetricCard label="Win rate" value={percent(data.winRate)} tone="accent" />
-            <MetricCard label="Profit factor" value={data.profitFactor.toFixed(2)} tone="positive" />
+            <MetricCard
+              label="Profit factor"
+              value={data.profitFactor.toFixed(2)}
+              tone="positive"
+            />
           </div>
 
           <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -124,11 +137,26 @@ function Dashboard() {
               <Panel>
                 <PanelHeader title="Performance stats" />
                 <div className="divide-y divide-outline-variant pt-2">
-                  <StatRow label="Average win" value={currency(data.performanceStats.avgWin)} tone="positive" />
-                  <StatRow label="Average loss" value={currency(data.performanceStats.avgLoss)} tone="negative" />
+                  <StatRow
+                    label="Average win"
+                    value={currency(data.performanceStats.avgWin)}
+                    tone="positive"
+                  />
+                  <StatRow
+                    label="Average loss"
+                    value={currency(data.performanceStats.avgLoss)}
+                    tone="negative"
+                  />
                   <StatRow label="Average R" value={rMultiple(data.avgR)} />
-                  <StatRow label="Max drawdown" value={percent(data.maxDrawdownPct)} tone="negative" />
-                  <StatRow label="Longest win streak" value={data.performanceStats.longestWinStreak} />
+                  <StatRow
+                    label="Max drawdown"
+                    value={percent(data.maxDrawdownPct)}
+                    tone="negative"
+                  />
+                  <StatRow
+                    label="Longest win streak"
+                    value={data.performanceStats.longestWinStreak}
+                  />
                   <StatRow label="Total trades" value={data.performanceStats.totalTrades} />
                 </div>
               </Panel>
@@ -154,7 +182,9 @@ function Dashboard() {
                       className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 transition-colors hover:text-primary"
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-on-surface">{strategy.name}</p>
+                        <p className="truncate text-sm font-medium text-on-surface">
+                          {strategy.name}
+                        </p>
                         <p className="text-[12px] text-on-surface-variant">
                           {strategy.trades} trades · {strategy.winRate}% win rate
                         </p>
@@ -186,7 +216,10 @@ function Dashboard() {
               />
               <ul className="flex flex-col divide-y divide-outline-variant pt-1">
                 {(alerts ?? []).slice(0, 4).map((alert) => (
-                  <li key={alert.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3">
+                  <li
+                    key={alert.id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                  >
                     <div className="min-w-0">
                       <p className="truncate text-sm text-on-surface">{alert.name}</p>
                       <p className="data-mono text-[12px] text-on-surface-variant">
@@ -215,10 +248,14 @@ function Dashboard() {
               />
               <ul className="flex flex-col divide-y divide-outline-variant pt-1">
                 {(journal ?? []).slice(0, 4).map((entry) => (
-                  <li key={entry.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3">
+                  <li
+                    key={entry.id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                  >
                     <div className="min-w-0">
                       <p className="data-mono truncate text-sm text-on-surface">
-                        {entry.instrument} <span className="uppercase text-on-surface-variant">{entry.direction}</span>
+                        {entry.instrument}{" "}
+                        <span className="uppercase text-on-surface-variant">{entry.direction}</span>
                       </p>
                       <p className="text-[12px] text-on-surface-variant">{dateTime(entry.date)}</p>
                     </div>
