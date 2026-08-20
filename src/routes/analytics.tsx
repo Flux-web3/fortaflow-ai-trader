@@ -11,7 +11,7 @@ import {
   VolatilityScatter,
 } from "@/components/charts";
 import { adherenceService, analyticsService } from "@/lib/services";
-import { percent, rMultiple, shortDate } from "@/lib/format";
+import { currency, percent, rMultiple, shortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -70,8 +70,14 @@ function OverviewTab() {
 
   const days = [...new Set(data.heatmap.map((c) => c.day))];
   const hours = [...new Set(data.heatmap.map((c) => c.hour))];
-  const maxAbs = Math.max(...data.heatmap.map((c) => Math.abs(c.pnl)));
-  const maxTrades = Math.max(...data.strategyDistribution.map((s) => s.trades));
+  // Every one of these is a divisor or an opacity scale, and each list is empty
+  // until the journal has trades in it. Math.max() of nothing is -Infinity, which
+  // would render as a NaN width or a transparent cell rather than as "no data",
+  // so the floor of 1 keeps the arithmetic finite and the empty states below do
+  // the actual explaining.
+  const maxAbs = Math.max(1, ...data.heatmap.map((c) => Math.abs(c.pnl)));
+  const maxTrades = Math.max(1, ...data.strategyDistribution.map((s) => s.trades));
+  const maxSessionR = Math.max(1, ...data.sessionPerformance.map((s) => Math.abs(s.netR)));
 
   return (
     <div className="flex flex-col gap-6">
@@ -79,42 +85,65 @@ function OverviewTab() {
         <div className="p-5">
           <PanelHeader title="Time-of-day heatmap" subtitle="Net P&L by weekday and hour (UTC)" />
         </div>
-        <div className="overflow-x-auto px-5 pb-5">
-          <div className="min-w-[620px]">
-            <div
-              className="grid gap-1"
-              style={{ gridTemplateColumns: `56px repeat(${hours.length}, minmax(0,1fr))` }}
-            >
-              <span />
-              {hours.map((hour) => (
-                <span key={hour} className="data-mono text-center text-[11px] text-on-surface-variant">
-                  {hour}:00
-                </span>
-              ))}
-              {days.map((day) => (
-                <div key={day} className="contents">
-                  <span className="flex items-center text-[12px] text-on-surface-variant">{day}</span>
-                  {hours.map((hour) => {
-                    const cell = data.heatmap.find((c) => c.day === day && c.hour === hour);
-                    return (
-                      <div
-                        key={`${day}-${hour}`}
-                        title={`${day} ${hour}:00 · ${cell?.pnl ?? 0}`}
-                        className="h-9 rounded-sm"
-                        style={heatColor(cell?.pnl ?? 0, maxAbs)}
-                      />
-                    );
-                  })}
-                </div>
-              ))}
+        {data.heatmap.length ? (
+          <div className="overflow-x-auto px-5 pb-5">
+            <div className="min-w-[620px]">
+              <div
+                className="grid gap-1"
+                style={{ gridTemplateColumns: `56px repeat(${hours.length}, minmax(0,1fr))` }}
+              >
+                <span />
+                {hours.map((hour) => (
+                  <span
+                    key={hour}
+                    className="data-mono text-center text-[11px] text-on-surface-variant"
+                  >
+                    {hour}:00
+                  </span>
+                ))}
+                {days.map((day) => (
+                  <div key={day} className="contents">
+                    <span className="flex items-center text-[12px] text-on-surface-variant">
+                      {day}
+                    </span>
+                    {hours.map((hour) => {
+                      const cell = data.heatmap.find((c) => c.day === day && c.hour === hour);
+                      // Only hours that actually have trades are in the data, so a
+                      // gap in the grid is an hour never traded — drawn as an empty
+                      // outline rather than as a break-even result.
+                      return cell ? (
+                        <div
+                          key={`${day}-${hour}`}
+                          title={`${day} ${hour}:00 · ${currency(cell.pnl, { sign: true })}`}
+                          className="h-9 rounded-sm"
+                          style={heatColor(cell.pnl, maxAbs)}
+                        />
+                      ) : (
+                        <div
+                          key={`${day}-${hour}`}
+                          title={`${day} ${hour}:00 · no trades`}
+                          className="h-9 rounded-sm border border-outline-variant/50"
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <p className="px-5 pb-6 text-[13px] text-on-surface-variant">
+            Fills in as you log trades — each cell is one weekday and hour you traded.
+          </p>
+        )}
       </Panel>
 
       <div className="grid gap-6 xl:grid-cols-2">
         <Panel>
-          <PanelHeader title="Session performance" subtitle="Where your expectancy actually comes from" />
+          <PanelHeader
+            title="Session performance"
+            subtitle="Where your expectancy actually comes from"
+          />
           <div className="flex flex-col gap-4 pt-5">
             {data.sessionPerformance.map((row) => (
               <div key={row.session}>
@@ -130,9 +159,15 @@ function OverviewTab() {
                   </span>
                 </div>
                 <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-container-high">
+                  {/* Bars are relative to the biggest session in this account, so the
+                      widest one always fills the track. A fixed 35R ceiling made every
+                      bar a sliver for anyone trading smaller than the old sample data. */}
                   <div
-                    className={cn("h-full rounded-full", row.netR >= 0 ? "bg-secondary" : "bg-destructive")}
-                    style={{ width: `${Math.min(100, (Math.abs(row.netR) / 35) * 100)}%` }}
+                    className={cn(
+                      "h-full rounded-full",
+                      row.netR >= 0 ? "bg-secondary" : "bg-destructive",
+                    )}
+                    style={{ width: `${(Math.abs(row.netR) / maxSessionR) * 100}%` }}
                   />
                 </div>
                 <p className="data-mono mt-1 text-[11px] text-on-surface-variant">
@@ -140,6 +175,11 @@ function OverviewTab() {
                 </p>
               </div>
             ))}
+            {!data.sessionPerformance.length ? (
+              <p className="text-[13px] text-on-surface-variant">
+                No trades logged yet, so there is no session to compare.
+              </p>
+            ) : null}
           </div>
         </Panel>
 
@@ -162,20 +202,44 @@ function OverviewTab() {
                 </div>
               </div>
             ))}
+            {!data.strategyDistribution.length ? (
+              <p className="text-[13px] text-on-surface-variant">
+                Log trades against a strategy and the split appears here.
+              </p>
+            ) : null}
           </div>
         </Panel>
 
         <Panel>
-          <PanelHeader title="Volatility vs expectancy" subtitle="ATR percentile against expectancy in R" />
+          <PanelHeader
+            title="Volatility vs expectancy"
+            subtitle="Expectancy in R by realised-move percentile"
+          />
           <div className="pt-4">
-            <VolatilityScatter data={data.volatilityExpectancy} />
+            {data.volatilityExpectancy.length ? (
+              <VolatilityScatter data={data.volatilityExpectancy} />
+            ) : (
+              // Deliberately says what the bucketing needs rather than "no data":
+              // the panel stays empty until there are enough trades to split into
+              // five quintiles of three, which is not obvious from an empty chart.
+              <p className="text-[13px] text-on-surface-variant">
+                Needs at least 15 logged trades — they are split into five bands by how
+                far price actually moved, and a band needs three trades to mean anything.
+              </p>
+            )}
           </div>
         </Panel>
 
         <Panel>
           <PanelHeader title="Monthly returns" subtitle="Percentage return by month" />
           <div className="pt-4">
-            <MonthlyReturnsChart data={data.monthlyReturns} />
+            {data.monthlyReturns.length ? (
+              <MonthlyReturnsChart data={data.monthlyReturns} />
+            ) : (
+              <p className="text-[13px] text-on-surface-variant">
+                One bar per month, starting with the month of your first trade.
+              </p>
+            )}
           </div>
         </Panel>
       </div>

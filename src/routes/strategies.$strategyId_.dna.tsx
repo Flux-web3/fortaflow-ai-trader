@@ -72,9 +72,9 @@ function StrategyDNAPage() {
     queryKey: ["strategy-dna-profile", strategyId],
     queryFn: () => dnaService.profile(strategyId),
   });
-  // dnaService falls back to an unrelated strategy's backtest when this strategy has never been
-  // run, and the profile it returns carries no trace of that. Query the strategy's own runs so the
-  // page can say whose trades it is actually describing.
+  // Used only for the sample note. profile() returns undefined unless this strategy
+  // has a run with trades in it, so by the time we get here the runs exist — this
+  // query just says how many they were pooled from.
   const { data: runs } = useQuery({
     queryKey: ["backtests", strategyId],
     queryFn: () => backtestService.list(strategyId),
@@ -109,12 +109,10 @@ function StrategyDNAPage() {
   const timing = data.timing;
   const risk = data.risk;
 
-  const ownRuns = (runs ?? []).filter((b) => b.trades.length);
-  const borrowed = runs !== undefined && ownRuns.length === 0;
-  // When the sample is borrowed the service takes exactly one run, hence the || 1. Until the run
-  // list has loaded the count is unknown, so it is left off rather than guessed at.
-  const runCount = ownRuns.length || 1;
-  const sampleNote = runs
+  const runCount = (runs ?? []).filter((b) => b.trades.length).length;
+  // Until the run list has loaded the count is unknown, so it is left off rather
+  // than guessed at.
+  const sampleNote = runCount
     ? `${perf.trades} trades pooled from ${runCount} backtest${runCount === 1 ? "" : "s"}`
     : `${perf.trades} trades`;
 
@@ -161,27 +159,6 @@ function StrategyDNAPage() {
             </div>
           </div>
         </Panel>
-
-        {borrowed ? (
-          <div className="flex items-start gap-3 rounded-lg border border-warning/30 bg-warning/5 p-4">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-            <div>
-              <p className="text-[13px] font-semibold text-on-surface">
-                This profile is not built from this strategy's trades
-              </p>
-              <p className="mt-1 text-[12px] leading-relaxed text-on-surface-variant">
-                No backtest has been run for it yet, so the engine substituted another strategy's
-                trade sample. Every number below describes that sample, not this strategy. Run a
-                backtest to get a real profile.
-              </p>
-              <Button asChild size="sm" variant="outline" className="mt-3">
-                <Link to="/backtests/new" search={{ strategyId }}>
-                  Run a backtest
-                </Link>
-              </Button>
-            </div>
-          </div>
-        ) : null}
 
         {/* avgR is deliberately absent: the engine sets it to the same value as expectancy, so
             showing both would invent a distinction that does not exist in the data. */}
@@ -305,8 +282,8 @@ function StrategyDNAPage() {
         <Panel padded={false}>
           <div className="p-5">
             <PanelHeader
-              title="Market regime"
-              subtitle="The same rules under each regime, best first"
+              title="Range regime"
+              subtitle="Trades split into thirds by how far price actually moved, best first"
             />
           </div>
           <div className="overflow-x-auto">
@@ -399,9 +376,9 @@ function StrategyDNAPage() {
         <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
           <p className="text-[12px] leading-relaxed text-on-surface-variant">
             <span className="label-caps mr-2 text-on-surface-variant">Disclaimer</span>
-            Derived from historical simulation only. Market regimes are a modelled split of the
-            sample, not observed volatility data. Past performance does not guarantee future
-            results.
+            Derived from historical simulation only. Range regimes are this sample's own trades
+            sorted by realised entry-to-exit distance and cut into thirds — not observed
+            volatility data such as ATR. Past performance does not guarantee future results.
           </p>
         </div>
       </div>
