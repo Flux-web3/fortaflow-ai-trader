@@ -269,6 +269,37 @@ which looks exactly like a broken signup flow for everyone else. Brevo's
 single-sender validation is the escape hatch: confirm one address by clicking a link
 in that inbox and it will send to anybody.
 
+#### Brevo values that work
+
+Credentials live at `https://app.brevo.com/settings/keys/smtp` — the **SMTP** tab,
+not the API tab. Ports confirmed against Brevo's own relay on 2026-08-20 by opening
+a socket to each:
+
+| Supabase field | Value |
+|---|---|
+| Host | `smtp-relay.brevo.com` — answered `220` on 587 |
+| Port | `587`, or `2525` if a network blocks it. `465` is implicit TLS (no plaintext banner, as expected) |
+| Username | the SMTP login shown on that page — read it off, do not assume it is your account email |
+| Password | the **SMTP key**. Brevo's docs are explicit: "Use an SMTP key, not an API key" |
+| Sender email | an address validated under Senders, or Brevo rejects the message |
+
+Two traps that cost the most time here:
+
+- **API key vs SMTP key.** They sit on adjacent tabs of one page and both look like
+  plausible secrets. An API key authenticates and then fails to relay.
+- **A `gmail.com` sender address will not DMARC-align.** Brevo signs as Brevo, so
+  SPF and DKIM pass for Brevo's domain and fail alignment for `gmail.com`. Mail
+  still goes out, but spam placement gets likely — which for a signup code is
+  indistinguishable from the feature being broken. Check the spam folder before
+  concluding SMTP is misconfigured, and treat a real domain as the actual fix.
+
+**Where the 2/hour ceiling actually bites.** Before custom SMTP, Supabase does not
+merely rate-limit — it "restricts delivery to organization team members," and every
+other recipient fails with *Email address not authorized*. That is why signup can
+look fine for the account holder and be completely broken for everyone else. Saving
+SMTP settings lifts the restriction and sets a new starting limit of **30 messages
+per hour**, editable at Authentication → Rate Limits.
+
 **c. Send a code instead of a link.** Now that the editor is unlocked:
 Authentication → Emails → *Confirm signup*. Replace the `{{ .ConfirmationURL }}`
 link with `{{ .Token }}`, which renders as a 6-digit number:
