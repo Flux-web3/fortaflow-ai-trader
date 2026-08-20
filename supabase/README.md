@@ -91,6 +91,28 @@ Set **Site URL** on the same page to the production origin. It is the fallback
 Supabase uses when a redirect target is missing or rejected, and leaving it at
 `http://localhost:3000` sends real users to a dead address.
 
+**What it looks like when this step is missing.** Google accepts the sign-in, and
+the browser still ends up on an error page — observed on 2026-08-20 as:
+
+```
+localhost:3000/#access_token=eyJhbGciOiJFUzI1NiIs…
+ERR_CONNECTION_REFUSED
+```
+
+Read the URL, not the error. A real `access_token` means the provider and Supabase
+both did their jobs; only the address the session was delivered to is wrong. Two
+things identify it as this step rather than anything in `src/`:
+
+- The path is the bare origin, not `/auth/callback` — so the `redirectTo` the app
+  sent was thrown away, which Supabase does silently when the value is not on the
+  allowlist, falling back to Site URL.
+- That fallback is `:3000`, a port nothing in this project ever listens on. The dev
+  server is fixed at **8080** by `@lovable.dev/vite-tanstack-config`, so `:3000`
+  can only have come from the dashboard's own default.
+
+Nothing in the app can work around it: an allowlist rejection is decided by
+Supabase before the browser is sent anywhere this code runs.
+
 ## 2. Email confirmation, as a 6-digit code (5 min)
 
 Three sub-steps. All are needed, and (a) on its own gives you a link rather than a
