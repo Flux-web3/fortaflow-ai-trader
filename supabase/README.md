@@ -231,17 +231,47 @@ Three rows are load-bearing — `http://localhost:8080/auth/callback` for dev,
 `https://fortaflow-ai-trader.vercel.app/auth/callback` for production, and that
 wildcard for previews.
 
-## 2. Email confirmation, as a 6-digit code (5 min)
+## 2. Email confirmation, as a 6-digit code
 
-Three sub-steps. All are needed, and (a) on its own gives you a link rather than a
-code. **(a) is already done** — `mailer_autoconfirm` is now `false`.
+Three sub-steps, and **the order below is forced** — (c) cannot be done until (b)
+is, which is not obvious until you try. **(a) is already done** — `mailer_autoconfirm`
+is now `false`.
 
 **a. Require confirmation.** ✅ Authentication → Providers → Email → *Confirm
 email*, enabled.
 
-**b. Send a code instead of a link.** Authentication → Emails → *Confirm signup*
-template. It ships with a `{{ .ConfirmationURL }}` link. Replace it with
-`{{ .Token }}`, which renders as a 6-digit number:
+**b. Custom SMTP — a hard prerequisite, not a nice-to-have.** Authentication →
+Emails → SMTP Settings. On the free plan the template editor is read-only, and the
+Content tab says so outright (observed 2026-08-20):
+
+> **Set up custom SMTP to edit templates.** Emails will be sent using the default
+> templates. Set up custom SMTP to edit their subject and body.
+
+So the default template — the one containing `{{ .ConfirmationURL }}` — is locked in
+until SMTP is yours. There is no way to switch to codes without doing this first.
+
+It fixes a second problem at the same time. The built-in shared mail service allows
+**2 emails per hour for the entire project**, a ceiling that cannot be raised: it is
+the one limit Supabase marks "Custom SMTP Only". The third person to sign up within
+an hour gets a 429 and no email at all. Once SMTP is yours that cap becomes editable
+under Authentication → Rate Limits.
+
+Choosing a provider comes down to whether you control a domain:
+
+| | Domain needed? | Free tier |
+|---|---|---|
+| **Resend** | Yes, with DNS records | 3,000/mo, 100/day |
+| **Brevo** | No — validate a single sender address | 300/day |
+| **Gmail + App Password** | No | ~500/day, solo testing only |
+
+Without a verified domain, Resend will only deliver to your own account address,
+which looks exactly like a broken signup flow for everyone else. Brevo's
+single-sender validation is the escape hatch: confirm one address by clicking a link
+in that inbox and it will send to anybody.
+
+**c. Send a code instead of a link.** Now that the editor is unlocked:
+Authentication → Emails → *Confirm signup*. Replace the `{{ .ConfirmationURL }}`
+link with `{{ .Token }}`, which renders as a 6-digit number:
 
 ```html
 <h2>Confirm your email</h2>
@@ -253,21 +283,12 @@ template. It ships with a `{{ .ConfirmationURL }}` link. Replace it with
 Both variables are always available — the template alone decides which the
 recipient sees, so nothing else has to change to switch back.
 
-Until this is done the flow is half-configured: the app asks for six digits and the
-email contains a link, so nobody can get in. This is the one remaining step that
-blocks new signups outright.
+Until (c) is done the flow is half-configured: the app asks for six digits and the
+email contains a link, so nobody can get in. It is the step that blocks new signups
+outright, and (b) is the toll gate in front of it.
 
-**c. Set up custom SMTP, or accept two signups an hour.** Authentication → Emails
-→ SMTP Settings. The built-in shared mail service allows **2 emails per hour for
-the entire project**, and that ceiling cannot be raised — it is the one limit
-Supabase marks "Custom SMTP Only". The third person to sign up in an hour gets a
-429 and no email. Fine while you are testing alone; a hard outage the day you show
-this to more than two people. Resend, Postmark and SendGrid all have free tiers
-that cover it, and once SMTP is yours the per-hour cap becomes editable under
-Authentication → Rate Limits.
-
-Independent of that ceiling, one address may only request a code once every 60
-seconds. The app already counts that down rather than letting the user hit it.
+Independent of any per-hour ceiling, one address may only request a code once every
+60 seconds. The app already counts that down rather than letting the user hit it.
 
 ### Why codes rather than links
 
