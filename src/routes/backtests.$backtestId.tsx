@@ -124,7 +124,10 @@ function BacktestDetail() {
               </div>
             </Panel>
             <Panel>
-              <PanelHeader title="Drawdown" subtitle="Peak-to-trough decline over the test period" />
+              <PanelHeader
+                title="Drawdown"
+                subtitle="Peak-to-trough decline over the test period"
+              />
               <div className="pt-4">
                 <DrawdownChart data={data.equityCurve} />
               </div>
@@ -136,7 +139,11 @@ function BacktestDetail() {
               <PanelHeader title="Metrics" />
               <div className="divide-y divide-outline-variant pt-2">
                 <StatRow label="Total trades" value={m.totalTrades} />
-                <StatRow label="Average R" value={rMultiple(m.avgR)} tone={m.avgR >= 0 ? "positive" : "negative"} />
+                <StatRow
+                  label="Average R"
+                  value={rMultiple(m.avgR)}
+                  tone={m.avgR >= 0 ? "positive" : "negative"}
+                />
                 <StatRow label="Average win" value={currency(m.avgWin)} tone="positive" />
                 <StatRow label="Average loss" value={currency(m.avgLoss)} tone="negative" />
                 <StatRow label="Expectancy" value={currency(m.expectancy, { sign: true })} />
@@ -160,7 +167,10 @@ function BacktestDetail() {
             <PanelHeader title="Session breakdown" />
             <div className="divide-y divide-outline-variant pt-2">
               {data.sessionBreakdown.map((row) => (
-                <div key={row.session} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3">
+                <div
+                  key={row.session}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                >
                   <div className="min-w-0">
                     <p className="truncate text-[13px] text-on-surface">{row.session}</p>
                     <p className="data-mono text-[12px] text-on-surface-variant">
@@ -189,7 +199,10 @@ function BacktestDetail() {
                 <thead className="sticky top-0 bg-surface-container-low">
                   <tr className="border-y border-outline-variant">
                     {["Date", "Instrument", "Side", "Entry", "Exit", "R", "P&L"].map((h) => (
-                      <th key={h} className="label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant">
+                      <th
+                        key={h}
+                        className="label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant"
+                      >
                         {h}
                       </th>
                     ))}
@@ -201,7 +214,9 @@ function BacktestDetail() {
                       <td className="whitespace-nowrap px-5 py-2.5 text-[12px] text-on-surface-variant">
                         {shortDate(trade.date)}
                       </td>
-                      <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface">{trade.instrument}</td>
+                      <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface">
+                        {trade.instrument}
+                      </td>
                       <td
                         className={cn(
                           "px-5 py-2.5 text-[12px] font-semibold uppercase",
@@ -210,8 +225,12 @@ function BacktestDetail() {
                       >
                         {trade.direction}
                       </td>
-                      <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface-variant">{trade.entry}</td>
-                      <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface-variant">{trade.exit}</td>
+                      <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface-variant">
+                        {trade.entry}
+                      </td>
+                      <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface-variant">
+                        {trade.exit}
+                      </td>
                       <td
                         className={cn(
                           "data-mono px-5 py-2.5 text-[13px]",

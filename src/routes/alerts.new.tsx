@@ -45,7 +45,10 @@ const instruments = ["EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "BTC/USD", "ETH
 function NewAlert() {
   const search = Route.useSearch();
   const navigate = useNavigate();
-  const { data: strategies } = useQuery({ queryKey: ["strategies"], queryFn: () => strategyService.list() });
+  const { data: strategies } = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => strategyService.list(),
+  });
 
   const [name, setName] = useState("");
   const [instrument, setInstrument] = useState("EUR/USD");
@@ -177,7 +180,10 @@ function NewAlert() {
           </Panel>
 
           <Panel>
-            <PanelHeader title="Tracked conditions" subtitle="Each one is monitored independently" />
+            <PanelHeader
+              title="Tracked conditions"
+              subtitle="Each one is monitored independently"
+            />
             {conditions.length ? (
               <div className="flex flex-col gap-3 pt-5">
                 <ul className="flex flex-col gap-2">

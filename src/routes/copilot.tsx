@@ -18,7 +18,10 @@ export const Route = createFileRoute("/copilot")({
           "Ask Forta AI about your strategies, backtests and journal to find what is actually driving or draining your edge.",
       },
       { property: "og:title", content: "Forta AI Copilot — FortaFlow" },
-      { property: "og:description", content: "Conversational strategy intelligence over your own trading data." },
+      {
+        property: "og:description",
+        content: "Conversational strategy intelligence over your own trading data.",
+      },
     ],
   }),
   component: Copilot,
@@ -38,7 +41,10 @@ const suggestions = [
 ];
 
 function Copilot() {
-  const { data: strategies } = useQuery({ queryKey: ["strategies"], queryFn: () => strategyService.list() });
+  const { data: strategies } = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => strategyService.list(),
+  });
   const [messages, setMessages] = useState<Message[]>([
     {
       id: "welcome",
@@ -60,7 +66,10 @@ function Copilot() {
     try {
       const context = `"${question}" across ${strategies?.length ?? 0} strategies`;
       const answer = await aiService.analyze(context);
-      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: "assistant", content: answer }]);
+      setMessages((prev) => [
+        ...prev,
+        { id: `a-${Date.now()}`, role: "assistant", content: answer },
+      ]);
     } finally {
       setThinking(false);
       requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
@@ -88,7 +97,11 @@ function Copilot() {
                       : "border-outline-variant bg-surface-container-high text-on-surface-variant",
                   )}
                 >
-                  {message.role === "assistant" ? <Bot className="h-4 w-4" /> : <User className="h-4 w-4" />}
+                  {message.role === "assistant" ? (
+                    <Bot className="h-4 w-4" />
+                  ) : (
+                    <User className="h-4 w-4" />
+                  )}
                 </span>
                 <div
                   className={cn(

@@ -22,7 +22,10 @@ export const Route = createFileRoute("/strategies/")({
           "Browse every structured trading strategy with win rate, profit factor, expectancy and version history.",
       },
       { property: "og:title", content: "Strategy Library — FortaFlow" },
-      { property: "og:description", content: "All your structured strategies, versioned and measured." },
+      {
+        property: "og:description",
+        content: "All your structured strategies, versioned and measured.",
+      },
     ],
   }),
   component: StrategyLibrary,
@@ -100,7 +103,8 @@ function StrategyLibrary() {
                         {strategy.name}
                       </h3>
                       <p className="data-mono mt-1 text-[12px] text-on-surface-variant">
-                        {strategy.instruments.join(", ")} · {strategy.timeframe} · v{strategy.version}
+                        {strategy.instruments.join(", ")} · {strategy.timeframe} · v
+                        {strategy.version}
                       </p>
                     </div>
                     <StatusPill status={strategy.status} />
@@ -147,7 +151,9 @@ function StrategyLibrary() {
           </div>
         ) : (
           <Panel className="py-16 text-center">
-            <h3 className="font-display text-lg font-semibold text-on-surface">No strategies found</h3>
+            <h3 className="font-display text-lg font-semibold text-on-surface">
+              No strategies found
+            </h3>
             <p className="mt-2 text-[13px] text-on-surface-variant">
               Describe a setup in plain English and Forta AI will structure it for you.
             </p>

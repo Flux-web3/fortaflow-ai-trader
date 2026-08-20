@@ -23,7 +23,10 @@ export const Route = createFileRoute("/alerts/")({
           "Condition-based trading alerts with live per-condition state, so you know exactly which criteria are still pending.",
       },
       { property: "og:title", content: "Alerts — FortaFlow" },
-      { property: "og:description", content: "Know exactly which setup conditions are met right now." },
+      {
+        property: "og:description",
+        content: "Know exactly which setup conditions are met right now.",
+      },
     ],
   }),
   component: AlertsPage,
@@ -111,7 +114,10 @@ function AlertsPage() {
 
                 <ul className="mt-4 flex flex-col gap-2 border-t border-outline-variant pt-4">
                   {alert.conditions.map((condition) => (
-                    <li key={condition.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                    <li
+                      key={condition.id}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
+                    >
                       <span className="min-w-0 truncate text-[13px] text-on-surface">
                         {condition.label}
                       </span>

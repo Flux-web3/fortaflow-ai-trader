@@ -43,28 +43,23 @@ const statusPill: Record<ScenarioStatus, { status: StatusTone; label: string }> 
 const bandCopy: Record<RobustnessBand, { tone: StatusTone; note: string }> = {
   Robust: {
     tone: "active",
-    note:
-      "Expectancy held up across every scenario. The edge does not rest on a single favourable assumption, so live results should track the simulation reasonably closely.",
+    note: "Expectancy held up across every scenario. The edge does not rest on a single favourable assumption, so live results should track the simulation reasonably closely.",
   },
   "Moderately Robust": {
     tone: "active",
-    note:
-      "Expectancy survives most scenarios but takes a real dent in a few. Reasonable to trade at reduced size while you check whether the weak spots show up in live fills.",
+    note: "Expectancy survives most scenarios but takes a real dent in a few. Reasonable to trade at reduced size while you check whether the weak spots show up in live fills.",
   },
   Fragile: {
     tone: "warning",
-    note:
-      "Several scenarios push expectancy close to zero. The edge is real in this sample but leans on conditions that may not repeat — tighten costs and execution before scaling.",
+    note: "Several scenarios push expectancy close to zero. The edge is real in this sample but leans on conditions that may not repeat — tighten costs and execution before scaling.",
   },
   Experimental: {
     tone: "warning",
-    note:
-      "Most scenarios break the edge. Treat this as a hypothesis rather than a strategy, and keep it in simulation until the sensitive assumptions have been validated.",
+    note: "Most scenarios break the edge. Treat this as a hypothesis rather than a strategy, and keep it in simulation until the sensitive assumptions have been validated.",
   },
   "Overfit Risk": {
     tone: "failed",
-    note:
-      "Expectancy collapses under nearly every perturbation, which is the signature of a result fitted to this exact sample. Do not trade it without a fresh out-of-sample test.",
+    note: "Expectancy collapses under nearly every perturbation, which is the signature of a result fitted to this exact sample. Do not trade it without a fresh out-of-sample test.",
   },
 };
 
@@ -271,9 +266,7 @@ function StressTestPage() {
                         {row.scenario.description}
                       </p>
                     </td>
-                    <td className={numericCell(row.expectancy)}>
-                      {expectancyR(row.expectancy)}
-                    </td>
+                    <td className={numericCell(row.expectancy)}>{expectancyR(row.expectancy)}</td>
                     <td className={numericCell(row.netReturnPct)}>
                       {percent(row.netReturnPct, { sign: true })}
                     </td>

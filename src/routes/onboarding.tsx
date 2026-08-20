@@ -9,9 +9,15 @@ export const Route = createFileRoute("/onboarding")({
   head: () => ({
     meta: [
       { title: "Set up your workspace — FortaFlow" },
-      { name: "description", content: "Tell FortaFlow what you trade so your analytics start relevant." },
+      {
+        name: "description",
+        content: "Tell FortaFlow what you trade so your analytics start relevant.",
+      },
       { property: "og:title", content: "Set up your workspace — FortaFlow" },
-      { property: "og:description", content: "Choose markets, style and risk to personalise FortaFlow." },
+      {
+        property: "og:description",
+        content: "Choose markets, style and risk to personalise FortaFlow.",
+      },
     ],
   }),
   component: Onboarding,

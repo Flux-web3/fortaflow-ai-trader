@@ -26,7 +26,9 @@ export function AppShell({
       <AppSidebar />
       <div className="flex min-h-screen flex-col lg:ml-[280px]">
         <header className="sticky top-0 z-40 grid h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-outline-variant bg-surface px-4 md:px-6">
-          <h1 className="truncate font-display text-lg font-bold text-primary md:text-xl">{title}</h1>
+          <h1 className="truncate font-display text-lg font-bold text-primary md:text-xl">
+            {title}
+          </h1>
           <div className="flex shrink-0 items-center gap-2 md:gap-4">
             <span className="hidden items-center gap-2 rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 text-[13px] text-on-surface md:flex">
               <span className="h-2 w-2 rounded-full bg-secondary" />

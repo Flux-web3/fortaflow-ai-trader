@@ -20,14 +20,20 @@ export const Route = createFileRoute("/backtests/")({
           "Every backtest run with profit factor, win rate, drawdown and net return, grouped by strategy version.",
       },
       { property: "og:title", content: "Backtests — FortaFlow" },
-      { property: "og:description", content: "Compare strategy performance across instruments and periods." },
+      {
+        property: "og:description",
+        content: "Compare strategy performance across instruments and periods.",
+      },
     ],
   }),
   component: BacktestList,
 });
 
 function BacktestList() {
-  const { data, isLoading } = useQuery({ queryKey: ["backtests"], queryFn: () => backtestService.list() });
+  const { data, isLoading } = useQuery({
+    queryKey: ["backtests"],
+    queryFn: () => backtestService.list(),
+  });
 
   return (
     <AppShell
@@ -51,16 +57,24 @@ function BacktestList() {
             <table className="w-full min-w-[860px] text-left">
               <thead>
                 <tr className="border-y border-outline-variant bg-surface-container-low">
-                  {["Strategy", "Instrument", "Period", "Trades", "Win rate", "PF", "Net", "Max DD", "Status"].map(
-                    (header) => (
-                      <th
-                        key={header}
-                        className="label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant"
-                      >
-                        {header}
-                      </th>
-                    ),
-                  )}
+                  {[
+                    "Strategy",
+                    "Instrument",
+                    "Period",
+                    "Trades",
+                    "Win rate",
+                    "PF",
+                    "Net",
+                    "Max DD",
+                    "Status",
+                  ].map((header) => (
+                    <th
+                      key={header}
+                      className="label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant"
+                    >
+                      {header}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>

@@ -23,7 +23,10 @@ export const Route = createFileRoute("/alerts/$alertId")({
           "Live condition-by-condition monitoring for a single trading alert, with delivery channels and trigger history.",
       },
       { property: "og:title", content: "Alert Monitor — FortaFlow" },
-      { property: "og:description", content: "Track exactly which setup conditions are met right now." },
+      {
+        property: "og:description",
+        content: "Track exactly which setup conditions are met right now.",
+      },
     ],
   }),
   component: AlertDetail,
@@ -89,7 +92,9 @@ function AlertDetail() {
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-3">
-                <h2 className="truncate font-display text-xl font-bold text-on-surface">{data.name}</h2>
+                <h2 className="truncate font-display text-xl font-bold text-on-surface">
+                  {data.name}
+                </h2>
                 <StatusPill status={data.status} />
               </div>
               <p className="data-mono mt-1 text-[12px] text-on-surface-variant">
@@ -100,7 +105,12 @@ function AlertDetail() {
                 “{data.naturalLanguage}”
               </p>
             </div>
-            <Button size="sm" variant="outline" className="shrink-0" onClick={() => toggle(data.status)}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="shrink-0"
+              onClick={() => toggle(data.status)}
+            >
               {data.status === "paused" ? (
                 <>
                   <Play className="h-3.5 w-3.5" /> Resume
@@ -147,7 +157,9 @@ function AlertDetail() {
                   <div className="min-w-0">
                     <p className="truncate text-[13px] text-on-surface">{condition.label}</p>
                     {condition.detail ? (
-                      <p className="truncate text-[12px] text-on-surface-variant">{condition.detail}</p>
+                      <p className="truncate text-[12px] text-on-surface-variant">
+                        {condition.detail}
+                      </p>
                     ) : null}
                   </div>
                   <span
@@ -192,8 +204,8 @@ function AlertDetail() {
               </div>
               <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
                 When every condition is met, FortaFlow pushes a notification through{" "}
-                {data.channels.join(" and ")} with the matched candle, the instrument and a one-tap link to
-                log the resulting trade in your journal.
+                {data.channels.join(" and ")} with the matched candle, the instrument and a one-tap
+                link to log the resulting trade in your journal.
               </p>
             </Panel>
           </div>

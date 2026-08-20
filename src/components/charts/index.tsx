@@ -110,7 +110,10 @@ export function RDistributionChart({ data, height = 200 }: { data: RBucket[]; he
         <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
         <XAxis dataKey="bucket" tick={axisStyle} tickLine={false} axisLine={false} />
         <YAxis tick={axisStyle} tickLine={false} axisLine={false} width={32} />
-        <Tooltip cursor={{ fill: "var(--color-surface-container-high)" }} contentStyle={tooltipStyle} />
+        <Tooltip
+          cursor={{ fill: "var(--color-surface-container-high)" }}
+          contentStyle={tooltipStyle}
+        />
         <Bar dataKey="count" radius={[3, 3, 0, 0]}>
           {data.map((entry) => (
             <Cell
@@ -165,7 +168,10 @@ export function MonthlyReturnsChart({
           width={40}
           tickFormatter={(v: number) => `${v}%`}
         />
-        <Tooltip cursor={{ fill: "var(--color-surface-container-high)" }} contentStyle={tooltipStyle} />
+        <Tooltip
+          cursor={{ fill: "var(--color-surface-container-high)" }}
+          contentStyle={tooltipStyle}
+        />
         <Bar dataKey="returnPct" radius={[3, 3, 0, 0]}>
           {data.map((d) => (
             <Cell

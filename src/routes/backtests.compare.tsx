@@ -42,20 +42,63 @@ type Row = {
 };
 
 const rows: Row[] = [
-  { label: "Net return", value: (b) => percent(b.metrics.netReturnPct, { sign: true }), num: (b) => b.metrics.netReturnPct, higherIsBetter: true },
-  { label: "Profit factor", value: (b) => b.metrics.profitFactor.toFixed(2), num: (b) => b.metrics.profitFactor, higherIsBetter: true },
-  { label: "Win rate", value: (b) => percent(b.metrics.winRate), num: (b) => b.metrics.winRate, higherIsBetter: true },
-  { label: "Average R", value: (b) => rMultiple(b.metrics.avgR), num: (b) => b.metrics.avgR, higherIsBetter: true },
-  { label: "Expectancy", value: (b) => currency(b.metrics.expectancy, { sign: true }), num: (b) => b.metrics.expectancy, higherIsBetter: true },
-  { label: "Max drawdown", value: (b) => percent(b.metrics.maxDrawdownPct), num: (b) => b.metrics.maxDrawdownPct, higherIsBetter: true },
-  { label: "Risk / reward", value: (b) => `1 : ${b.metrics.riskReward.toFixed(2)}`, num: (b) => b.metrics.riskReward, higherIsBetter: true },
-  { label: "Max losing streak", value: (b) => String(b.metrics.maxLosingStreak), num: (b) => b.metrics.maxLosingStreak, higherIsBetter: false },
+  {
+    label: "Net return",
+    value: (b) => percent(b.metrics.netReturnPct, { sign: true }),
+    num: (b) => b.metrics.netReturnPct,
+    higherIsBetter: true,
+  },
+  {
+    label: "Profit factor",
+    value: (b) => b.metrics.profitFactor.toFixed(2),
+    num: (b) => b.metrics.profitFactor,
+    higherIsBetter: true,
+  },
+  {
+    label: "Win rate",
+    value: (b) => percent(b.metrics.winRate),
+    num: (b) => b.metrics.winRate,
+    higherIsBetter: true,
+  },
+  {
+    label: "Average R",
+    value: (b) => rMultiple(b.metrics.avgR),
+    num: (b) => b.metrics.avgR,
+    higherIsBetter: true,
+  },
+  {
+    label: "Expectancy",
+    value: (b) => currency(b.metrics.expectancy, { sign: true }),
+    num: (b) => b.metrics.expectancy,
+    higherIsBetter: true,
+  },
+  {
+    label: "Max drawdown",
+    value: (b) => percent(b.metrics.maxDrawdownPct),
+    num: (b) => b.metrics.maxDrawdownPct,
+    higherIsBetter: true,
+  },
+  {
+    label: "Risk / reward",
+    value: (b) => `1 : ${b.metrics.riskReward.toFixed(2)}`,
+    num: (b) => b.metrics.riskReward,
+    higherIsBetter: true,
+  },
+  {
+    label: "Max losing streak",
+    value: (b) => String(b.metrics.maxLosingStreak),
+    num: (b) => b.metrics.maxLosingStreak,
+    higherIsBetter: false,
+  },
   { label: "Total trades", value: (b) => String(b.metrics.totalTrades) },
   { label: "Period", value: (b) => `${shortDate(b.periodStart)} – ${shortDate(b.periodEnd)}` },
 ];
 
 function CompareBacktests() {
-  const { data: all, isLoading } = useQuery({ queryKey: ["backtests"], queryFn: () => backtestService.list() });
+  const { data: all, isLoading } = useQuery({
+    queryKey: ["backtests"],
+    queryFn: () => backtestService.list(),
+  });
   const [selected, setSelected] = useState<string[]>([]);
 
   const ids = selected.length ? selected : (all ?? []).slice(0, 2).map((b) => b.id);
@@ -113,7 +156,9 @@ function CompareBacktests() {
                       {active ? (
                         <span
                           className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: comparisonColors[colorIndex % comparisonColors.length] }}
+                          style={{
+                            backgroundColor: comparisonColors[colorIndex % comparisonColors.length],
+                          }}
                         />
                       ) : null}
                       <span className="max-w-[200px] truncate">{b.strategyName}</span>
@@ -156,7 +201,10 @@ function CompareBacktests() {
                   </div>
                   <div className="mt-4 flex flex-wrap gap-4 border-t border-outline-variant pt-4">
                     {runs.map((b, i) => (
-                      <span key={b.id} className="flex items-center gap-2 text-[12px] text-on-surface-variant">
+                      <span
+                        key={b.id}
+                        className="flex items-center gap-2 text-[12px] text-on-surface-variant"
+                      >
                         <span
                           className="h-2 w-2 rounded-full"
                           style={{ backgroundColor: comparisonColors[i % comparisonColors.length] }}
@@ -191,7 +239,10 @@ function CompareBacktests() {
 
                 <Panel padded={false}>
                   <div className="p-5">
-                    <PanelHeader title="Metric matrix" subtitle="Best value in each row is highlighted" />
+                    <PanelHeader
+                      title="Metric matrix"
+                      subtitle="Best value in each row is highlighted"
+                    />
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[720px] text-left">
@@ -203,7 +254,9 @@ function CompareBacktests() {
                               <div className="flex items-center gap-2">
                                 <span
                                   className="h-2 w-2 shrink-0 rounded-full"
-                                  style={{ backgroundColor: comparisonColors[i % comparisonColors.length] }}
+                                  style={{
+                                    backgroundColor: comparisonColors[i % comparisonColors.length],
+                                  }}
                                 />
                                 <Link
                                   to="/backtests/$backtestId"
@@ -232,7 +285,10 @@ function CompareBacktests() {
                               : Math.min(...numbers)
                             : null;
                           return (
-                            <tr key={row.label} className="border-b border-outline-variant last:border-0">
+                            <tr
+                              key={row.label}
+                              className="border-b border-outline-variant last:border-0"
+                            >
                               <td className="whitespace-nowrap px-5 py-3 text-[13px] text-on-surface-variant">
                                 {row.label}
                               </td>
@@ -248,7 +304,9 @@ function CompareBacktests() {
                                     )}
                                   >
                                     {row.value(b)}
-                                    {isBest ? <span className="ml-1.5 text-[11px]">best</span> : null}
+                                    {isBest ? (
+                                      <span className="ml-1.5 text-[11px]">best</span>
+                                    ) : null}
                                     <span className="sr-only">{` for run ${i + 1}`}</span>
                                   </td>
                                 );

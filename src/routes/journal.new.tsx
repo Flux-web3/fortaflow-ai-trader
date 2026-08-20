@@ -30,7 +30,10 @@ export const Route = createFileRoute("/journal/new")({
           "Record entry, exit, size, session and which strategy rules you followed to get an adherence score and AI review.",
       },
       { property: "og:title", content: "Log a trade — FortaFlow" },
-      { property: "og:description", content: "Score your execution against your own strategy rules." },
+      {
+        property: "og:description",
+        content: "Score your execution against your own strategy rules.",
+      },
     ],
   }),
   component: NewJournalEntry,
@@ -41,7 +44,10 @@ const instruments = ["EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "BTC/USD", "ETH
 
 function NewJournalEntry() {
   const navigate = useNavigate();
-  const { data: strategies } = useQuery({ queryKey: ["strategies"], queryFn: () => strategyService.list() });
+  const { data: strategies } = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => strategyService.list(),
+  });
 
   const [instrument, setInstrument] = useState("EUR/USD");
   const [direction, setDirection] = useState<Direction>("long");
@@ -59,8 +65,15 @@ function NewJournalEntry() {
 
   const strategy = strategies?.find((s) => s.id === strategyId);
   const ruleList = strategy
-    ? strategy.entryConditions.map((c) => `${c.subject} ${c.operator.replace(/_/g, " ")} ${c.value}`)
-    : ["Traded the planned setup", "Respected the stop loss", "Correct position size", "In-session entry"];
+    ? strategy.entryConditions.map(
+        (c) => `${c.subject} ${c.operator.replace(/_/g, " ")} ${c.value}`,
+      )
+    : [
+        "Traded the planned setup",
+        "Respected the stop loss",
+        "Correct position size",
+        "In-session entry",
+      ];
   const [broken, setBroken] = useState<string[]>([]);
 
   const outcome: TradeOutcome = pnl > 0 ? "win" : pnl < 0 ? "loss" : "breakeven";
@@ -217,9 +230,7 @@ function NewJournalEntry() {
               <PanelHeader
                 title="Rule adherence"
                 subtitle="Tick any rule you broke on this trade"
-                action={
-                  <span className="data-mono text-lg text-primary">{adherenceScore}%</span>
-                }
+                action={<span className="data-mono text-lg text-primary">{adherenceScore}%</span>}
               />
               <ul className="flex flex-col gap-3 pt-5">
                 {ruleList.map((rule) => (
@@ -234,7 +245,10 @@ function NewJournalEntry() {
                       }
                       className="mt-0.5 shrink-0"
                     />
-                    <Label htmlFor={rule} className="min-w-0 text-[13px] font-normal text-on-surface-variant">
+                    <Label
+                      htmlFor={rule}
+                      className="min-w-0 text-[13px] font-normal text-on-surface-variant"
+                    >
                       {rule}
                     </Label>
                   </li>

@@ -44,7 +44,10 @@ const instruments = ["EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "BTC/USD", "ETH
 function NewBacktest() {
   const search = Route.useSearch();
   const navigate = useNavigate();
-  const { data: strategies } = useQuery({ queryKey: ["strategies"], queryFn: () => strategyService.list() });
+  const { data: strategies } = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => strategyService.list(),
+  });
 
   const [strategyId, setStrategyId] = useState(search.strategyId ?? "");
   const [instrument, setInstrument] = useState("EUR/USD");
@@ -91,7 +94,10 @@ function NewBacktest() {
         </Link>
 
         <Panel className="max-w-2xl">
-          <PanelHeader title="Configuration" subtitle="Every run is stored against the strategy version" />
+          <PanelHeader
+            title="Configuration"
+            subtitle="Every run is stored against the strategy version"
+          />
           <div className="grid gap-5 pt-5 md:grid-cols-2">
             <div className="flex flex-col gap-2 md:col-span-2">
               <Label>Strategy</Label>
@@ -143,11 +149,21 @@ function NewBacktest() {
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="start">Period start</Label>
-              <Input id="start" type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} />
+              <Input
+                id="start"
+                type="date"
+                value={periodStart}
+                onChange={(e) => setPeriodStart(e.target.value)}
+              />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="end">Period end</Label>
-              <Input id="end" type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
+              <Input
+                id="end"
+                type="date"
+                value={periodEnd}
+                onChange={(e) => setPeriodEnd(e.target.value)}
+              />
             </div>
 
             <div className="flex flex-col gap-2">

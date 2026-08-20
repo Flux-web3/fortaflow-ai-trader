@@ -139,7 +139,11 @@ function StrategyBuilder() {
               <div className="flex flex-col gap-5 pt-5">
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="strategy-name">Strategy name</Label>
-                  <Input id="strategy-name" value={name} onChange={(e) => setName(e.target.value)} />
+                  <Input
+                    id="strategy-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
                 </div>
 
                 <div>
@@ -175,8 +179,8 @@ function StrategyBuilder() {
               <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
                 <Sparkles className="h-6 w-6 text-on-surface-variant" />
                 <p className="max-w-xs text-[13px] text-on-surface-variant">
-                  Your structured IF / AND / THEN logic tree will appear here once Forta AI parses the
-                  description.
+                  Your structured IF / AND / THEN logic tree will appear here once Forta AI parses
+                  the description.
                 </p>
               </div>
             )}
