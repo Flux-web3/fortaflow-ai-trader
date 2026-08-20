@@ -74,6 +74,12 @@ to debug, so do step 1 first even though it looks like the least interesting.
 
 ## 1. Redirect URLs (2 min)
 
+✅ **Done as of 2026-08-20**, and verified against the live project rather than
+assumed — see *Reading this config back* below for the command. Site URL is
+`https://fortaflow-ai-trader.vercel.app`, and the dev, production and preview
+callbacks are all accepted. The rest of this section is why it matters and what
+still wants tidying.
+
 **Authentication** → URL Configuration → Redirect URLs. Every origin the app is
 served from needs its own entry, or the trip back from the provider is refused:
 
@@ -141,6 +147,62 @@ things identify it as this step rather than anything in `src/`:
 
 Nothing in the app can work around it: an allowlist rejection is decided by
 Supabase before the browser is sent anywhere this code runs.
+
+### Reading this config back without a dashboard login
+
+The dashboard shows Site URL and Redirect URLs on separate scroll positions of the
+same page, which makes "what is actually set" annoyingly hard to state — and the
+allowlist is the one thing you cannot infer from a failing sign-in, because a
+rejection looks identical to a success that went somewhere else.
+
+`/auth/v1/verify` answers both. Given a token it cannot redeem it still honours
+`redirect_to` when that value is allowlisted, and falls back to Site URL when it is
+not, so the `Location` header reports the decision without sending any email or
+consuming anything. Confirmed working 2026-08-20.
+
+**What is Site URL?** Ask with a target that is definitely not on the list; whatever
+comes back is the fallback:
+
+```bash
+curl -s -D - -o /dev/null -H "apikey: <VITE_SUPABASE_ANON_KEY>" \
+  "https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/verify?token=probe-invalid&type=signup&redirect_to=https%3A%2F%2Fexample.invalid%2Fnope" \
+  | grep -i ^location
+```
+
+**Is <some URL> allowlisted?** Pass the real candidate, URL-encoded. Echoed back
+means allowlisted; replaced with Site URL means it is not:
+
+```bash
+curl -s -D - -o /dev/null -H "apikey: <VITE_SUPABASE_ANON_KEY>" \
+  "https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/verify?token=probe-invalid&type=signup&redirect_to=https%3A%2F%2Ffortaflow-ai-trader.vercel.app%2Fauth%2Fcallback" \
+  | grep -i ^location
+```
+
+As of 2026-08-20 Site URL is `https://fortaflow-ai-trader.vercel.app`, and the
+localhost, production-alias and per-deployment callbacks are all accepted.
+
+### Entries worth deleting
+
+Four rows in the allowlist can only ever end a sign-in at a Vercel login page, and
+two of them cannot match anything at all:
+
+```
+https://fortaflow-ai-trader-forta-flow.vercel.app/
+https://fortaflow-ai-trader-forta-flow.vercel.app/**
+https://fortaflow-*-ai-trader-forta-flow.vercel.app
+https://fortaflow-*-ai-trader-forta-flow.vercel.app/**
+```
+
+The first two name an SSO-protected host. The last two put the wildcard inside the
+project name — real deployment hosts are `fortaflow-ai-trader-<hash>-forta-flow`,
+so `fortaflow-*-ai-trader-forta-flow` never matches one. Preview deployments are
+already covered by `https://*-forta-flow.vercel.app/auth/callback`, which is worth
+keeping: it is what lets a logged-in team member finish a sign-in on a preview
+build.
+
+Three rows are load-bearing — `http://localhost:8080/auth/callback` for dev,
+`https://fortaflow-ai-trader.vercel.app/auth/callback` for production, and that
+wildcard for previews.
 
 ## 2. Email confirmation, as a 6-digit code (5 min)
 
