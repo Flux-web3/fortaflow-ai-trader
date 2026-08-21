@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   LineChart,
   Network,
+  Plug,
   Settings,
   UserRound,
 } from "lucide-react";
@@ -21,6 +22,10 @@ export const primaryNav = [
   { to: "/backtests", label: "Backtests", icon: History },
   { to: "/alerts", label: "Alerts", icon: Bell },
   { to: "/analytics", label: "Analytics", icon: LineChart },
+  // Last because it is set up once and then forgotten, unlike everything above it.
+  // Not in MobileTabBar for the same reason — those five slots are for daily use;
+  // the way in on a phone is through Settings.
+  { to: "/accounts", label: "Accounts", icon: Plug },
 ] as const;
 
 export function AppSidebar() {

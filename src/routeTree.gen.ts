@@ -15,6 +15,8 @@ import { Route as CopilotRouteImport } from './routes/copilot'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as AccountsIndexRouteImport } from './routes/accounts.index'
+import { Route as AccountsCallbackRouteImport } from './routes/accounts.callback'
 import { Route as AlertsIndexRouteImport } from './routes/alerts.index'
 import { Route as AlertsAlertIdRouteImport } from './routes/alerts.$alertId'
 import { Route as AlertsNewRouteImport } from './routes/alerts.new'
@@ -60,6 +62,16 @@ const OnboardingRoute = OnboardingRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountsIndexRoute = AccountsIndexRouteImport.update({
+  id: '/accounts/',
+  path: '/accounts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountsCallbackRoute = AccountsCallbackRouteImport.update({
+  id: '/accounts/callback',
+  path: '/accounts/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AlertsIndexRoute = AlertsIndexRouteImport.update({
@@ -151,6 +163,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
+  '/accounts/callback': typeof AccountsCallbackRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -161,6 +174,7 @@ export interface FileRoutesByFullPath {
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
+  '/accounts/': typeof AccountsIndexRoute
   '/alerts/': typeof AlertsIndexRoute
   '/backtests/': typeof BacktestsIndexRoute
   '/journal/': typeof JournalIndexRoute
@@ -175,6 +189,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
+  '/accounts/callback': typeof AccountsCallbackRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -185,6 +200,7 @@ export interface FileRoutesByTo {
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
+  '/accounts': typeof AccountsIndexRoute
   '/alerts': typeof AlertsIndexRoute
   '/backtests': typeof BacktestsIndexRoute
   '/journal': typeof JournalIndexRoute
@@ -200,6 +216,7 @@ export interface FileRoutesById {
   '/dashboard': typeof DashboardRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
+  '/accounts/callback': typeof AccountsCallbackRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -210,6 +227,7 @@ export interface FileRoutesById {
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
+  '/accounts/': typeof AccountsIndexRoute
   '/alerts/': typeof AlertsIndexRoute
   '/backtests/': typeof BacktestsIndexRoute
   '/journal/': typeof JournalIndexRoute
@@ -226,6 +244,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/onboarding'
     | '/settings'
+    | '/accounts/callback'
     | '/alerts/$alertId'
     | '/alerts/new'
     | '/auth/callback'
@@ -236,6 +255,7 @@ export interface FileRouteTypes {
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
+    | '/accounts/'
     | '/alerts/'
     | '/backtests/'
     | '/journal/'
@@ -250,6 +270,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/onboarding'
     | '/settings'
+    | '/accounts/callback'
     | '/alerts/$alertId'
     | '/alerts/new'
     | '/auth/callback'
@@ -260,6 +281,7 @@ export interface FileRouteTypes {
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
+    | '/accounts'
     | '/alerts'
     | '/backtests'
     | '/journal'
@@ -274,6 +296,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/onboarding'
     | '/settings'
+    | '/accounts/callback'
     | '/alerts/$alertId'
     | '/alerts/new'
     | '/auth/callback'
@@ -284,6 +307,7 @@ export interface FileRouteTypes {
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
+    | '/accounts/'
     | '/alerts/'
     | '/backtests/'
     | '/journal/'
@@ -299,6 +323,7 @@ export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRoute
   OnboardingRoute: typeof OnboardingRoute
   SettingsRoute: typeof SettingsRoute
+  AccountsCallbackRoute: typeof AccountsCallbackRoute
   AlertsAlertIdRoute: typeof AlertsAlertIdRoute
   AlertsNewRoute: typeof AlertsNewRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
@@ -309,6 +334,7 @@ export interface RootRouteChildren {
   JournalNewRoute: typeof JournalNewRoute
   StrategiesStrategyIdRoute: typeof StrategiesStrategyIdRoute
   StrategiesNewRoute: typeof StrategiesNewRoute
+  AccountsIndexRoute: typeof AccountsIndexRoute
   AlertsIndexRoute: typeof AlertsIndexRoute
   BacktestsIndexRoute: typeof BacktestsIndexRoute
   JournalIndexRoute: typeof JournalIndexRoute
@@ -359,6 +385,20 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/accounts/': {
+      id: '/accounts/'
+      path: '/accounts'
+      fullPath: '/accounts/'
+      preLoaderRoute: typeof AccountsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/accounts/callback': {
+      id: '/accounts/callback'
+      path: '/accounts/callback'
+      fullPath: '/accounts/callback'
+      preLoaderRoute: typeof AccountsCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/alerts/': {
@@ -483,6 +523,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRoute,
   OnboardingRoute: OnboardingRoute,
   SettingsRoute: SettingsRoute,
+  AccountsCallbackRoute: AccountsCallbackRoute,
   AlertsAlertIdRoute: AlertsAlertIdRoute,
   AlertsNewRoute: AlertsNewRoute,
   AuthCallbackRoute: AuthCallbackRoute,
@@ -493,6 +534,7 @@ const rootRouteChildren: RootRouteChildren = {
   JournalNewRoute: JournalNewRoute,
   StrategiesStrategyIdRoute: StrategiesStrategyIdRoute,
   StrategiesNewRoute: StrategiesNewRoute,
+  AccountsIndexRoute: AccountsIndexRoute,
   AlertsIndexRoute: AlertsIndexRoute,
   BacktestsIndexRoute: BacktestsIndexRoute,
   JournalIndexRoute: JournalIndexRoute,

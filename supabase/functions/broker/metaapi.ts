@@ -1,0 +1,390 @@
+/**
+ * MetaTrader 4 and 5, via MetaApi (metaapi.cloud).
+ *
+ * WHY A BRIDGE AT ALL
+ * MT4 and MT5 have no public retail HTTP API. They are Windows desktop terminals
+ * that speak a proprietary binary protocol to the broker's server, and the only
+ * sanctioned ways in are a DLL that runs inside the terminal or MetaQuotes' own
+ * manager API, which brokers licence and individuals do not get. So there is no
+ * URL a browser — or an Edge Function — can call to read someone's MT account.
+ *
+ * MetaApi runs those terminals as a service and puts a REST API in front of them.
+ * That is the whole reason it is here. The alternatives were a Windows VPS running
+ * MT5 with an expert advisor pushing data out (free, but the trader has to keep a
+ * machine on) and importing an exported statement by hand (free, but not synced).
+ * MetaApi is the only one of the three that satisfies "pulled, synced and
+ * recorded" without asking the trader to run infrastructure.
+ *
+ * WHAT WE HAND OVER, AND WHAT WE KEEP
+ * The trader's login, password and server go to MetaApi once, at connect time,
+ * and are never stored here — see the note on broker_credentials in migration
+ * 0006. What comes back is an account id, and every later request is that id plus
+ * this server's MetaApi token. Ask for the *investor* (read-only) password: it is
+ * enough for everything below and cannot place a trade.
+ *
+ * Endpoints verified against metaapi.cloud/docs on 2026-08-21.
+ */
+
+import {
+  type AccountSnapshot,
+  BrokerError,
+  type NormalisedTrade,
+  requireEnv,
+  toNumber,
+} from "./shared.ts";
+
+const PROVISIONING = "https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai";
+
+/**
+ * The client API is regional and there is no global alias — the host carries the
+ * region, and calling the wrong one answers 404 for an account that exists. The
+ * region a new account is deployed to is chosen by MetaApi unless asked for, so
+ * this is set once, as a secret, and used for both provisioning and reading.
+ */
+const clientHost = () => `https://mt-client-api-v1.${region()}.agiliumtrade.ai`;
+const region = () => Deno.env.get("METAAPI_REGION") ?? "new-york";
+
+const token = () => requireEnv("METAAPI_TOKEN");
+
+/** A fresh 32-character id per provisioning call, as the API requires. */
+function transactionId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function call(
+  host: string,
+  path: string,
+  init: RequestInit & { transaction?: boolean } = {},
+): Promise<{ status: number; body: unknown }> {
+  const headers: Record<string, string> = {
+    "auth-token": token(),
+    Accept: "application/json",
+  };
+  if (init.body) headers["Content-Type"] = "application/json";
+  if (init.transaction) headers["transaction-id"] = transactionId();
+
+  const response = await fetch(`${host}${path}`, { ...init, headers });
+  const text = await response.text();
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text;
+    }
+  }
+  return { status: response.status, body };
+}
+
+/** MetaApi's error bodies carry a `message`; fall back to the raw text. */
+function messageFrom(body: unknown, fallback: string): string {
+  if (typeof body === "string" && body) return body;
+  const message = (body as { message?: unknown } | null)?.message;
+  return typeof message === "string" && message ? message : fallback;
+}
+
+/**
+ * Registers the account with MetaApi and returns its id.
+ *
+ * @throws BrokerError with retryable=true on 202, which is not a failure: MetaApi
+ *   answers it while it works out the broker's own settings, and asks for a retry
+ *   in about a minute. The caller surfaces that as "still connecting" rather than
+ *   as an error, because retrying is the correct next step and the trader has
+ *   nothing to fix.
+ */
+export async function provisionAccount(input: {
+  platform: "mt4" | "mt5";
+  login: string;
+  password: string;
+  server: string;
+  name: string;
+}): Promise<string> {
+  const { status, body } = await call(PROVISIONING, "/users/current/accounts", {
+    method: "POST",
+    transaction: true,
+    body: JSON.stringify({
+      name: input.name,
+      login: input.login,
+      password: input.password,
+      server: input.server,
+      platform: input.platform,
+      // 0 because nothing here places orders. A magic number tags trades opened
+      // through the API so they can be told apart from the trader's own, and there
+      // are none to tag.
+      magic: 0,
+      region: region(),
+    }),
+  });
+
+  if (status === 202) {
+    // The retry this asks for would create a second copy of the account if the
+    // first POST did land, so point the caller at the existing one when it has
+    // appeared. Only when it has not is this genuinely "come back later".
+    const existing = await findAccount(input.login, input.server);
+    if (existing) return existing;
+    throw new BrokerError(
+      "Your broker's settings are still being detected. This takes about a minute the first time anyone connects to this server — press Connect again shortly.",
+      { retryable: true },
+    );
+  }
+
+  if (status === 201 || status === 200) {
+    const id = (body as { id?: unknown } | null)?.id;
+    if (typeof id !== "string") {
+      throw new BrokerError("MetaApi accepted the account but did not return an id.");
+    }
+    return id;
+  }
+
+  // The documented failure codes are worth translating: each one is a different
+  // thing for the trader to go and change, and "400 Bad Request" is none of them.
+  const raw = messageFrom(body, `MetaApi answered ${status}.`);
+  const code = String((body as { id?: unknown } | null)?.id ?? "");
+  const explained: Record<string, string> = {
+    E_SRV_NOT_FOUND:
+      "That server name was not recognised. Copy it exactly as MetaTrader shows it in File → Login to Trade Account, including the part after the dash.",
+    E_AUTH:
+      "The broker rejected that login and password. If you are using your investor (read-only) password, check it has not been reset — changing the master password clears it.",
+    E_SERVER_TIMEZONE:
+      "MetaApi could not determine this broker's server timezone. That needs a provisioning profile on the MetaApi side before the account can connect.",
+    ERR_OTP_REQUIRED:
+      "This account has two-factor authentication switched on, which a connection like this cannot answer. A separate investor password without 2FA is the usual way round it.",
+    E_PASSWORD_CHANGE_REQUIRED:
+      "The broker is demanding a password change before it will allow a login. Sign in with MetaTrader once, set a new password, then reconnect.",
+    E_TRADING_ACCOUNT_DISABLED:
+      "The broker reports this account as disabled, so there is nothing to connect to.",
+  };
+  throw new BrokerError(explained[code] ?? raw);
+}
+
+/**
+ * The id MetaApi already holds for this login and server, if any.
+ *
+ * Needed because provisioning is not idempotent and answers 202 without an id
+ * while it detects the broker's settings. Without this, the retry that 202 asks
+ * for would POST the same account a second time and the trader would be paying
+ * for two copies of it. Filtering happens here rather than in the query string so
+ * it does not depend on which filters the endpoint honours.
+ *
+ * Returns null on any failure: this runs as a precaution before provisioning, and
+ * a lookup that could not be made is not a reason to refuse the connection.
+ */
+export async function findAccount(login: string, server: string): Promise<string | null> {
+  const { status, body } = await call(PROVISIONING, "/users/current/accounts?limit=1000");
+  if (status !== 200 || !Array.isArray(body)) return null;
+
+  const match = (body as { id?: unknown; login?: unknown; server?: unknown }[]).find(
+    (account) => String(account.login ?? "") === login && String(account.server ?? "") === server,
+  );
+  return typeof match?.id === "string" ? match.id : null;
+}
+
+/**
+ * Removes the account from MetaApi.
+ *
+ * Called on disconnect, and the reason it matters is that MetaApi — not this app —
+ * is holding the trader's broker password. Deleting our row without this would
+ * leave those credentials live on a third party the trader thinks they have
+ * disconnected from, and would keep billing them for the account.
+ *
+ * @returns an explanation when it could not be removed, so the caller can say so
+ *   instead of claiming a clean disconnect. Local data is deleted either way:
+ *   refusing to disconnect because a third party is unreachable would trap the
+ *   trader's history here, which is the opposite of what they asked for.
+ */
+export async function deleteAccount(accountId: string): Promise<string | null> {
+  const { status, body } = await call(PROVISIONING, `/users/current/accounts/${accountId}`, {
+    method: "DELETE",
+  });
+  // 404 is success for our purposes — it is already gone.
+  if (status === 204 || status === 200 || status === 404) return null;
+  return messageFrom(body, `MetaApi answered ${status} when removing the account.`);
+}
+
+/**
+ * Asks MetaApi to start the terminal for this account, if it is not already.
+ *
+ * Best-effort and deliberately silent. A newly created account is normally
+ * deployed for you, but an account that was previously undeployed — MetaApi does
+ * that to idle accounts on some plans — answers 404 from the client API until it
+ * is running again, which reads to the trader as "my history vanished". Calling
+ * this on every connect and before a failed sync is cheaper than explaining it.
+ */
+export async function deployAccount(accountId: string): Promise<void> {
+  try {
+    await call(PROVISIONING, `/users/current/accounts/${accountId}/deploy`, { method: "POST" });
+  } catch {
+    // Nothing to report: the sync that follows will say if the account is unreachable.
+  }
+}
+
+export async function accountInformation(accountId: string): Promise<AccountSnapshot> {
+  const { status, body } = await call(
+    clientHost(),
+    `/users/current/accounts/${accountId}/account-information`,
+  );
+
+  if (status === 404) {
+    throw new BrokerError(
+      "MetaApi has not finished starting this account yet. Give it a minute and sync again.",
+      { retryable: true },
+    );
+  }
+  if (status !== 200) throw new BrokerError(messageFrom(body, `MetaApi answered ${status}.`));
+
+  const info = (body ?? {}) as Record<string, unknown>;
+  return {
+    brokerName: typeof info["broker"] === "string" ? info["broker"] : "",
+    currency: typeof info["currency"] === "string" ? info["currency"] : "",
+    balance: toNumber(info["balance"]),
+    equity: toNumber(info["equity"]),
+    leverage: toNumber(info["leverage"]),
+  };
+}
+
+interface Deal {
+  id?: string;
+  positionId?: string;
+  orderId?: string;
+  symbol?: string;
+  type?: string;
+  entryType?: string;
+  price?: number;
+  volume?: number;
+  profit?: number;
+  commission?: number;
+  swap?: number;
+  time?: string;
+  comment?: string;
+}
+
+const PAGE = 1000;
+/**
+ * Two years of history at a thousand deals a page. A cap is needed because an
+ * Edge Function has a wall-clock limit and an account with a hundred thousand
+ * scalps would hit it mid-write; stopping at a known point and reporting it is
+ * better than a timeout that leaves the connection stuck in 'syncing'.
+ */
+const MAX_PAGES = 30;
+
+/**
+ * Every deal in the range, oldest first.
+ *
+ * Deals are not trades. MT records a position as at least two of them — one going
+ * in, one coming out — and the endpoint returns both, plus deposits, withdrawals
+ * and credit adjustments. Pairing happens in toTrades below.
+ */
+async function historyDeals(accountId: string, from: Date, to: Date): Promise<Deal[]> {
+  const base = `/users/current/accounts/${accountId}/history-deals/time/${from.toISOString()}/${to.toISOString()}`;
+  const deals: Deal[] = [];
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const { status, body } = await call(
+      clientHost(),
+      `${base}?offset=${page * PAGE}&limit=${PAGE}`,
+    );
+    if (status === 404) {
+      throw new BrokerError(
+        "MetaApi has not finished starting this account yet. Give it a minute and sync again.",
+        { retryable: true },
+      );
+    }
+    if (status !== 200) throw new BrokerError(messageFrom(body, `MetaApi answered ${status}.`));
+
+    const batch = Array.isArray(body) ? (body as Deal[]) : [];
+    deals.push(...batch);
+    if (batch.length < PAGE) break;
+  }
+
+  return deals;
+}
+
+const isBalanceDeal = (deal: Deal) =>
+  Boolean(deal.type && !["DEAL_TYPE_BUY", "DEAL_TYPE_SELL"].includes(deal.type));
+
+/**
+ * Pairs entry deals with exit deals into one row per closed position.
+ *
+ * The direction is taken from the entry deal, because the closing deal always
+ * carries the opposite side — a long is closed by a sell — and reading the side
+ * off the closing deal would invert every trade in the history. When the entry
+ * deal falls outside the requested window (a position opened months ago and
+ * closed yesterday) the closing side is inverted instead, which is the same
+ * answer by a longer route.
+ */
+function toTrades(deals: Deal[]): NormalisedTrade[] {
+  const entries = new Map<string, Deal>();
+  for (const deal of deals) {
+    if (isBalanceDeal(deal) || !deal.positionId) continue;
+    if (deal.entryType === "DEAL_ENTRY_IN" && !entries.has(deal.positionId)) {
+      entries.set(deal.positionId, deal);
+    }
+  }
+
+  const trades: NormalisedTrade[] = [];
+  for (const deal of deals) {
+    if (!deal.id || !deal.time) continue;
+
+    if (isBalanceDeal(deal)) {
+      // Deposits, withdrawals, credit and corrections. Kept so the balance on the
+      // card reconciles against the trades below it rather than mysteriously
+      // disagreeing with them.
+      trades.push({
+        externalId: deal.id,
+        positionId: "",
+        symbol: "",
+        direction: null,
+        volume: 0,
+        entryPrice: null,
+        exitPrice: null,
+        openedAt: null,
+        closedAt: deal.time,
+        profit: toNumber(deal.profit) ?? 0,
+        commission: toNumber(deal.commission) ?? 0,
+        swap: toNumber(deal.swap) ?? 0,
+        comment: deal.comment ?? deal.type ?? "",
+        raw: deal,
+      });
+      continue;
+    }
+
+    const closing = deal.entryType === "DEAL_ENTRY_OUT" || deal.entryType === "DEAL_ENTRY_OUT_BY";
+    if (!closing) continue;
+
+    const entry = deal.positionId ? entries.get(deal.positionId) : undefined;
+    const side =
+      entry?.type ?? (deal.type === "DEAL_TYPE_BUY" ? "DEAL_TYPE_SELL" : "DEAL_TYPE_BUY");
+
+    trades.push({
+      externalId: deal.id,
+      positionId: deal.positionId ?? "",
+      symbol: deal.symbol ?? "",
+      direction: side === "DEAL_TYPE_BUY" ? "long" : "short",
+      volume: toNumber(deal.volume) ?? 0,
+      entryPrice: entry ? toNumber(entry.price) : null,
+      exitPrice: toNumber(deal.price),
+      openedAt: entry?.time ?? null,
+      closedAt: deal.time,
+      profit: toNumber(deal.profit) ?? 0,
+      // Both costs are the closing deal's own. MT books half the commission on the
+      // way in on some brokers, so the entry deal's share is added when we have it.
+      commission:
+        (toNumber(deal.commission) ?? 0) + (entry ? (toNumber(entry.commission) ?? 0) : 0),
+      swap: (toNumber(deal.swap) ?? 0) + (entry ? (toNumber(entry.swap) ?? 0) : 0),
+      comment: deal.comment ?? "",
+      raw: entry ? { close: deal, open: entry } : deal,
+    });
+  }
+
+  return trades;
+}
+
+export async function pullHistory(
+  accountId: string,
+  from: Date,
+  to: Date,
+): Promise<NormalisedTrade[]> {
+  return toTrades(await historyDeals(accountId, from, to));
+}

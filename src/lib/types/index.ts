@@ -392,3 +392,62 @@ export interface ViolationSummary {
   avgRCost: number;
   totalRCost: number;
 }
+
+/* ---------------- Connected broker accounts ---------------- */
+
+export type BrokerPlatform = "mt4" | "mt5" | "ctrader";
+
+export type BrokerConnectionStatus = "pending" | "connected" | "syncing" | "error" | "disconnected";
+
+/**
+ * A trading account the user has linked, plus the snapshot from its last sync.
+ *
+ * Nothing secret is on this type by design. The MT investor password is held by
+ * MetaApi and never stored here; cTrader's tokens live in a table the browser
+ * cannot read. `externalAccountId` is the provider's own id and is useless
+ * without the server-side credentials that address it.
+ */
+export interface BrokerConnection {
+  id: string;
+  platform: BrokerPlatform;
+  label: string;
+  accountLogin: string;
+  /** MT only — the broker's trading server. Empty for cTrader, which has none. */
+  server: string;
+  isLive: boolean;
+  status: BrokerConnectionStatus;
+  brokerName: string;
+  currency: string;
+  balance: number | null;
+  /** null when the provider only answers with balance, as cTrader does. */
+  equity: number | null;
+  leverage: number | null;
+  lastSyncedAt: string | null;
+  /** A sentence for the user, not a status code. Empty when nothing is wrong. */
+  lastError: string;
+  syncedTrades: number;
+  createdAt: string;
+}
+
+/**
+ * One realised trade as the broker reports it — a read-only mirror, rebuilt on
+ * every sync. Distinct from JournalEntry, which is the trader's own editable
+ * record of the same event.
+ */
+export interface BrokerTrade {
+  id: string;
+  connectionId: string;
+  symbol: string;
+  /** null for deposits, withdrawals and credit adjustments, which have no side. */
+  direction: Direction | null;
+  volume: number;
+  entryPrice: number | null;
+  exitPrice: number | null;
+  openedAt: string | null;
+  closedAt: string;
+  profit: number;
+  commission: number;
+  swap: number;
+  netPnl: number;
+  comment: string;
+}

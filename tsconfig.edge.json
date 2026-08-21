@@ -1,0 +1,45 @@
+{
+  // Type-checks supabase/functions/ — code the app's own tsconfig deliberately
+  // excludes, because it runs on Deno rather than in the browser or in Vite.
+  //
+  // Without this the Edge Function is the one part of the codebase nothing checks:
+  // `tsc --noEmit` never sees it, and a mistake there surfaces as a 500 in
+  // production rather than as a build failure. Run it with `npm run check:edge`.
+  //
+  // Two things make Deno source readable to a Node-installed tsc:
+  //  - `paths` maps the pinned `npm:` specifier onto the copy of the same version
+  //    already in node_modules. It is pinned to 2.112.3 in both places on purpose;
+  //    if they ever drift, this check stops being about the deployed code.
+  //  - `allowImportingTsExtensions` accepts Deno's mandatory `./shared.ts`.
+  //
+  // What it does not do is prove the code runs on Deno. It proves the types line
+  // up, which is the class of mistake that was otherwise going unseen.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+
+    // The same strictness the app is held to. Edge Function code handles money
+    // and untrusted JSON, so it is the last place to relax it.
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+
+    // Empty so Node's globals stay out: `process` and `Buffer` do not exist on
+    // Deno, and letting them resolve here would hide a real runtime failure.
+    "types": [],
+    "paths": {
+      "npm:@supabase/supabase-js@2.112.3": ["./node_modules/@supabase/supabase-js/dist/index.d.mts"]
+    }
+  },
+  "include": ["supabase/functions/**/*.ts", "edge-globals.d.ts"]
+}

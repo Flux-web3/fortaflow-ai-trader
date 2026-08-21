@@ -46,6 +46,13 @@ export {
   DEFAULT_RISK_PCT,
   type TradingPreferences,
 } from "@/lib/services/profileService";
+export {
+  brokerService,
+  platformLabels,
+  type BrokerProviders,
+  type ConnectMtInput,
+  type SyncOutcome,
+} from "@/lib/services/brokerService";
 
 export interface ParsedStrategyDraft {
   name: string;

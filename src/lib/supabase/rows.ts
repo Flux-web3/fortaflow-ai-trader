@@ -6,6 +6,10 @@ import type {
   BacktestMetrics,
   BacktestStatus,
   BacktestTrade,
+  BrokerConnection,
+  BrokerConnectionStatus,
+  BrokerPlatform,
+  BrokerTrade,
   Direction,
   EquityPoint,
   JournalEntry,
@@ -508,5 +512,103 @@ export function toJournalEntryInsert(
     notes: entry.notes,
     market_conditions: entry.marketConditions,
     ai_review: entry.aiReview,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* broker_connections / broker_trades                                  */
+/* ------------------------------------------------------------------ */
+
+export interface BrokerConnectionRow {
+  id: string;
+  platform: BrokerPlatform;
+  label: string;
+  account_login: string;
+  server: string;
+  is_live: boolean;
+  status: BrokerConnectionStatus;
+  broker_name: string;
+  currency: string;
+  balance: number | string | null;
+  equity: number | string | null;
+  leverage: number | null;
+  last_synced_at: string | null;
+  last_error: string;
+  synced_trades: number;
+  created_at: string;
+}
+
+export interface BrokerTradeRow {
+  id: string;
+  connection_id: string;
+  symbol: string;
+  direction: Direction | null;
+  volume: number | string;
+  entry_price: number | string | null;
+  exit_price: number | string | null;
+  opened_at: string | null;
+  closed_at: string;
+  profit: number | string;
+  commission: number | string;
+  swap: number | string;
+  net_pnl: number | string;
+  comment: string;
+}
+
+/**
+ * external_account_id is deliberately absent. It is the provider's handle for the
+ * account and only the Edge Function ever needs it; shipping it to the browser
+ * would put an identifier for someone's live trading account into a page that has
+ * no use for it.
+ */
+export const BROKER_CONNECTION_COLUMNS =
+  "id, platform, label, account_login, server, is_live, status, broker_name, currency, " +
+  "balance, equity, leverage, last_synced_at, last_error, synced_trades, created_at";
+
+export const BROKER_TRADE_COLUMNS =
+  "id, connection_id, symbol, direction, volume, entry_price, exit_price, opened_at, " +
+  "closed_at, profit, commission, swap, net_pnl, comment";
+
+/** null money stays null: "not reported" and "zero" are different on a balance. */
+const money = (value: number | string | null): number | null =>
+  value === null ? null : Number(value);
+
+export function toBrokerConnection(row: BrokerConnectionRow): BrokerConnection {
+  return {
+    id: row.id,
+    platform: row.platform,
+    label: row.label,
+    accountLogin: row.account_login,
+    server: row.server,
+    isLive: row.is_live,
+    status: row.status,
+    brokerName: row.broker_name,
+    currency: row.currency,
+    balance: money(row.balance),
+    equity: money(row.equity),
+    leverage: row.leverage,
+    lastSyncedAt: row.last_synced_at,
+    lastError: row.last_error,
+    syncedTrades: num(row.synced_trades),
+    createdAt: row.created_at,
+  };
+}
+
+export function toBrokerTrade(row: BrokerTradeRow): BrokerTrade {
+  return {
+    id: row.id,
+    connectionId: row.connection_id,
+    symbol: row.symbol,
+    direction: row.direction,
+    volume: num(row.volume),
+    entryPrice: money(row.entry_price),
+    exitPrice: money(row.exit_price),
+    openedAt: row.opened_at,
+    closedAt: row.closed_at,
+    profit: num(row.profit),
+    commission: num(row.commission),
+    swap: num(row.swap),
+    netPnl: num(row.net_pnl),
+    comment: row.comment,
   };
 }

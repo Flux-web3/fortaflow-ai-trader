@@ -1,7 +1,7 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2, Plug } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -142,6 +142,20 @@ function SettingsPage() {
         </Panel>
 
         <StartingBalancePanel />
+
+        {/* The only way to /accounts on a phone: the mobile tab bar has five slots
+            and they are reserved for the pages used daily. */}
+        <Panel>
+          <PanelHeader
+            title="Connected trading accounts"
+            subtitle="Sync your closed trades from MetaTrader 4, MetaTrader 5 or cTrader"
+          />
+          <Button asChild variant="outline" className="mt-5">
+            <Link to="/accounts">
+              <Plug className="h-4 w-4" /> Manage connected accounts
+            </Link>
+          </Button>
+        </Panel>
 
         <Panel>
           <PanelHeader title="Session" subtitle="Sign out of this device" />
