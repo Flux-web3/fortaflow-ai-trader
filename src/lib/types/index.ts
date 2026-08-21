@@ -102,6 +102,14 @@ export interface EquityPoint {
   index: number;
   date: string;
   equity: number;
+  /**
+   * Negative or zero — the distance below the running peak, as a percentage.
+   *
+   * Negative because it is plotted directly as an underwater area chart, and both
+   * producers (the journal curve in lib/analysis and the backtest curve in
+   * lib/backtest/metrics) feed the same component. Note the deliberate contrast with
+   * BacktestMetrics.maxDrawdownPct, which is a positive magnitude.
+   */
   drawdownPct: number;
 }
 
@@ -130,11 +138,60 @@ export interface BacktestMetrics {
   avgR: number;
   avgWin: number;
   avgLoss: number;
+  /** Positive magnitude — a 8.4% peak-to-trough fall is 8.4, not -8.4. */
   maxDrawdownPct: number;
   maxLosingStreak: number;
   maxWinningStreak: number;
   expectancy: number;
   riskReward: number;
+  /** Annualised return over annualised volatility of daily returns, risk-free rate 0. */
+  sharpe: number;
+  /** As Sharpe, but only downside deviation in the denominator. */
+  sortino: number;
+  /** Compound annual growth rate divided by the maximum drawdown that produced it. */
+  calmar: number;
+  /** Compound annual growth rate, as a percentage. */
+  cagr: number;
+}
+
+/** A strategy rule the engine could not measure from price bars. */
+export interface SkippedCondition {
+  id: string;
+  /** The rule as the trader wrote it. */
+  label: string;
+  /** Why it could not be tested, in a sentence they can act on. */
+  reason: string;
+}
+
+/**
+ * How a backtest was produced.
+ *
+ * Stored alongside the metrics because a profit factor with no provenance is a
+ * rumour. Every field here answers a question a trader would be right to ask before
+ * changing how they trade: which of my rules did you ignore, what did you assume
+ * when my stop rule was vague, whose spread is this, and how far back did the data
+ * really go.
+ */
+export interface BacktestDiagnostics {
+  barsTested: number;
+  firstBar: string;
+  lastBar: string;
+  direction: "long" | "short" | "both";
+  /** Each entry rule restated as it was actually tested. */
+  rulesTested: string[];
+  skippedConditions: SkippedCondition[];
+  /** Defaults substituted, simplifications made, anything else worth weighing. */
+  notes: string[];
+  costSummary: string;
+  exitSummary: string;
+  /** Worst drawdown including open positions — what the account actually felt. */
+  maxOpenDrawdownPct: number;
+  /** Signals declined because the stop would have been tighter than the spread. */
+  signalsSkippedForCost: number;
+  /** Which price feed served the bars, e.g. "Yahoo EUR/USD". */
+  sourceLabel?: string;
+  /** Set when the provider could not reach as far back as the trader asked. */
+  dataNotice?: string | null;
 }
 
 export type BacktestStatus = "queued" | "running" | "complete" | "failed";
@@ -158,6 +215,8 @@ export interface Backtest {
   trades: BacktestTrade[];
   sessionBreakdown: { session: Session; trades: number; winRate: number; netR: number }[];
   aiSummary: string;
+  /** How the run was produced. Empty on runs written before provenance was recorded. */
+  diagnostics: BacktestDiagnostics | null;
 }
 
 export interface StrategyDNA {

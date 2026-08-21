@@ -12,9 +12,9 @@ const publishableKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 /**
  * Whether Supabase credentials are present.
  *
- * The services are mid-migration: some still read from src/lib/mock/data.ts.
- * They check this flag so a missing key degrades to mock data on the pages that
- * still have it, rather than blanking the entire app.
+ * Checked by the few features that cannot degrade gracefully without a backend —
+ * price history for a backtest arrives through an Edge Function, so there is nothing
+ * to fall back to — so they can say what is missing instead of failing obscurely.
  */
 export const isSupabaseConfigured = Boolean(url && publishableKey);
 

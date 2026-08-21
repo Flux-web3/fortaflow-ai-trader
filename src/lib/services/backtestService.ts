@@ -7,17 +7,26 @@ import {
   toBacktestTradeInserts,
   type BacktestRow,
 } from "@/lib/supabase/rows";
-import { buildEquityCurve, buildRDistribution, buildTrades } from "@/lib/mock/data";
+import { runBacktest } from "@/lib/backtest/engine";
+import { buildBacktestSummary } from "@/lib/backtest/summary";
+import { marketDataService } from "@/lib/services/marketDataService";
 import { strategyService } from "@/lib/services/strategyService";
-import type { Backtest, Timeframe } from "@/lib/types";
+import type { Backtest, BacktestDiagnostics, Timeframe } from "@/lib/types";
 
 /**
- * Backtests, backed by Supabase.
+ * Backtests: real bars, real replay, real storage.
  *
- * Only persistence moved. The engine that produces the numbers is still the
- * simulator in src/lib/mock/data.ts — run() below invents a plausible result
- * rather than replaying price data. What changed is that the result is now
- * written to Postgres, so it survives a reload and belongs to one account.
+ * `run()` fetches price history through the market-data Edge Function, replays the
+ * strategy's compiled rules over it in `@/lib/backtest/engine`, and writes what came
+ * out. Nothing here invents a number. The engine reports what it could not test
+ * alongside what it could, and that provenance is stored with the run — see
+ * `diagnostics` below.
+ *
+ * Everything happens in the tab. That is the right shape for MVP-length runs (a
+ * couple of years of H1 bars replays in well under a second) and the wrong shape for
+ * the multi-year M1 sweeps the roadmap wants later. The engine is deliberately pure —
+ * no fetch, no Supabase, no clock — so moving it behind a job queue is a change to
+ * this file and not to the mathematics.
  */
 
 function fail(action: string, error: PostgrestError): never {
@@ -43,9 +52,10 @@ export const backtestService = {
    * Trades come along with each run. They are what the DNA profile and the
    * stress test are computed from, and both of those reach the data through this
    * method, so making the caller ask for them separately would only mean two
-   * round trips for the same rows. The engine writes 24 trades per run, so a
-   * library of 50 runs is ~1,200 embedded rows — comfortable. If runs ever
-   * produce hundreds of trades each, split this into a summary list plus a
+   * round trips for the same rows. A real run over a couple of years of H1 bars
+   * produces tens to a few hundred trades, so a library of 50 runs is in the low
+   * thousands of embedded rows — comfortable, but not comfortable forever. Once
+   * multi-year M1 runs land, split this into a summary list plus a
    * trades-by-backtest read rather than paginating the embed.
    */
   async list(strategyId?: string): Promise<Backtest[]> {
@@ -73,27 +83,58 @@ export const backtestService = {
   },
 
   /**
-   * Simulated engine, real storage. Replace the number-generation below with a
-   * call to a backtesting API; the writes either side of it stay as they are.
+   * Fetch the bars, replay the strategy, store the result.
    *
-   * Three statements, in an order chosen so a failure is never silent. The run is
-   * inserted as `running`, its trades are written, and only then is it marked
-   * `complete`. Writing it as `complete` up front would be one round trip cheaper,
-   * but a failed trade insert would leave a run that claims 84 trades and shows an
-   * empty table — and nothing downstream could tell that apart from a real result.
-   * This way the half-written state is labelled as such. The final update doubles
-   * as the read, so the extra statement costs a round trip, not a query.
+   * The order matters twice over.
+   *
+   * Data and computation come *before* the first write. A run that cannot happen —
+   * an instrument the providers do not carry, a window with 30 bars in it, a strategy
+   * whose every rule is untestable — leaves nothing behind. The trader gets the
+   * sentence explaining why and their library stays clean, rather than accumulating
+   * `failed` rows for questions that were never asked properly.
+   *
+   * Then three statements, in an order chosen so a half-written run is never mistaken
+   * for a finished one. The run is inserted as `running`, its trades are written, and
+   * only then is it marked `complete`. Writing it as `complete` up front would be one
+   * round trip cheaper, but a failed trade insert would leave a run that claims 84
+   * trades and shows an empty table — and nothing downstream could tell that apart
+   * from a real result. The final update doubles as the read, so the extra statement
+   * costs a round trip, not a query.
    */
   async run(config: BacktestConfig): Promise<Backtest> {
     const userId = await requireUserId();
     const strategy = await strategyService.get(config.strategyId);
     if (!strategy) throw new Error("Strategy not found");
 
-    const seed = Math.floor(Math.random() * 1000) + 3;
-    const winRate = Math.round((48 + Math.random() * 16) * 10) / 10;
-    const profitFactor = Math.round((1.1 + Math.random() * 0.9) * 100) / 100;
-    const netReturnPct = Math.round((profitFactor - 1) * 120 * 10) / 10;
-    const totalTrades = 70 + Math.floor(Math.random() * 90);
+    const series = await marketDataService.candles({
+      instrument: config.instrument,
+      timeframe: config.timeframe,
+      from: config.periodStart,
+      to: config.periodEnd,
+    });
+
+    // When the provider could not reach as far back as asked, the engine is told the
+    // window it actually got. CAGR divides by elapsed time, and crediting a strategy
+    // with two years of compounding over six months of bars would overstate it by a
+    // factor of four. The requested dates are still what the run is stored under, with
+    // the shortfall recorded in diagnostics.
+    const effectiveStart = series.clampedFrom ?? config.periodStart;
+
+    const result = runBacktest({
+      strategy,
+      candles: series.candles,
+      instrument: config.instrument,
+      initialCapital: config.initialCapital,
+      riskPerTradePct: config.riskPerTradePct,
+      periodStart: effectiveStart,
+      periodEnd: config.periodEnd,
+    });
+
+    const diagnostics: BacktestDiagnostics = {
+      ...result.diagnostics,
+      sourceLabel: series.sourceLabel,
+      dataNotice: series.notice,
+    };
 
     const draft = {
       strategyId: strategy.id,
@@ -106,49 +147,20 @@ export const backtestService = {
       riskPerTradePct: config.riskPerTradePct,
       status: "running" as const,
       runAt: nowIso(),
-      metrics: {
-        totalTrades,
-        winRate,
-        profitFactor,
-        netReturnPct,
-        avgR: Math.round(((winRate / 100) * 2 - (1 - winRate / 100)) * 100) / 100,
-        avgWin: Math.round(300 + Math.random() * 220),
-        avgLoss: -Math.round(180 + Math.random() * 120),
-        maxDrawdownPct: -Math.round((4 + Math.random() * 10) * 10) / 10,
-        maxLosingStreak: 3 + Math.floor(Math.random() * 5),
-        maxWinningStreak: 4 + Math.floor(Math.random() * 6),
-        expectancy: Math.round((profitFactor - 1) * 180 * 100) / 100,
-        riskReward: Math.round((1.4 + Math.random() * 0.9) * 100) / 100,
-      },
-      equityCurve: buildEquityCurve(seed, 180, config.initialCapital, netReturnPct),
-      rDistribution: buildRDistribution(seed),
-      sessionBreakdown: [
-        {
-          session: "London" as const,
-          trades: Math.round(totalTrades * 0.45),
-          winRate: winRate + 6,
-          netR: 24.1,
-        },
-        {
-          session: "New York" as const,
-          trades: Math.round(totalTrades * 0.33),
-          winRate: winRate - 4,
-          netR: 11.2,
-        },
-        {
-          session: "Asia" as const,
-          trades: Math.round(totalTrades * 0.16),
-          winRate: winRate - 14,
-          netR: -1.8,
-        },
-        {
-          session: "Sydney" as const,
-          trades: Math.round(totalTrades * 0.06),
-          winRate: winRate - 20,
-          netR: -0.9,
-        },
-      ],
-      aiSummary: `${strategy.name} v${strategy.version} produced a ${profitFactor.toFixed(2)} profit factor on ${config.instrument} ${config.timeframe}. Performance is concentrated in the London session; the Asia-session subset drags expectancy by roughly 0.08R.`,
+      metrics: result.metrics,
+      equityCurve: result.equityCurve,
+      rDistribution: result.rDistribution,
+      sessionBreakdown: result.sessionBreakdown,
+      aiSummary: buildBacktestSummary({
+        strategyName: strategy.name,
+        strategyVersion: strategy.version,
+        instrument: config.instrument,
+        timeframe: config.timeframe,
+        metrics: result.metrics,
+        sessionBreakdown: result.sessionBreakdown,
+        diagnostics,
+      }),
+      diagnostics,
     };
 
     const supabase = getSupabase();
@@ -161,15 +173,17 @@ export const backtestService = {
     if (insertError) fail("start the backtest", insertError);
     const backtestId = (created as { id: string }).id;
 
-    const { error: tradesError } = await supabase
-      .from("backtest_trades")
-      .insert(toBacktestTradeInserts(buildTrades(seed, 24, config.instrument), backtestId, userId));
+    if (result.trades.length) {
+      const { error: tradesError } = await supabase
+        .from("backtest_trades")
+        .insert(toBacktestTradeInserts(result.trades, backtestId, userId));
 
-    if (tradesError) {
-      // Best effort — the throw below is the outcome that matters, and a status
-      // update that also fails should not replace the error explaining why.
-      await supabase.from("backtests").update({ status: "failed" }).eq("id", backtestId);
-      fail("save the backtest's trades", tradesError);
+      if (tradesError) {
+        // Best effort — the throw below is the outcome that matters, and a status
+        // update that also fails should not replace the error explaining why.
+        await supabase.from("backtests").update({ status: "failed" }).eq("id", backtestId);
+        fail("save the backtest's trades", tradesError);
+      }
     }
 
     const { data, error } = await supabase
@@ -180,6 +194,28 @@ export const backtestService = {
       .single();
 
     if (error) fail("finish the backtest", error);
+
+    // The library lists each strategy with a headline win rate and profit factor.
+    // Those are now this: the strategy's most recent measured result. Best effort on
+    // purpose — the run is saved and returned either way, and a failed stats refresh
+    // is a stale number on a card, not a lost backtest. Written straight to the column
+    // rather than through strategyService because measuring a strategy is not editing
+    // it, and must not bump its version.
+    if (result.trades.length) {
+      await supabase
+        .from("strategies")
+        .update({
+          stats: {
+            trades: result.metrics.totalTrades,
+            winRate: result.metrics.winRate,
+            profitFactor: result.metrics.profitFactor,
+            netReturnPct: result.metrics.netReturnPct,
+            expectancyR: result.metrics.expectancy,
+          },
+        })
+        .eq("id", strategy.id);
+    }
+
     return toBacktest(data as unknown as BacktestRow);
   },
 

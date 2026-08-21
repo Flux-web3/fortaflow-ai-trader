@@ -3,6 +3,7 @@ import type {
   AlertConditionState,
   AlertStatus,
   Backtest,
+  BacktestDiagnostics,
   BacktestMetrics,
   BacktestStatus,
   BacktestTrade,
@@ -206,6 +207,7 @@ export interface BacktestRow {
   r_distribution: RBucket[];
   session_breakdown: Backtest["sessionBreakdown"];
   ai_summary: string;
+  diagnostics: BacktestDiagnostics | null;
   /**
    * Populated by PostgREST's embedding syntax, not a column. Backtest.strategyName
    * is denormalised in TypeScript but normalised in the database, so every read
@@ -221,7 +223,7 @@ export const BACKTEST_TRADE_COLUMNS =
 export const BACKTEST_COLUMNS =
   "id, user_id, strategy_id, strategy_version, instrument, timeframe, period_start, period_end, " +
   "initial_capital, risk_per_trade_pct, status, run_at, metrics, equity_curve, r_distribution, " +
-  `session_breakdown, ai_summary, strategies (name), backtest_trades (${BACKTEST_TRADE_COLUMNS})`;
+  `session_breakdown, ai_summary, diagnostics, strategies (name), backtest_trades (${BACKTEST_TRADE_COLUMNS})`;
 
 export function toBacktestTrade(row: BacktestTradeRow): BacktestTrade {
   return {
@@ -268,6 +270,13 @@ export function toBacktest(row: BacktestRow): Backtest {
       maxWinningStreak: num(metrics.maxWinningStreak),
       expectancy: num(metrics.expectancy),
       riskReward: num(metrics.riskReward),
+      // Runs written before these existed read back as 0, which is the honest
+      // answer — the ratio was never computed for them, and 0 renders as "flat"
+      // rather than as a claim about risk-adjusted return.
+      sharpe: num(metrics.sharpe),
+      sortino: num(metrics.sortino),
+      calmar: num(metrics.calmar),
+      cagr: num(metrics.cagr),
     },
     equityCurve: row.equity_curve ?? [],
     rDistribution: row.r_distribution ?? [],
@@ -279,6 +288,10 @@ export function toBacktest(row: BacktestRow): Backtest {
       .sort((a, b) => a.date.localeCompare(b.date)),
     sessionBreakdown: row.session_breakdown ?? [],
     aiSummary: row.ai_summary,
+    // The column defaults to '{}', so a run predating migration 0007 arrives as an
+    // empty object rather than null. Normalised to null here so the UI has one
+    // "no provenance recorded" case to handle instead of two.
+    diagnostics: row.diagnostics && Object.keys(row.diagnostics).length ? row.diagnostics : null,
   };
 }
 
@@ -304,6 +317,7 @@ export function toBacktestInsert(
     r_distribution: backtest.rDistribution,
     session_breakdown: backtest.sessionBreakdown,
     ai_summary: backtest.aiSummary,
+    diagnostics: backtest.diagnostics,
   };
 }
 

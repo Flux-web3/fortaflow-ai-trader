@@ -1,9 +1,9 @@
 # Supabase setup
 
 Everything in here is Supabase-side setup — settings that live in the project
-rather than in this repository, plus one Edge Function to deploy. The app's code
+rather than in this repository, plus two Edge Functions to deploy. The app's code
 for all of it is already written; until these are done, the affected sign-in
-buttons and the `/accounts` page fail.
+buttons, the `/accounts` page and every backtest fail.
 
 Project ref: `mviixxdgkwjbkqnsozkr` (the host in `VITE_SUPABASE_URL`). That value
 and the anon key are public by design — they are compiled into the JavaScript every
@@ -22,6 +22,7 @@ Run in order, from the SQL Editor (New query → paste → Run). All are idempot
 | `0004_account_equity_and_strategy_names.sql` | **Not yet run.** `profiles.starting_equity`, plus a `strategy_name` snapshot on `journal_entries` and `alerts`                                           |
 | `0005_trading_preferences.sql`               | **Not yet run.** Stores the onboarding answers — markets, styles, risk-per-trade, and the free-text "Other"                                              |
 | `0006_broker_connections.sql`                | **Not yet run.** `broker_connections`, `broker_trades`, `broker_credentials` — see [section 4](#4-connected-trading-accounts-metatrader-4-5-and-ctrader) |
+| `0007_backtest_diagnostics.sql`              | **Not yet run.** `backtests.diagnostics` — what a run actually tested, now that runs replay real bars. See [section 5](#5-price-history-for-backtests)   |
 
 `0001_rollback.sql` drops everything `0001` created. It is for a failed first
 install, not for a project with data in it.
@@ -117,16 +118,20 @@ holding an address nobody can sign in with. Delete those rows when you find them
 
 ---
 
-The four steps below are ordered by what unblocks what. As of 2026-08-21, step 1
+The five steps below are ordered by what unblocks what. As of 2026-08-21, step 1
 (redirect URLs), step 2a/2b (confirmation and custom SMTP) and step 3 (Google) are
-**done**; what is left is migrations `0004`–`0006` above, step **2c** — switching
-the _Confirm signup_ template from a link to `{{ .Token }}` — and the whole of
-step 4 (connected trading accounts), which is new and has not been started. Until
-2c is done mail arrives but contains the wrong thing, and no new account can be
-completed. Nothing outside the dashboard can read which template is in use, so the
-test is to sign up and look at the email. Step 3 fails at its final redirect
-without step 1, which is the most confusing place to debug — worth knowing if the
-allowlist is ever edited.
+**done**; what is left is migrations `0004`–`0007` above, step **2c** — switching
+the _Confirm signup_ template from a link to `{{ .Token }}` — step 4 (connected
+trading accounts), and step 5 (price history), the last two of which are new and
+have not been started. Until 2c is done mail arrives but contains the wrong thing,
+and no new account can be completed. Nothing outside the dashboard can read which
+template is in use, so the test is to sign up and look at the email. Step 3 fails at
+its final redirect without step 1, which is the most confusing place to debug —
+worth knowing if the allowlist is ever edited.
+
+Step 5 is the shortest and unblocks the most: one migration and one deploy, no
+account to open and no key to buy, and without it the Backtest button cannot
+work at all.
 
 ## 1. Redirect URLs (2 min)
 
@@ -713,3 +718,80 @@ the dash — `E_SRV_NOT_FOUND` almost always means a typo there.
   warning: refusing would trap the trader's data here, which is worse.
 - Journal entries are untouched. They are the trader's own writing, not a mirror
   of anything.
+
+---
+
+## 5. Price history for backtests
+
+Two steps, no accounts to open and no keys to buy. Both current price sources are
+keyless.
+
+### a. Run migration `0007_backtest_diagnostics.sql`
+
+Adds one `jsonb` column, `backtests.diagnostics`. Until it exists, every backtest
+read fails — `BACKTEST_COLUMNS` in `src/lib/supabase/rows.ts` selects the column
+by name, so PostgREST rejects the whole query rather than omitting the field.
+
+The column records what a run actually tested: which of the strategy's rules could
+not be measured from price bars, which defaults were substituted for an unparseable
+stop or target, the spread and commission assumed, and the price source and window
+served. It is stored rather than recomputed because the same strategy re-parsed next
+month may skip a different set of rules, and a saved result has to keep explaining
+itself in the terms it was run under.
+
+### b. Deploy the function
+
+```bash
+npx supabase functions deploy market-data
+```
+
+No secrets. Nothing to configure. If a paid provider is added later its key goes
+in `supabase secrets set` and nothing else about the call path changes.
+
+### Why a function at all, when there is no key to hide
+
+Yahoo sends no `Access-Control-Allow-Origin` header, so a browser cannot call it
+whatever the app would prefer — that alone settles it for forex, metals and
+indices. Beyond that, candles are the one thing in this app that is not
+per-account: EUR/USD H1 for last March is the same bytes for every trader, which
+is why the response carries `Cache-Control: public, max-age=300` and a per-user
+request never could.
+
+`verify_jwt` stays at its default of on, but unlike the `broker` function this one
+does no second identity check of its own. There is nothing user-scoped past the
+gateway: the request names an instrument and a date range, the answer is public
+market data, and which bars someone asked for reveals nothing about them.
+
+### What is covered
+
+| Asked for                                                     | Source                   | Notes                                                |
+| ------------------------------------------------------------- | ------------------------ | ---------------------------------------------------- |
+| Forex pairs (`EUR/USD`, `eurusd`, `GBPJPY`)                   | Yahoo `EURUSD=X`         | Volume is always 0 — spot forex has no central tape  |
+| Gold, silver (`XAU/USD`, `XAG/USD`)                           | Yahoo spot               |                                                      |
+| Indices (`US100`, `US500`, `US30`, `GER40`, `UK100`, `JP225`) | Yahoo `^NDX`, `^GSPC`, … |                                                      |
+| Crypto (`BTC/USD`, `ETH/USD`, `SOL/USD`, `XRP/USD`)           | Binance `BTCUSDT`, …     | USD is served as USDT, which is what actually trades |
+
+Anything unrecognised comes back as a sentence naming the instrument rather than
+an empty chart.
+
+### The lookback ceilings are real, and the app says so
+
+Yahoo will not serve fine granularity indefinitely, and asking too far back
+returns an HTTP 422 rather than fewer bars — so the window is clamped **before**
+the request. When that happens the run still goes ahead over the shorter window,
+`diagnostics.dataNotice` says which window was actually tested, and CAGR is
+computed from the served start date rather than the requested one. Crediting a
+strategy with two years of compounding over six months of bars would overstate it
+fourfold.
+
+Measured live on 2026-08-21: `1h` reaches back 730 days (12,530 bars in a single
+request); `5m` at 60 days answers 422; `1d` goes back decades. Binance has no
+ceiling worth modelling but caps a single response at 1,000 bars, so longer runs
+page.
+
+### H4 is not a real interval anywhere
+
+Yahoo has no 4-hour bar and Binance's differs from the one traders mean. H4 is
+fetched as H1 and rolled up in `aggregate()`. This is the only timeframe the
+function synthesises, and it is why `fetchMinutes(timeframe)` exists separately
+from `TIMEFRAME_MINUTES`.

@@ -1,25 +1,34 @@
 import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
-import { toBacktestInsert, toBacktestTradeInserts, toStrategyInsert } from "@/lib/supabase/rows";
-import { mockBacktests, mockStrategies } from "@/lib/mock/data";
+import { toStrategyInsert } from "@/lib/supabase/rows";
+import { starterStrategies } from "@/lib/templates/strategies";
 
 /**
  * Puts a starter library into a brand-new account.
  *
- * A trading journal with nothing in it looks broken rather than empty: every
- * chart is a flat line, the DNA page has no trades to profile, and analytics
- * shows zeroes that read like a bug. So the four demo strategies and their
- * backtests — previously hard-coded into the service layer — are written into the
- * new user's own tables at the end of onboarding. From that moment they are
- * ordinary rows: editable, versionable, deletable, and nobody else's.
+ * A trading journal with nothing in it looks broken rather than empty: no strategy to
+ * open, nothing to backtest, every chart a flat line. So the four templates in
+ * `@/lib/templates/strategies` are written into the new user's own tables at the end of
+ * onboarding. From that moment they are ordinary rows: editable, versionable,
+ * deletable, and nobody else's.
  *
- * Ids are generated here rather than by the database. gen_random_uuid() would
- * mean inserting the strategies, reading back which id landed on which row, and
- * only then being able to write the backtests that reference them — with no
- * natural key to match on for the backtests, whose ids the trades in turn need.
- * Minting the uuids up front turns that into three sequential steps with no
- * read-back at all, and it is what lets the mock catalogue's "str-..." slugs be
- * remapped to real primary keys in one pass.
+ * WHAT IS NOT SEEDED, AND WHY
+ * Backtests. The previous version of this file also inserted four completed runs with
+ * win rates, profit factors, equity curves and 24 trades apiece — all generated from a
+ * seeded random number generator, none of them measured against a single price bar. A
+ * new user's first look at the app showed them a 62.4% win rate on a strategy that had
+ * never been tested. That is not a placeholder, it is a wrong number in the position
+ * where the right one goes, and the trader has no way to tell which they are looking
+ * at.
+ *
+ * So the library now arrives with strategies and no results. The first number in the
+ * account is one the user produced by pressing Run Backtest, and the engine measured
+ * it over real bars. An empty backtest list is honest and takes one click to fill.
+ *
+ * Ids are generated here rather than by the database. gen_random_uuid() would mean
+ * inserting the strategies and then reading back which id landed on which row before
+ * the version-history rows that reference them could be written. Minting the uuids up
+ * front turns that into two writes with no read-back at all.
  */
 
 function fail(action: string, error: PostgrestError): never {
@@ -32,6 +41,8 @@ async function hasLibrary(): Promise<boolean> {
   if (error) fail("check your library", error);
   return (data ?? []).length > 0;
 }
+
+const INITIAL_VERSION = "1.0";
 
 export const seedService = {
   /**
@@ -48,64 +59,52 @@ export const seedService = {
 
     const supabase = getSupabase();
 
-    // The mock catalogue keys everything off slugs ("str-ny-breakout"); the
-    // database keys off uuids. One map, built before any write, translates every
-    // foreign key below.
-    const strategyIds = new Map<string, string>(
-      mockStrategies.map((strategy) => [strategy.id, crypto.randomUUID()]),
-    );
-    const idFor = (slug: string): string | undefined => strategyIds.get(slug);
+    // One timestamp for the whole seed. These strategies came into existence when this
+    // account did, and dating them from a constant in the source would put a
+    // "created 18 months ago" on the first screen a new user sees.
+    const now = new Date().toISOString();
 
-    const { error: strategyError } = await supabase.from("strategies").insert(
-      mockStrategies.map((strategy) => ({
-        id: idFor(strategy.id)!,
-        ...toStrategyInsert(strategy, userId),
-      })),
-    );
+    const rows = starterStrategies.map((template) => {
+      const { changeSummary, ...strategy } = template;
+      return {
+        id: crypto.randomUUID(),
+        changeSummary,
+        insert: toStrategyInsert(
+          {
+            ...strategy,
+            version: INITIAL_VERSION,
+            createdAt: now,
+            updatedAt: now,
+            // Zeroed on purpose. The library card shows dashes until the strategy has
+            // been backtested, at which point backtestService writes the measured
+            // figures here.
+            stats: { trades: 0, winRate: 0, profitFactor: 0, netReturnPct: 0, expectancyR: 0 },
+          },
+          userId,
+        ),
+      };
+    });
+
+    const { error: strategyError } = await supabase
+      .from("strategies")
+      .insert(rows.map((row) => ({ id: row.id, ...row.insert })));
     if (strategyError) fail("create your starter strategies", strategyError);
 
-    // Version history and backtests both reference strategies and nothing else,
-    // so they can go in together. Trades have to wait for the backtest ids.
-    const versionRows = mockStrategies.flatMap((strategy) =>
-      strategy.versions.map((version) => ({
-        strategy_id: idFor(strategy.id)!,
+    const { error: versionError } = await supabase.from("strategy_versions").insert(
+      rows.map((row) => ({
+        strategy_id: row.id,
         user_id: userId,
-        version: version.version,
-        change_summary: version.changeSummary,
-        created_at: version.createdAt,
-        win_rate_snapshot: version.winRateSnapshot ?? null,
-        net_return_snapshot: version.netReturnSnapshot ?? null,
+        version: INITIAL_VERSION,
+        change_summary: row.changeSummary,
+        created_at: now,
+        // No snapshots: a version's win rate is what a backtest of that version
+        // measured, and nothing has been measured yet.
+        win_rate_snapshot: null,
+        net_return_snapshot: null,
       })),
     );
+    if (versionError) fail("create your version history", versionError);
 
-    // Backtests whose strategy is not in the catalogue are skipped rather than
-    // inserted with a dangling reference — the foreign key would reject them
-    // anyway, and taking the whole seed down with it would be a poor trade.
-    const seedableBacktests = mockBacktests.filter((backtest) => idFor(backtest.strategyId));
-    const backtestIds = new Map<string, string>(
-      seedableBacktests.map((backtest) => [backtest.id, crypto.randomUUID()]),
-    );
-
-    const [versionResult, backtestResult] = await Promise.all([
-      supabase.from("strategy_versions").insert(versionRows),
-      supabase.from("backtests").insert(
-        seedableBacktests.map((backtest) => ({
-          id: backtestIds.get(backtest.id)!,
-          ...toBacktestInsert({ ...backtest, strategyId: idFor(backtest.strategyId)! }, userId),
-        })),
-      ),
-    ]);
-    if (versionResult.error) fail("create your version history", versionResult.error);
-    if (backtestResult.error) fail("create your starter backtests", backtestResult.error);
-
-    const tradeRows = seedableBacktests.flatMap((backtest) =>
-      toBacktestTradeInserts(backtest.trades, backtestIds.get(backtest.id)!, userId),
-    );
-    if (tradeRows.length) {
-      const { error: tradeError } = await supabase.from("backtest_trades").insert(tradeRows);
-      if (tradeError) fail("create your starter trades", tradeError);
-    }
-
-    return mockStrategies.length;
+    return rows.length;
   },
 };

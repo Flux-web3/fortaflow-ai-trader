@@ -11,9 +11,9 @@ import type { AnalyticsSnapshot, DashboardSnapshot } from "@/lib/types";
  * the trades and derives everything in one place rather than storing rolled-up
  * figures that would go stale the moment a trade is edited.
  *
- * Both snapshots used to come from two fixed objects in src/lib/mock/data.ts —
- * every account, new or not, was shown the same $124,592 balance, 142 trades and
- * "London edge is outpacing New York" insight.
+ * Both snapshots used to come from two fixed objects in a sample-data module — every
+ * account, new or not, was shown the same $124,592 balance, 142 trades and "London
+ * edge is outpacing New York" insight. That module no longer exists.
  */
 
 export const analyticsService = {
