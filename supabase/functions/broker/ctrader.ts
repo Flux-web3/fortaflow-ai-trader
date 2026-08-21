@@ -71,12 +71,25 @@ export interface CTraderTokens {
   expiresAt: string | null;
 }
 
+/**
+ * The consent screen to send the trader to.
+ *
+ * A grant covers the accounts that exist when it is given, and only those. Any
+ * account the trader opens afterwards is invisible to an existing token, however
+ * long it stays valid — the docs are explicit that they have to come back through
+ * this same URI for the new one to be included. So "Connect cTrader" stays
+ * available on /accounts after the first connection rather than disappearing once
+ * one account is linked: running it again is the documented fix, and the upsert on
+ * the other side makes a repeat grant harmless.
+ */
 export function authorizeUrl(redirectUri: string): string {
   const params = new URLSearchParams({
     client_id: app().clientId,
     redirect_uri: redirectUri,
-    // View-only. `trading` would also grant order placement, which nothing here
-    // does and which turns a read-only integration into a liability.
+    // View-only, and enforced by Spotware rather than by us: with this scope the
+    // docs say an app "will be able to access account information and statistics"
+    // but "performing trading operations will be impossible". `trading` is the
+    // alternative and grants order placement, which nothing here wants.
     scope: "accounts",
     // Drops the header and footer from the consent screen, which matters on a phone.
     product: "web",

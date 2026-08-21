@@ -294,6 +294,8 @@ function AccountsPage() {
                 <p className="text-[12px] leading-relaxed text-on-surface-variant">
                   cTrader asks you to sign in on its own site — no password is typed here. FortaFlow
                   requests view-only access, so it can read your history and cannot place a trade.
+                  If you open another cTrader account later, authorise again to add it — a grant
+                  only covers the accounts you already had.
                 </p>
               </div>
               <Button onClick={connectCtrader} disabled={busy === "connect"} className="self-start">

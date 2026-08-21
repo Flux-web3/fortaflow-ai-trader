@@ -19,8 +19,25 @@
  * The trader's login, password and server go to MetaApi once, at connect time,
  * and are never stored here — see the note on broker_credentials in migration
  * 0006. What comes back is an account id, and every later request is that id plus
- * this server's MetaApi token. Ask for the *investor* (read-only) password: it is
- * enough for everything below and cannot place a trade.
+ * this server's MetaApi token.
+ *
+ * READ-ONLY, AND WHAT ACTUALLY ENFORCES THAT
+ * This integration exists to read: closed trades, and the balance/equity figures
+ * that go with them. It does not place, modify or close orders, and no function
+ * below calls MetaApi's trade endpoint — that is the whole of the guarantee this
+ * file can make on its own, and on its own it is only a promise in a comment.
+ *
+ * MetaApi cannot back it up. Checked on 2026-08-21, both docs/client/restApi/auth
+ * and docs/provisioning/auth describe a single account-wide `auth-token` and
+ * nothing else: no scopes, no roles, no read-only variant. So METAAPI_TOKEN can
+ * trade every account under the subscription whether we call that endpoint or not,
+ * which is why it is a function secret that no browser ever sees.
+ *
+ * The thing that does enforce it is the *investor* password, which is why the UI
+ * asks for that one and says so. A broker issues it as a read-only credential and
+ * its own server refuses orders placed with it — so trading stays impossible even
+ * with a full-access token, and that refusal comes from the broker rather than
+ * from us. Being unable to narrow the token is the reason this matters.
  *
  * Endpoints verified against metaapi.cloud/docs on 2026-08-21.
  */
@@ -86,7 +103,14 @@ function messageFrom(body: unknown, fallback: string): string {
 }
 
 /**
- * Registers the account with MetaApi and returns its id.
+ * Registers an account the trader already has, and returns MetaApi's id for it.
+ *
+ * "Account" is MetaApi's word for a stored connection to a trading account, and
+ * POSTing to /accounts creates one of those — not a trading account. Nothing here
+ * opens anything with a broker: the login, password and server this is given have
+ * to identify an account that already exists, and the call fails with E_AUTH or
+ * E_SRV_NOT_FOUND if they do not. Signing traders up with brokers is not something
+ * this app does.
  *
  * @throws BrokerError with retryable=true on 202, which is not a failure: MetaApi
  *   answers it while it works out the broker's own settings, and asks for a retry

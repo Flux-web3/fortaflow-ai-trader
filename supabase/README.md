@@ -495,6 +495,40 @@ Unlike sections 1–3, this one is **not** just dashboard clicking. It needs a
 migration, two third-party accounts, five secrets and one deploy. None of it is
 running yet as of 2026-08-21.
 
+### Read-only, and what enforces it
+
+FortaFlow reads. It pulls closed trades and the balance, equity and leverage
+figures that go with them. It does not place, modify or close orders, and it does
+not open accounts with brokers — a trader connects an account they already have.
+
+Worth being precise about how that is guaranteed, because the two platforms
+guarantee it differently:
+
+| Platform   | Enforced by                                                        |
+| ---------- | ------------------------------------------------------------------ |
+| cTrader    | **Spotware.** The `accounts` scope is view-only.                   |
+| MetaTrader | **The broker,** via the investor password. Not by MetaApi's token. |
+
+For cTrader the platform does the work. With the `accounts` scope the docs say an
+app "will be able to access account information and statistics" but "performing
+trading operations will be impossible", so the restriction holds regardless of
+what our code asks for.
+
+MetaTrader has no equivalent. Checked on 2026-08-21, MetaApi documents a single
+account-wide `auth-token` with no scopes, roles or read-only variant, so
+`METAAPI_TOKEN` is capable of trading every account under the subscription even
+though nothing in FortaFlow calls a trade endpoint. Two things close that gap, and
+the second is the one that actually counts:
+
+1. No code path in `supabase/functions/broker/` places an order. Real, but it is a
+   property of our code, and code changes.
+2. **The trader connects with their investor password,** which the broker issues
+   as read-only and its own server refuses orders on. That holds even if the token
+   leaked or the code changed, because the refusal comes from the broker.
+
+So the investor password is not a nicety in the UI copy — it is the enforcement
+mechanism for MetaTrader. The `/accounts` page asks for it by name and says why.
+
 ### What runs where, and why
 
 |                              | Runs in                  | Holds                                      |
@@ -502,9 +536,10 @@ running yet as of 2026-08-21.
 | `/accounts` page             | the browser              | nothing secret; reads its own rows via RLS |
 | `supabase/functions/broker/` | a Supabase Edge Function | all five secrets below                     |
 
-Three things can never be in the browser bundle: the MetaApi token (it can read
-_and trade_ every account under the subscription), the cTrader client secret, and
-the trader's own broker password. That alone would justify a server.
+Three things can never be in the browser bundle: the MetaApi token (which _could_
+trade every account under the subscription, since MetaApi issues no read-only
+variant), the cTrader client secret, and the trader's own broker password. That
+alone would justify a server.
 
 cTrader forces it a second time. Its API is not REST — it is a socket, and the
 JSON flavour listens on **port 5036**. A runtime that only permits outbound HTTPS
@@ -537,6 +572,13 @@ terminal itself somewhere and talking to it, which is what MetaApi rents out.
 
 Sign up at `https://metaapi.cloud`, then **Settings → API access tokens → new
 token**. Copy the token once; it is not shown again.
+
+Do not go hunting for a read-only option on that screen — as of 2026-08-21 MetaApi
+does not document one, and the token you get can trade. Keep it only as a function
+secret, and rely on the investor password for the read-only guarantee (see
+_Read-only, and what enforces it_ above). If their token screen has since grown a
+scope or permission selector, use the narrowest one that still allows reading
+account information and history deals.
 
 Pricing as shown on their site on 2026-08-21:
 
@@ -591,6 +633,13 @@ fails.
 The requested scope is `accounts`, which is view-only — cTrader itself refuses
 order placement on a token issued for it. Traders type no password into FortaFlow
 for cTrader at all; they authorise on cTrader's own domain and come back.
+
+One behaviour to expect in support: **a grant only covers the accounts that existed
+when it was given.** A cTrader account opened afterwards will not appear, no matter
+how long the token stays valid, and the documented fix is to send the trader back
+through the same authorisation URI. That is why _Authorise with cTrader_ stays on
+`/accounts` after the first connection — re-running it is the remedy, and repeat
+grants are harmless because connections are upserted.
 
 ### d. Set the five secrets on the function
 
