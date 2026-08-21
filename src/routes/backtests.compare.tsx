@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft, Sparkles, Trophy } from "lucide-react";
+import { ArrowLeft, Scale, Trophy } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
@@ -19,12 +19,13 @@ export const Route = createFileRoute("/backtests/compare")({
       {
         name: "description",
         content:
-          "Put two or three strategy runs side by side: overlaid equity curves, a full metric matrix and an AI verdict on which edge is stronger.",
+          "Put two or three strategy runs side by side: overlaid equity curves, a full metric matrix including risk-adjusted ratios, and a ranking that shows its own working.",
       },
       { property: "og:title", content: "Compare Backtests — FortaFlow" },
       {
         property: "og:description",
-        content: "Side-by-side strategy comparison with overlaid equity curves and an AI verdict.",
+        content:
+          "Side-by-side strategy comparison with overlaid equity curves and a metric matrix.",
       },
     ],
   }),
@@ -76,6 +77,33 @@ const rows: Row[] = [
     label: "Max drawdown",
     value: (b) => percent(b.metrics.maxDrawdownPct),
     num: (b) => b.metrics.maxDrawdownPct,
+    // Lower is better. This read `true` and so highlighted the deepest drawdown in
+    // the row as the best value — maxDrawdownPct is a positive magnitude, not a
+    // negative one, so the larger number is the worse outcome.
+    higherIsBetter: false,
+  },
+  {
+    label: "CAGR",
+    value: (b) => percent(b.metrics.cagr, { sign: true }),
+    num: (b) => b.metrics.cagr,
+    higherIsBetter: true,
+  },
+  {
+    label: "Sharpe",
+    value: (b) => b.metrics.sharpe.toFixed(2),
+    num: (b) => b.metrics.sharpe,
+    higherIsBetter: true,
+  },
+  {
+    label: "Sortino",
+    value: (b) => b.metrics.sortino.toFixed(2),
+    num: (b) => b.metrics.sortino,
+    higherIsBetter: true,
+  },
+  {
+    label: "Calmar",
+    value: (b) => b.metrics.calmar.toFixed(2),
+    num: (b) => b.metrics.calmar,
     higherIsBetter: true,
   },
   {
@@ -91,7 +119,15 @@ const rows: Row[] = [
     higherIsBetter: false,
   },
   { label: "Total trades", value: (b) => String(b.metrics.totalTrades) },
+  // Comparing a run that tested every rule against one that silently dropped two of
+  // them is comparing two different strategies. The count belongs in the matrix for
+  // the same reason the period does.
+  {
+    label: "Rules not tested",
+    value: (b) => (b.diagnostics ? String(b.diagnostics.skippedConditions.length) : "not recorded"),
+  },
   { label: "Period", value: (b) => `${shortDate(b.periodStart)} – ${shortDate(b.periodEnd)}` },
+  { label: "Price source", value: (b) => b.diagnostics?.sourceLabel ?? "not recorded" },
 ];
 
 function CompareBacktests() {
@@ -216,10 +252,34 @@ function CompareBacktests() {
                 </Panel>
 
                 {verdict ? (
-                  <Panel className="border-primary/30 bg-primary/5">
+                  <Panel
+                    className={cn(
+                      verdict.provisional
+                        ? "border-warning/40 bg-warning/5"
+                        : "border-primary/30 bg-primary/5",
+                    )}
+                  >
                     <div className="flex items-center gap-2">
-                      <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-                      <span className="label-caps text-primary">Forta AI verdict</span>
+                      <Scale
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          verdict.provisional ? "text-warning" : "text-primary",
+                        )}
+                      />
+                      {/*
+                        "Ranking" and not "AI verdict": comparisonService.score is a
+                        weighted sum of this run's own metrics, and calling arithmetic a
+                        verdict invites more trust than a weighting nobody agreed on
+                        deserves.
+                      */}
+                      <span
+                        className={cn(
+                          "label-caps",
+                          verdict.provisional ? "text-warning" : "text-primary",
+                        )}
+                      >
+                        {verdict.provisional ? "Provisional ranking" : "Ranking"}
+                      </span>
                     </div>
                     <h3 className="mt-3 font-display text-base font-semibold text-on-surface">
                       {verdict.headline}

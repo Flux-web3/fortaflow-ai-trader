@@ -233,19 +233,42 @@ export interface ComparisonVerdict {
   headline: string;
   body: string;
   notes: string[];
+  /** True when the sample is too small for the ranking to mean much. */
+  provisional: boolean;
 }
 
-/** Ranks compared runs on a blended score. Swap for a real model/analysis later. */
+/**
+ * Ranks compared runs, so the matrix can point at one of them.
+ *
+ * The previous scoring function added `maxDrawdownPct` to the total. That metric is
+ * a positive magnitude, so the arithmetic rewarded pain: of two otherwise identical
+ * runs, the one that fell 40% peak-to-trough outranked the one that fell 5%, and the
+ * trophy went to the strategy a trader would have abandoned. It subtracts now.
+ *
+ * WHY THE WEIGHTS ARE SMALL AND THE CAVEAT IS LOUD
+ * There is no correct weighting of profit factor against drawdown — the trade-off is
+ * the trader's risk appetite, which this code does not know. So the score exists to
+ * order the column headers, not to settle the question, and `provisional` is set
+ * whenever the sample is thin enough that the ordering is mostly noise.
+ *
+ * Profit factor is capped at 5. Uncapped, a run of three trades with no losers has
+ * an infinite profit factor and wins every comparison it appears in.
+ *
+ * Small samples are shrunk toward zero rather than excluded. A 12-trade run is
+ * evidence, just weak evidence, and hiding it would be worse than discounting it.
+ */
+const MEANINGFUL_SAMPLE = 30;
+
 export const comparisonService = {
   score(backtest: Backtest): number {
     const m = backtest.metrics;
-    return (
-      m.profitFactor * 30 +
+    const confidence = Math.min(1, m.totalTrades / MEANINGFUL_SAMPLE);
+    const raw =
+      Math.min(m.profitFactor, 5) * 20 +
       m.netReturnPct * 0.6 +
-      m.winRate * 0.4 +
-      m.maxDrawdownPct * 1.2 +
-      m.avgR * 12
-    );
+      m.avgR * 12 -
+      m.maxDrawdownPct * 1.2;
+    return raw * confidence;
   },
 
   async verdict(ids: string[]): Promise<ComparisonVerdict | null> {
@@ -256,19 +279,58 @@ export const comparisonService = {
     );
     const best = ranked[0]!;
     const worst = ranked[ranked.length - 1]!;
+    const totalTrades = runs.reduce((sum, run) => sum + run.metrics.totalTrades, 0);
+    const smallest = Math.min(...runs.map((run) => run.metrics.totalTrades));
+    const provisional = smallest < MEANINGFUL_SAMPLE;
+
+    const name = (run: Backtest) => `${run.strategyName} v${run.strategyVersion}`;
+    const drawdownGap = best.metrics.maxDrawdownPct - worst.metrics.maxDrawdownPct;
+
     const notes = [
-      `${best.strategyName} v${best.strategyVersion} leads on profit factor (${best.metrics.profitFactor.toFixed(2)} vs ${worst.metrics.profitFactor.toFixed(2)}).`,
-      `Drawdown spread is ${Math.abs(best.metrics.maxDrawdownPct - worst.metrics.maxDrawdownPct).toFixed(1)} points — the deeper curve needs a smaller position size to match risk.`,
-      `Expectancy per trade differs by ${Math.abs(best.metrics.avgR - worst.metrics.avgR).toFixed(2)}R across ${runs.reduce((s, r) => s + r.metrics.totalTrades, 0)} simulated trades.`,
+      `Profit factor: ${best.metrics.profitFactor.toFixed(2)} for ${name(best)} against ` +
+        `${worst.metrics.profitFactor.toFixed(2)} for ${name(worst)}.`,
+      drawdownGap <= 0
+        ? `${name(best)} also held the shallower drawdown, by ${Math.abs(drawdownGap).toFixed(1)} points.`
+        : `${name(best)} got there through a deeper drawdown — ${Math.abs(drawdownGap).toFixed(1)} ` +
+          `points more than ${name(worst)}. Matching the risk means sizing it smaller.`,
+      `Expectancy per trade differs by ${Math.abs(best.metrics.avgR - worst.metrics.avgR).toFixed(2)}R ` +
+        `over ${totalTrades} trades in total.`,
     ];
+
+    // Only claimed when it is the actual reason. The old version asserted a higher
+    // win rate or a larger average winner as though those were the only two options,
+    // and named one of them even when both runs were level on both.
+    const winRateGap = best.metrics.winRate - worst.metrics.winRate;
+    const avgWinGap = best.metrics.avgWin - worst.metrics.avgWin;
+    const driver =
+      Math.abs(winRateGap) < 1 && Math.abs(avgWinGap) < 1
+        ? "The two are close on both win rate and average winner, so the gap comes from the tails rather than the typical trade"
+        : winRateGap >= 1
+          ? `It wins more often — ${percentPoints(winRateGap)} more of its trades closed green`
+          : avgWinGap > 0
+            ? "It wins less often but its winners are larger"
+            : "It leads on the blended score without leading on either win rate or average winner, which usually means a shallower drawdown carrying it";
+
     return {
       winnerId: best.id,
-      headline: `${best.strategyName} v${best.strategyVersion} is the stronger run`,
-      body: `On a blended score of profit factor, net return, win rate and drawdown, ${best.strategyName} v${best.strategyVersion} on ${best.instrument} ${best.timeframe} outperforms ${worst.strategyName} v${worst.strategyVersion}. The edge comes mainly from ${best.metrics.winRate >= worst.metrics.winRate ? "a higher win rate" : "a larger average winner"}, and it holds that edge with ${Math.abs(best.metrics.maxDrawdownPct) <= Math.abs(worst.metrics.maxDrawdownPct) ? "shallower" : "deeper"} drawdowns. Sample sizes differ, so treat this as directional rather than conclusive.`,
+      headline: `${name(best)} ranks higher on this comparison`,
+      body:
+        `Scored on profit factor, net return, expectancy and drawdown, ${name(best)} on ` +
+        `${best.instrument} ${best.timeframe} comes out above ${name(worst)}. ${driver}. ` +
+        (provisional
+          ? `Treat the ranking as provisional: the smaller run here has ${smallest} ` +
+            `${smallest === 1 ? "trade" : "trades"}, and below about ${MEANINGFUL_SAMPLE} the ` +
+            `ordering can flip on a handful of them.`
+          : `There is no universally right weighting of return against drawdown — that ` +
+            `trade-off is yours, so read the matrix rather than the ranking if the two runs ` +
+            `differ on which they favour.`),
       notes,
+      provisional,
     };
   },
 };
+
+const percentPoints = (value: number) => `${Math.abs(value).toFixed(1)} percentage points`;
 
 /* ------------------------------------------------------------------ */
 /* Stress testing and Strategy DNA                                     */
