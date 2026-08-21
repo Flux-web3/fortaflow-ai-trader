@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { authService, type SignUpResult } from "@/lib/services/authService";
+import { authService, type OAuthProvider, type SignUpResult } from "@/lib/services/authService";
 import { seedService } from "@/lib/services/seedService";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
 import type { AuthUser } from "@/lib/types";
@@ -20,7 +20,7 @@ interface AuthContextValue {
   signUpWithEmail: (email: string, password: string) => Promise<SignUpResult>;
   confirmSignUpCode: (email: string, token: string) => Promise<AuthUser>;
   resendSignUpCode: (email: string) => Promise<void>;
-  signInWithProvider: (provider: "google" | "apple") => Promise<void>;
+  signInWithProvider: (provider: OAuthProvider) => Promise<void>;
   completeOnboarding: () => Promise<void>;
   signOut: () => Promise<void>;
 }
@@ -84,7 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await authService.resendSignUpCode(email);
   }, []);
 
-  const signInWithProvider = useCallback(async (provider: "google" | "apple") => {
+  const signInWithProvider = useCallback(async (provider: OAuthProvider) => {
     // Redirects away from the page; the session arrives via onAuthStateChange.
     await authService.signInWithProvider(provider);
   }, []);

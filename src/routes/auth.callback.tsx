@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 
 /**
- * Where Google and Apple send the visitor back to.
+ * Where Google sends the visitor back to.
  *
  * A dedicated landing route rather than sending them straight to /dashboard. Two
  * reasons, and both are things the dashboard cannot do:

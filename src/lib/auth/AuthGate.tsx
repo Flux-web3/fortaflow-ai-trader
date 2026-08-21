@@ -8,8 +8,8 @@ import type { AuthUser } from "@/lib/types";
  *  later is protected the moment its file exists — forgetting this table fails closed.
  *
  *  /auth/callback has to be here even though it exists only to *produce* a session: the visitor
- *  arrives back from Google or Apple with a code in the URL and no session yet, and gating that
- *  path would bounce them to sign-in before the code could be exchanged. The route redirects the
+ *  arrives back from Google with a code in the URL and no session yet, and gating that path
+ *  would bounce them to sign-in before the code could be exchanged. The route redirects the
  *  moment the session lands, so nothing behind the gate is reachable through it. */
 const publicPaths = new Set(["/", "/auth/callback"]);
 

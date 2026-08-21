@@ -1,8 +1,9 @@
 # Supabase setup
 
-Everything in here is dashboard configuration — settings that live in the Supabase
-project, not in this repository. The app's code for all of it is already written;
-until these are done, the affected sign-in buttons fail.
+Everything in here is Supabase-side setup — settings that live in the project
+rather than in this repository, plus one Edge Function to deploy. The app's code
+for all of it is already written; until these are done, the affected sign-in
+buttons and the `/accounts` page fail.
 
 Project ref: `mviixxdgkwjbkqnsozkr` (the host in `VITE_SUPABASE_URL`). That value
 and the anon key are public by design — they are compiled into the JavaScript every
@@ -13,12 +14,14 @@ or in this file.
 
 Run in order, from the SQL Editor (New query → paste → Run). All are idempotent.
 
-| File | What it does |
-| --- | --- |
-| `0001_initial_schema.sql` | Tables, RLS policies, the `on_auth_user_created` trigger |
-| `0002_profile_hardening.sql` | Stops a profile failure aborting signup |
-| `0003_profile_name_derivation.sql` | Readable display names and two-letter initials |
-| `0004_account_equity_and_strategy_names.sql` | **Not yet run.** `profiles.starting_equity`, plus a `strategy_name` snapshot on `journal_entries` and `alerts` |
+| File                                         | What it does                                                                                                                                             |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0001_initial_schema.sql`                    | Tables, RLS policies, the `on_auth_user_created` trigger                                                                                                 |
+| `0002_profile_hardening.sql`                 | Stops a profile failure aborting signup                                                                                                                  |
+| `0003_profile_name_derivation.sql`           | Readable display names and two-letter initials                                                                                                           |
+| `0004_account_equity_and_strategy_names.sql` | **Not yet run.** `profiles.starting_equity`, plus a `strategy_name` snapshot on `journal_entries` and `alerts`                                           |
+| `0005_trading_preferences.sql`               | **Not yet run.** Stores the onboarding answers — markets, styles, risk-per-trade, and the free-text "Other"                                              |
+| `0006_broker_connections.sql`                | **Not yet run.** `broker_connections`, `broker_trades`, `broker_credentials` — see [section 4](#4-connected-trading-accounts-metatrader-4-5-and-ctrader) |
 
 `0001_rollback.sql` drops everything `0001` created. It is for a failed first
 install, not for a project with data in it.
@@ -33,7 +36,7 @@ curl -s -H "apikey: <VITE_SUPABASE_ANON_KEY>" -H "Authorization: Bearer <VITE_SU
 ```
 
 ```json
-{"code":"42703","message":"column profiles.starting_equity does not exist"}
+{ "code": "42703", "message": "column profiles.starting_equity does not exist" }
 ```
 
 `journal_entries.strategy_name` and `alerts.strategy_name` answer the same way.
@@ -49,19 +52,28 @@ instead of breaking.
 
 Read from `GET /auth/v1/settings`, which reports this project's live auth config:
 
-| Setting | Value | Needs action |
-| --- | --- | --- |
-| `external.email` | `true` | — |
-| `external.google` | `true` | Done — [Google is enabled](#3-google-10-min) |
-| `external.apple` | **`false`** | Yes — [enable Apple](#4-apple-30-min) |
-| `mailer_autoconfirm` | `false` | Done — confirmation is on |
-| `disable_signup` | `false` | — |
+| Setting              | Value   | Needs action                                 |
+| -------------------- | ------- | -------------------------------------------- |
+| `external.email`     | `true`  | —                                            |
+| `external.google`    | `true`  | Done — [Google is enabled](#3-google-10-min) |
+| `external.apple`     | `false` | No — Apple sign-in was dropped, see below    |
+| `mailer_autoconfirm` | `false` | Done — confirmation is on                    |
+| `disable_signup`     | `false` | —                                            |
 
 Google flipped to `true` on 2026-08-20 and was checked past the settings endpoint:
 `GET /auth/v1/authorize?provider=google` answers `302` to
 `accounts.google.com/o/oauth2/v2/auth` carrying a real `client_id`, a
-Supabase-callback `redirect_uri` and only the `email profile` scopes. Apple still
-answers `400` there, which is what a disabled provider looks like.
+Supabase-callback `redirect_uri` and only the `email profile` scopes.
+
+**Apple sign-in is deliberately not offered.** It was removed from the app on
+2026-08-21 rather than finished, for three reasons that are all Apple's rather
+than ours: it requires a paid Apple Developer membership ($99/year) where Google's
+equivalent is free; its client secret is a JWT that Apple caps at six months, so
+sign-in breaks on a timer with no code change and no warning; and when a user
+picks _Hide My Email_ Apple hands over a `@privaterelay.appleid.com` address,
+which cannot be matched against that person's existing email or Google identity —
+so the same human silently ends up with two workspaces and no way to merge them.
+`external.apple` staying `false` is the intended state, not an outstanding task.
 
 `mailer_autoconfirm` reads backwards: `false` means confirmation is **on**. It was
 `true` on 2026-08-18 and has since been switched, so new signups now have to prove
@@ -83,26 +95,43 @@ provider is off its button explains that instead of failing. See
 `getEnabledProviders` in `src/lib/supabase/client.ts` for why the check has to
 happen before the redirect rather than after it.
 
-### Testing signups now that confirmation is on
+### Testing signups, now that confirmation is on
 
-`@example.com` no longer works. With confirmation off, Supabase never had to send
-anything and accepted the address; now it validates deliverability up front and
-rejects it with `Email address "..." is invalid` before creating anything. Use a
-real mailbox you control — or a Gmail `+tag` alias, which routes to your inbox and
-counts as a distinct account.
+Use a real mailbox you control, or a Gmail `+tag` alias — which routes to your inbox
+and counts as a distinct account, so you can run the flow end to end as many times
+as the rate limit allows.
+
+`@example.com` is worse than useless here. Checked on 2026-08-21, after custom SMTP
+was switched on:
+
+```json
+{"id":"38fc550e-…","email":"fortaflow.probe2@example.com","confirmation_sent_at":"2026-08-21T16:55:47Z"}
+HTTP:200
+```
+
+Supabase accepts it, creates the account, and hands the message to Brevo, which
+accepts it too and bounces it later out of sight. Nothing fails in the foreground —
+you are simply left with an unconfirmed account that can never be confirmed,
+holding an address nobody can sign in with. Delete those rows when you find them
+(Authentication → Users); they cost nothing but they make the user list lie.
 
 ---
 
-The four steps below are ordered by what unblocks what. As of 2026-08-20, step 1
-(redirect URLs) and step 3 (Google) are **done**; what is left is migration `0004`
-above, step 2b/2c (the email template and SMTP) and step 4 (Apple). Steps 3 and 4
-both fail at their final redirect without step 1, which is the most confusing place
-to debug — worth knowing if the allowlist is ever edited.
+The four steps below are ordered by what unblocks what. As of 2026-08-21, step 1
+(redirect URLs), step 2a/2b (confirmation and custom SMTP) and step 3 (Google) are
+**done**; what is left is migrations `0004`–`0006` above, step **2c** — switching
+the _Confirm signup_ template from a link to `{{ .Token }}` — and the whole of
+step 4 (connected trading accounts), which is new and has not been started. Until
+2c is done mail arrives but contains the wrong thing, and no new account can be
+completed. Nothing outside the dashboard can read which template is in use, so the
+test is to sign up and look at the email. Step 3 fails at its final redirect
+without step 1, which is the most confusing place to debug — worth knowing if the
+allowlist is ever edited.
 
 ## 1. Redirect URLs (2 min)
 
 ✅ **Done as of 2026-08-20**, and verified against the live project rather than
-assumed — see *Reading this config back* below for the command. Site URL is
+assumed — see _Reading this config back_ below for the command. Site URL is
 `https://fortaflow-ai-trader.vercel.app`, and the dev, production and preview
 callbacks are all accepted. The rest of this section is why it matters and what
 still wants tidying.
@@ -136,14 +165,14 @@ localhost port sends phones to one too.
 Vercel gives this project three shapes of URL, and only the first is publicly
 reachable. Verified 2026-08-20:
 
-| URL | |
-|---|---|
-| `https://fortaflow-ai-trader.vercel.app` | **200** — the production alias. Use this one. |
-| `https://fortaflow-ai-trader-forta-flow.vercel.app` | 302 → `vercel.com/sso-api` |
-| `https://fortaflow-ai-trader-<hash>-forta-flow.vercel.app` | 302 → `vercel.com/sso-api` |
+| URL                                                        |                                               |
+| ---------------------------------------------------------- | --------------------------------------------- |
+| `https://fortaflow-ai-trader.vercel.app`                   | **200** — the production alias. Use this one. |
+| `https://fortaflow-ai-trader-forta-flow.vercel.app`        | 302 → `vercel.com/sso-api`                    |
+| `https://fortaflow-ai-trader-<hash>-forta-flow.vercel.app` | 302 → `vercel.com/sso-api`                    |
 
 The team-suffixed and per-commit URLs are covered by Vercel's Deployment Protection
-(*Standard Protection*: the alias stays public, every other URL demands a Vercel
+(_Standard Protection_: the alias stays public, every other URL demands a Vercel
 login). They are also the URLs the Vercel dashboard and deploy emails show you
 most prominently, which is the trap — paste one into **Site URL** and a phone that
 signs in with Google gets bounced to a Vercel login page it can never pass,
@@ -234,11 +263,12 @@ wildcard for previews.
 ## 2. Email confirmation, as a 6-digit code
 
 Three sub-steps, and **the order below is forced** — (c) cannot be done until (b)
-is, which is not obvious until you try. **(a) is already done** — `mailer_autoconfirm`
-is now `false`.
+is, which is not obvious until you try. **(a) and (b) are done**;
+`mailer_autoconfirm` is `false` and custom SMTP is relaying through Brevo, verified
+by a real signup on 2026-08-21.
 
-**a. Require confirmation.** ✅ Authentication → Providers → Email → *Confirm
-email*, enabled.
+**a. Require confirmation.** ✅ Authentication → Providers → Email → _Confirm
+email_, enabled.
 
 **b. Custom SMTP — a hard prerequisite, not a nice-to-have.** Authentication →
 Emails → SMTP Settings. On the free plan the template editor is read-only, and the
@@ -258,11 +288,11 @@ under Authentication → Rate Limits.
 
 Choosing a provider comes down to whether you control a domain:
 
-| | Domain needed? | Free tier |
-|---|---|---|
-| **Resend** | Yes, with DNS records | 3,000/mo, 100/day |
-| **Brevo** | No — validate a single sender address | 300/day |
-| **Gmail + App Password** | No | ~500/day, solo testing only |
+|                          | Domain needed?                        | Free tier                   |
+| ------------------------ | ------------------------------------- | --------------------------- |
+| **Resend**               | Yes, with DNS records                 | 3,000/mo, 100/day           |
+| **Brevo**                | No — validate a single sender address | 300/day                     |
+| **Gmail + App Password** | No                                    | ~500/day, solo testing only |
 
 Without a verified domain, Resend will only deliver to your own account address,
 which looks exactly like a broken signup flow for everyone else. Brevo's
@@ -275,16 +305,21 @@ Credentials live at `https://app.brevo.com/settings/keys/smtp` — the **SMTP** 
 not the API tab. Ports confirmed against Brevo's own relay on 2026-08-20 by opening
 a socket to each:
 
-| Supabase field | Value |
-|---|---|
-| Host | `smtp-relay.brevo.com` — answered `220` on 587 |
-| Port | `587`, or `2525` if a network blocks it. `465` is implicit TLS (no plaintext banner, as expected) |
-| Username | the SMTP login shown on that page — read it off, do not assume it is your account email |
-| Password | the **SMTP key**. Brevo's docs are explicit: "Use an SMTP key, not an API key" |
-| Sender email | an address validated under Senders, or Brevo rejects the message |
+| Supabase field | Value                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Host           | `smtp-relay.brevo.com` — answered `220` on 587                                                                        |
+| Port           | `587`, or `2525` if a network blocks it. `465` is implicit TLS (no plaintext banner, as expected)                     |
+| Username       | the **Login** on that page, shaped `<digits>@smtp-brevo.com`. Not your Brevo account email, and not your project name |
+| Password       | the **SMTP key**. Brevo's docs are explicit: "Use an SMTP key, not an API key"                                        |
+| Sender email   | an address validated under Senders, or Brevo rejects the message                                                      |
 
-Two traps that cost the most time here:
+Three traps that cost the most time here:
 
+- **Username is not a name.** Supabase labels the field _Username_, which invites you
+  to type the account or project name — `Fortaflowai` was what sat there while this
+  was failing. Brevo authenticates the `<digits>@smtp-brevo.com` login and nothing
+  else, so any other value fails the handshake and Supabase reports only _Error
+  sending confirmation email_, with the real reason on Brevo's side of the wire.
 - **API key vs SMTP key.** They sit on adjacent tabs of one page and both look like
   plausible secrets. An API key authenticates and then fails to relay.
 - **A `gmail.com` sender address will not DMARC-align.** Brevo signs as Brevo, so
@@ -293,15 +328,34 @@ Two traps that cost the most time here:
   indistinguishable from the feature being broken. Check the spam folder before
   concluding SMTP is misconfigured, and treat a real domain as the actual fix.
 
+#### Confirming SMTP actually relays
+
+Nothing in `/auth/v1/settings` reports SMTP state, so the only honest test is to
+send one. A signup against a real mailbox does it, and needs no dashboard login:
+
+```bash
+curl -s -w '\nHTTP:%{http_code}\n' -X POST \
+  "https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/signup" \
+  -H "apikey: <VITE_SUPABASE_ANON_KEY>" -H "Content-Type: application/json" \
+  -d '{"email":"you+probe1@gmail.com","password":"<throwaway>"}'
+```
+
+`HTTP:200` with a `confirmation_sent_at` timestamp means the relay accepted the
+message. A `500` with `unexpected_failure` / _Error sending confirmation email_ means
+the handshake failed — Username is the first thing to check, then the key.
+
+Each probe leaves an unconfirmed account behind. Delete them at Authentication →
+Users once you are done; they are harmless but they clutter the list.
+
 **Where the 2/hour ceiling actually bites.** Before custom SMTP, Supabase does not
 merely rate-limit — it "restricts delivery to organization team members," and every
-other recipient fails with *Email address not authorized*. That is why signup can
+other recipient fails with _Email address not authorized_. That is why signup can
 look fine for the account holder and be completely broken for everyone else. Saving
 SMTP settings lifts the restriction and sets a new starting limit of **30 messages
 per hour**, editable at Authentication → Rate Limits.
 
 **c. Send a code instead of a link.** Now that the editor is unlocked:
-Authentication → Emails → *Confirm signup*. Replace the `{{ .ConfirmationURL }}`
+Authentication → Emails → _Confirm signup_. Replace the `{{ .ConfirmationURL }}`
 link with `{{ .Token }}`, which renders as a 6-digit number:
 
 ```html
@@ -319,7 +373,30 @@ email contains a link, so nobody can get in. It is the step that blocks new sign
 outright, and (b) is the toll gate in front of it.
 
 Independent of any per-hour ceiling, one address may only request a code once every
-60 seconds. The app already counts that down rather than letting the user hit it.
+_Minimum interval per user_ seconds — Authentication → Emails, **420** on this
+project as of 2026-08-21. That is a long time to stare at a form, so it is worth
+knowing the app handles it: the resend link counts down, and when the server
+disagrees with the app's opening figure the countdown is rewritten from the seconds
+Supabase reports rather than from a constant in `src/`.
+
+To read the live value without a dashboard login, ask for a resend you know will be
+refused and do the arithmetic — the 429 carries the seconds still to run, and
+`confirmation_sent_at` from the signup response says when the clock started:
+
+```bash
+curl -s -D - -X POST "https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/resend" \
+  -H "apikey: <VITE_SUPABASE_ANON_KEY>" -H "Content-Type: application/json" \
+  -d '{"type":"signup","email":"you+probe1@gmail.com"}'
+```
+
+```
+{"code":429,"error_code":"over_email_send_rate_limit",
+ "msg":"For security purposes, you can only request this after 312 seconds."}
+Date: Fri, 21 Aug 2026 16:50:28 GMT
+```
+
+312 seconds left, 107 seconds after the send at `16:48:40` ⇒ 419, i.e. the 420 in the
+dashboard. Use the `Date` header rather than a local clock, which may be skewed.
 
 ### Why codes rather than links
 
@@ -337,10 +414,10 @@ This is the one item that is a correctness issue rather than a missing feature.
 
 Supabase links identities that share an email address to a single user
 automatically. That is what lets someone who registered with a password press
-*Continue with Google* later and land in the same account, with the same strategy
+_Continue with Google_ later and land in the same account, with the same strategy
 library and no password required. It needs no code on our side.
 
-With *Confirm email* off, though, every signup was marked confirmed the moment it
+With _Confirm email_ off, though, every signup was marked confirmed the moment it
 was created — nobody proved they could read the inbox. Automatic linking then
 matched on an address that was never verified, and two things followed:
 
@@ -348,7 +425,7 @@ matched on an address that was never verified, and two things followed:
   password of their choosing. When the real owner later signed in with Google,
   Supabase linked the two identities into one account — and the attacker's password
   opened it.
-- **The password could vanish.** Supabase removes other *unconfirmed* identities
+- **The password could vanish.** Supabase removes other _unconfirmed_ identities
   when it links to an existing user. An unverified email identity is exactly that,
   so a user's password sign-in could be dropped the first time they used Google.
 
@@ -360,22 +437,25 @@ the email identity is confirmed, so it survives being linked to.
 Nothing to deploy — the flow is built. `signUpWithEmail` returns
 `confirmation-required`, the sign-in page swaps to a code screen naming the
 address, and `confirmSignUpCode` calls `verifyOtp({ type: "email" })`. Verifying
-returns a session, so confirming *is* signing in: the user goes straight to
+returns a session, so confirming _is_ signing in: the user goes straight to
 onboarding rather than being sent back to the form to retype the password they just
 chose.
 
 Accounts created before confirmation was switched on are unaffected. They are
 already marked confirmed and stay signed in.
 
-### The caveat linking cannot solve
+### Why this only works with Google
 
 Linking matches on the email address, so it only merges accounts when the provider
-hands over the *same* address. Google always does. Apple, when the user picks
-*Hide My Email*, hands over a `privaterelay.appleid.com` address instead — which
-matches nothing, and creates a second, separate account with an empty library.
-Nothing in Supabase or in this app can join those two, because the whole point of
-the relay is that the real address is never disclosed. It is a reason to lead with
-Google in the UI, which the sign-in page does.
+hands over the _same_ address. Google always does, which is why it is the only
+OAuth button the sign-in page offers.
+
+Apple was the counter-example and is the reason it is not offered: with _Hide My
+Email_ selected it hands over a `privaterelay.appleid.com` address, which matches
+nothing and creates a second, separate account with an empty library. Nothing in
+Supabase or in this app can join those two, because the whole point of the relay
+is that the real address is never disclosed. Any provider added here later should
+be checked against that same test first.
 
 ## 3. Google (10 min)
 
@@ -405,36 +485,182 @@ Providers → Google, and enable it.
 Google supplies `full_name`, so the `handle_new_user` trigger stores a real display
 name and correct initials for accounts created this way.
 
-## 4. Apple (30 min)
+## 4. Connected trading accounts (MetaTrader 4 / 5 and cTrader)
 
-More involved than Google, and it needs a paid Apple Developer membership. Five
-things come from **Apple Developer** → Certificates, Identifiers & Profiles:
+This is the `/accounts` page: a trader connects a live or demo account, FortaFlow
+pulls the closed trades the broker has on record, and disconnecting deletes every
+one of them again.
 
-1. **Team ID** — the 10-character string in the top-right account menu.
-2. **App ID** — an identifier in reverse-domain form, e.g. `com.fortaflow.app`,
-   with *Sign in with Apple* enabled in Capabilities. Leave the server-to-server
-   notification endpoint blank; Supabase does not support it.
-3. **Services ID** — a second identifier, e.g. `com.fortaflow.app.web`. This is the
-   client ID for web sign-in. Under its Website URLs, register:
-   - Domain: `mviixxdgkwjbkqnsozkr.supabase.co`
-   - Return URL: `https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/callback`
-4. **Signing key** — a new key in the Keys section with *Sign in with Apple*
-   enabled. The `AuthKey_XXXXXXXXXX.p8` file downloads once and cannot be
-   re-downloaded. Keep it somewhere durable and out of this repository.
-5. **Email sources** — register the sending domain under *Sign in with Apple for
-   Email Communication*, or Apple's relay addresses will not receive mail.
+Unlike sections 1–3, this one is **not** just dashboard clicking. It needs a
+migration, two third-party accounts, five secrets and one deploy. None of it is
+running yet as of 2026-08-21.
 
-Then in **Supabase** → Authentication → Providers → Apple: enable it, put the
-Services ID in **Client IDs**, and paste the generated secret. If a native client
-ID is ever added to that field, the Services ID must stay **first** — Supabase uses
-the first entry for the web flow.
+### What runs where, and why
 
-Two things to plan for, both Apple-specific:
+|                              | Runs in                  | Holds                                      |
+| ---------------------------- | ------------------------ | ------------------------------------------ |
+| `/accounts` page             | the browser              | nothing secret; reads its own rows via RLS |
+| `supabase/functions/broker/` | a Supabase Edge Function | all five secrets below                     |
 
-- **The secret expires every 6 months.** It is a JWT signed with the `.p8`, not a
-  static password, and Apple caps its lifetime. When it lapses, Apple sign-in
-  breaks with no warning and no deploy to blame. Put a calendar reminder on it.
-- **Apple's web flow returns no name.** The trigger falls back to deriving one from
-  the email, so a *Hide My Email* signup gets a display name derived from a relay
-  address like `a1b2c3d4e5@privaterelay.appleid.com`. Cosmetic, not broken — but
-  see [the linking caveat](#the-caveat-linking-cannot-solve) above, which is not.
+Three things can never be in the browser bundle: the MetaApi token (it can read
+_and trade_ every account under the subscription), the cTrader client secret, and
+the trader's own broker password. That alone would justify a server.
+
+cTrader forces it a second time. Its API is not REST — it is a socket, and the
+JSON flavour listens on **port 5036**. A runtime that only permits outbound HTTPS
+cannot open that connection at all, which rules out the app's own server build
+(nitro targets Cloudflare Workers here — see the deployment note in the root
+`README.md`). Deno Deploy, which is what Edge Functions run on, can.
+
+### a. Run migration `0006_broker_connections.sql`
+
+SQL Editor → New query → paste → Run. It creates three tables:
+
+- `broker_connections` — one row per connected account. Readable and writable by
+  its owner.
+- `broker_trades` — the pulled history. **Read-only** from the browser; only the
+  function writes it, so the mirror cannot drift from the account it reflects.
+- `broker_credentials` — cTrader OAuth tokens. RLS is on and **no policy exists**,
+  which means the publishable key matches zero rows in it, always.
+
+Both child tables reference `broker_connections (id)` with `on delete cascade`.
+That is the whole of the disconnect guarantee: one `delete` and the trades and
+tokens go with it. It cannot half-happen and no application code can forget it.
+
+MT4/MT5 accounts get **no `broker_credentials` row at all** — the investor
+password is handed to MetaApi once and never stored here.
+
+### b. MetaApi, for MetaTrader 4 and 5 (paid)
+
+MetaTrader has no HTTP API. Reaching an account means running the MetaTrader
+terminal itself somewhere and talking to it, which is what MetaApi rents out.
+
+Sign up at `https://metaapi.cloud`, then **Settings → API access tokens → new
+token**. Copy the token once; it is not shown again.
+
+Pricing as shown on their site on 2026-08-21:
+
+| Plan                  | Cost                                                              |
+| --------------------- | ----------------------------------------------------------------- |
+| 7-day trial           | free, "can be activated only once"                                |
+| Regular subscription  | **$30 per month**, excluding VAT/GST, **one MT account included** |
+| Extended subscription | $100 per month — dedicated servers, priority support              |
+
+Per-account API usage is billed on top of the subscription; their pricing page
+renders "API access pricing is temporarily unavailable" rather than a number, so
+confirm the per-account rate in their dashboard before connecting several.
+
+`METAAPI_REGION` is optional and defaults to `new-york`. Set it to the region
+closest to the broker's server (`london`, `singapore`, …) — it decides which of
+their data centres the terminal runs in, which is most of the sync latency.
+
+**First connection to any given broker server takes about a minute.** MetaApi
+answers `202` while it works out that broker's settings, and the account is not
+readable yet. The app shows _Starting up_ and polls; it is not an error, and the
+code specifically avoids provisioning a second (billable) copy while waiting.
+
+### c. cTrader Open API, for cTrader (free, but gated on approval)
+
+Free, and available to anyone with a cTrader ID at a cTrader-affiliated broker.
+The gate is human review, not money.
+
+1. Go to `https://openapi.ctrader.com` and sign in with your cTrader ID.
+2. Applications → **Add new app**. Their guidance is to "provide as many details
+   as possible" and say "why it is needed and what it will allow users to do" —
+   the docs call a detailed description the route to "fast approval".
+3. Save. The status becomes **`submitted`**, and Spotware emails you either an
+   approval or a request for more detail.
+4. **Redirect URIs can only be added after approval.** Add both:
+
+   ```
+   http://localhost:8080/accounts/callback
+   https://fortaflow-ai-trader.vercel.app/accounts/callback
+   ```
+
+   The portal's default redirect URI is playground-only — their docs state it
+   "does not work outside the playground environment, you cannot use it in your
+   code".
+
+5. Copy the app's Client ID and Client Secret.
+
+So the cTrader button cannot work before Spotware replies. Nothing in this repo
+can shorten that wait, and the app is honest about it: while `CTRADER_CLIENT_ID`
+is unset, `/accounts` hides the cTrader option instead of offering a button that
+fails.
+
+The requested scope is `accounts`, which is view-only — cTrader itself refuses
+order placement on a token issued for it. Traders type no password into FortaFlow
+for cTrader at all; they authorise on cTrader's own domain and come back.
+
+### d. Set the five secrets on the function
+
+Never in `.env`, and never prefixed `VITE_` — anything with that prefix is
+compiled into the JavaScript every visitor downloads.
+
+Dashboard route: **Edge Functions → broker → Secrets**. Or with the CLI, one
+command per line (PowerShell rejects `&&`):
+
+```bash
+npx supabase login
+```
+
+```bash
+npx supabase link --project-ref mviixxdgkwjbkqnsozkr
+```
+
+```bash
+npx supabase secrets set METAAPI_TOKEN=<the-token-from-step-b>
+```
+
+```bash
+npx supabase secrets set CTRADER_CLIENT_ID=<from-step-c> CTRADER_CLIENT_SECRET=<from-step-c>
+```
+
+`SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` are injected
+into every Edge Function automatically — there is nothing to set for those, and
+nothing to paste anywhere.
+
+Each platform is independent. With only `METAAPI_TOKEN` set, MetaTrader works and
+cTrader is hidden; with only the cTrader pair, the reverse. The `providers` action
+reports which are configured, so the page never shows a button that cannot work.
+
+### e. Deploy the function
+
+```bash
+npx supabase functions deploy broker
+```
+
+One function, six actions (`providers`, `connect-mt`, `ctrader-url`,
+`connect-ctrader`, `sync`, `disconnect`) — because all six need the same caller
+identity, the same connection row and the same service-role client, and six
+deploys is five more than anyone wants to run.
+
+JWT verification stays at its default of on. The function then verifies the token
+a second time itself, with `auth.getUser`, and takes `user_id` from the result —
+never from the request body. The service-role key ignores RLS, so that filter is
+the only thing between one trader and another's history.
+
+### Checking it works
+
+`/accounts` in the app is the real test. Before connecting anything:
+
+- Both platform options hidden → no secrets are set, or the function is not
+  deployed.
+- _Sign in again to manage connected accounts_ → the function is up and rejecting
+  an anonymous call, which is correct.
+
+Then connect a **demo** account first. For MetaTrader, use the **investor
+password** (MetaTrader → Tools → Options → Server, or the broker's client area):
+it can read the account and cannot trade it, so a mistake here cannot cost money.
+The server name must match exactly what MetaTrader shows, including the part after
+the dash — `E_SRV_NOT_FOUND` almost always means a typo there.
+
+### What disconnecting removes
+
+- Every `broker_trades` row for that account — by cascade, not by application code.
+- The `broker_credentials` row, if it is a cTrader connection.
+- The MetaApi account itself, so the broker password does not live on at a third
+  party. If MetaApi is unreachable the disconnect still completes and reports a
+  warning: refusing would trap the trader's data here, which is worse.
+- Journal entries are untouched. They are the trader's own writing, not a mirror
+  of anything.

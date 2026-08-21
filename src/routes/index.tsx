@@ -2,8 +2,10 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Bot, Eye, EyeOff, LineChart, Loader2, MailCheck, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthProvider";
+import type { OAuthProvider } from "@/lib/services/authService";
+import { TooSoonError, formatWait } from "@/lib/services/authService";
 import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
-import { AppleMark, GoogleMark } from "@/components/brand/ProviderIcons";
+import { GoogleMark } from "@/components/brand/ProviderIcons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,7 +50,7 @@ const highlights = [
 ];
 
 /** Which request is in flight, so the button that was pressed is the one that spins. */
-type Pending = "google" | "apple" | "email" | "code" | "resend" | null;
+type Pending = OAuthProvider | "email" | "code" | "resend" | null;
 
 /**
  * Which screen the form column is showing. Signing up does not finish on the
@@ -57,8 +59,18 @@ type Pending = "google" | "apple" | "email" | "code" | "resend" | null;
  */
 type Step = "credentials" | "code";
 
-/** Supabase refuses a second code to the same address inside a minute. */
-const RESEND_COOLDOWN_S = 60;
+/**
+ * Opening guess at the wait before a second code is allowed, used only until the
+ * server corrects us.
+ *
+ * The real figure is Authentication -> Emails -> *Minimum interval per user* in the
+ * Supabase dashboard, which no client API exposes — so this constant cannot be
+ * authoritative and must not pretend to be. It measured 420 there on 2026-08-21.
+ * When it disagrees, both `submit` and `resend` rewrite the countdown from the
+ * seconds Supabase reports, so being wrong here costs one press rather than
+ * locking anyone out.
+ */
+const RESEND_COOLDOWN_S = 420;
 
 function AuthPage() {
   const {
@@ -118,6 +130,18 @@ function AuthPage() {
       }
       navigate({ to: result.user.onboarded ? "/dashboard" : "/onboarding" });
     } catch (error) {
+      // Signing up again with an address that already has an unconfirmed account
+      // makes Supabase resend the code rather than object, so being refused for
+      // the interval means a usable code is already sitting in that inbox. The
+      // account exists either way; leaving them on this screen would hide the
+      // only one that can accept the code they were just sent.
+      if (mode === "signup" && error instanceof TooSoonError) {
+        setStep("code");
+        setCooldown(error.retryAfter);
+        setPassword("");
+        toast.info(`A code was already sent to ${email}. Enter it below.`);
+        return;
+      }
       toast.error(error instanceof Error ? error.message : "Could not sign in");
     } finally {
       setPending(null);
@@ -147,6 +171,10 @@ function AuthPage() {
       setCode("");
       toast.success(`New code sent to ${email}.`);
     } catch (error) {
+      // Refused for the interval rather than anything wrong: Supabase reports how
+      // long is actually left, so adopt that figure. Otherwise the button stays
+      // live and every further press earns the same rejection.
+      if (error instanceof TooSoonError) setCooldown(error.retryAfter);
       toast.error(error instanceof Error ? error.message : "Could not send a new code");
     } finally {
       setPending(null);
@@ -161,7 +189,7 @@ function AuthPage() {
     setCooldown(0);
   }
 
-  async function provider(kind: "google" | "apple") {
+  async function provider(kind: OAuthProvider) {
     setPending(kind);
     try {
       // Redirects to the provider and returns to /auth/callback, so on success
@@ -289,7 +317,7 @@ function AuthPage() {
 
               <p className="mt-5 text-center text-[13px] text-on-surface-variant">
                 {cooldown > 0 ? (
-                  `Didn't get it? You can ask for another in ${cooldown}s.`
+                  `Didn't get it? You can ask for another in ${formatWait(cooldown)}.`
                 ) : (
                   <>
                     Didn't get it?{" "}
@@ -339,10 +367,10 @@ function AuthPage() {
                   : "Start building structured, testable strategies."}
               </p>
 
-              {/* Stacked rather than side by side: "Continue with Google" beside its
-              mark does not fit half of this column without truncating, and both
-              vendors' guidelines are written around a full-width button. */}
-              <div className="mt-7 flex flex-col gap-2.5">
+              {/* Full width because Google's own branding guidelines are written
+              around it, and "Continue with Google" beside its mark truncates in
+              anything narrower than this column. */}
+              <div className="mt-7">
                 <Button
                   variant="outline"
                   size="lg"
@@ -356,20 +384,6 @@ function AuthPage() {
                     <GoogleMark className="h-[18px] w-[18px]" />
                   )}
                   Continue with Google
-                </Button>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className="w-full justify-center gap-3 border-outline-variant bg-surface-container-low text-[13.5px] font-semibold text-on-surface hover:bg-surface-container-high hover:text-on-surface"
-                  onClick={() => provider("apple")}
-                  disabled={busy}
-                >
-                  {pending === "apple" ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <AppleMark className="h-[18px] w-[18px]" />
-                  )}
-                  Continue with Apple
                 </Button>
               </div>
 

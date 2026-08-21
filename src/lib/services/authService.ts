@@ -16,6 +16,21 @@ export interface AuthSession {
 }
 
 /**
+ * The OAuth providers this app offers, in one place so that adding or dropping
+ * one is a single edit rather than a hunt through the login page, the context and
+ * the service.
+ *
+ * Apple used to be here and was removed deliberately: Sign in with Apple on the
+ * web requires a paid Apple Developer membership, a client secret that expires
+ * every six months and silently breaks sign-in when it lapses, and it hands back
+ * a `privaterelay.appleid.com` address whenever the user picks *Hide My Email* —
+ * which cannot be matched against an existing email or Google account, so the
+ * same person silently ends up with two workspaces. Google plus email covers the
+ * same users without any of that.
+ */
+export type OAuthProvider = "google";
+
+/**
  * Signing up does not always produce a session. If the project requires email
  * confirmation the account exists but stays unusable until the emailed code is
  * entered, and there is no user to redirect yet — hence the email in this branch,
@@ -142,7 +157,24 @@ export const authService = {
 
   async signUpWithEmail(email: string, password: string): Promise<SignUpResult> {
     const { data, error } = await getSupabase().auth.signUp({ email, password });
-    if (error) throw new Error(friendlyAuthError(error.message));
+    if (error) throw authError(error.message);
+
+    // A signup for an address that already has a *confirmed* account comes back
+    // as HTTP 200 with a decoy user: a random id, a faked confirmation_sent_at,
+    // no session, and no email sent. Supabase does that deliberately, so this
+    // form cannot be used to find out who has an account. An empty identities
+    // array is the only tell — GoTrue's sanitizeUser sets it, checked against
+    // the source on 2026-08-21.
+    //
+    // Left undetected the decoy is indistinguishable from a real signup, so the
+    // caller asks for a code that was never sent and the user is stranded. A
+    // repeat signup for an address that exists but is *unconfirmed* takes a
+    // different path and returns its one real identity — verified against this
+    // project the same day — so this cannot misfire on someone who does need a
+    // second code.
+    if (Array.isArray(data.user?.identities) && data.user.identities.length === 0) {
+      throw new Error(friendlyAuthError("user already registered"));
+    }
 
     // No session means the project has email confirmation switched on.
     if (!data.session || !data.user) {
@@ -161,8 +193,8 @@ export const authService = {
    * each is mapped in friendlyAuthError below:
    *
    *  - The provider must be enabled under Authentication -> Providers, which needs
-   *    a client ID and secret from Google Cloud Console / Apple Developer.
-   *    Until then Supabase rejects the call with "provider is not enabled".
+   *    a client ID and secret from the Google Cloud Console. Until then Supabase
+   *    rejects the call with "provider is not enabled".
    *  - Every origin the app is served from must be listed under Authentication ->
    *    URL Configuration -> Redirect URLs, or the redirect back is refused.
    *
@@ -173,7 +205,7 @@ export const authService = {
    * on this side arranges that. It is only safe, and only leaves the password
    * working afterwards, when the address was confirmed; see supabase/README.md.
    */
-  async signInWithProvider(provider: "google" | "apple"): Promise<void> {
+  async signInWithProvider(provider: OAuthProvider): Promise<void> {
     // Asked before the redirect rather than handled after it: signInWithOAuth
     // builds the URL locally and always succeeds, so a provider that is switched
     // off is only rejected once the browser has left the app, and the rejection
@@ -192,7 +224,7 @@ export const authService = {
         // Without this Google signs straight back in as whoever the browser is
         // already holding, which is the wrong account for anyone with a personal
         // and a work login, and gives them no way to say so.
-        ...(provider === "google" ? { queryParams: { prompt: "select_account" } } : {}),
+        queryParams: { prompt: "select_account" },
       },
     });
     if (error) throw new Error(friendlyAuthError(error.message));
@@ -228,14 +260,18 @@ export const authService = {
    * Sends a fresh confirmation code.
    *
    * Rate limits make this the most likely call here to fail for a reason that is
-   * nobody's fault: the shared SMTP service allows two signup emails an hour
-   * across the whole project, and a single address may only ask once a minute.
+   * nobody's fault: a project on custom SMTP allows 30 auth emails an hour, and a
+   * single address may only ask again once the dashboard's *Minimum interval per
+   * user* has elapsed — 420 seconds on this project, not the 60 the name suggests.
    * friendlyAuthError translates both, since "over_email_send_rate_limit" tells
    * the user nothing about what to do next.
+   *
+   * The interval case throws TooSoonError rather than a plain Error so the caller
+   * can restart its countdown from the server's own figure instead of guessing.
    */
   async resendSignUpCode(email: string): Promise<void> {
     const { error } = await getSupabase().auth.resend({ type: "signup", email });
-    if (error) throw new Error(friendlyAuthError(error.message));
+    if (error) throw authError(error.message);
   },
 
   async completeOnboarding(): Promise<AuthSession | null> {
@@ -264,6 +300,63 @@ export const authService = {
  * looking in the wrong place. Rewrite only those; pass everything else through
  * rather than swallowing detail we might need.
  */
+/**
+ * Thrown when Supabase refuses a fresh code because its per-user interval has not
+ * run out yet, carrying the remaining seconds so the caller can show a countdown
+ * that matches the server rather than a number of its own invention.
+ */
+export class TooSoonError extends Error {
+  constructor(
+    message: string,
+    readonly retryAfter: number,
+  ) {
+    super(message);
+    this.name = "TooSoonError";
+  }
+}
+
+/**
+ * Seconds Supabase says are still to run, read out of the rate-limit message —
+ * "For security purposes, you can only request this after 298 seconds."
+ *
+ * The number is the only authoritative source for this wait. It comes from
+ * Authentication -> Emails -> *Minimum interval per user*, which nothing in the
+ * client can read, so any constant on this side is a guess that goes stale the
+ * moment that field is edited. Measured at 420 on 2026-08-21.
+ *
+ * Returns null when the message is not that error, or is reworded upstream.
+ */
+export function retryAfterSeconds(message: string): number | null {
+  const found = /only request this after (\d+)\s*second/i.exec(message);
+  if (!found) return null;
+  const seconds = Number(found[1]);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+/**
+ * "298 seconds" reads badly in a sentence; "5 minutes" is what people wait.
+ *
+ * Rounds up rather than to nearest, because this figure is always quoted as a wait
+ * still to be served — 90 seconds announced as "1 minute" expires before the clock
+ * does, and the user is refused again at the moment they were told to retry.
+ */
+export function formatWait(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes === 1 ? "a minute" : `${minutes} minutes`;
+}
+
+/**
+ * Wraps a Supabase auth message in the right error type: TooSoonError when it is
+ * the per-user email interval, so callers can drive a countdown from the server's
+ * own number, and a plain Error for everything else.
+ */
+function authError(message: string): Error {
+  const seconds = retryAfterSeconds(message);
+  const friendly = friendlyAuthError(message);
+  return seconds === null ? new Error(friendly) : new TooSoonError(friendly, seconds);
+}
+
 function friendlyAuthError(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes("invalid login credentials")) {
@@ -279,7 +372,10 @@ function friendlyAuthError(message: string): string {
     return "That code is wrong or has expired. Check the newest email, or ask for another below.";
   }
   if (lower.includes("only request this after")) {
-    return "A code was just sent. Give it a minute before asking for another.";
+    const seconds = retryAfterSeconds(message);
+    return seconds === null
+      ? "A code was just sent. Wait for it to arrive before asking for another."
+      : `A code was just sent. You can ask for another in ${formatWait(seconds)}.`;
   }
   if (lower.includes("email rate limit") || lower.includes("over_email_send_rate_limit")) {
     return "Too many emails have gone out from this project in the last hour. Wait an hour, or set up custom SMTP to lift the limit — see supabase/README.md.";
