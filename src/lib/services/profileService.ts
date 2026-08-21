@@ -18,6 +18,48 @@ import { getSupabase, requireUserId } from "@/lib/supabase/client";
  */
 export const DEFAULT_STARTING_EQUITY = 10000;
 
+/**
+ * What onboarding asks for, and what Settings can change afterwards.
+ *
+ * `markets` and `styles` are open lists rather than enums because both steps let
+ * the user add answers the presets do not cover — see migration 0005. `riskPct`
+ * is a percentage, not a fraction: 1.5 means 1.5%.
+ */
+export interface TradingPreferences {
+  markets: string[];
+  styles: string[];
+  riskPct: number;
+}
+
+/** Matches the default on profiles.risk_pct. The most common answer, not a guess. */
+export const DEFAULT_RISK_PCT = 1;
+
+interface PreferencesRow {
+  markets: string[] | null;
+  styles: string[] | null;
+  risk_pct: number | string | null;
+}
+
+/**
+ * Trim, drop blanks, and collapse duplicates that differ only by case or spacing
+ * — "gold", "Gold " and "GOLD" are one market, and whichever the user typed first
+ * is the spelling kept. Applied to the free-text answers before they are stored so
+ * the list stays readable when it comes back out.
+ */
+function normalizeList(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    const trimmed = value.trim().replace(/\s+/g, " ");
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 export const profileService = {
   /**
    * The caller's starting balance.
@@ -58,5 +100,59 @@ export const profileService = {
 
     if (error) throw new Error(`Could not save your starting balance: ${error.message}`);
     return rounded;
+  },
+
+  /**
+   * The caller's trading preferences, as answered in onboarding.
+   *
+   * Degrades to empty lists and the default risk rather than throwing, for the
+   * same reason startingEquity does: a profile row that failed to materialise
+   * should cost the user a prefilled field, not a screen that will not render.
+   */
+  async preferences(): Promise<TradingPreferences> {
+    const { data, error } = await getSupabase()
+      .from("profiles")
+      .select("markets, styles, risk_pct")
+      .maybeSingle();
+
+    if (error || !data) return { markets: [], styles: [], riskPct: DEFAULT_RISK_PCT };
+
+    const row = data as PreferencesRow;
+    // numeric columns can arrive as strings over the wire, and a zero or negative
+    // risk would divide by zero wherever it is used to size a position.
+    const risk = Number(row.risk_pct);
+    return {
+      markets: normalizeList(row.markets ?? []),
+      styles: normalizeList(row.styles ?? []),
+      riskPct: Number.isFinite(risk) && risk > 0 ? risk : DEFAULT_RISK_PCT,
+    };
+  },
+
+  /**
+   * Writes all three answers in one statement, because they are collected in one
+   * flow and a partial save would leave the account half-configured with nothing
+   * on screen to say which half.
+   *
+   * @param preferences `riskPct` must land in (0, 100] — the same range migration
+   *   0005 enforces with a check constraint, validated here too so the user gets
+   *   a sentence rather than a Postgres error code.
+   */
+  async savePreferences(preferences: TradingPreferences): Promise<TradingPreferences> {
+    const markets = normalizeList(preferences.markets);
+    const styles = normalizeList(preferences.styles);
+    const riskPct = Math.round(preferences.riskPct * 1000) / 1000;
+
+    if (!Number.isFinite(riskPct) || riskPct <= 0 || riskPct > 100) {
+      throw new Error("Risk per trade has to be a percentage between 0 and 100.");
+    }
+
+    const userId = await requireUserId();
+    const { error } = await getSupabase()
+      .from("profiles")
+      .update({ markets, styles, risk_pct: riskPct })
+      .eq("id", userId);
+
+    if (error) throw new Error(`Could not save your trading preferences: ${error.message}`);
+    return { markets, styles, riskPct };
   },
 };

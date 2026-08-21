@@ -40,7 +40,12 @@ export { alertService } from "@/lib/services/alertService";
 export { journalService } from "@/lib/services/journalService";
 export { analyticsService } from "@/lib/services/analyticsService";
 export { adherenceService } from "@/lib/services/adherenceService";
-export { profileService, DEFAULT_STARTING_EQUITY } from "@/lib/services/profileService";
+export {
+  profileService,
+  DEFAULT_STARTING_EQUITY,
+  DEFAULT_RISK_PCT,
+  type TradingPreferences,
+} from "@/lib/services/profileService";
 
 export interface ParsedStrategyDraft {
   name: string;
