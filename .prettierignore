@@ -6,3 +6,8 @@ pnpm-lock.yaml
 package-lock.json
 bun.lock
 routeTree.gen.ts
+
+# Lovable owns the block between its BEGIN/END markers and rewrites it on sync.
+# Formatting it means every `npm run format` reintroduces a diff Lovable then
+# reverts, so the file bounces between two states forever.
+AGENTS.md
