@@ -14,15 +14,19 @@ or in this file.
 
 Run in order, from the SQL Editor (New query → paste → Run). All are idempotent.
 
-| File                                         | What it does                                                                                                                                             |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0001_initial_schema.sql`                    | Tables, RLS policies, the `on_auth_user_created` trigger                                                                                                 |
-| `0002_profile_hardening.sql`                 | Stops a profile failure aborting signup                                                                                                                  |
-| `0003_profile_name_derivation.sql`           | Readable display names and two-letter initials                                                                                                           |
-| `0004_account_equity_and_strategy_names.sql` | ✅ Run. `profiles.starting_equity`, plus a `strategy_name` snapshot on `journal_entries` and `alerts`                                                     |
-| `0005_trading_preferences.sql`               | **Not yet run.** Stores the onboarding answers — markets, styles, risk-per-trade, and the free-text "Other"                                              |
-| `0006_broker_connections.sql`                | **Not yet run.** `broker_connections`, `broker_trades`, `broker_credentials` — see [section 4](#4-connected-trading-accounts-metatrader-4-5-and-ctrader) |
-| `0007_backtest_diagnostics.sql`              | **Not yet run.** `backtests.diagnostics` — what a run actually tested, now that runs replay real bars. See [section 5](#5-price-history-for-backtests)   |
+**Every file in the table below is applied to the live project as of 2026-08-22** —
+`0001`–`0004` by hand in the SQL Editor, `0005`–`0007` by `supabase db push`. The
+table is the install order for a fresh project, not a to-do list.
+
+| File                                         | What it does                                                                                                                                    |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0001_initial_schema.sql`                    | Tables, RLS policies, the `on_auth_user_created` trigger                                                                                        |
+| `0002_profile_hardening.sql`                 | Stops a profile failure aborting signup                                                                                                         |
+| `0003_profile_name_derivation.sql`           | Readable display names and two-letter initials                                                                                                  |
+| `0004_account_equity_and_strategy_names.sql` | ✅ Run. `profiles.starting_equity`, plus a `strategy_name` snapshot on `journal_entries` and `alerts`                                           |
+| `0005_trading_preferences.sql`               | ✅ Run. Stores the onboarding answers — markets, styles, risk-per-trade, and the free-text "Other"                                              |
+| `0006_broker_connections.sql`                | ✅ Run. `broker_connections`, `broker_trades`, `broker_credentials` — see [section 4](#4-connected-trading-accounts-metatrader-4-5-and-ctrader) |
+| `0007_backtest_diagnostics.sql`              | ✅ Run. `backtests.diagnostics` — what a run actually tested, now that runs replay real bars. See [section 5](#5-price-history-for-backtests)   |
 
 `rollback/0001_rollback.sql` drops everything `0001` created. It is for a failed
 first install, not for a project with data in it.
@@ -31,11 +35,13 @@ first install, not for a project with data in it.
 CLI applies every file in `migrations/` in sorted order, and it derives a version
 from the numeric prefix, so `0001_rollback.sql` parsed as version `0001` — a
 duplicate of `0001_initial_schema.sql` — and sorted immediately after it (`i` <
-`r`). A `supabase db push` against a project whose migration history is empty, as
-this one's is (0001–0004 were applied by hand in the SQL Editor, which records
-nothing in `supabase_migrations.schema_migrations`), would therefore create the
-schema and then drop it, cascade, with all data in it, before applying 0002 onward
-to the wreckage. Keeping teardown SQL in a directory a deploy tool sweeps is the
+`r`). A `supabase db push` against a project whose migration history is empty — which
+this one's was until 2026-08-22, because `0001`–`0004` were applied by hand in the SQL
+Editor and that records nothing in `supabase_migrations.schema_migrations` — would
+therefore create the schema and then drop it, cascade, with all data in it, before
+applying 0002 onward to the wreckage. Repairing the history closed that particular
+window, but the file still does not belong in `migrations/`: any future project, reset
+or restore reopens it. Keeping teardown SQL in a directory a deploy tool sweeps is the
 whole of that bug; `rollback/` is the fix.
 
 ### Using the CLI instead of the SQL Editor
@@ -48,11 +54,13 @@ supported install. `supabase/config.toml` exists as of 2026-08-22.
 no login and no database password, and it cannot touch a file you did not paste.
 The CLI is worth setting up for the future, but it is more steps, not fewer.
 
-If you do push, the migration history is the thing to get right first. This project's
-`supabase_migrations.schema_migrations` is **empty** — every migration so far was
-pasted into the SQL Editor, which records nothing — so a fresh `db push` considers
-all seven files pending and will replay `0001` over a live schema. Tell the remote
-what is already applied, then confirm with a dry run before pushing:
+The migration history is the thing to get right before pushing. **This was done on
+2026-08-22 and does not need repeating** — the sequence is recorded here because it is
+what a second project, or a restored one, would need. `supabase_migrations.schema_migrations`
+started **empty**, because every migration up to `0004` was pasted into the SQL Editor,
+which records nothing; a fresh `db push` therefore considered all seven files pending
+and would have replayed `0001` over a live schema. Tell the remote what is already
+applied, then confirm with a dry run before pushing:
 
 ```bash
 bunx supabase login
@@ -70,18 +78,33 @@ bunx supabase migration repair --status applied 0001 0002 0003 0004
 bunx supabase db push --dry-run
 ```
 
-**Read the dry-run output before going further.** It must list `0005`, `0006` and
-`0007` and nothing else. If it names `0001`, the repair did not take — stop, because
-pushing would replay the initial schema. Only then:
+**Run all of these from the project directory,** not from your home directory. `link`
+succeeds anywhere — it only writes `supabase/.temp/` — but `repair` globs
+`supabase/migrations/0001_*.sql` relative to the working directory and fails with
+`file does not exist` if you are in the wrong one. That error is about your shell's
+location, not about the migration.
+
+**Read the dry-run output before going further.** It must not name `0001`; if it does,
+the repair did not take — stop, because pushing would replay the initial schema. Only
+then:
 
 ```bash
 bunx supabase db push
 ```
 
-One unknown worth checking on first use: these files are named `0001_…` rather than
-the CLI's canonical `YYYYMMDDHHMMSS_…`, and it is the dry run that will say whether
-the CLI treats a four-digit prefix as a version it recognises. If it ignores them
-entirely, `db push` is a no-op and the SQL Editor is the answer.
+`--skip-vault` is worth adding: `db push` updates vault secrets from `config.toml`
+first unless told not to, and `[db.vault]` here is commented out, so there is nothing
+to sync and no reason to let it try.
+
+The four-digit `0001_…` prefixes are not the CLI's canonical
+`YYYYMMDDHHMMSS_…` form, and the open question was whether it would recognise them as
+versions at all. It does: the dry run listed them, `repair` accepted them, and
+`migration list` now reports a remote version for each.
+
+**`db push` cannot push a subset.** There is no `--to-version` flag; it applies every
+migration missing from the remote history. When `0008_integrations.sql` had to be held
+back on 2026-08-22, the only way was to move the file out of `migrations/` for the
+duration of the push and put it back afterwards.
 
 **Do not run `supabase config push`.** `config.toml` here is the CLI's stock template
 for local development; it is not a description of this project. The live auth
@@ -93,40 +116,51 @@ overwrite that with defaults.
 ### Live schema state, verified 2026-08-22
 
 Re-checked against the live project by selecting each column through PostgREST with
-the public anon key. **`0004` has since been run** — the reading below replaces an
-earlier note here that said its three columns were missing:
+the public anon key. `[]` is the passing answer: it means the column resolved and
+row-level security simply matched no rows for an anonymous caller.
 
 ```bash
 curl -s -H "apikey: <VITE_SUPABASE_ANON_KEY>" -H "Authorization: Bearer <VITE_SUPABASE_ANON_KEY>" \
   "https://mviixxdgkwjbkqnsozkr.supabase.co/rest/v1/profiles?select=markets&limit=1"
 ```
 
-| Probed                                                        | Answer                                        |
-| ------------------------------------------------------------- | --------------------------------------------- |
-| `profiles.starting_equity`, `journal_entries.strategy_name`, `alerts.strategy_name` | `[]` — **0004 is applied**       |
-| `profiles.markets`, `profiles.styles`, `profiles.risk_pct`    | `42703` column does not exist — 0005 pending  |
-| `broker_connections`, `broker_trades`, `broker_credentials`    | `PGRST205` table not found — 0006 pending     |
-| `backtests.diagnostics`                                       | `42703` column does not exist — 0007 pending  |
+| Probed                                                                              | Answer                     |
+| ----------------------------------------------------------------------------------- | -------------------------- |
+| `profiles.starting_equity`, `journal_entries.strategy_name`, `alerts.strategy_name` | `[]` — **0004 is applied** |
+| `profiles.markets`, `profiles.styles`, `profiles.risk_pct`                          | `[]` — **0005 is applied** |
+| `broker_connections`, `broker_trades`, `broker_credentials`                         | `[]` — **0006 is applied** |
+| `backtests.diagnostics`                                                             | `[]` — **0007 is applied** |
 
-A missing column is not reported the same way on every path, which is worth knowing
-when reading a bug report rather than a query: a `select` naming it fails with
-`42703 column … does not exist`, while an `update` writing it fails with
-`PGRST204 Could not find the 'markets' column of 'profiles' in the schema cache`.
-Both mean the migration has not run — the second is simply the wording a user sees,
-because onboarding writes these columns rather than reading them.
+`0005`–`0007` were applied by `supabase db push` on 2026-08-22, after the migration
+history was repaired (see above). `supabase migration list` now shows a remote
+version for `0001`–`0007`.
 
-**What each pending migration costs today.** They are not equally urgent:
+The write path was probed separately, because it is the one that failed in practice:
+a `PATCH /profiles?id=eq.<uuid>` sending `markets`, `styles` and `risk_pct` returns
+`204` rather than `PGRST204`, which is what confirms PostgREST's **schema cache** —
+not just the catalogue — knows the columns. A push does not always reload that cache
+immediately; if a freshly applied column still reports `PGRST204`, the cache is the
+thing to suspect, not the migration.
 
-- **`0005`** — onboarding collects markets, styles and risk and cannot store them.
-  Non-fatal by design: `onboarding.tsx` catches the write failure, still sets
-  `onboarded`, and toasts _"Saved your account, but not your preferences"_, so the
-  account is created and the user reaches the dashboard. Nothing reads these
-  columns yet, so the only loss is the three answers themselves.
-- **`0007`** — the worst of the three. `BACKTEST_COLUMNS` in
-  `src/lib/supabase/rows.ts` names `diagnostics`, so PostgREST rejects **every**
-  backtest read outright, and `toBacktestInsert` writes it, so no run can be saved.
-  Backtests do not degrade here; they fail.
-- **`0006`** — `/accounts` has no tables to read or write.
+**Three different errors mean the same thing,** which is worth knowing when reading a
+bug report rather than a query:
+
+- `42703 column … does not exist` — a `select` naming a missing column.
+- `PGRST204 Could not find the 'markets' column of 'profiles' in the schema cache` —
+  an `update` writing one. This is the wording a user sees, because onboarding writes
+  these columns rather than reading them.
+- `PGRST205 Could not find the table … in the schema cache` — the table itself is
+  absent, i.e. a whole migration is missing rather than a column.
+
+**One loss from `0005` is not recovered by applying it.** Any account that completed
+onboarding while the columns were missing stored none of its three answers, and the
+defaults (`markets '{}'`, `styles '{}'`, `risk_pct 1`) are indistinguishable from a
+deliberate choice. Those users are not re-asked: `AuthGate.tsx` only redirects to
+`/onboarding` while `onboarded` is false, and it was set to true regardless because
+`onboarding.tsx` treats the preferences write as non-fatal. `/settings` edits starting
+equity only, so there is no screen on which to supply them either — its meta
+description claims otherwise. Recovering an affected account means either resetting
+`profiles.onboarded = false` for it or building the missing Settings UI.
 
 ---
 
@@ -199,12 +233,12 @@ holding an address nobody can sign in with. Delete those rows when you find them
 
 ---
 
-The six steps below are ordered by what unblocks what. As of 2026-08-21, step 1
-(redirect URLs), step 2a/2b (confirmation and custom SMTP) and step 3 (Google) are
-**done**; what is left is migrations `0005`–`0007` above, step **2c** — switching
-the _Confirm signup_ template from a link to `{{ .Token }}` — step 4 (connected
-trading accounts), step 5 (price history) and step 6 (the trading coach), the last
-three of which are new and have not been started. Until 2c is done mail arrives but contains the wrong thing,
+The six steps below are ordered by what unblocks what. As of 2026-08-22, step 1
+(redirect URLs), step 2a/2b (confirmation and custom SMTP), step 3 (Google) and
+**every migration in the table above** are **done**; what is left is step **2c** —
+switching the _Confirm signup_ template from a link to `{{ .Token }}` — and the
+non-migration parts of step 4 (connected trading accounts), step 5 (price history)
+and step 6 (the trading coach). Until 2c is done mail arrives but contains the wrong thing,
 and no new account can be completed. Nothing outside the dashboard can read which
 template is in use, so the test is to sign up and look at the email. Step 3 fails at
 its final redirect without step 1, which is the most confusing place to debug —
@@ -468,10 +502,10 @@ It does not currently hold a value, and both extremes are harmful.
 
 Measured twice on 2026-08-21, hours apart, with no deploy in between:
 
-| Time (UTC) | Live interval | How it was measured |
-| --- | --- | --- |
-| 16:50 | **420 s** | a resend refused with 312 s left, 107 s after the previous send |
-| 21:30 | **0 s** | four resends at `21:29:34`, `21:30:04`, `21:30:14`, `21:30:25` — all `200` |
+| Time (UTC) | Live interval | How it was measured                                                        |
+| ---------- | ------------- | -------------------------------------------------------------------------- |
+| 16:50      | **420 s**     | a resend refused with 312 s left, 107 s after the previous send            |
+| 21:30      | **0 s**       | four resends at `21:29:34`, `21:30:04`, `21:30:14`, `21:30:25` — all `200` |
 
 So an edit to that field either did not save or was cleared. Both readings are the
 wrong value to run with:
@@ -482,7 +516,7 @@ wrong value to run with:
 - **At 0 there is no rate control at all**, and `/auth/v1/resend` needs nothing but
   the anon key that ships inside the app's JavaScript. Anyone can call it in a loop
   against a known unconfirmed address: the target gets mail-bombed, and the
-  project's 30-per-hour ceiling is drained in seconds, so *every* real signup in
+  project's 30-per-hour ceiling is drained in seconds, so _every_ real signup in
   that window silently gets no email. This is the more likely explanation for
   intermittent "no code arrived" reports than anything in the send path.
 
@@ -493,7 +527,7 @@ directly. Only the dashboard field can.
 60 seconds is the Supabase default and the right answer here — long enough that a
 loop cannot drain the hourly cap, short enough that a legitimate retry is not
 punished. `RESEND_COOLDOWN_S` in `src/routes/index.tsx` is set to match, and is
-deliberately a *floor*: if the server's interval is longer, the first refusal
+deliberately a _floor_: if the server's interval is longer, the first refusal
 carries the true remaining seconds and the countdown rewrites itself from those.
 Guessing low self-corrects; guessing high strands people.
 
@@ -668,9 +702,9 @@ cannot open that connection at all, which rules out the app's own server build
 (nitro targets Cloudflare Workers here — see the deployment note in the root
 `README.md`). Deno Deploy, which is what Edge Functions run on, can.
 
-### a. Run migration `0006_broker_connections.sql`
+### a. Migration `0006_broker_connections.sql` — ✅ applied 2026-08-22
 
-SQL Editor → New query → paste → Run. It creates three tables:
+Applied by `supabase db push`, so there is nothing to paste. It creates three tables:
 
 - `broker_connections` — one row per connected account. Readable and writable by
   its owner.
@@ -842,11 +876,11 @@ the dash — `E_SRV_NOT_FOUND` almost always means a typo there.
 Two steps, no accounts to open and no keys to buy. Both current price sources are
 keyless.
 
-### a. Run migration `0007_backtest_diagnostics.sql`
+### a. Migration `0007_backtest_diagnostics.sql` — ✅ applied 2026-08-22
 
-Adds one `jsonb` column, `backtests.diagnostics`. Until it exists, every backtest
-read fails — `BACKTEST_COLUMNS` in `src/lib/supabase/rows.ts` selects the column
-by name, so PostgREST rejects the whole query rather than omitting the field.
+Adds one `jsonb` column, `backtests.diagnostics`. While it was missing, every backtest
+read failed — `BACKTEST_COLUMNS` in `src/lib/supabase/rows.ts` selects the column
+by name, so PostgREST rejected the whole query rather than omitting the field.
 
 The column records what a run actually tested: which of the strategy's rules could
 not be measured from price bars, which defaults were substituted for an unparseable
@@ -1002,8 +1036,8 @@ costing me the most". Three outcomes, each meaning something different:
 | What you see                                | What it means                                            |
 | ------------------------------------------- | -------------------------------------------------------- |
 | A paragraph naming your sessions and counts | Working.                                                 |
-| "Figures only, not interpreted"             | The secret is not set, or the deploy did not take.        |
-| "The coach's API key was rejected"          | The key is wrong, revoked, or the account has no credit.  |
+| "Figures only, not interpreted"             | The secret is not set, or the deploy did not take.       |
+| "The coach's API key was rejected"          | The key is wrong, revoked, or the account has no credit. |
 
 If the answer quotes a number you cannot find anywhere in the app, that is a bug
 worth reporting rather than a quirk — the whole design exists to make that
