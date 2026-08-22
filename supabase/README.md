@@ -382,11 +382,39 @@ email contains a link, so nobody can get in. It is the step that blocks new sign
 outright, and (b) is the toll gate in front of it.
 
 Independent of any per-hour ceiling, one address may only request a code once every
-_Minimum interval per user_ seconds — Authentication → Emails, **420** on this
-project as of 2026-08-21. That is a long time to stare at a form, so it is worth
-knowing the app handles it: the resend link counts down, and when the server
-disagrees with the app's opening figure the countdown is rewritten from the seconds
-Supabase reports rather than from a constant in `src/`.
+_Minimum interval per user_ seconds — Authentication → Emails. **Set this to 60.**
+It does not currently hold a value, and both extremes are harmful.
+
+Measured twice on 2026-08-21, hours apart, with no deploy in between:
+
+| Time (UTC) | Live interval | How it was measured |
+| --- | --- | --- |
+| 16:50 | **420 s** | a resend refused with 312 s left, 107 s after the previous send |
+| 21:30 | **0 s** | four resends at `21:29:34`, `21:30:04`, `21:30:14`, `21:30:25` — all `200` |
+
+So an edit to that field either did not save or was cleared. Both readings are the
+wrong value to run with:
+
+- **At 420 (or the 480 that was attempted), the app is unusable for anyone whose
+  code lands in spam.** Seven minutes is far past the point a person concludes the
+  product is broken and leaves.
+- **At 0 there is no rate control at all**, and `/auth/v1/resend` needs nothing but
+  the anon key that ships inside the app's JavaScript. Anyone can call it in a loop
+  against a known unconfirmed address: the target gets mail-bombed, and the
+  project's 30-per-hour ceiling is drained in seconds, so *every* real signup in
+  that window silently gets no email. This is the more likely explanation for
+  intermittent "no code arrived" reports than anything in the send path.
+
+The client-side countdown is not a substitute. It stops the honest user from
+double-pressing; it cannot stop anything that skips the UI and posts to the endpoint
+directly. Only the dashboard field can.
+
+60 seconds is the Supabase default and the right answer here — long enough that a
+loop cannot drain the hourly cap, short enough that a legitimate retry is not
+punished. `RESEND_COOLDOWN_S` in `src/routes/index.tsx` is set to match, and is
+deliberately a *floor*: if the server's interval is longer, the first refusal
+carries the true remaining seconds and the countdown rewrites itself from those.
+Guessing low self-corrects; guessing high strands people.
 
 To read the live value without a dashboard login, ask for a resend you know will be
 refused and do the arithmetic — the 429 carries the seconds still to run, and
@@ -404,8 +432,11 @@ curl -s -D - -X POST "https://mviixxdgkwjbkqnsozkr.supabase.co/auth/v1/resend" \
 Date: Fri, 21 Aug 2026 16:50:28 GMT
 ```
 
-312 seconds left, 107 seconds after the send at `16:48:40` ⇒ 419, i.e. the 420 in the
-dashboard. Use the `Date` header rather than a local clock, which may be skewed.
+312 seconds left, 107 seconds after the send at `16:48:40` ⇒ 419, i.e. the 420 that
+was in the dashboard at the time. Use the `Date` header rather than a local clock,
+which may be skewed. Repeating the same probe at 21:30 returned `200` four times in
+51 seconds, which is how the reset above was caught — so run this after any edit to
+that field rather than trusting the form to have saved it.
 
 ### Why codes rather than links
 

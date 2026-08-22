@@ -60,17 +60,23 @@ type Pending = OAuthProvider | "email" | "code" | "resend" | null;
 type Step = "credentials" | "code";
 
 /**
- * Opening guess at the wait before a second code is allowed, used only until the
- * server corrects us.
+ * Floor on the wait before a second code is allowed — deliberately shorter than
+ * the server's own interval, not an attempt to predict it.
  *
  * The real figure is Authentication -> Emails -> *Minimum interval per user* in the
- * Supabase dashboard, which no client API exposes — so this constant cannot be
- * authoritative and must not pretend to be. It measured 420 there on 2026-08-21.
- * When it disagrees, both `submit` and `resend` rewrite the countdown from the
- * seconds Supabase reports, so being wrong here costs one press rather than
- * locking anyone out.
+ * Supabase dashboard, which no client API exposes, so anything here is a guess that
+ * goes stale the moment that field is edited. It measured 420 seconds on 2026-08-21
+ * and 0 later the same day, which is the argument against guessing: a constant that
+ * high left the button dead for seven minutes while the server would have sent
+ * another code immediately.
+ *
+ * Erring short is the safe direction, because the correction only runs one way. A
+ * press the server refuses comes back with the seconds actually remaining, and both
+ * `submit` and `resend` adopt that figure — so guessing low costs one wasted press
+ * and then self-corrects, while guessing high strands a user whose code went to
+ * spam with no way to ask again.
  */
-const RESEND_COOLDOWN_S = 420;
+const RESEND_COOLDOWN_S = 60;
 
 function AuthPage() {
   const {
