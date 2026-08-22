@@ -24,8 +24,71 @@ Run in order, from the SQL Editor (New query → paste → Run). All are idempot
 | `0006_broker_connections.sql`                | **Not yet run.** `broker_connections`, `broker_trades`, `broker_credentials` — see [section 4](#4-connected-trading-accounts-metatrader-4-5-and-ctrader) |
 | `0007_backtest_diagnostics.sql`              | **Not yet run.** `backtests.diagnostics` — what a run actually tested, now that runs replay real bars. See [section 5](#5-price-history-for-backtests)   |
 
-`0001_rollback.sql` drops everything `0001` created. It is for a failed first
-install, not for a project with data in it.
+`rollback/0001_rollback.sql` drops everything `0001` created. It is for a failed
+first install, not for a project with data in it.
+
+**It lives outside `migrations/` deliberately — do not move it back.** The Supabase
+CLI applies every file in `migrations/` in sorted order, and it derives a version
+from the numeric prefix, so `0001_rollback.sql` parsed as version `0001` — a
+duplicate of `0001_initial_schema.sql` — and sorted immediately after it (`i` <
+`r`). A `supabase db push` against a project whose migration history is empty, as
+this one's is (0001–0004 were applied by hand in the SQL Editor, which records
+nothing in `supabase_migrations.schema_migrations`), would therefore create the
+schema and then drop it, cascade, with all data in it, before applying 0002 onward
+to the wreckage. Keeping teardown SQL in a directory a deploy tool sweeps is the
+whole of that bug; `rollback/` is the fix.
+
+### Using the CLI instead of the SQL Editor
+
+The CLI is installed as a dev dependency (`supabase` in `devDependencies`), so it is
+`bunx supabase …` — there is no global binary and `npm i -g supabase` is not a
+supported install. `supabase/config.toml` exists as of 2026-08-22.
+
+**The SQL Editor is still the right tool for a single pending migration.** It needs
+no login and no database password, and it cannot touch a file you did not paste.
+The CLI is worth setting up for the future, but it is more steps, not fewer.
+
+If you do push, the migration history is the thing to get right first. This project's
+`supabase_migrations.schema_migrations` is **empty** — every migration so far was
+pasted into the SQL Editor, which records nothing — so a fresh `db push` considers
+all seven files pending and will replay `0001` over a live schema. Tell the remote
+what is already applied, then confirm with a dry run before pushing:
+
+```bash
+bunx supabase login
+```
+
+```bash
+bunx supabase link --project-ref mviixxdgkwjbkqnsozkr
+```
+
+```bash
+bunx supabase migration repair --status applied 0001 0002 0003 0004
+```
+
+```bash
+bunx supabase db push --dry-run
+```
+
+**Read the dry-run output before going further.** It must list `0005`, `0006` and
+`0007` and nothing else. If it names `0001`, the repair did not take — stop, because
+pushing would replay the initial schema. Only then:
+
+```bash
+bunx supabase db push
+```
+
+One unknown worth checking on first use: these files are named `0001_…` rather than
+the CLI's canonical `YYYYMMDDHHMMSS_…`, and it is the dry run that will say whether
+the CLI treats a four-digit prefix as a version it recognises. If it ignores them
+entirely, `db push` is a no-op and the SQL Editor is the answer.
+
+**Do not run `supabase config push`.** `config.toml` here is the CLI's stock template
+for local development; it is not a description of this project. The live auth
+configuration — custom SMTP through Brevo, Google enabled, confirmations on, the
+redirect allowlist, the 60-second resend interval — was all set by hand in the
+dashboard and is documented in the sections below. Pushing the template would
+overwrite that with defaults.
 
 ### Live schema state, verified 2026-08-22
 

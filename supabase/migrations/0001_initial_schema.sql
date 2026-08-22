@@ -6,7 +6,7 @@
 --   2. Paste this entire file
 --   3. Click Run
 --   It is safe to run once. Running it twice will error on "already exists" — that is
---   expected. To start over, run 0001_rollback.sql first.
+--   expected. To start over, run ../rollback/0001_rollback.sql first.
 --
 -- DESIGN NOTES
 --   * 10 tables, not 25. Roughly half your TypeScript interfaces are *derived* —

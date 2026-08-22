@@ -3,6 +3,15 @@
 -- Run this only if you want to wipe the FortaFlow schema and start clean.
 -- IT DELETES ALL DATA IN THESE TABLES. There is no undo.
 --
+-- WHY THIS FILE IS NOT IN ../migrations/
+--   Because `supabase db push` would have run it. The CLI sweeps every .sql in
+--   migrations/ in sorted order and reads a version from the numeric prefix, so
+--   this file was version 0001 — the same as 0001_initial_schema.sql — and sorted
+--   directly after it. On a project with no recorded migration history, which is
+--   this one, push meant: build the schema, drop the schema, then apply 0002-0007
+--   to what was left. Teardown SQL does not belong anywhere a deploy tool looks.
+--   Paste it into the SQL Editor by hand, on purpose, or not at all.
+--
 -- Registered users are NOT deleted — auth.users is Supabase's own table and is
 -- left alone. Dropping profiles just removes their FortaFlow profile rows, which
 -- the signup trigger recreates on next signup. To remove users themselves, use
