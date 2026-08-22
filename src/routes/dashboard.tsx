@@ -113,7 +113,16 @@ function Dashboard() {
               <Panel className="border-primary/30 bg-primary/5">
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-                  <span className="label-caps text-primary">Forta AI insight</span>
+                  {/*
+                    "What your record shows" and not "Forta AI insight". The headline,
+                    body and metrics below are computed by insightFrom() in
+                    lib/analysis — it compares the sessions in the journal and reports
+                    the gap it measures, with a minimum cohort size before it will
+                    claim one at all. No model is involved, and labelling arithmetic as
+                    AI asks for trust the arithmetic has not earned. The coach on
+                    /copilot is where a model does read these figures.
+                  */}
+                  <span className="label-caps text-primary">What your record shows</span>
                 </div>
                 <h3 className="mt-3 font-display text-base font-semibold text-on-surface">
                   {data.aiInsight.headline}
@@ -130,7 +139,7 @@ function Dashboard() {
                   ))}
                 </div>
                 <Button asChild variant="outline" size="sm" className="mt-5">
-                  <Link to="/copilot">Ask Forta about this</Link>
+                  <Link to="/copilot">Ask the coach about this</Link>
                 </Button>
               </Panel>
 

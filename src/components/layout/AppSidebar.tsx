@@ -73,7 +73,7 @@ export function AppSidebar() {
           )}
         >
           <Bot className="h-[18px] w-[18px] shrink-0 text-secondary" />
-          <span className="truncate">AI Copilot</span>
+          <span className="truncate">AI Coach</span>
         </Link>
       </div>
 

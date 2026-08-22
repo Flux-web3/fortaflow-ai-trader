@@ -7,7 +7,7 @@ const mobileNav = [
   { to: "/journal", label: "Journal", icon: BookOpen },
   { to: "/strategies", label: "Strategies", icon: Network },
   { to: "/alerts", label: "Alerts", icon: Bell },
-  { to: "/copilot", label: "AI Chat", icon: Bot },
+  { to: "/copilot", label: "Coach", icon: Bot },
 ] as const;
 
 export function MobileTabBar() {

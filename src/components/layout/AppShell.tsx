@@ -44,7 +44,7 @@ export function AppShell({
             <Link
               to="/copilot"
               className="text-secondary transition-colors hover:text-primary"
-              aria-label="Forta AI Copilot"
+              aria-label="AI trading coach"
             >
               <Bot className="h-5 w-5" />
             </Link>

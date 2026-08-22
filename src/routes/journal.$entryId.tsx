@@ -178,7 +178,13 @@ function TradeReview() {
             <Panel className="border-primary/30 bg-primary/5">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-                <span className="label-caps text-primary">Forta AI review</span>
+                {/*
+                  Not "AI review". reviewFor() in journalService names which rules were
+                  broken on this trade and compares the R of rule-following against
+                  rule-breaking trades in this journal, refusing to quote the gap until
+                  both cohorts have at least three trades in them.
+                */}
+                <span className="label-caps text-primary">Rule adherence review</span>
               </div>
               <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
                 {data.aiReview}

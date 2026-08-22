@@ -29,8 +29,9 @@ import { strategyService } from "@/lib/services/strategyService";
  * are all computed from the rows above on each read. Deriving is cheaper than
  * keeping a rolled-up copy in sync, and it cannot go stale when a trade is edited.
  *
- * One thing here is still not real: aiService. Its signature is a model call and
- * its body is a pile of regexes. See the note above it.
+ * One thing here is still not real: aiService.parseStrategy. Its signature is a model
+ * call and its body is a pile of regexes. See the note above it. The conversational
+ * half of what used to live here is now coachService, which calls an actual model.
  */
 
 export { strategyService } from "@/lib/services/strategyService";
@@ -40,6 +41,12 @@ export { alertService } from "@/lib/services/alertService";
 export { journalService } from "@/lib/services/journalService";
 export { analyticsService } from "@/lib/services/analyticsService";
 export { adherenceService } from "@/lib/services/adherenceService";
+export {
+  coachService,
+  type CoachContext,
+  type CoachReply,
+  type CoachTurn,
+} from "@/lib/services/coachService";
 export {
   profileService,
   DEFAULT_STARTING_EQUITY,
@@ -79,12 +86,14 @@ const wait = <T>(value: T, ms = 260) =>
  * strategy created through the builder gets the same 3R target and the same three
  * risk lines regardless of what was typed.
  *
- * analyze() is a single hardcoded paragraph about session selection. It names the
- * context it was given and then says the same thing every time.
- *
  * The user always reviews the parsed draft before it is saved, which is what keeps
  * this honest rather than harmful. Replacing it means a real model call behind
  * this same signature; nothing else has to change.
+ *
+ * It used to have a sibling, `analyze()`, which returned one hardcoded paragraph
+ * about the London session for every question typed into the Copilot chat. That is
+ * gone: see coachService and supabase/functions/coach, where the same job is done by
+ * a model reading statistics this app computed.
  */
 export const aiService = {
   async parseStrategy(input: string): Promise<ParsedStrategyDraft> {
@@ -217,13 +226,6 @@ export const aiService = {
         ],
       },
       1100,
-    );
-  },
-
-  async analyze(context: string): Promise<string> {
-    return wait(
-      `Looking at ${context}: the strongest driver of expectancy is session selection. Restricting entries to the London window lifts the win rate by roughly 15 percentage points, at the cost of about 18% of the trade sample. Testing that change is the highest-value next experiment.`,
-      800,
     );
   },
 };

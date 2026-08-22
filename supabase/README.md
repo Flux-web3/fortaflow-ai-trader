@@ -1,7 +1,7 @@
 # Supabase setup
 
 Everything in here is Supabase-side setup — settings that live in the project
-rather than in this repository, plus two Edge Functions to deploy. The app's code
+rather than in this repository, plus three Edge Functions to deploy. The app's code
 for all of it is already written; until these are done, the affected sign-in
 buttons, the `/accounts` page and every backtest fail.
 
@@ -118,12 +118,12 @@ holding an address nobody can sign in with. Delete those rows when you find them
 
 ---
 
-The five steps below are ordered by what unblocks what. As of 2026-08-21, step 1
+The six steps below are ordered by what unblocks what. As of 2026-08-21, step 1
 (redirect URLs), step 2a/2b (confirmation and custom SMTP) and step 3 (Google) are
 **done**; what is left is migrations `0004`–`0007` above, step **2c** — switching
 the _Confirm signup_ template from a link to `{{ .Token }}` — step 4 (connected
-trading accounts), and step 5 (price history), the last two of which are new and
-have not been started. Until 2c is done mail arrives but contains the wrong thing,
+trading accounts), step 5 (price history) and step 6 (the trading coach), the last
+three of which are new and have not been started. Until 2c is done mail arrives but contains the wrong thing,
 and no new account can be completed. Nothing outside the dashboard can read which
 template is in use, so the test is to sign up and look at the email. Step 3 fails at
 its final redirect without step 1, which is the most confusing place to debug —
@@ -132,6 +132,10 @@ worth knowing if the allowlist is ever edited.
 Step 5 is the shortest and unblocks the most: one migration and one deploy, no
 account to open and no key to buy, and without it the Backtest button cannot
 work at all.
+
+Step 6 is the only one that is genuinely optional. Without it the coach page still
+loads and still shows the trader their own figures — it just labels them as figures
+and says no interpretation is available.
 
 ## 1. Redirect URLs (2 min)
 
@@ -795,3 +799,100 @@ Yahoo has no 4-hour bar and Binance's differs from the one traders mean. H4 is
 fetched as H1 and rolled up in `aggregate()`. This is the only timeframe the
 function synthesises, and it is why `fetchMinutes(timeframe)` exists separately
 from `TIMEFRAME_MINUTES`.
+
+---
+
+## 6. The trading coach (optional, paid per question)
+
+The `/copilot` page used to answer every question with the same hardcoded paragraph
+about the London session. It now sends statistics this app computed to a real model
+and returns what the model says about them. That needs one secret and one deploy.
+
+**This step is optional.** With no key set, the function replies `configured: false`
+and the page shows the trader their own figures under a "Figures only, not
+interpreted" label. That is a usable screen. What it is not is an answer.
+
+### a. Create an Anthropic API key
+
+1. Go to <https://console.anthropic.com/settings/keys> and sign in (or sign up).
+2. Add a payment method under **Billing** — the API is prepaid and a key with no
+   credit on it returns 400 on every call.
+3. **Create Key**, name it `fortaflow-coach`, copy the value. It starts `sk-ant-`
+   and is shown once.
+
+Cost is per question, not per month. Each question sends roughly 2–4k tokens of
+statistics and gets back at most 1,024, so at Sonnet pricing a question is a
+fraction of a cent — but it is a fraction of a cent every time anyone asks, which is
+why the function throttles each account to 30 questions per 10 minutes.
+
+### b. Set the secret and deploy
+
+```bash
+npx supabase secrets set ANTHROPIC_API_KEY=sk-ant-your-key-here --project-ref mviixxdgkwjbkqnsozkr
+```
+
+```bash
+npx supabase functions deploy coach --project-ref mviixxdgkwjbkqnsozkr
+```
+
+Optionally pin a different model with `ANTHROPIC_MODEL`; it defaults to
+`claude-sonnet-5`.
+
+Nothing else is needed — no migration, no table. The coach stores nothing.
+
+### The key is why this is a function
+
+An API key in the browser bundle is an API key on Pastebin, and this one is attached
+to a credit card. `VITE_`-prefixed variables are compiled into the JavaScript every
+visitor downloads, so there is no version of this that works client-side. The
+function is the only place in the request path that can hold it.
+
+### What the model is allowed to do, and what computes the numbers
+
+The PRD constrains this as "LLM explains, Quant Engine computes", and the split is
+enforced in two places rather than hoped for:
+
+- `src/lib/services/coachService.ts` builds every figure using the same analysis
+  modules and the same `lib/format` functions that render the dashboard, then sends
+  them as **finished strings**. The model never sees a raw float.
+- The system prompt in `supabase/functions/coach/shared.ts` forbids deriving any new
+  number, requires the sample size to be named alongside any conclusion, and
+  requires it to say which figure is missing rather than estimate one.
+
+The reason is not tidiness. A model asked to work out a profit factor produces a
+plausible number, it is wrong often enough to matter, and the trader cannot tell
+which time. A Sharpe ratio computed in `metrics.ts` can be tested. Formatting on the
+client has a second benefit: the coach quotes the exact string the trader can see on
+another tab, so it never renders 1.4 where the dashboard shows 1.42.
+
+### Why the statistics come from the browser rather than being read server-side
+
+The function trusts the figures the client posts. That is deliberate, and it is not a
+hole: row-level security means a caller can only ever read their own rows, so a
+caller who fabricates statistics has fabricated them for themselves and for nobody
+else. The alternative — re-implementing `src/lib/analysis` in Deno — would guarantee
+the two drift, and the first symptom would be the coach and the charts disagreeing
+about the trader's own win rate.
+
+### The throttle is a backstop, not a control
+
+30 questions per 10 minutes per account, held in memory. Supabase runs several
+instances and recycles them, so a determined caller gets more than that. It is sized
+against the realistic accident — a component that re-asks on every render — rather
+than against an attacker. A durable limit belongs in Postgres alongside billing, and
+is worth adding when there is billing to attach it to.
+
+### Checking it works
+
+Open `/copilot` and ask something the data can answer, such as "which session is
+costing me the most". Three outcomes, each meaning something different:
+
+| What you see                                | What it means                                            |
+| ------------------------------------------- | -------------------------------------------------------- |
+| A paragraph naming your sessions and counts | Working.                                                 |
+| "Figures only, not interpreted"             | The secret is not set, or the deploy did not take.        |
+| "The coach's API key was rejected"          | The key is wrong, revoked, or the account has no credit.  |
+
+If the answer quotes a number you cannot find anywhere in the app, that is a bug
+worth reporting rather than a quirk — the whole design exists to make that
+impossible.

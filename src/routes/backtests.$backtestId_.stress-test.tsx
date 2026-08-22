@@ -287,7 +287,13 @@ function StressTestPage() {
           <Panel className="border-primary/30 bg-primary/5">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-              <span className="label-caps text-primary">Forta AI read</span>
+              {/*
+                Not "AI read". buildStressTest names the scenarios that hurt this
+                strategy most and whether any broke it outright — both taken from the
+                scenario results in the table beside it, so the sentence is a summary
+                of visible arithmetic rather than a model's opinion of it.
+              */}
+              <span className="label-caps text-primary">What the scenarios showed</span>
             </div>
             <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
               {data.summary}

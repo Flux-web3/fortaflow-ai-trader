@@ -190,7 +190,12 @@ function StrategyDNAPage() {
         <Panel className="border-primary/30 bg-primary/5">
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-            <span className="label-caps text-primary">Forta AI read</span>
+            {/*
+              Not "AI read". buildDNAProfile assembles this from the best session,
+              hour, day, month and regime in this strategy's own backtested trades —
+              every clause is a value from a chart on this page.
+            */}
+            <span className="label-caps text-primary">What the sample shows</span>
           </div>
           <p className="mt-3 max-w-4xl text-[13px] leading-relaxed text-on-surface-variant">
             {data.narrative}
