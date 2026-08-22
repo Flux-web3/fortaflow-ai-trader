@@ -53,12 +53,16 @@ function NewJournalEntry() {
   const [direction, setDirection] = useState<Direction>("long");
   const [session, setSession] = useState<Session>("London");
   const [strategyId, setStrategyId] = useState("");
-  const [entry, setEntry] = useState(1.085);
-  const [exit, setExit] = useState(1.0895);
-  const [positionSize, setPositionSize] = useState(1);
-  const [riskPct, setRiskPct] = useState(1);
-  const [rMultipleValue, setRMultiple] = useState(1.5);
-  const [pnl, setPnl] = useState(450);
+  // Zeroes rather than a plausible-looking trade. These fields used to open on a
+  // 0.50-lot EUR/USD long from 1.0850 to 1.0895 for $450, which is a complete
+  // fictional trade sitting behind a Save button — and the one number a trader would
+  // not think to check is the one they never typed.
+  const [entry, setEntry] = useState(0);
+  const [exit, setExit] = useState(0);
+  const [positionSize, setPositionSize] = useState(0);
+  const [riskPct, setRiskPct] = useState(0);
+  const [rMultipleValue, setRMultiple] = useState(0);
+  const [pnl, setPnl] = useState(0);
   const [notes, setNotes] = useState("");
   const [marketConditions, setMarketConditions] = useState("");
   const [saving, setSaving] = useState(false);
@@ -80,6 +84,13 @@ function NewJournalEntry() {
   const adherenceScore = Math.round(((ruleList.length - broken.length) / ruleList.length) * 100);
 
   async function save() {
+    // Guarded because the fields now open at zero: without this, Save on an untouched
+    // form writes a real journal row for a trade of no size at no price, which then
+    // counts as a breakeven in the win rate and as a data point in every average.
+    if (entry === 0 || exit === 0 || positionSize === 0) {
+      toast.error("Fill in the entry price, exit price and position size before saving.");
+      return;
+    }
     setSaving(true);
     try {
       await journalService.create({

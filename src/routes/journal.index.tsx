@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Plus, Sparkles } from "lucide-react";
+import { Plus, Sparkles, Upload } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard } from "@/components/ui/metric-card";
@@ -50,11 +50,18 @@ function JournalPage() {
     <AppShell
       title="Trade Journal"
       action={
-        <Button asChild size="sm">
-          <Link to="/journal/new">
-            <Plus className="h-4 w-4" /> Log trade
-          </Link>
-        </Button>
+        <div className="flex gap-2">
+          <Button asChild size="sm" variant="outline">
+            <Link to="/journal/import">
+              <Upload className="h-4 w-4" /> Import
+            </Link>
+          </Button>
+          <Button asChild size="sm">
+            <Link to="/journal/new">
+              <Plus className="h-4 w-4" /> Log trade
+            </Link>
+          </Button>
+        </div>
       }
     >
       <div className="flex flex-col gap-6">
@@ -163,12 +170,22 @@ function JournalPage() {
 
                       <div>
                         <span className="label-caps text-on-surface-variant">Rule adherence</span>
-                        <div className="mt-3 flex items-center gap-3">
-                          <Progress value={entry.adherenceScore} className="flex-1" />
-                          <span className="data-mono shrink-0 text-sm text-on-surface">
-                            {entry.adherenceScore}%
-                          </span>
-                        </div>
+                        {entry.rulesFollowed.length === 0 ? (
+                          // A trade brought in from a broker export has no checklist, so
+                          // its stored score of 0 means "not recorded". Drawing that as an
+                          // empty progress bar reading 0% asserts the opposite — that the
+                          // trader broke every rule they had.
+                          <p className="mt-3 text-[13px] text-on-surface-variant">
+                            — no rule checklist on this trade, so there is no adherence score.
+                          </p>
+                        ) : (
+                          <div className="mt-3 flex items-center gap-3">
+                            <Progress value={entry.adherenceScore} className="flex-1" />
+                            <span className="data-mono shrink-0 text-sm text-on-surface">
+                              {entry.adherenceScore}%
+                            </span>
+                          </div>
+                        )}
                         <ul className="mt-4 flex flex-col gap-2">
                           {entry.rulesFollowed.map((rule) => (
                             <li

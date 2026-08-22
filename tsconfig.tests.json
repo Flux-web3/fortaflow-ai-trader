@@ -1,0 +1,69 @@
+{
+  // Type-checks `tests/**` — the third region of this codebase that the app's own
+  // tsconfig cannot see. `tsconfig.json` covers `src/`, `tsconfig.edge.json` covers
+  // `supabase/functions/`, and without this file the tests would be the one place
+  // where a wrong argument type or a renamed export goes unnoticed: `bun test`
+  // transpiles TypeScript without checking it, so a test can be quietly broken and
+  // still report a pass. Run it with `bun run check:tests`.
+  //
+  // Two notes on what this config does and does not enforce:
+  //
+  //  - `edge-globals.d.ts` IS included, which means the `Deno` global exists here.
+  //    It did not at first, deliberately: omitting it made "adapter, mapping,
+  //    normalisation, rate-limit, retry and sync logic must not touch `Deno`
+  //    directly" fail as a type error. That turned out to fire on the wrong file.
+  //    `broker/shared.ts` is legacy code we are explicitly not rewriting, it holds
+  //    both pure helpers worth testing (`netPnl`, `syncWindow`, `toNumber`) and
+  //    env readers that have always used `Deno.env`, and TypeScript checks a whole
+  //    module regardless of which symbols an importer names. So the gate blocked a
+  //    legitimate test of legacy arithmetic while proving nothing about the new
+  //    code it was aimed at. The rule is now enforced by
+  //    `tests/architecture/testability.test.ts`, which reads the source text of the
+  //    directories the rule actually applies to and fails naming the file and line.
+  //    That is both narrower in what it forbids and broader in what it inspects: it
+  //    covers files no test happens to import, and it cannot be switched off by
+  //    adding a `.d.ts`. If that test ever disappears, the rule is unguarded —
+  //    treat its deletion as a change to the architecture, not to the tests.
+  //
+  //  - `npm:` specifiers remain unmapped. Bun cannot resolve them, so a test that
+  //    transitively pulls in `@supabase/supabase-js` cannot run; leaving them
+  //    unmapped makes that a type error at the import rather than a runtime failure
+  //    inside the runner. Persistence belongs behind an injected port.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+
+    // The same strictness the app and the Edge Functions are held to. A test that
+    // only compiles because the rules were relaxed for it is not testing the code
+    // that ships.
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+
+    // `bun:test` and the Bun globals. Note this pulls in Bun's DOM-adjacent globals
+    // too, which is why `Deno` still has to be absent by omission above rather than
+    // by strictness here.
+    "types": ["bun"]
+  },
+  // Only the tests are roots. Everything they import is pulled in and checked by
+  // following the imports, which is exactly the reach we want: the modules under
+  // test, and nothing else. Listing `supabase/functions/**` here instead would drag
+  // in `broker/index.ts` and the other Deno entry points, which legitimately do use
+  // `Deno` and `npm:` specifiers and would fail this config by design.
+  //
+  // No `paths` aliases, deliberately. Bun resolves aliases from the root
+  // `tsconfig.json` rather than from whichever config tsc was pointed at, so an
+  // alias declared here would typecheck and then fail to resolve at runtime. Tests
+  // import the code under test by relative path, which both tools agree on.
+  "include": ["tests/**/*.ts", "edge-globals.d.ts"]
+}

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ScrollText, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Dices, ScrollText, ShieldCheck } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard, StatRow } from "@/components/ui/metric-card";
@@ -100,6 +100,11 @@ function BacktestDetail() {
               <Button asChild size="sm" variant="outline" className="hidden md:inline-flex">
                 <Link to="/strategies/$strategyId" params={{ strategyId: data.strategyId }}>
                   View strategy
+                </Link>
+              </Button>
+              <Button asChild size="sm" variant="outline">
+                <Link to="/backtests/$backtestId/monte-carlo" params={{ backtestId }}>
+                  <Dices className="h-4 w-4" /> Monte Carlo
                 </Link>
               </Button>
               <Button asChild size="sm">

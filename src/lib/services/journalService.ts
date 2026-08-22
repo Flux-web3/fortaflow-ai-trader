@@ -110,6 +110,63 @@ export const journalService = {
   },
 
   /**
+   * Writes many trades at once, for a CSV import.
+   *
+   * Separate from `create()` for two reasons, both of which are wrong to paper over.
+   *
+   * The first is cost. `create()` reads the whole journal before every insert,
+   * because its review compares the new trade against the trades already logged.
+   * Looping it over a 900-row MetaTrader export issues 1,800 round trips and reads
+   * the journal 900 times, growing as it goes. Here the insert is chunked and the
+   * history is not re-read per row at all.
+   *
+   * The second is honesty, and it is why `aiReview` is the caller's to supply rather
+   * than computed here. `reviewFor()` decides its headline with
+   * `entry.rulesFollowed.every((rule) => rule.followed)`, and `[].every(...)` is
+   * `true` — so an imported trade, which has no plan attached and therefore an empty
+   * `rulesFollowed`, would be captioned "Every rule in the plan was followed on this
+   * trade." That is a claim about discipline invented from the absence of data. The
+   * import path passes `importedReview()` from `@/lib/import` instead, which says
+   * where the row came from and what the file did not contain.
+   *
+   * @returns the inserted trades, in insertion order.
+   */
+  async createMany(entries: Array<Omit<JournalEntry, "id">>): Promise<JournalEntry[]> {
+    if (entries.length === 0) return [];
+    const userId = await requireUserId();
+
+    const rows = entries.map((entry) => toJournalEntryInsert(entry, userId));
+
+    // Chunked because a single statement carrying a few thousand rows is refused on
+    // request body size before Postgres ever sees it, and that failure reaches the
+    // trader as a generic network error after they have already waited. 250 keeps
+    // every request well clear of the limit even on the widest row this table has.
+    const CHUNK = 250;
+    const written: JournalEntry[] = [];
+
+    for (let start = 0; start < rows.length; start += CHUNK) {
+      const { data, error } = await getSupabase()
+        .from("journal_entries")
+        .insert(rows.slice(start, start + CHUNK))
+        .select(JOURNAL_ENTRY_COLUMNS);
+
+      if (error) {
+        // Naming the position matters here in a way it does not for a single write:
+        // earlier chunks have already committed, so the trader needs to know that
+        // part of the file landed, and roughly where it stopped.
+        fail(
+          `import your trades — ${written.length} of ${entries.length} were saved ` +
+            `before this failed`,
+          error,
+        );
+      }
+      written.push(...(data as unknown as JournalEntryRow[]).map(toJournalEntry));
+    }
+
+    return written;
+  },
+
+  /**
    * Headline figures over every logged trade.
    *
    * Named stats() rather than weeklyStats(), which is what it used to be called

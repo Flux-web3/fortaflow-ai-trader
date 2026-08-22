@@ -19,7 +19,7 @@ export const Route = createFileRoute("/backtests/$backtestId_/stress-test")({
       {
         name: "description",
         content:
-          "Re-run a backtest under eight adverse scenarios — wider spreads, doubled slippage, missed entries, late fills and volatility regime shifts — and score how much of the edge survives.",
+          "Re-run a backtest under ten adverse scenarios — wider spreads, doubled slippage, missed entries, late fills and volatility regime shifts — and score how much of the edge survives.",
       },
       { property: "og:title", content: "Stress test — FortaFlow" },
       {

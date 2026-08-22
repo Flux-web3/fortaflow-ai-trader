@@ -510,3 +510,570 @@ export interface BrokerTrade {
   netPnl: number;
   comment: string;
 }
+
+/* ---------------- Monte Carlo ---------------- */
+
+/**
+ * How the resample draws from the observed R-multiples.
+ *
+ * "iid" draws each trade independently, which assumes one trade's outcome says
+ * nothing about the next. "block" draws contiguous runs of trades, which keeps
+ * whatever clustering the sample actually contains — losing streaks survive the
+ * resample instead of being averaged away. Trading returns are rarely independent,
+ * so a drawdown figure from the iid variant alone tends to be the optimistic one.
+ */
+export type MonteCarloMethod = "iid" | "block";
+
+export interface MonteCarloPercentiles {
+  p5: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  p95: number;
+}
+
+/** One checkpoint on the fan chart: the spread of simulated equity at a trade index. */
+export interface MonteCarloBand extends MonteCarloPercentiles {
+  /** Trades completed at this checkpoint. 0 is the starting balance, before any trade. */
+  trade: number;
+}
+
+/** Share of paths whose equity fell to or below a given loss from the starting balance. */
+export interface MonteCarloRuinLevel {
+  /** Loss from the starting balance as a positive magnitude — 50 means half the account. */
+  lossPct: number;
+  probabilityPct: number;
+}
+
+export interface MonteCarloBucket {
+  label: string;
+  /** Inclusive lower edge, as a percentage. */
+  from: number;
+  /** Exclusive upper edge, as a percentage, except on the final bucket. */
+  to: number;
+  paths: number;
+  sharePct: number;
+}
+
+/**
+ * How much weight the figures deserve, decided by the number of trades resampled.
+ *
+ * A simulation over 8 trades reshuffles 8 numbers and prints percentiles to the same
+ * decimal places as one over 800. Nothing in the arithmetic flags that, so this does,
+ * and the page shows it beside the headline rather than in a tooltip.
+ */
+export interface MonteCarloReliability {
+  level: "insufficient" | "indicative" | "usable" | "solid";
+  headline: string;
+  detail: string;
+}
+
+export interface MonteCarloResult {
+  method: MonteCarloMethod;
+  paths: number;
+  tradesPerPath: number;
+  /** Trades per drawn block. 1 for the iid variant. */
+  blockLength: number;
+  /** Percentiles of the final balance, in account currency. */
+  finalEquity: MonteCarloPercentiles;
+  /** Percentiles of the total return, as a percentage of the starting balance. */
+  finalReturnPct: MonteCarloPercentiles;
+  /** Percentiles of each path's worst peak-to-trough fall, as POSITIVE magnitudes. */
+  maxDrawdownPct: MonteCarloPercentiles;
+  bands: MonteCarloBand[];
+  returnHistogram: MonteCarloBucket[];
+  drawdownHistogram: MonteCarloBucket[];
+  /** Share of paths that finished below the starting balance. */
+  probabilityOfLossPct: number;
+  /** Share of paths that touched the ruin threshold at any point, not only at the end. */
+  probabilityOfRuinPct: number;
+  ruinLadder: MonteCarloRuinLevel[];
+  /** Where the run that actually happened sits in this distribution, 0–100. */
+  observedReturnPercentile: number;
+  observedDrawdownPercentile: number;
+}
+
+export interface MonteCarloSimulation {
+  backtestId: string;
+  strategyName: string;
+  strategyVersion: string;
+  /**
+   * When the BACKTEST was run, not when this simulation was computed.
+   *
+   * The simulation is a pure function of the backtest, so it has no event time of its
+   * own worth showing: re-deriving it a week later produces identical figures, and
+   * stamping it "now" would imply a fresh measurement that had in fact not changed.
+   */
+  runAt: string;
+  /** Derived from the backtest id, so the same run always yields the same figures. */
+  seed: number;
+  /** How many realised R-multiples every path was drawn from. The sample size. */
+  sampleTrades: number;
+  startingEquity: number;
+  riskPerTradePct: number;
+  /** Loss from the starting balance that counts as ruin, as a positive percentage. */
+  ruinThresholdPct: number;
+  observed: {
+    finalEquity: number;
+    netReturnPct: number;
+    /** Positive magnitude, as BacktestMetrics.maxDrawdownPct. */
+    maxDrawdownPct: number;
+    expectancyR: number;
+    winRatePct: number;
+  };
+  iid: MonteCarloResult;
+  block: MonteCarloResult;
+  reliability: MonteCarloReliability;
+  /** What the two methods disagree about, in a sentence. */
+  sequenceNote: string;
+  summary: string;
+  disclaimer: string;
+}
+
+/* ---------------- Streak probability ---------------- */
+
+export interface StreakLadderRow {
+  length: number;
+  /** Probability of at least one losing run this long or longer, as a percentage. */
+  atLeastOncePct: number;
+  /** Expected count of non-overlapping runs of exactly this length or longer. */
+  expectedRuns: number;
+}
+
+export interface StreakAnalysis {
+  trades: number;
+  /** Percentage, matching BacktestMetrics.winRate. */
+  winRatePct: number;
+  /** Share of trades that closed below breakeven, as a fraction 0–1. */
+  lossRate: number;
+  /** Trades that closed exactly at breakeven. They end a losing run without being one. */
+  breakevenTrades: number;
+  /** Longest run of consecutive losses in the trade record itself. */
+  observedWorstStreak: number;
+  /** Mean of the worst-streak distribution — what to expect on an average repeat. */
+  expectedWorstStreak: number;
+  /** Smallest length the worst streak reaches at least half the time. */
+  medianWorstStreak: number;
+  /** P(worst streak >= observed) as a percentage: how ordinary the observed run was. */
+  observedStreakProbabilityPct: number;
+  /** P(worst streak == length), for lengths with any meaningful mass. */
+  worstStreakDistribution: { length: number; probabilityPct: number }[];
+  ladder: StreakLadderRow[];
+  verdict: string;
+}
+
+/* ---------------- Provider integrations ---------------- */
+
+/**
+ * The general provider platform that sits beside the MetaTrader-only types above.
+ *
+ * Every type in this section is the browser's half of the `integrations` Edge
+ * Function's wire contract, and the names are the wire's names on purpose. The
+ * `Public*` prefix is not decoration: it marks a projection that has had fields
+ * deliberately removed before it was allowed near a browser. A `ProviderAccount`
+ * inside the function carries the provider's untouched `raw` payload; a
+ * `PublicAccount` does not, because that payload can contain a MetaApi account
+ * token or an OAuth grant id and the page has no use for either.
+ *
+ * Nothing here may ever gain a credential field. If a page needs something to
+ * render and the only source is a secret, the answer is that the provider
+ * descriptor or the connection row should carry the rendered fact instead.
+ *
+ * These are the shapes returned by src/lib/services/integrationService.ts. They
+ * are not row shapes — the mappers in src/lib/supabase/rows.ts convert rows into
+ * them for the day the list reads go straight to Postgres through RLS.
+ */
+
+/** What a provider is. Drives wording and grouping in the connect UI, nothing else. */
+export type ProviderKind = "broker" | "exchange";
+
+/**
+ * Which set of books an account keeps.
+ *
+ * Kept distinct from live/demo because a sandbox is not a demo: a demo account is
+ * the provider's practice server against real prices, while a sandbox is a
+ * separate deployment with invented prices, and a trader must never see figures
+ * from one described as the other.
+ */
+export type AccountEnvironment = "live" | "demo" | "sandbox";
+
+/**
+ * Which segment of a provider a single account represents.
+ *
+ * This is why one credential grant can produce several accounts. One Binance key
+ * reads spot, USD-M futures and COIN-M futures; one Kraken key reads spot and
+ * futures; one Coinbase key reads every portfolio. The connect flow has to render
+ * one to many of these without looking broken at either end.
+ */
+export type AccountSegment =
+  "spot" | "margin" | "futures" | "options" | "funding" | "portfolio" | "trading";
+
+/**
+ * The same five words migration 0006 uses for `broker_connections.status`.
+ *
+ * Reused rather than reinvented so a trader reading one card on /connections and
+ * one on /accounts is not being shown two different vocabularies for "this is
+ * currently pulling".
+ */
+export type ConnectionStatus = "pending" | "connected" | "syncing" | "error" | "disconnected";
+
+/**
+ * Why something failed, in the one vocabulary the whole platform shares.
+ *
+ * The UI reads this rather than a status code because the four failures a trader
+ * most needs told apart — a wrong key, a right key without the permission, a
+ * network problem, and the provider being down — are indistinguishable in an HTTP
+ * status and lead to four different next actions. Only the first two are the
+ * trader's to fix.
+ *
+ * `retryable` travels beside it on the wire and is what decides whether a retry
+ * button appears at all. Offering "try again" for a mistyped API key trains people
+ * to press it forever.
+ */
+export type IntegrationErrorKind =
+  | "auth"
+  | "permission"
+  | "rateLimit"
+  | "network"
+  | "timeout"
+  | "providerDown"
+  | "badRequest"
+  | "notSupported"
+  | "dataIntegrity"
+  | "unknown";
+
+/**
+ * What a provider is able to tell us about, declared rather than assumed.
+ *
+ * The capability list is the whole reason no page in this app contains
+ * `if (providerId === "binance")`. A provider that cannot serve funding payments
+ * simply does not declare `fundingPayments`, and the requirements panel, the
+ * sync scope and the "what FortaFlow can read" copy all fall out of the same
+ * list. Adding a provider should change no UI code at all.
+ *
+ * `permissionIntrospection` is the one the security copy depends on: it means the
+ * provider will tell us what a key is allowed to do, so connect and verify can
+ * warn about a key carrying withdrawal permission instead of silently accepting
+ * it. Where it is absent the UI has to say so, because "we did not check" and
+ * "we checked and it was fine" are not the same promise.
+ */
+export type ProviderCapability =
+  | "spot"
+  | "margin"
+  | "futures"
+  | "options"
+  | "forex"
+  | "cfd"
+  | "orders"
+  | "openOrders"
+  | "executions"
+  | "positions"
+  | "balances"
+  | "transactions"
+  | "deposits"
+  | "withdrawals"
+  | "fundingPayments"
+  | "instruments"
+  | "historicalBackfill"
+  | "incrementalSync"
+  | "realtime"
+  | "serverTime"
+  | "permissionIntrospection";
+
+/**
+ * The kinds of data a sync stores, as the UI counts them.
+ *
+ * A narrower list than ProviderCapability because several capabilities describe
+ * an asset class rather than a dataset — "futures" is not a thing that can be
+ * counted, "executions" is. Kept as its own union so the "what was last pulled"
+ * line cannot accidentally try to render a count of "realtime".
+ */
+export type IntegrationDataset =
+  "instruments" | "orders" | "executions" | "positions" | "balances" | "transactions";
+
+/**
+ * How many rows the last completed sync stored, by dataset.
+ *
+ * Partial rather than a full record because an absent key and a zero mean
+ * different things to a trader: "this provider does not serve transactions" and
+ * "this provider served no transactions in the window" both render as 0 in a full
+ * record, and only one of them is worth investigating.
+ */
+export type PulledCounts = Partial<Record<IntegrationDataset, number>>;
+
+/** Which of the three passes over an account's history a sync job is making. */
+export type SyncMode = "initial" | "incremental" | "reconcile";
+
+/**
+ * Where a sync job is in its life.
+ *
+ * `queued` is not an error and must not look like one — it is what a job says for
+ * the seconds between `sync` returning and the worker claiming the row. `running`
+ * covers a backfill that will legitimately take several minutes across several
+ * worker ticks.
+ */
+export type SyncJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+/**
+ * How far through the job is.
+ *
+ * `total` is null for every provider that cannot say how much history exists
+ * before it has finished walking it, which is most of them — a cursor-paginated
+ * endpoint knows there is another page, not how many. The progress UI therefore
+ * has to have an honest indeterminate state; showing 0% for an hour, or dividing
+ * by null and rendering NaN, are both worse than admitting we do not know.
+ */
+export interface SyncProgress {
+  done: number;
+  total: number | null;
+}
+
+/**
+ * One credential input on the connect form.
+ *
+ * The form is generated from these, never written per provider. `type` is only
+ * ever the three the wire contract allows; `password` means the browser must not
+ * offer to remember it, and `select` carries its own `options` because the choice
+ * is the provider's (a Coinbase portfolio, a Kraken environment) and not
+ * something this app can enumerate.
+ */
+export interface AuthField {
+  name: string;
+  label: string;
+  type: "text" | "password" | "select";
+  required: boolean;
+  /** A sentence telling the trader where on the provider's site to find this. */
+  help?: string;
+  options?: AuthFieldOption[];
+}
+
+export interface AuthFieldOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * Everything the connect UI knows about a provider.
+ *
+ * `configured: false` means this deployment has no server-side secret for the
+ * provider, so a connection attempt would fail no matter what the trader typed.
+ * Those providers are shown as unavailable with the reason, rather than hidden —
+ * hiding them makes the absence look like the provider is unsupported, and
+ * letting the trader submit makes our missing configuration look like their
+ * mistake.
+ *
+ * `readOnly` is always true and is on the wire anyway, because it is the single
+ * most important thing to be able to state on screen and a claim the UI should
+ * be reading from the descriptor rather than asserting on its own authority.
+ */
+export interface PublicDescriptor {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  capabilities: ProviderCapability[];
+  authFields: AuthField[];
+  readOnly: true;
+  /**
+   * How far back this provider will actually serve, in days. Null when it serves
+   * the full history — not when it is unknown, which would be a claim we cannot
+   * make and is better expressed as a sentence in `notes`.
+   */
+  historyHorizonDays: number | null;
+  /** Known limitations, in prose, addressed to a trader. */
+  notes: string;
+  configured: boolean;
+}
+
+/**
+ * A tradable account inside a connection.
+ *
+ * `id` is our own row id and is what `sync({ accountId })` addresses;
+ * `externalId` is the provider's handle and is shown only where it is the thing
+ * the trader recognises, such as a MetaTrader account number.
+ *
+ * `capabilities` narrows the provider's list for this one account and is the
+ * reason it exists at all: Binance as a provider supports positions, a Binance
+ * *spot* account has none, and a page that offered "sync positions" for it would
+ * be promising something that cannot arrive. An absent list means "whatever the
+ * descriptor declares".
+ */
+export interface PublicAccount {
+  id: string;
+  externalId: string;
+  label: string;
+  segment: AccountSegment;
+  currency: string | null;
+  settleAsset: string | null;
+  environment: AccountEnvironment;
+  login: string | null;
+  server: string | null;
+  capabilities?: ProviderCapability[];
+  /**
+   * The last snapshot the sync stored for this account.
+   *
+   * Optional in TypeScript purely for resilience — the `connections` read model is
+   * required to populate all three, and an older deployment that does not is
+   * better rendered as "not recorded yet" than as a crash. A present-but-empty
+   * `balances` means the account holds nothing, not that nothing was read.
+   */
+  balances?: PublicBalance[];
+  positions?: PublicPosition[];
+  equity?: number | null;
+}
+
+/**
+ * Per-asset holdings.
+ *
+ * `total` is not always `free + locked`: several providers report all three
+ * independently and a few include a fourth bucket in the total that they will not
+ * itemise, so the provider's own figure is kept rather than recomputed.
+ *
+ * Only non-zero holdings are sent. A Binance spot account lists several hundred
+ * assets and almost every one of them is zero, so an unfiltered list is both large
+ * and a wall of noise — which means an empty list here reads as "holds nothing",
+ * never as "we did not look".
+ */
+export interface PublicBalance {
+  asset: string;
+  free: number;
+  locked: number;
+  total: number;
+}
+
+/**
+ * Open exposure.
+ *
+ * `side` is the direction of the exposure, not of the fill that created it. A
+ * sell that closes a long leaves this "long" — recording the closing side here
+ * would invert every winning long in a trader's history.
+ */
+export interface PublicPosition {
+  symbol: string;
+  providerSymbol: string;
+  side: Direction;
+  quantity: number;
+  entryPrice: number | null;
+  markPrice: number | null;
+  unrealisedPnl: number | null;
+  leverage: number | null;
+}
+
+/**
+ * One credential grant, with the accounts found inside it.
+ *
+ * Note what is absent: no credential, no token, not even a redacted one. This is
+ * the shape the browser sees, and a four-character prefix of an API key is still
+ * four characters of an API key.
+ *
+ * `lastError` is an empty string rather than null when nothing is wrong, matching
+ * `BrokerConnection` above, so no page has to distinguish "no error" from "error
+ * not recorded".
+ */
+export interface PublicConnection {
+  id: string;
+  providerId: string;
+  /**
+   * The provider's display name, carried on the connection so a card can render
+   * before the descriptor list has loaded. Falls back to `providerId` if a
+   * deployment ever drops a provider whose connections still exist.
+   */
+  providerName: string;
+  kind: ProviderKind;
+  label: string;
+  status: ConnectionStatus;
+  environment: AccountEnvironment;
+  createdAt: string;
+  /** When `verify` last succeeded. Null on a connection that has never verified. */
+  lastVerifiedAt: string | null;
+  lastSyncedAt: string | null;
+  lastError: string;
+  accounts: PublicAccount[];
+  /** What the last completed sync stored. Null before the first sync finishes. */
+  pulled: PulledCounts | null;
+}
+
+/**
+ * A sync job as the polling UI reads it.
+ *
+ * `phase` is a short label for what the worker is doing right now ("executions",
+ * "balances"), written by the engine rather than enumerated here — the UI turns
+ * whatever arrives into a sentence and falls back to the raw word, which is worth
+ * more than a union that goes stale the moment the engine grows a pass.
+ *
+ * `attempts` is rendered because a job on its third attempt is a different
+ * situation from a job on its first, and a trader watching a spinner deserves to
+ * know which one they are looking at.
+ */
+export interface PublicSyncJob {
+  id: string;
+  /** Optional: the UI polls per connection, so it already knows. Rendered when present. */
+  connectionId?: string;
+  accountId: string | null;
+  mode: SyncMode;
+  status: SyncJobStatus;
+  phase: string | null;
+  progress: SyncProgress;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** A sentence for the trader, or null. Never a status code. */
+  error: string | null;
+  attempts: number;
+  /**
+   * Whether the worker intends to try this again.
+   *
+   * The distinction a failed job most needs to make. "Failed, retrying in a moment"
+   * and "failed, given up, this needs you" want different words and different
+   * buttons, and a status string cannot carry both without doubling the union.
+   * False on a job that has exhausted its attempts or failed for a reason no retry
+   * can fix, such as a revoked key.
+   */
+  willRetry: boolean;
+}
+
+/**
+ * What a reconcile pass found.
+ *
+ * Deliberately small, and deliberately a different shape from the engine's own
+ * report: this is the wire projection, so it carries no provider payloads and no
+ * per-row diffs. The useful output for a trader is a sentence, the period it
+ * covers, and a short list of things worth a look.
+ */
+export interface ReconciliationReport {
+  connectionId: string;
+  accountId: string | null;
+  checkedAt: string;
+  /**
+   * The period compared.
+   *
+   * Rendered rather than assumed. A clean report over the wrong three days reads
+   * as reassurance and is the opposite of it, so the panel always states which
+   * window was checked.
+   */
+  window: { from: string; to: string };
+  /** True when nothing needs attention. */
+  ok: boolean;
+  /** One sentence summarising the pass, shown whether or not there are findings. */
+  summary: string;
+  findings: ReconciliationFinding[];
+}
+
+/**
+ * One thing the reconcile pass compared.
+ *
+ * `expected` and `actual` are what make a finding actionable. "Expected 412 fills,
+ * found 409" tells a trader something; "a problem was found in fills" tells them
+ * only that they should worry. Both are null for a check that is a yes or no
+ * rather than a count.
+ */
+export interface ReconciliationFinding {
+  /** What was compared, in words a trader recognises: "Executions", "Balances". */
+  area: string;
+  severity: "info" | "warning" | "problem";
+  /** A sentence. */
+  detail: string;
+  count?: number;
+  expected: number | null;
+  actual: number | null;
+  /** Set when the check is about one asset rather than the account as a whole. */
+  asset?: string;
+}

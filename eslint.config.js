@@ -6,7 +6,11 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", ".output", ".vinxi"] },
+  // `.scratch` is the gitignored scratch directory described in `.gitignore`:
+  // throwaway probes, saved API responses, research notes. Linting it reports
+  // formatting errors on files that exist to be deleted, which buries the real
+  // findings under noise and makes a clean run impossible to recognise.
+  { ignores: ["dist", ".output", ".vinxi", ".scratch"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

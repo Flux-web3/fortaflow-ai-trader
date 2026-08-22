@@ -41,6 +41,11 @@ export const adherenceService = {
    * Always returns all five buckets, including empty ones — the chart is a
    * distribution and a missing band is information. The Analytics page therefore
    * guards its empty state on the summed count, not on the array length.
+   *
+   * Trades with no rule checklist are absent from the distribution entirely. Their
+   * stored score is 0, so banding them would file every CSV-imported trade under
+   * "<60%" and report a trader as chronically undisciplined on the strength of history
+   * they imported rather than logged.
    */
   async distribution(): Promise<{ bucket: string; count: number }[]> {
     const bands = [
@@ -53,6 +58,7 @@ export const adherenceService = {
     const counts = bands.map((band) => ({ bucket: band.bucket, count: 0 }));
 
     for (const entry of await journalService.list()) {
+      if (entry.rulesFollowed.length === 0) continue;
       const index = bands.findIndex((band) => entry.adherenceScore < band.below);
       const slot = counts[index === -1 ? counts.length - 1 : index];
       if (slot) slot.count += 1;

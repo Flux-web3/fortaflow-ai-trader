@@ -20,6 +20,27 @@ import type {
   ViolationSummary,
 } from "@/lib/types";
 
+/*
+ * Resampling and streak probability live in their own modules and are re-exported here.
+ * They are the only analysis in this directory that is not a closed-form read of the
+ * trade record — montecarlo.ts needs a seeded generator and probability.ts needs a DP
+ * table — and keeping them out of this file keeps the "all deterministic, no randomness"
+ * promise below true of everything it actually contains.
+ */
+export {
+  blockLengthFor,
+  mulberry32,
+  reliabilityFor,
+  runMonteCarlo,
+  seedFromId,
+} from "@/lib/analysis/montecarlo";
+export {
+  buildStreakAnalysis,
+  expectedStreakCount,
+  longestLosingRun,
+  streakProbability,
+} from "@/lib/analysis/probability";
+
 /* ------------------------------------------------------------------ */
 /* Shared helpers — all deterministic, no randomness.                  */
 /* ------------------------------------------------------------------ */
@@ -117,6 +138,12 @@ export const stressScenarios: StressTestScenario[] = [
     category: "exit",
   },
   {
+    id: "late-exit",
+    name: "Exit one candle late",
+    description: "Winners give back 20% of their R; losers overshoot the stop by 15%.",
+    category: "exit",
+  },
+  {
     id: "high-vol",
     name: "High-volatility regime",
     description: "Wider ranges: winners +20%, losers −25%.",
@@ -128,9 +155,23 @@ export const stressScenarios: StressTestScenario[] = [
     description: "Compressed ranges: winners −25%, losers −10%.",
     category: "regime",
   },
+  {
+    id: "wide-range-only",
+    name: "Widest-range third only",
+    description:
+      "Keeps only the third of this run's own trades whose entry-to-exit move was largest.",
+    category: "regime",
+  },
 ];
 
-/** Weight per scenario when rolling up the robustness score. */
+/**
+ * Weight per scenario when rolling up the robustness score.
+ *
+ * "wide-range-only" is weighted below 1 because it is a measurement over a third of the
+ * sample rather than a haircut applied to all of it, so its expectancy is the noisiest
+ * number in the set. Weighting it like the others would let the sampling error of ~30
+ * trades swing a score that is meant to describe the whole run.
+ */
 const scenarioWeight: Record<string, number> = {
   "win-rate-down": 1.3,
   "spread-x2": 1,
@@ -138,8 +179,10 @@ const scenarioWeight: Record<string, number> = {
   "missed-entries": 0.8,
   "late-entry": 1.1,
   "target-1-5r": 0.9,
+  "late-exit": 1.1,
   "high-vol": 1,
   "low-vol": 1.1,
+  "wide-range-only": 0.8,
 };
 
 function transform(scenarioId: string, trades: BacktestTrade[]): number[] {
@@ -166,10 +209,51 @@ function transform(scenarioId: string, trades: BacktestTrade[]): number[] {
       return rs.map((r) => (r > 0 ? r * 0.85 : r * 1.1));
     case "target-1-5r":
       return rs.map((r) => (r > 0 ? Math.min(r, 1.5) : r));
+    // Held one candle past the exit signal. Distinct from "late-entry" in mechanism, not
+    // just in magnitude: a winner retraces off its extreme while a loser is already past
+    // its stop, so the extra candle costs the winner some of a move it had and costs the
+    // loser slippage on a fill it was owed. Both haircuts are stated in the scenario
+    // description, because a trade record holds no bars and this cannot be measured from
+    // one — it is an assumption, and it has to read as an assumption.
+    case "late-exit":
+      return rs.map((r) => (r > 0 ? r * 0.8 : r * 1.15));
     case "high-vol":
       return rs.map((r) => (r > 0 ? r * 1.2 : r * 1.25));
     case "low-vol":
       return rs.map((r) => (r > 0 ? r * 0.75 : r * 0.9));
+    /**
+     * Only the third of trades whose realised entry-to-exit move was largest.
+     *
+     * The only scenario in the set that is a measurement rather than an assumption: it
+     * re-reads the strategy's own trades under the market conditions the strategy itself
+     * experienced, so it answers "does the edge survive if the market only offers me its
+     * volatile third" from evidence instead of from a multiplier.
+     *
+     * Selected by rank rather than by a tercile threshold, so it always returns exactly a
+     * third. A threshold split collapses to "keep everything" whenever a third of the
+     * trades share the same realised range — a real possibility on instruments with
+     * coarse tick sizes — and the row would then be a silent no-op reported as a pass.
+     * Ties are broken arbitrarily, which is acceptable because tied trades are
+     * equivalent on the only dimension being ranked.
+     *
+     * Filtered in chronological order on purpose. statsFromR walks the sequence to find
+     * the worst drawdown, so the drawdown this yields is the drawdown of a subsequence —
+     * the trades that survived, in the order they happened, with the intervening ones
+     * removed. It is not the drawdown of a contiguous high-volatility period, and it
+     * should not be read as one.
+     */
+    case "wide-range-only": {
+      const ranked = trades
+        .map((trade, index) => ({
+          index,
+          move: trade.entry === 0 ? 0 : Math.abs(trade.exit - trade.entry) / Math.abs(trade.entry),
+        }))
+        .sort((a, b) => b.move - a.move);
+      const keep = new Set(
+        ranked.slice(0, Math.max(1, Math.ceil(trades.length / 3))).map((entry) => entry.index),
+      );
+      return rs.filter((_, index) => keep.has(index));
+    }
     default:
       return rs;
   }
@@ -244,8 +328,11 @@ export function buildStressTest(backtest: Backtest): StressTest {
     .slice(0, 2);
   const failing = results.filter((r) => r.status === "fail");
 
+  // Counted from the results rather than written as a word. The list grew from eight to
+  // ten and this sentence still said "eight" until it was derived — a summary that
+  // miscounts the table directly beneath it is worse than one that says less.
   const summary =
-    `Across eight adverse scenarios the edge retains roughly ${robustnessScore}% of its baseline expectancy ` +
+    `Across ${results.length} adverse scenarios the edge retains roughly ${robustnessScore}% of its baseline expectancy ` +
     `(${baseline.expectancy.toFixed(2)}R per trade), which places it in the ${band.toLowerCase()} band. ` +
     `The strategy is most sensitive to ${weakest.map((w) => w.scenario.name.toLowerCase()).join(" and ")}` +
     (failing.length
@@ -539,7 +626,7 @@ export function buildStrategyDNA(
       ? `Strongest in the ${bestSession.session} session: ${rSuffix(bestSession.netR)} across ${bestSession.trades} trades`
       : null,
     robustnessScore >= 70
-      ? `Keeps ${robustnessScore}% of its expectancy across eight adverse scenarios`
+      ? `Keeps ${robustnessScore}% of its expectancy across ${stressScenarios.length} adverse scenarios`
       : null,
     monthlyNetR.length >= 3 && consistencyScore >= 60
       ? `${consistencyScore}% of the ${monthlyNetR.length} months in the sample finished positive`
@@ -774,14 +861,23 @@ export function buildAdherence(entry: JournalEntry, history: JournalEntry[] = []
 }
 
 export function buildAdherenceTrend(entries: JournalEntry[]): AdherenceTrendPoint[] {
-  return [...entries]
-    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-    .map((e) => ({
-      date: e.date,
-      score: e.adherenceScore,
-      rMultiple: e.rMultiple,
-      instrument: e.instrument,
-    }));
+  return (
+    [...entries]
+      // A trade with no rule checklist has no adherence score to plot. Its stored score
+      // is 0, which is the honest value for "not recorded" but reads on a line chart as
+      // a session of total indiscipline — and a CSV import can add hundreds of them at
+      // once, dragging the whole trend to the floor. Excluded rather than defaulted to
+      // 100 for the same reason `scoreFor` returns null: a trade with no plan has not
+      // demonstrated perfect adherence either.
+      .filter((e) => e.rulesFollowed.length > 0)
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+      .map((e) => ({
+        date: e.date,
+        score: e.adherenceScore,
+        rMultiple: e.rMultiple,
+        instrument: e.instrument,
+      }))
+  );
 }
 
 export function buildViolationSummary(entries: JournalEntry[]): ViolationSummary[] {
