@@ -26,6 +26,13 @@ dist-ssr
 .wrangler/
 .dev.vars
 
+# Throwaway working directory: one-off scripts, fixtures pulled from a live API,
+# CSVs used to check a parser against awkward real input. Untracked on purpose —
+# nothing in here is reproducible from the repo, so committing it would leave
+# files nobody can regenerate or explain. Note this is also where scratch work
+# goes instead of /tmp, which silently discards writes under Git Bash on Windows.
+.scratch/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
