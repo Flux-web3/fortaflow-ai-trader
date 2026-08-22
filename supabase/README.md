@@ -19,7 +19,7 @@ Run in order, from the SQL Editor (New query → paste → Run). All are idempot
 | `0001_initial_schema.sql`                    | Tables, RLS policies, the `on_auth_user_created` trigger                                                                                                 |
 | `0002_profile_hardening.sql`                 | Stops a profile failure aborting signup                                                                                                                  |
 | `0003_profile_name_derivation.sql`           | Readable display names and two-letter initials                                                                                                           |
-| `0004_account_equity_and_strategy_names.sql` | **Not yet run.** `profiles.starting_equity`, plus a `strategy_name` snapshot on `journal_entries` and `alerts`                                           |
+| `0004_account_equity_and_strategy_names.sql` | ✅ Run. `profiles.starting_equity`, plus a `strategy_name` snapshot on `journal_entries` and `alerts`                                                     |
 | `0005_trading_preferences.sql`               | **Not yet run.** Stores the onboarding answers — markets, styles, risk-per-trade, and the free-text "Other"                                              |
 | `0006_broker_connections.sql`                | **Not yet run.** `broker_connections`, `broker_trades`, `broker_credentials` — see [section 4](#4-connected-trading-accounts-metatrader-4-5-and-ctrader) |
 | `0007_backtest_diagnostics.sql`              | **Not yet run.** `backtests.diagnostics` — what a run actually tested, now that runs replay real bars. See [section 5](#5-price-history-for-backtests)   |
@@ -27,25 +27,43 @@ Run in order, from the SQL Editor (New query → paste → Run). All are idempot
 `0001_rollback.sql` drops everything `0001` created. It is for a failed first
 install, not for a project with data in it.
 
-### 0004 is currently required, not optional
+### Live schema state, verified 2026-08-22
 
-Checked against the live project on 2026-08-20 — all three columns are missing:
+Re-checked against the live project by selecting each column through PostgREST with
+the public anon key. **`0004` has since been run** — the reading below replaces an
+earlier note here that said its three columns were missing:
 
 ```bash
 curl -s -H "apikey: <VITE_SUPABASE_ANON_KEY>" -H "Authorization: Bearer <VITE_SUPABASE_ANON_KEY>" \
-  "https://mviixxdgkwjbkqnsozkr.supabase.co/rest/v1/profiles?select=starting_equity&limit=1"
+  "https://mviixxdgkwjbkqnsozkr.supabase.co/rest/v1/profiles?select=markets&limit=1"
 ```
 
-```json
-{ "code": "42703", "message": "column profiles.starting_equity does not exist" }
-```
+| Probed                                                        | Answer                                        |
+| ------------------------------------------------------------- | --------------------------------------------- |
+| `profiles.starting_equity`, `journal_entries.strategy_name`, `alerts.strategy_name` | `[]` — **0004 is applied**       |
+| `profiles.markets`, `profiles.styles`, `profiles.risk_pct`    | `42703` column does not exist — 0005 pending  |
+| `broker_connections`, `broker_trades`, `broker_credentials`    | `PGRST205` table not found — 0006 pending     |
+| `backtests.diagnostics`                                       | `42703` column does not exist — 0007 pending  |
 
-`journal_entries.strategy_name` and `alerts.strategy_name` answer the same way.
-Until the migration runs, the journal and alerts screens fail their query outright
-rather than degrading — the app selects those columns by name. `starting_equity`
-is the softer of the three: `profileService.startingEquity()` swallows the error
-and falls back to 10,000, so the dashboard renders with a placeholder denominator
-instead of breaking.
+A missing column is not reported the same way on every path, which is worth knowing
+when reading a bug report rather than a query: a `select` naming it fails with
+`42703 column … does not exist`, while an `update` writing it fails with
+`PGRST204 Could not find the 'markets' column of 'profiles' in the schema cache`.
+Both mean the migration has not run — the second is simply the wording a user sees,
+because onboarding writes these columns rather than reading them.
+
+**What each pending migration costs today.** They are not equally urgent:
+
+- **`0005`** — onboarding collects markets, styles and risk and cannot store them.
+  Non-fatal by design: `onboarding.tsx` catches the write failure, still sets
+  `onboarded`, and toasts _"Saved your account, but not your preferences"_, so the
+  account is created and the user reaches the dashboard. Nothing reads these
+  columns yet, so the only loss is the three answers themselves.
+- **`0007`** — the worst of the three. `BACKTEST_COLUMNS` in
+  `src/lib/supabase/rows.ts` names `diagnostics`, so PostgREST rejects **every**
+  backtest read outright, and `toBacktestInsert` writes it, so no run can be saved.
+  Backtests do not degrade here; they fail.
+- **`0006`** — `/accounts` has no tables to read or write.
 
 ---
 
@@ -120,7 +138,7 @@ holding an address nobody can sign in with. Delete those rows when you find them
 
 The six steps below are ordered by what unblocks what. As of 2026-08-21, step 1
 (redirect URLs), step 2a/2b (confirmation and custom SMTP) and step 3 (Google) are
-**done**; what is left is migrations `0004`–`0007` above, step **2c** — switching
+**done**; what is left is migrations `0005`–`0007` above, step **2c** — switching
 the _Confirm signup_ template from a link to `{{ .Token }}` — step 4 (connected
 trading accounts), step 5 (price history) and step 6 (the trading coach), the last
 three of which are new and have not been started. Until 2c is done mail arrives but contains the wrong thing,
