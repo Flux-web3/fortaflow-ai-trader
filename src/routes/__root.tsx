@@ -13,6 +13,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AuthGate } from "@/lib/auth/AuthGate";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
+import { ThemeProvider, themeInitScript } from "@/lib/theme/ThemeProvider";
 import { Toaster } from "@/components/ui/sonner";
 
 function NotFoundComponent() {
@@ -88,6 +89,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
+      // A starting value only. ThemeProvider rewrites this from the stylesheet's
+      // own background once mounted, so mobile browser chrome tracks the palette
+      // instead of needing a second copy of the hex kept in step by hand. The tag
+      // has to exist in the markup for that to have something to point at.
+      { name: "theme-color", content: "#0D0B10" },
     ],
     links: [
       {
@@ -115,8 +121,25 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className="dark">
+    /*
+     * `className="dark"` is the server's guess, not the final answer, and the two
+     * can legitimately differ: the real choice lives in a cookie the script below
+     * reads, and a "system" choice cannot be resolved server-side at all, since
+     * prefers-color-scheme is only knowable in the browser. React would flag that
+     * as a hydration mismatch on this element, so it is suppressed here — narrowly,
+     * on <html> only, where the script is the intended author.
+     *
+     * Dark specifically, because styles.css keeps the dark palette on `:root`: this
+     * markup therefore paints correctly even if the script never runs.
+     */
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
+        {/*
+         * Ahead of <HeadContent /> and deliberately not deferred. This has to
+         * execute before the body paints, otherwise a light-mode user gets one
+         * dark frame first — the flash this whole arrangement exists to avoid.
+         */}
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <HeadContent />
       </head>
       <body>
@@ -131,14 +154,16 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <AuthGate>
-          {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-          <Outlet />
-        </AuthGate>
-      </AuthProvider>
-      <Toaster />
-    </QueryClientProvider>
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AuthGate>
+            {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+            <Outlet />
+          </AuthGate>
+        </AuthProvider>
+        <Toaster />
+      </QueryClientProvider>
+    </ThemeProvider>
   );
 }

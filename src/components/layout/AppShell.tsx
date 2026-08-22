@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Bell, Bot } from "lucide-react";
 import { AppSidebar } from "./AppSidebar";
 import { MobileTabBar } from "./MobileTabBar";
+import { ThemeToggleButton } from "@/components/theme/ThemeToggle";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +49,7 @@ export function AppShell({
             >
               <Bot className="h-5 w-5" />
             </Link>
+            <ThemeToggleButton />
             {action}
             <Link
               to="/settings"

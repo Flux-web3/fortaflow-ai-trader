@@ -2,12 +2,20 @@
 @source "../src";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
+/*
+ * Matches when an ancestor carries `.dark`, and also when the document has not
+ * been marked `.light` at all — which mirrors how the token blocks below resolve,
+ * so a `dark:` utility and a token can never disagree about which scheme is live.
+ */
+@custom-variant dark (&:is(.dark *, :root:not(.light) *));
 
 /*
- * FortaFlow design system — derived from the Stitch "Intelligence Terminal" export.
- * Dark-only Material-style token set. All surfaces, text and accents are tokens;
- * never hardcode raw colors in components.
+ * FortaFlow design system — derived from the Stitch "Intelligence Terminal" export,
+ * retinted to the brand violet measured out of the mark artwork (hue ~313).
+ * Material-style token set in two schemes: dark on `:root`/`.dark`, light on
+ * `.light`. All surfaces, text and accents are tokens; never hardcode raw colors
+ * in components — a literal is invisible to the theme switch and will survive into
+ * whichever scheme it was not designed for.
  */
 
 @theme inline {
@@ -70,6 +78,10 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
+  /* Reaches the literal gradient stops from utilities: `from-brand-from`, `to-brand-to`. */
+  --color-brand-from: var(--brand-gradient-from);
+  --color-brand-to: var(--brand-gradient-to);
+
   --font-display: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
@@ -84,67 +96,187 @@
   --spacing-sidebar: 280px;
 }
 
+/*
+ * The brand gradient, exactly as measured out of brand/source/mark-gradient-large.png.
+ * Stated in hex and declared outside both scheme blocks on purpose: these are the two
+ * untouched brand values, not part of the tonal system, and a logo must not restyle
+ * itself per theme. Hex rather than oklch() because #5B008F sits at 99.8% of the sRGB
+ * chroma ceiling for its lightness — a rounded oklch() of it is one decimal place away
+ * from being out of gamut, and the hex is unambiguous.
+ */
+:root {
+  --brand-gradient-from: #5b008f;
+  --brand-gradient-to: #cd00ed;
+}
+
+/*
+ * Dark is the default scheme and light is the override. `:root`, `.dark` and `.light`
+ * all have the same specificity, so source order is the only thing that separates
+ * them — `.light` must stay *below* this block or it can never win. Dark sits on
+ * `:root` so that a page rendering before the theme class lands, or a theme script
+ * that fails outright, falls back to the app's established dark appearance instead
+ * of flashing white.
+ *
+ * Hues: brand violet 313 (measured), neutrals 305 at chroma <= 0.023 so surfaces
+ * carry a hint of the brand without the interface reading purple, mint 165 and red
+ * 20/25 kept at their own hues because they encode P&L sign, not branding.
+ */
 :root,
 .dark {
   --radius: 0.5rem;
+  color-scheme: dark;
 
-  --background: oklch(0.19 0.011 265);
-  --foreground: oklch(0.92 0.007 275);
-  --surface: oklch(0.19 0.011 265);
-  --surface-dim: oklch(0.19 0.011 265);
-  --surface-bright: oklch(0.34 0.008 272);
-  --surface-container-lowest: oklch(0.15 0.011 268);
-  --surface-container-low: oklch(0.22 0.01 267);
-  --surface-container: oklch(0.245 0.01 267);
-  --surface-container-high: oklch(0.28 0.009 269);
-  --surface-container-highest: oklch(0.32 0.008 270);
-  --on-surface: oklch(0.92 0.007 275);
-  --on-surface-variant: oklch(0.81 0.017 275);
-  --outline: oklch(0.63 0.023 275);
-  --outline-variant: oklch(0.38 0.021 275);
+  --background: oklch(0.19 0.012 305);
+  --foreground: oklch(0.92 0.007 305);
+  --surface: oklch(0.19 0.012 305);
+  --surface-dim: oklch(0.19 0.012 305);
+  --surface-bright: oklch(0.34 0.009 305);
+  --surface-container-lowest: oklch(0.15 0.012 305);
+  --surface-container-low: oklch(0.22 0.011 305);
+  --surface-container: oklch(0.245 0.011 305);
+  --surface-container-high: oklch(0.28 0.01 305);
+  --surface-container-highest: oklch(0.32 0.009 305);
+  --on-surface: oklch(0.92 0.007 305);
+  --on-surface-variant: oklch(0.81 0.017 305);
+  --outline: oklch(0.63 0.023 305);
+  --outline-variant: oklch(0.38 0.021 305);
 
-  --card: oklch(0.245 0.01 267);
-  --card-foreground: oklch(0.92 0.007 275);
-  --popover: oklch(0.22 0.01 267);
-  --popover-foreground: oklch(0.92 0.007 275);
+  --card: oklch(0.245 0.011 305);
+  --card-foreground: oklch(0.92 0.007 305);
+  --popover: oklch(0.22 0.011 305);
+  --popover-foreground: oklch(0.92 0.007 305);
 
-  --primary: oklch(0.82 0.085 271);
-  --primary-foreground: oklch(0.28 0.096 264);
-  --on-primary: oklch(0.28 0.096 264);
-  --primary-container: oklch(0.66 0.166 265);
+  /* 10.25:1 on --background, so primary is safe as link and label text, not just as a fill. */
+  --primary: oklch(0.82 0.1 313);
+  --primary-foreground: oklch(0.28 0.1 313);
+  --on-primary: oklch(0.28 0.1 313);
+  --primary-container: oklch(0.66 0.17 313);
 
+  /*
+   * Mint stays at hue 165 rather than following the brand. Two reasons: 8° from
+   * primary would be useless as a distinct accent, and --secondary/--success are what
+   * marks profit in this app — a P&L sign must never be carried by a brand colour.
+   */
   --secondary: oklch(0.83 0.156 165);
-  --secondary-foreground: oklch(0.31 0.077 163);
-  --secondary-container: oklch(0.65 0.144 165);
+  --secondary-foreground: oklch(0.31 0.065 163);
+  --secondary-container: oklch(0.68 0.13 165);
 
-  --muted: oklch(0.28 0.009 269);
-  --muted-foreground: oklch(0.72 0.02 275);
-  --accent: oklch(0.28 0.009 269);
-  --accent-foreground: oklch(0.92 0.007 275);
+  --muted: oklch(0.28 0.01 305);
+  --muted-foreground: oklch(0.72 0.02 305);
+  --accent: oklch(0.28 0.01 305);
+  --accent-foreground: oklch(0.92 0.007 305);
 
   --destructive: oklch(0.79 0.098 20);
-  --destructive-foreground: oklch(0.28 0.13 25);
+  --destructive-foreground: oklch(0.28 0.111 25);
   --success: oklch(0.83 0.156 165);
   --warning: oklch(0.83 0.145 82);
 
-  --border: oklch(0.38 0.021 275);
-  --input: oklch(0.32 0.008 270);
-  --ring: oklch(0.82 0.085 271);
+  --border: oklch(0.38 0.021 305);
+  --input: oklch(0.32 0.009 305);
+  --ring: oklch(0.82 0.1 313);
 
-  --chart-1: oklch(0.82 0.085 271);
+  /*
+   * Five series that have to stay separable as a set. chart-5 used to sit at hue 310,
+   * which is the brand hue — now that chart-1 is the brand violet those two would have
+   * collided, so chart-5 moved to the blue slot the old periwinkle primary vacated.
+   * Closest remaining pair is chart-1/chart-3 at OKLab dE 0.11.
+   */
+  --chart-1: oklch(0.82 0.1 313);
   --chart-2: oklch(0.83 0.156 165);
   --chart-3: oklch(0.79 0.098 20);
   --chart-4: oklch(0.83 0.145 82);
-  --chart-5: oklch(0.72 0.11 310);
+  --chart-5: oklch(0.72 0.11 255);
 
-  --sidebar: oklch(0.22 0.01 267);
-  --sidebar-foreground: oklch(0.81 0.017 275);
-  --sidebar-primary: oklch(0.82 0.085 271);
-  --sidebar-primary-foreground: oklch(0.28 0.096 264);
-  --sidebar-accent: oklch(0.28 0.009 269);
-  --sidebar-accent-foreground: oklch(0.92 0.007 275);
-  --sidebar-border: oklch(0.38 0.021 275);
-  --sidebar-ring: oklch(0.82 0.085 271);
+  --sidebar: oklch(0.22 0.011 305);
+  --sidebar-foreground: oklch(0.81 0.017 305);
+  --sidebar-primary: oklch(0.82 0.1 313);
+  --sidebar-primary-foreground: oklch(0.28 0.1 313);
+  --sidebar-accent: oklch(0.28 0.01 305);
+  --sidebar-accent-foreground: oklch(0.92 0.007 305);
+  --sidebar-border: oklch(0.38 0.021 305);
+  --sidebar-ring: oklch(0.82 0.1 313);
+}
+
+/*
+ * Light. Must stay after the dark block — see the note above.
+ *
+ * Not a mirror of the values above, because contrast is not symmetric: a dark page
+ * lets an accent be bright and saturated, a near-white page needs the same accent
+ * dark, and hue 165 physically cannot hold the dark scheme's 0.156 chroma at the
+ * lightness light mode requires. Every accent here is the darkest, most saturated
+ * value that both clears 4.5:1 on --background and stays inside sRGB; the surface
+ * ramp inverts, so containers get *darker* as they get higher rather than lighter.
+ *
+ * --radius is not repeated: it is scheme-independent and inherits from :root.
+ */
+.light {
+  color-scheme: light;
+
+  --background: oklch(0.99 0.003 305);
+  --foreground: oklch(0.24 0.014 305);
+  --surface: oklch(0.99 0.003 305);
+  --surface-dim: oklch(0.92 0.01 305);
+  /* Both land on plain white: in light mode the brightest surface and the lowest
+     container are the same thing, the way the darkest two coincide in dark mode. */
+  --surface-bright: oklch(1 0 305);
+  --surface-container-lowest: oklch(1 0 305);
+  --surface-container-low: oklch(0.975 0.004 305);
+  --surface-container: oklch(0.965 0.006 305);
+  --surface-container-high: oklch(0.945 0.008 305);
+  --surface-container-highest: oklch(0.925 0.01 305);
+  --on-surface: oklch(0.24 0.014 305);
+  --on-surface-variant: oklch(0.47 0.019 305);
+  --outline: oklch(0.6 0.02 305);
+  --outline-variant: oklch(0.87 0.012 305);
+
+  --card: oklch(0.965 0.006 305);
+  --card-foreground: oklch(0.24 0.014 305);
+  --popover: oklch(0.975 0.004 305);
+  --popover-foreground: oklch(0.24 0.014 305);
+
+  /* 7.24:1 on --background. Chroma is capped by readability, not by taste: anything
+     brighter than this stops working as text on a near-white page. */
+  --primary: oklch(0.47 0.165 313);
+  --primary-foreground: oklch(0.99 0.004 313);
+  --on-primary: oklch(0.99 0.004 313);
+  --primary-container: oklch(0.4 0.15 313);
+
+  /* 0.093 rather than the dark scheme's 0.156 — hue 165 has no more chroma to give at
+     this lightness, and asking for more clips to a colour the browser picks. */
+  --secondary: oklch(0.515 0.093 165);
+  --secondary-foreground: oklch(0.99 0.004 165);
+  --secondary-container: oklch(0.43 0.08 165);
+
+  --muted: oklch(0.945 0.008 305);
+  --muted-foreground: oklch(0.47 0.019 305);
+  --accent: oklch(0.945 0.008 305);
+  --accent-foreground: oklch(0.24 0.014 305);
+
+  /* Same semantic hues as dark, dropped in lightness until they read as text on white.
+     Amber at hue 82 goes dark-gold here; that is the gamut, not a choice. */
+  --destructive: oklch(0.505 0.185 25);
+  --destructive-foreground: oklch(0.99 0.004 25);
+  --success: oklch(0.515 0.093 165);
+  --warning: oklch(0.5 0.093 82);
+
+  --border: oklch(0.87 0.012 305);
+  --input: oklch(0.8 0.014 305);
+  --ring: oklch(0.47 0.165 313);
+
+  --chart-1: oklch(0.47 0.165 313);
+  --chart-2: oklch(0.515 0.093 165);
+  --chart-3: oklch(0.505 0.185 25);
+  --chart-4: oklch(0.5 0.093 82);
+  --chart-5: oklch(0.47 0.14 255);
+
+  --sidebar: oklch(0.975 0.004 305);
+  --sidebar-foreground: oklch(0.47 0.019 305);
+  --sidebar-primary: oklch(0.47 0.165 313);
+  --sidebar-primary-foreground: oklch(0.99 0.004 313);
+  --sidebar-accent: oklch(0.945 0.008 305);
+  --sidebar-accent-foreground: oklch(0.24 0.014 305);
+  --sidebar-border: oklch(0.87 0.012 305);
+  --sidebar-ring: oklch(0.47 0.165 313);
 }
 
 @utility label-caps {
@@ -173,9 +305,12 @@
     border-color: var(--color-border);
   }
 
-  html {
-    color-scheme: dark;
-  }
+  /*
+   * No `html { color-scheme }` here on purpose: a literal would keep the browser
+   * painting form controls, scrollbars and the canvas for one scheme in both. The
+   * theme provider sets it per resolved scheme, with the two token blocks above as
+   * the fallback.
+   */
 
   body {
     background-color: var(--color-background);
@@ -199,8 +334,14 @@
   ::-webkit-scrollbar-track {
     background: transparent;
   }
+  /*
+   * The thumb tracks --outline-variant rather than a surface step. On a near-white
+   * light track the top of the surface ramp is only 1.21:1 and effectively vanishes;
+   * outline-variant is the token that already means "just-visible boundary" and lands
+   * at 1.85:1 dark / 1.44:1 light, matching the subtlety the dark scrollbar had.
+   */
   ::-webkit-scrollbar-thumb {
-    background: var(--color-surface-container-highest);
+    background: var(--color-outline-variant);
     border-radius: 999px;
   }
 }

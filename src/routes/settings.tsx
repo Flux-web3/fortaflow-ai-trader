@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Plug } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
+import { ThemeChoiceChips } from "@/components/theme/ThemeToggle";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatRow } from "@/components/ui/metric-card";
 import { Button } from "@/components/ui/button";
@@ -138,6 +139,18 @@ function SettingsPage() {
             <StatRow label="Name" value={user?.name ?? "—"} />
             <StatRow label="Email" value={user?.email ?? "—"} />
             <StatRow label="Onboarding" value={user?.onboarded ? "Complete" : "Incomplete"} />
+          </div>
+        </Panel>
+
+        <Panel>
+          <PanelHeader title="Appearance" subtitle="How FortaFlow looks on this device" />
+          <div className="mt-5">
+            <ThemeChoiceChips />
+            <p className="mt-3 text-[12px] leading-relaxed text-on-surface-variant">
+              System follows your operating system's light or dark setting and changes with it. This
+              is stored per browser rather than on your account, so each device you sign in from
+              keeps its own choice.
+            </p>
           </div>
         </Panel>
 
