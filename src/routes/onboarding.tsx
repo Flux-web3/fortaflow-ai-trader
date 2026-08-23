@@ -3,6 +3,7 @@ import { useState, type KeyboardEvent } from "react";
 import { Check, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth/AuthProvider";
+import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -229,6 +230,19 @@ function Onboarding() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-6">
       <div className="w-full max-w-lg">
+        {/* This route builds its own page instead of rendering inside AppShell, so it was
+            the one screen between sign-in and the dashboard with no brand on it — the user
+            signs up under the tile and then, mid-signup, appears to be somewhere else.
+            Tile rather than the bare mark, and at the sign-in page's own badge size,
+            because this is still a page where the product is introducing itself; the bare
+            mark starts at the dashboard, which is where the chrome takes over. */}
+        <FortaFlowLockup
+          className="mb-8"
+          badge
+          markClassName="h-11 w-11"
+          wordmarkClassName="text-xl"
+        />
+
         <div className="mb-8 flex gap-2">
           {steps.map((s, i) => (
             <span

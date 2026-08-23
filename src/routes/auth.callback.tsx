@@ -1,7 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
-import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
+import {
+  FortaFlowLockup,
+  FortaFlowMark,
+  FortaFlowWordmark,
+} from "@/components/brand/FortaFlowLogo";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 
@@ -104,6 +108,16 @@ function AuthCallback() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background p-6">
         <div className="w-full max-w-md text-center">
+          {/* A refused sign-in is the one screen a visitor can reach with no chrome
+              around it at all — no shell, no sidebar, and they are still signed out,
+              so there is nothing else on the page that says whose app this is. The
+              waiting branch below gets that from its own mark; without a lockup here
+              the failure reads as a bare browser error rather than ours. */}
+          <FortaFlowLockup
+            className="mb-8 justify-center"
+            markClassName="h-8 w-8"
+            wordmarkClassName="text-xl"
+          />
           <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-destructive/15">
             <TriangleAlert className="h-5 w-5 text-destructive" />
           </span>

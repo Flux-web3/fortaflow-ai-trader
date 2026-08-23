@@ -89,6 +89,21 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
+      /*
+       * Root-relative and not absolute. The Open Graph spec asks for a full URL, and
+       * every major crawler resolves a root-relative one against the page anyway, but
+       * the honest reason it is written this way is that nothing in this app knows its
+       * own origin at render time — every other place that needs it reads
+       * window.location.origin, which does not exist during SSR, and there is no
+       * configured site URL to fall back on. Inventing a domain here would break
+       * silently the day it is wrong. If a specific crawler ever refuses this, the fix
+       * is a build-time VITE_SITE_URL prefix, not a hardcoded hostname.
+       */
+      { property: "og:image", content: "/og-image.png" },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      { property: "og:image:alt", content: "FortaFlow" },
+      { name: "twitter:image", content: "/og-image.png" },
       // A starting value only. ThemeProvider rewrites this from the stylesheet's
       // own background once mounted, so mobile browser chrome tracks the palette
       // instead of needing a second copy of the hex kept in step by hand. The tag
@@ -107,10 +122,30 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: "https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap",
       },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
-      // Preferred over the .ico wherever it is supported: one vector that stays
-      // sharp on high-density displays and in the tab-switcher at any size.
-      { rel: "icon", href: "/logo.svg", type: "image/svg+xml" },
-      { rel: "apple-touch-icon", href: "/logo.svg" },
+      /*
+       * Preferred over the .ico wherever it is supported: one vector that stays sharp
+       * on high-density displays and in the tab-switcher at any size.
+       *
+       * Points at the tile treatment rather than logo.svg, which is the bare mark.
+       * Both are approved, but a favicon is the one place the bare mark fails: the
+       * bolt is a ~10px feature in 497px of artwork, so it is a third of a pixel at
+       * 16px, and the mark's transparent negative space takes the colour of the
+       * browser's tab strip — on a dark strip it stops reading as a sail and starts
+       * reading as a wedge with a bite out of it. A filled tile keeps its own field
+       * at any size against any chrome.
+       */
+      { rel: "icon", href: "/icon.svg", type: "image/svg+xml" },
+      /*
+       * A 180x180 PNG and not the SVG that used to be here: iOS Safari silently
+       * ignores an SVG apple-touch-icon and falls back to a screenshot of the page.
+       * That file is deliberately full-bleed and un-rounded even though it is the same
+       * tile — iOS applies its own squircle mask, so a pre-rounded source gets
+       * rounded twice and shows pale wedges in the corners.
+       */
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png", sizes: "180x180" },
+      // Gives Android/Chrome the maskable icon and the standalone display mode; without
+      // it an installed shortcut gets a shrunken favicon in a grey circle.
+      { rel: "manifest", href: "/site.webmanifest" },
     ],
   }),
   shellComponent: RootShell,

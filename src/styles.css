@@ -97,16 +97,25 @@
 }
 
 /*
- * The brand gradient, exactly as measured out of brand/source/mark-gradient-large.png.
+ * The brand gradient, as declared on the swatch row of brand/FORTAFLOW-brand-guidelines.pdf.
  * Stated in hex and declared outside both scheme blocks on purpose: these are the two
  * untouched brand values, not part of the tonal system, and a logo must not restyle
  * itself per theme. Hex rather than oklch() because #5B008F sits at 99.8% of the sRGB
  * chroma ceiling for its lightness — a rounded oklch() of it is one decimal place away
  * from being out of gamut, and the hex is unambiguous.
+ *
+ * `to` was #cd00ed here until the guidelines were read, which was the brightest pixel
+ * measurable in the mark artwork rather than the endpoint the brand actually declares.
+ * Those are not the same number and both are correct in their place: the ramp is
+ * defined across an element's bounding box, and the mark's geometry tapers away from
+ * its bottom-right corner, so the brightest colour it ever paints falls short of the
+ * stop. A full-bleed shape — the app-icon tile in public/icon.svg — does reach the
+ * corner and must show the declared #E400FF. The mark's own four interior stops live
+ * in FortaFlowLogo.tsx and are measured, not derived from these two.
  */
 :root {
   --brand-gradient-from: #5b008f;
-  --brand-gradient-to: #cd00ed;
+  --brand-gradient-to: #e400ff;
 }
 
 /*

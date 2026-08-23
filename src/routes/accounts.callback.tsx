@@ -1,7 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
-import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
+import {
+  FortaFlowLockup,
+  FortaFlowMark,
+  FortaFlowWordmark,
+} from "@/components/brand/FortaFlowLogo";
 import { Button } from "@/components/ui/button";
 import { brokerService } from "@/lib/services";
 
@@ -90,6 +94,15 @@ function CtraderCallback() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background p-6">
         <div className="w-full max-w-md text-center">
+          {/* Standalone route, reached on a fresh page load from cTrader, so none of
+              the app shell is mounted around this card. The waiting branch below
+              carries a mark for exactly that reason; a failure that drops it looks
+              like the broker sent the user somewhere broken. */}
+          <FortaFlowLockup
+            className="mb-8 justify-center"
+            markClassName="h-8 w-8"
+            wordmarkClassName="text-xl"
+          />
           <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-destructive/15">
             <TriangleAlert className="h-5 w-5 text-destructive" />
           </span>

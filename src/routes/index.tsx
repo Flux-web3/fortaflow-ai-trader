@@ -4,7 +4,7 @@ import { Bot, Eye, EyeOff, LineChart, Loader2, MailCheck, ShieldCheck } from "lu
 import { useAuth } from "@/lib/auth/AuthProvider";
 import type { OAuthProvider } from "@/lib/services/authService";
 import { TooSoonError, formatWait } from "@/lib/services/authService";
-import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
+import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 import { GoogleMark } from "@/components/brand/ProviderIcons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -222,10 +222,7 @@ function AuthPage() {
           className="pointer-events-none absolute -bottom-40 -right-24 h-80 w-80 rounded-full bg-secondary opacity-[0.07] blur-3xl"
         />
 
-        <div className="relative flex items-center gap-3">
-          <FortaFlowMark className="h-10 w-10" />
-          <FortaFlowWordmark />
-        </div>
+        <FortaFlowLockup className="relative" badge markClassName="h-12 w-12" />
 
         <div className="relative max-w-lg">
           <h2 className="font-display text-[2.6rem] font-bold leading-[1.08] tracking-tight text-on-surface">
@@ -262,10 +259,14 @@ function AuthPage() {
 
       <section className="flex items-center justify-center p-6 py-12">
         <div className="w-full max-w-[22rem]">
-          <div className="mb-9 flex items-center gap-3 lg:hidden">
-            <FortaFlowMark className="h-9 w-9" />
-            <FortaFlowWordmark className="text-xl" />
-          </div>
+          {/* The only brand on the page below lg, since the panel opposite is hidden, so
+              it carries the name as well as the tile. */}
+          <FortaFlowLockup
+            className="mb-9 lg:hidden"
+            badge
+            markClassName="h-11 w-11"
+            wordmarkClassName="text-xl"
+          />
 
           {step === "code" ? (
             <>
