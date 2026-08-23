@@ -82,9 +82,14 @@ const wait = <T>(value: T, ms = 260) =>
  * parseStrategy is keyword matching: it recognises a fixed list of instruments,
  * an RSI threshold, a volume phrase and a session name, and returns a draft built
  * from whatever it happened to spot. Anything phrased differently is silently
- * dropped, and the exit conditions and risk notes below are constants — every
- * strategy created through the builder gets the same 3R target and the same three
- * risk lines regardless of what was typed.
+ * dropped — which is why `detectAmbiguity` in src/lib/strategy reads the same text
+ * afterwards and reports what no condition captured. Between them the trader sees
+ * both what was understood and what was not.
+ *
+ * What it will not do is fill gaps in. Exits and risk notes are extracted from the
+ * text or left empty; they used to be constants, so every strategy arrived with the
+ * same 3R target whatever had been typed, and a backtest of it was largely measuring
+ * an exit the app invented.
  *
  * The user always reviews the parsed draft before it is saved, which is what keeps
  * this honest rather than harmful. Replacing it means a real model call behind
@@ -186,6 +191,61 @@ export const aiService = {
               ? "D1"
               : "H1";
 
+    /*
+     * Exits and risk notes are found in the text now, or left empty.
+     *
+     * They used to be constants: every strategy came back with a 3R target, an
+     * opposing-structure-break exit and three risk lines, whatever had been typed. A
+     * trader who wrote one sentence about an entry got a complete-looking strategy
+     * with an exit they never chose — and since the exit decides most of a backtest's
+     * result, the headline figure was mostly measuring a rule the app made up.
+     *
+     * An empty array is the honest answer when the description says nothing, and it is
+     * also the useful one: `detectAmbiguity` turns it into "Not stated — the exit
+     * decides most of the result" with a question next to it, which is what actually
+     * gets the trader to supply one.
+     */
+    const exitConditions: StrategyCondition[] = [];
+    const rr = input.match(/(\d+(?:\.\d+)?)\s*[rR]\b|1\s*:\s*(\d+(?:\.\d+)?)/);
+    if (rr) {
+      exitConditions.push({
+        id: "px1",
+        category: "risk",
+        subject: "Target",
+        operator: "equals",
+        value: `${rr[1] ?? rr[2]}R fixed target`,
+        join: "IF",
+      });
+    } else if (/take profit|target|tp\b/i.test(input)) {
+      exitConditions.push({
+        id: "px1",
+        category: "risk",
+        subject: "Target",
+        operator: "equals",
+        value: "Stated target — value not given",
+        join: "IF",
+      });
+    }
+    if (/opposing|structure break|reversal|invalidat/i.test(input)) {
+      exitConditions.push({
+        id: "px2",
+        category: "structure",
+        subject: "Structure",
+        operator: "is_true",
+        value: "Opposing structure break",
+        join: exitConditions.length > 0 ? "OR" : "IF",
+      });
+    }
+
+    const riskNotes: string[] = [];
+    const riskPct = input.match(/(\d+(?:\.\d+)?)\s*%\s*(?:of\s*)?(?:equity|account|balance|risk)/i);
+    if (riskPct) riskNotes.push(`Risk ${riskPct[1]}% of equity per trade`);
+    const stop = input.match(/stop\s+(?:is\s+)?(?:placed\s+)?([^.,;]{3,60})/i);
+    if (stop) riskNotes.push(`Stop ${stop[1]!.trim()}`);
+    if (/one (?:open )?position|max(?:imum)? one/i.test(input)) {
+      riskNotes.push("Maximum one open position per instrument");
+    }
+
     return wait(
       {
         name: `${symbol} ${/break/i.test(input) ? "Breakout" : "Setup"} Model`,
@@ -201,29 +261,8 @@ export const aiService = {
         instruments: [symbol],
         timeframe,
         entryConditions: conditions,
-        exitConditions: [
-          {
-            id: "px1",
-            category: "risk",
-            subject: "Target",
-            operator: "equals",
-            value: "3R fixed target",
-            join: "IF",
-          },
-          {
-            id: "px2",
-            category: "structure",
-            subject: "Structure",
-            operator: "is_true",
-            value: "Opposing structure break",
-            join: "OR",
-          },
-        ],
-        riskNotes: [
-          "Risk 1% of equity per trade",
-          "Stop below the breakout candle low",
-          "Maximum one open position per instrument",
-        ],
+        exitConditions,
+        riskNotes,
       },
       1100,
     );

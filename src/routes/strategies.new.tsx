@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ArrowLeft, Sparkles, Wand2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -8,6 +8,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LogicTree } from "@/components/strategy/LogicTree";
+import { ClarificationPanel } from "@/components/strategy/ClarificationPanel";
+import { detectAmbiguity } from "@/lib/strategy";
 import { aiService, strategyService, type ParsedStrategyDraft } from "@/lib/services";
 import { toast } from "sonner";
 
@@ -43,6 +45,40 @@ function StrategyBuilder() {
   const [name, setName] = useState("");
   const [parsing, setParsing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const describeRef = useRef<HTMLTextAreaElement>(null);
+
+  /**
+   * What the parse could not test, recomputed whenever the draft changes.
+   *
+   * Derived rather than stored in state: it is a pure function of the draft, and a
+   * second copy in state is a second thing that can be stale. The description is
+   * read from the draft rather than from `input` on purpose — `input` is whatever the
+   * trader is typing now, and the report has to describe the logic tree currently on
+   * screen, not the edit in progress beside it.
+   */
+  const report = useMemo(
+    () =>
+      draft
+        ? detectAmbiguity({
+            description: draft.description,
+            instruments: draft.instruments,
+            timeframe: draft.timeframe,
+            entryConditions: draft.entryConditions,
+            exitConditions: draft.exitConditions,
+          })
+        : null,
+    [draft],
+  );
+
+  function refine() {
+    const field = describeRef.current;
+    if (!field) return;
+    field.scrollIntoView({ behavior: "smooth", block: "center" });
+    field.focus();
+    // Cursor at the end rather than selecting everything: the trader is adding the
+    // missing detail, not replacing what they already wrote.
+    field.setSelectionRange(field.value.length, field.value.length);
+  }
 
   async function parse() {
     if (input.trim().length < 12) {
@@ -97,6 +133,7 @@ function StrategyBuilder() {
             />
             <div className="pt-4">
               <Textarea
+                ref={describeRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 rows={7}
@@ -118,7 +155,11 @@ function StrategyBuilder() {
               </div>
               <Button onClick={parse} disabled={parsing} className="mt-5 w-full">
                 <Wand2 className="h-4 w-4" />
-                {parsing ? "Structuring your logic…" : "Convert to strategy logic"}
+                {parsing
+                  ? "Structuring your logic…"
+                  : draft
+                    ? "Convert again"
+                    : "Convert to strategy logic"}
               </Button>
             </div>
           </Panel>
@@ -171,9 +212,37 @@ function StrategyBuilder() {
                   </ul>
                 </div>
 
-                <Button onClick={save} disabled={saving}>
-                  {saving ? "Saving…" : "Save strategy"}
-                </Button>
+                {report ? <ClarificationPanel report={report} onRefine={refine} /> : null}
+
+                {/*
+                  A blocking finding demotes Save rather than disabling it.
+
+                  Disabling it would be the tidier control and the wrong call: the
+                  trader has typed out a real strategy, and a builder that refuses to
+                  keep it until it is perfectly measurable loses their work to make a
+                  point. Nothing is lost by saving one — the library is where drafts
+                  live, and the strategy page shows the same findings again.
+
+                  What we will not do is let it save *silently*. When a rule is
+                  missing, refining is the primary action and the save says plainly
+                  what it is saving, so the trader cannot arrive at a backtest later
+                  wondering why it will not run.
+                */}
+                {report && !report.backtestable ? (
+                  <div className="flex flex-col gap-2">
+                    <Button onClick={refine}>
+                      <Wand2 className="h-4 w-4" />
+                      Add the missing entry rule
+                    </Button>
+                    <Button variant="outline" onClick={save} disabled={saving}>
+                      {saving ? "Saving…" : "Save as a draft anyway — not yet backtestable"}
+                    </Button>
+                  </div>
+                ) : (
+                  <Button onClick={save} disabled={saving}>
+                    {saving ? "Saving…" : "Save strategy"}
+                  </Button>
+                )}
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
