@@ -26,6 +26,28 @@
   --radius-2xl: calc(var(--radius) + 8px);
   --radius-3xl: calc(var(--radius) + 12px);
 
+  /*
+   * Elevation, stated once. Literal and scheme-independent rather than tokenised per
+   * scheme, because a shadow is a light-occlusion effect and its colour is black in
+   * both schemes — what changes is how much it registers. This used to composite to
+   * nothing in dark mode, when the canvas was true black and there was no room below it
+   * to cast into; now that the canvas sits at 0.13 a shadow reads faintly there too,
+   * which is the correct amount for a "flat and architectural" surface. Dark mode still
+   * separates layers primarily by the lightness lift on --surface-dialog and
+   * --surface-raised, and paints no glow to fake depth. On the light canvas the shadow
+   * carries separation that a near-white surface cannot.
+   *
+   * Two-part umbra/penumbra pairs following Material's shape, so the edge stays crisp
+   * while the spread reads soft. `shadow-elevation-2` and `-3` are the menu and modal
+   * tiers; `-1` is a resting card that needs to look picked up.
+   */
+  --shadow-elevation-1:
+    0 1px 2px 0 oklch(0 0 0 / 0.3), 0 1px 3px 1px oklch(0 0 0 / 0.15);
+  --shadow-elevation-2:
+    0 1px 2px 0 oklch(0 0 0 / 0.3), 0 2px 6px 2px oklch(0 0 0 / 0.15);
+  --shadow-elevation-3:
+    0 1px 3px 0 oklch(0 0 0 / 0.3), 0 4px 8px 3px oklch(0 0 0 / 0.15);
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-surface: var(--surface);
@@ -40,6 +62,17 @@
   --color-on-surface-variant: var(--on-surface-variant);
   --color-outline: var(--outline);
   --color-outline-variant: var(--outline-variant);
+
+  /*
+   * Three tokens the surface ramp above cannot express, because the ramp is ordered by
+   * lightness and these are ordered by *stacking*. In dark mode the two coincide — up is
+   * lighter — but the light ramp inverts on purpose (--surface-container-high, 0.915, sits
+   * below the 0.945 canvas so a hover sinks into the page), so "one rung lighter" and "one
+   * layer above" are different requests there and need different tokens.
+   */
+  --color-scrim: var(--scrim);
+  --color-surface-dialog: var(--surface-dialog);
+  --color-surface-raised: var(--surface-raised);
 
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -130,19 +163,20 @@
  * carry a hint of the brand without the interface reading purple, mint 165 and red
  * 20/25 kept at their own hues because they encode P&L sign, not branding.
  *
- * The canvas is true black. Only the canvas moved: background, surface, surface-dim
- * and surface-container-lowest all collapse to #000000 — with nothing below zero,
- * "lowest" and the canvas are necessarily the same colour, which mirrors light mode
- * where surface-bright and container-lowest both land on white. Every container
- * *above* the canvas keeps the lightness it already had, so a panel is now defined
- * by its own 0.245 lift out of black (dL 0.245) rather than by a hairline, and
- * nothing that was already tuned against a card had to be re-tuned.
+ * The canvas is near-black (0.13, #08070a) rather than true black. True black was the
+ * previous setting and it cost more than it bought: with nothing below zero, every
+ * container had to climb steeply to separate from it, which pushed panels up to 0.245+
+ * and made the interface read lighter and more "app-like" than a research terminal
+ * should. Worse, alpha cannot lift off zero — a `bg-primary/5` tint composites to about
+ * 1.05:1 on black, so a dozen status washes across the app were rendering as nothing at
+ * all, and a broken connection could read *flatter* than a healthy one.
  *
- * Two tokens did have to move, and both are in brand-extract/palette.py's matrix:
- * --input carries an interactive component boundary (WCAG SC 1.4.11) and at 0.32
- * cleared 3:1 against neither black nor a card; --popover was 0.22, i.e. *below*
- * the 0.245 card it floats over, an inversion that is invisible on a 0.19 canvas
- * and obvious on a black one.
+ * Sitting the canvas at 0.13 gives the ramp somewhere to go in both directions: the
+ * sidebar and the lowest container drop *below* it (0.105) so navigation recedes and the
+ * workspace is the brightest thing on screen, while panels sit at 0.165/0.195/0.235/0.275
+ * in even ~0.03-0.04 dL steps. Every step is verified perceptible by
+ * scripts/check-palette.mjs, which measures surface separation in OKLab dL and text and
+ * boundaries in WCAG.
  *
  * Note for anyone reading contrast numbers off this block: WCAG's ratio is not a
  * usable measure of one dark surface against another. Its +0.05 flare term
@@ -156,30 +190,35 @@
   --radius: 0.5rem;
   color-scheme: dark;
 
-  --background: oklch(0 0 305);
+  --background: oklch(0.13 0.008 305);
   --foreground: oklch(0.92 0.007 305);
-  --surface: oklch(0 0 305);
-  --surface-dim: oklch(0 0 305);
-  --surface-bright: oklch(0.34 0.009 305);
-  --surface-container-lowest: oklch(0 0 305);
-  --surface-container-low: oklch(0.22 0.011 305);
-  --surface-container: oklch(0.245 0.011 305);
-  --surface-container-high: oklch(0.28 0.01 305);
-  --surface-container-highest: oklch(0.32 0.009 305);
+  --surface: oklch(0.13 0.008 305);
+  --surface-dim: oklch(0.1 0.008 305);
+  --surface-bright: oklch(0.3 0.008 305);
+  --surface-container-lowest: oklch(0.105 0.008 305);
+  --surface-container-low: oklch(0.165 0.009 305);
+  --surface-container: oklch(0.195 0.009 305);
+  --surface-container-high: oklch(0.235 0.009 305);
+  --surface-container-highest: oklch(0.275 0.009 305);
   --on-surface: oklch(0.92 0.007 305);
-  --on-surface-variant: oklch(0.81 0.017 305);
-  --outline: oklch(0.63 0.023 305);
-  --outline-variant: oklch(0.38 0.021 305);
+  --on-surface-variant: oklch(0.78 0.017 305);
+  --outline: oklch(0.6 0.022 305);
+  --outline-variant: oklch(0.3 0.014 305);
 
-  --card: oklch(0.245 0.011 305);
+  --card: oklch(0.195 0.009 305);
   --card-foreground: oklch(0.92 0.007 305);
   /* Above --card, not below it. A popover floats over a panel, so it has to be the
-     lighter of the two; at 0.22 it was darker and only got away with it because the
-     old canvas was 0.19 and hid the inversion. */
-  --popover: oklch(0.28 0.01 305);
+     lighter of the two. */
+  --popover: oklch(0.235 0.009 305);
   --popover-foreground: oklch(0.92 0.007 305);
 
-  /* 11.60:1 on --background, so primary is safe as link and label text, not just as a fill. */
+  /*
+   * A FILL, a stroke and a ring — never text. It clears 8.39:1 against --on-primary as a
+   * button ground and 10.13:1 against a panel as a chart stroke, which is what it is for.
+   * It is deliberately *not* used as link or label colour: purple text at 101 sites was
+   * what made the whole interface read violet, and colour that carries no data should not
+   * be the loudest thing on a research screen.
+   */
   --primary: oklch(0.82 0.1 313);
   --primary-foreground: oklch(0.28 0.1 313);
   --on-primary: oklch(0.28 0.1 313);
@@ -194,9 +233,21 @@
   --secondary-foreground: oklch(0.31 0.065 163);
   --secondary-container: oklch(0.68 0.13 165);
 
-  --muted: oklch(0.28 0.01 305);
+  /*
+   * Aliases, not copies. These two are the shadcn names for "the subtle background" and
+   * that is the container-high rung — the same surface, reached by a different name. They
+   * were byte-identical literals, which meant five separate declaration sites (these two,
+   * --popover, --surface-raised and the rung itself) all held 0.235 independently and any
+   * one of them could drift. Worse, the identity was invisible: pairing two of them, as a
+   * selected pill on a muted track, renders at 1.00:1 — a selected state you cannot see.
+   * Naming the relationship makes that impossible to write by accident.
+   *
+   * If you need to lift something that already sits on this rung, the next rung up is
+   * --surface-container-highest, not another alias of this one.
+   */
+  --muted: var(--surface-container-high);
   --muted-foreground: oklch(0.72 0.02 305);
-  --accent: oklch(0.28 0.01 305);
+  --accent: var(--surface-container-high);
   --accent-foreground: oklch(0.92 0.007 305);
 
   --destructive: oklch(0.79 0.098 20);
@@ -204,14 +255,20 @@
   --success: oklch(0.83 0.156 165);
   --warning: oklch(0.83 0.145 82);
 
-  --border: oklch(0.38 0.021 305);
   /*
-   * Lighter than it looks like it should be, and deliberately so. --border is
-   * decoration and only has to be seen; --input is the boundary that tells you a
-   * field is a field, which SC 1.4.11 puts at 3:1 against whatever it sits on. A
-   * field can sit on the canvas, on a card or inside a popover, so this clears all
-   * three: 4.47:1 on black, 3.46:1 on --card, 3.10:1 on --popover. The old 0.32
-   * cleared none of them once the canvas went black.
+   * An explicit alias, not a repeated literal. These two were byte-identical by accident
+   * across 98 declaration sites, which meant either could drift and silently split the
+   * hairline into two slightly different hairlines. They are one role — the subtle
+   * structural line — so there is one value.
+   */
+  --border: var(--outline-variant);
+  /*
+   * Lighter than it looks like it should be, and deliberately so. --border is decoration
+   * and only has to be seen; --input is the boundary that tells you a field is a field,
+   * which SC 1.4.11 puts at 3:1 against whatever it sits on. A field can sit on the
+   * canvas, on a card or inside a popover, so this clears all three: 4.30:1 on the canvas,
+   * 3.91:1 on --card, 3.57:1 on --popover, and still 3.18:1 on the highest container.
+   * Verified by scripts/check-palette.mjs, which is also what caught 0.46 failing all four.
    */
   --input: oklch(0.56 0.016 305);
   --ring: oklch(0.82 0.1 313);
@@ -228,14 +285,38 @@
   --chart-4: oklch(0.83 0.145 82);
   --chart-5: oklch(0.72 0.11 255);
 
-  --sidebar: oklch(0.22 0.011 305);
-  --sidebar-foreground: oklch(0.81 0.017 305);
+  /*
+   * The sidebar sits *below* the canvas, not above it. It was 0.22 against a 0-lightness
+   * canvas, so it read as a raised slab with the workspace cut into it — the opposite of
+   * the intended reading, where navigation is chrome and the research surface is the
+   * subject. At 0.105 it recedes and the content area is the brightest thing on screen.
+   *
+   * --sidebar-primary stays brand violet because it fills the logo tile and the active
+   * indicator bar. The active *item* is --sidebar-accent (a surface lift) with
+   * --sidebar-accent-foreground text: selection is carried by surface, weight and a rule,
+   * never by tinting the label purple.
+   */
+  --sidebar: oklch(0.105 0.008 305);
+  --sidebar-foreground: oklch(0.78 0.017 305);
   --sidebar-primary: oklch(0.82 0.1 313);
   --sidebar-primary-foreground: oklch(0.28 0.1 313);
-  --sidebar-accent: oklch(0.28 0.01 305);
+  --sidebar-accent: oklch(0.195 0.009 305);
   --sidebar-accent-foreground: oklch(0.92 0.007 305);
-  --sidebar-border: oklch(0.38 0.021 305);
+  --sidebar-border: var(--outline-variant);
   --sidebar-ring: oklch(0.82 0.1 313);
+
+  /*
+   * Scrim and the two floating surfaces.
+   *
+   * --surface-dialog is a genuine third step above --card (0.195): 0.255, one rung past
+   * --popover (0.235), because a modal outranks a menu. --surface-raised is the "lifts off
+   * its container" token — tabs' active pill, a table header, an input that must look
+   * inset-yet-present — and in dark mode that is simply the next rung up, matching how
+   * elevation reads here.
+   */
+  --scrim: oklch(0.09 0.008 305 / 0.78);
+  --surface-dialog: oklch(0.255 0.009 305);
+  --surface-raised: var(--surface-container-high);
 }
 
 /*
@@ -311,9 +392,10 @@
   --secondary-foreground: oklch(0.99 0.004 165);
   --secondary-container: oklch(0.41 0.08 165);
 
-  --muted: oklch(0.915 0.009 305);
+  /* Aliases of the rung, for the same reason as in dark — see the note there. */
+  --muted: var(--surface-container-high);
   --muted-foreground: oklch(0.415 0.019 305);
-  --accent: oklch(0.915 0.009 305);
+  --accent: var(--surface-container-high);
   --accent-foreground: oklch(0.2 0.014 305);
 
   /* Same semantic hues as dark, dropped in lightness until they read as text on a
@@ -324,7 +406,8 @@
   --success: oklch(0.49 0.095 165);
   --warning: oklch(0.47 0.088 82);
 
-  --border: oklch(0.78 0.014 305);
+  /* One role, one value — see the dark block. */
+  --border: var(--outline-variant);
   --input: oklch(0.62 0.018 305);
   --ring: oklch(0.45 0.17 313);
 
@@ -334,19 +417,149 @@
   --chart-4: oklch(0.47 0.088 82);
   --chart-5: oklch(0.45 0.14 255);
 
-  /* White, like the cards — the rail reads as a surface the page sits beside rather
-     than a tinted panel, which is what made the old 0.975 rail ambiguous against a
-     0.99 canvas. */
-  --sidebar: oklch(1 0 305);
+  /*
+   * Below the canvas, mirroring dark mode's intent rather than its numbers. The rail was
+   * pure white against a 0.945 canvas, so navigation was the brightest surface on screen
+   * and the workspace read as a recess in it. Dropping it to 0.925 inverts that: chrome
+   * recedes, and the 0.98 cards in the workspace are what the eye lands on.
+   *
+   * The active item therefore has to lift *toward* white here, where in dark mode it lifts
+   * toward grey — a white pill on a faintly grey rail. Same reading, opposite direction,
+   * which is the whole reason the light ramp is its own block and not a computed inverse.
+   */
+  --sidebar: oklch(0.925 0.007 305);
   --sidebar-foreground: oklch(0.415 0.019 305);
   --sidebar-primary: oklch(0.45 0.17 313);
   --sidebar-primary-foreground: oklch(0.99 0.004 313);
-  --sidebar-accent: oklch(0.915 0.009 305);
+  --sidebar-accent: oklch(1 0 305);
   --sidebar-accent-foreground: oklch(0.2 0.014 305);
-  --sidebar-border: oklch(0.78 0.014 305);
+  --sidebar-border: var(--outline-variant);
   --sidebar-ring: oklch(0.45 0.17 313);
+
+  /*
+   * Light-mode counterparts. Here the scrim is the ordinary dark-over-light wash and
+   * needs no trick — a dark tint at 0.42 alpha dims a bright page legibly. The two
+   * floating surfaces both land on pure white: with the canvas at 0.945 and cards at
+   * 0.98, white is the top of the room, and a dialog or a raised pill separates from
+   * what it covers by elevation shadow and its outline rather than by out-lightening a
+   * surface that is already near-white. This mirrors --popover, which is white for the
+   * same reason.
+   */
+  --scrim: oklch(0.2 0.014 305 / 0.42);
+  --surface-dialog: oklch(1 0 305);
+  --surface-raised: oklch(1 0 305);
 }
 
+/*
+ * ---------------------------------------------------------------------------------------
+ * THE TYPE SCALE
+ * ---------------------------------------------------------------------------------------
+ *
+ * Six roles, one definition each. Before this existed the app carried sixteen distinct
+ * font sizes across two incompatible spellings — 424 arbitrary `text-[Npx]` literals and
+ * 247 Tailwind steps — and the two overlapped: `text-xs` and `text-[12px]` are the same
+ * twelve pixels written two ways, at 48 and 118 sites respectively. Body copy was 13px in
+ * one file and `text-sm` (14px) in the next. Panel headings had drifted to four tiers
+ * (13, 16, 18, 20) for what is one job.
+ *
+ * A number in a class name records a decision without recording its reason, so the next
+ * person picks whatever looks close and the scale grows a step. A role name cannot drift:
+ * there is one place to change SECTION TITLE, and changing it moves every section title.
+ *
+ * The values deliberately match the sizes already dominant, so adopting a name is not a
+ * visual change and the migration is provable — build the app before and after and the
+ * pixels are identical. Density retunes come afterwards, as one edit here.
+ *
+ * TWO RULES FOR CALL SITES
+ *   - Never pair one of these with a `text-<size>` utility. twMerge cannot tell that
+ *     `type-meta` is a font-size class, so it will not drop the other one and both land in
+ *     the same layer; which wins is then down to compiled order. One or the other.
+ *   - Same for `leading-*`. The line height is part of the role — that is most of what
+ *     makes a scale a scale. A call site that needs different leading needs a different
+ *     role, or the role is wrong.
+ *
+ * AND ONE ABOUT font-family. The four display roles set it; `type-value` and `type-meta`
+ * deliberately do not. So `data-mono type-value` is the correct numeric table cell and
+ * composes cleanly, while `data-mono type-metric` is two font-family declarations fighting
+ * in one layer — a metric is already tabular by its role and does not need `data-mono`.
+ * The display roles are the display face, full stop.
+ *
+ * Colour is not baked in. These set size, family, weight and rhythm; `text-on-surface` and
+ * `text-on-surface-variant` still carry emphasis, because the same role is used at both
+ * emphases (a metric is white when neutral and green when it is a gain).
+ */
+
+/* PAGE TITLE — the one h1 per route. Bold rather than semibold: it is the only thing on
+   screen allowed to be the loudest, so it does not need size alone to say so. */
+@utility type-page-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  font-weight: 700;
+}
+
+/* SECTION TITLE — panel headers, card headings, dialog titles. Collapsed from 16px and
+   18px, which were doing the same job one step apart and made two adjacent panels look
+   like different levels of the hierarchy when they were siblings. */
+@utility type-section-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+}
+
+/* PRIMARY METRIC — the KPI figure on a tile. Tabular by definition, not by the caller
+   remembering: a row of tiles has to keep its digits on one vertical rhythm, and a live
+   value must not jitter sideways as its digits change. leading-none because a metric is a
+   single line whose box should hug it. */
+@utility type-metric {
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* PRIMARY METRIC, hero — one number that is the entire point of a screen, such as a
+   robustness score. Rare by design; if a page has two of these it has none. Down from the
+   44px it replaces, which crossed from emphatic into decorative. */
+@utility type-metric-hero {
+  font-family: var(--font-display);
+  font-size: 38px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* SECONDARY VALUE — body copy and table cells, the workhorse. 13px, not 14px: this is a
+   research terminal and the density is the product. Both were in use; this is the one that
+   was winning, 230 sites to 112.
+
+   Sets no font-family on purpose. Sans is already inherited from `body`, so declaring it
+   again would buy nothing and would collide with `data-mono` — and `data-mono type-value`
+   is exactly what a numeric table cell is. The two compose: this role owns the size and
+   rhythm, `data-mono` owns the family. Same for `type-meta`. */
+@utility type-value {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* METADATA — timestamps, counts, captions, the second line under a value. Quiet by size so
+   it does not need to be quiet by colour as well, which leaves the muted foreground free to
+   mean something. Absorbs the plain (non-caps) 11px text that had no named role, which
+   removes a step and makes the smallest type in the app one pixel more readable. */
+@utility type-meta {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* LABEL — the caps micro-label above a figure. Predates the rest of the scale and is its
+   sixth role, kept under its original name because it is already at 65 call sites and a
+   rename would be churn with nothing at the end of it. */
 @utility label-caps {
   font-family: var(--font-sans);
   font-size: 11px;

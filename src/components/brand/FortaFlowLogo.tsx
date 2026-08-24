@@ -291,8 +291,15 @@ export function FortaFlowLockup({
       <div className="flex min-w-0 flex-col">
         <FortaFlowWordmark className={cn("leading-none", wordmarkClassName)} />
         {tagline ? (
+          /* The canonical wording, with the periods. It is the product's positioning line
+             and it appears in the page <title>, the OG and Twitter cards, the landing hero
+             and the footer — this one instance had drifted to British "Analyse" with the
+             punctuation dropped, which is the kind of thing that reads as a typo on the
+             sign-in screen where a first-time user meets the brand. Uniform grey rather
+             than the hero's purple "Test.": this lockup is chrome, and inside the app
+             purple is a fill and a focus ring, not a decorative text colour. */
           <span className="mt-1.5 text-[11px] font-semibold tracking-[0.22em] text-on-surface-variant uppercase">
-            Analyse Test Evolve
+            Analyze. Test. Evolve.
           </span>
         ) : null}
       </div>

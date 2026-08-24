@@ -1,17 +1,76 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
+export type MetricTone = "neutral" | "positive" | "negative" | "accent";
+export type DeltaDirection = "up" | "down" | "flat";
+
+/*
+ * Tone controls the *value* colour only, and only for signed P&L. A net return of
+ * -4.2% is allowed to read red because the figure itself carries the sign, so the
+ * meaning survives greyscale (SC 1.4.1). Everything that is not a gain/loss stays
+ * white — that is the hierarchy the whole product inherits: grey label, white value,
+ * green/red only where a number has a direction.
+ *
+ * "accent" is deliberately identical to "neutral". It used to be text-primary, but
+ * violet is now a fill/stroke/border colour and never text, and an accent metric had
+ * no meaning beyond "look at this one" — which position and order already convey. The
+ * variant is kept so existing callers keep compiling.
+ */
+const valueTone: Record<MetricTone, string> = {
+  neutral: "text-on-surface",
+  positive: "text-success",
+  negative: "text-destructive",
+  accent: "text-on-surface",
+};
+
+const deltaGlyph: Record<DeltaDirection, string> = { up: "↗", down: "↘", flat: "→" };
+
+const deltaTone: Record<DeltaDirection, string> = {
+  up: "text-success",
+  down: "text-destructive",
+  flat: "text-on-surface-variant",
+};
+
+/* Screen readers cannot make anything useful of "↗", so the direction is also spelled
+   out for them while the glyph is hidden from the accessibility tree. */
+const deltaLabel: Record<DeltaDirection, string> = {
+  up: "increased",
+  down: "decreased",
+  flat: "unchanged",
+};
+
+/*
+ * The arrow is what makes a red/green delta legible without colour, so it is rendered
+ * by the component rather than left to callers to remember.
+ */
+function Delta({ value, direction }: { value: ReactNode; direction: DeltaDirection }) {
+  return (
+    <span
+      className={cn(
+        "flex shrink-0 items-baseline gap-0.5 type-meta font-semibold tabular-nums",
+        deltaTone[direction],
+      )}
+    >
+      <span aria-hidden="true">{deltaGlyph[direction]}</span>
+      <span className="sr-only">{deltaLabel[direction]} </span>
+      {value}
+    </span>
+  );
+}
+
 export function MetricCard({
   label,
   value,
   tone = "neutral",
   hint,
+  delta,
   className,
 }: {
   label: string;
   value: ReactNode;
-  tone?: "neutral" | "positive" | "negative" | "accent";
+  tone?: MetricTone;
   hint?: ReactNode;
+  delta?: { value: ReactNode; direction: DeltaDirection };
   className?: string;
 }) {
   return (
@@ -23,18 +82,14 @@ export function MetricCard({
     >
       <span className="label-caps text-on-surface-variant">{label}</span>
       <div className="flex items-end justify-between gap-2">
-        <span
-          className={cn(
-            "data-mono truncate text-[20px] leading-none",
-            tone === "positive" && "text-secondary",
-            tone === "negative" && "text-destructive",
-            tone === "accent" && "text-primary",
-            tone === "neutral" && "text-on-surface",
-          )}
-        >
-          {value}
-        </span>
-        {hint ? <span className="shrink-0 text-[11px] text-on-surface-variant">{hint}</span> : null}
+        <div className="flex min-w-0 items-baseline gap-2">
+          {/* type-metric carries the tabular figures, so a row of tiles keeps its numbers
+              on one vertical rhythm and a live value cannot jitter sideways as its digits
+              change. That belongs to the role, not to each caller remembering it. */}
+          <span className={cn("truncate type-metric", valueTone[tone])}>{value}</span>
+          {delta ? <Delta value={delta.value} direction={delta.direction} /> : null}
+        </div>
+        {hint ? <span className="shrink-0 type-meta text-on-surface-variant">{hint}</span> : null}
       </div>
     </div>
   );
@@ -51,15 +106,8 @@ export function StatRow({
 }) {
   return (
     <div className="flex items-center justify-between gap-3 py-2">
-      <span className="min-w-0 truncate text-[13px] text-on-surface-variant">{label}</span>
-      <span
-        className={cn(
-          "data-mono shrink-0 text-[13px]",
-          tone === "positive" && "text-secondary",
-          tone === "negative" && "text-destructive",
-          tone === "neutral" && "text-on-surface",
-        )}
-      >
+      <span className="min-w-0 truncate type-value text-on-surface-variant">{label}</span>
+      <span className={cn("data-mono shrink-0 type-value tabular-nums", valueTone[tone])}>
         {value}
       </span>
     </div>

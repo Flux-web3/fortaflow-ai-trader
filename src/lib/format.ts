@@ -57,6 +57,27 @@ export const percent = (value: number, opts: { sign?: boolean; digits?: number }
 
 export const rMultiple = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(1)}R`;
 
+/**
+ * A dimensionless ratio — profit factor, Sharpe, win/loss, expectancy in R. Two
+ * decimals, no unit, no sign forcing. Distinct from `currency` (which would stamp a
+ * `$` on a profit factor) and from `percent` (which would append a `%` to a Sharpe of
+ * 1.85 and read as "1.85%"). A non-finite input renders as `∞` rather than the literal
+ * `Infinity` or `NaN` a bare template would print: profit factor with zero gross loss
+ * is genuinely unbounded, and that is the honest symbol for it.
+ */
+export const ratio = (value: number, opts: { digits?: number } = {}) => {
+  if (!Number.isFinite(value)) return value > 0 ? "∞" : "—";
+  return value.toFixed(opts.digits ?? 2);
+};
+
+/**
+ * A whole count — trades, wins, sessions — with a thousands separator and no decimals.
+ * `12 trades` and `1,240 trades`, never `1240` or `1,240.00`. Rounds defensively; a
+ * fractional count is a caller bug, not something to render with a false `.0`.
+ */
+export const count = (value: number) =>
+  new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(Math.round(value));
+
 export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
@@ -72,5 +93,18 @@ export const dateTime = (iso: string) =>
 export const timeOnly = (iso: string) =>
   new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
 
+/**
+ * The colour class for a signed figure: profit, loss, or flat.
+ *
+ * Returns `text-success`, not `text-secondary`. The two resolve to the same green in
+ * both schemes today, so this is not a visual change — it is a naming one. `secondary`
+ * is the brand accent role and is free to be re-hued on a brand pass; `success` is the
+ * semantic role and is not. A profit figure that silently followed a brand refresh to,
+ * say, teal-blue would stop reading as profit, so the semantic token is the only correct
+ * one here.
+ *
+ * Colour alone is never sufficient (WCAG 1.4.1) — callers must also render a sign or an
+ * arrow. `currency`, `percent` and `rMultiple` all take `sign: true` for exactly that.
+ */
 export const toneFor = (value: number) =>
-  value > 0 ? "text-secondary" : value < 0 ? "text-destructive" : "text-on-surface";
+  value > 0 ? "text-success" : value < 0 ? "text-destructive" : "text-on-surface";

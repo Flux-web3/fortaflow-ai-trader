@@ -42,9 +42,9 @@ export function PanelHeader({
       )}
     >
       <div className="min-w-0">
-        <h3 className="truncate font-display text-base font-semibold text-on-surface">{title}</h3>
+        <h3 className="truncate type-section-title text-on-surface">{title}</h3>
         {subtitle ? (
-          <p className="mt-0.5 truncate text-[13px] text-on-surface-variant">{subtitle}</p>
+          <p className="mt-0.5 truncate type-meta text-on-surface-variant">{subtitle}</p>
         ) : null}
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}
