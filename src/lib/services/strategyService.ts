@@ -4,6 +4,7 @@ import {
   STRATEGY_COLUMNS,
   STRATEGY_VERSION_COLUMNS,
   toStrategy,
+  toStrategyDefinition,
   toStrategyInsert,
   toStrategyVersion,
   type StrategyRow,
@@ -14,6 +15,7 @@ import type {
   Strategy,
   StrategyAction,
   StrategyCondition,
+  StrategyDefinition,
   StrategyVersion,
 } from "@/lib/types";
 
@@ -46,11 +48,6 @@ const nowIso = () => new Date().toISOString();
  * anyone relies on that default.
  */
 const FIRST_VERSION = "1.0";
-
-function bumpVersion(version: string) {
-  const [major, minor] = version.split(".");
-  return `${major}.${Number(minor ?? 0) + 1}`;
-}
 
 /**
  * Filled in for fields the caller left out when creating a strategy.
@@ -101,7 +98,11 @@ function toStrategyPatch(changes: Partial<Strategy>): Record<string, unknown> {
 async function insertVersionRow(
   strategyId: string,
   userId: string,
-  version: StrategyVersion,
+  // `definition` is required rather than optional, because the column is `not null`
+  // (migration 0009) and a version row without one is the exact defect that
+  // migration exists to stop. Enforcing it here means a new caller cannot
+  // reintroduce it by forgetting a field.
+  version: StrategyVersion & { definition: StrategyDefinition },
 ): Promise<void> {
   const { error } = await getSupabase()
     .from("strategy_versions")
@@ -113,6 +114,10 @@ async function insertVersionRow(
       created_at: version.createdAt,
       win_rate_snapshot: version.winRateSnapshot ?? null,
       net_return_snapshot: version.netReturnSnapshot ?? null,
+      definition: version.definition,
+      // A first version written at the same moment as the strategy itself, so this
+      // is the real thing and not a later reconstruction.
+      definition_source: "snapshot",
     });
   if (error) fail("record the version history", error);
 }
@@ -207,10 +212,16 @@ export const strategyService = {
     if (error) fail("save the strategy", error);
 
     const row = data as unknown as StrategyRow;
-    const version: StrategyVersion = {
+    // Snapshotted from the row the database returned, not from `input`. Column
+    // defaults and the draft defaults above have both already been applied by this
+    // point, so this records the strategy that exists rather than the one that was
+    // asked for.
+    const version: StrategyVersion & { definition: StrategyDefinition } = {
       version: FIRST_VERSION,
       createdAt,
       changeSummary: "Created with Forta AI Strategy Builder",
+      definition: toStrategyDefinition(row),
+      definitionSource: "snapshot",
     };
     await insertVersionRow(row.id, userId, version);
     return toStrategy(row, [version]);
@@ -218,41 +229,62 @@ export const strategyService = {
 
   /**
    * Updates append a new version rather than overwriting — the detail page
-   * promises "definitions are versioned, never overwritten".
+   * promises "definitions are versioned, never overwritten", and since migration
+   * 0009 that promise is kept by the database rather than merely displayed.
    *
-   * Two statements, not one transaction. The strategy row is bumped first and the
-   * history row written second, which is the safer order of the two: if the second
-   * write fails, the strategy sits at v1.1 with its history row missing, and
-   * retrying bumps to v1.2 and succeeds. Writing history first would leave a row
-   * that a retry then collides with, because strategy_versions is UNIQUE on
-   * (strategy_id, version) — the save would stay broken until someone deleted it
-   * by hand. Make this atomic by moving both writes into a Postgres function and
-   * calling it through rpc().
+   * One statement, not two. The bump and the history row go through the
+   * `save_strategy_version` RPC, which does both inside a single transaction, so a
+   * strategy can no longer sit at v1.1 with nothing on file saying what v1.1 is.
+   *
+   * That mattered less before 0009 and matters a great deal now. The previous
+   * two-statement form chose the recoverable order — bump first, history second —
+   * on the grounds that a failed second write left a gap the next save simply
+   * skipped past. But the history row now carries the definition snapshot, so a
+   * missing one is not a cosmetic gap: any backtest run in that window points at a
+   * version with no rules recorded, which is precisely the corruption 0009 exists
+   * to prevent. Non-atomic was survivable when the row was metadata. It is not
+   * survivable now that the row is the evidence.
+   *
+   * The version number is computed in SQL, not here. There is deliberately no
+   * client-side `bumpVersion` left to disagree with it: two implementations of
+   * "what follows 1.9" would collide on the `unique (strategy_id, version)`
+   * constraint and surface as an error about something else entirely. `create` and
+   * `duplicate` still set `FIRST_VERSION` directly, because starting a history is
+   * not the same operation as extending one.
    */
   async saveVersion(
     id: string,
     changes: Partial<Strategy>,
     changeSummary: string,
   ): Promise<Strategy> {
-    const userId = await requireUserId();
     const existing = await strategyService.get(id);
     if (!existing) throw new Error("Strategy not found");
 
-    const version = bumpVersion(existing.version);
-    // updated_at is left out: the strategies_touch trigger sets it, and sending a
-    // value here would just be overwritten.
+    // updated_at is not sent: the strategies_touch trigger sets it, inside the same
+    // transaction, and a value passed here would only be overwritten.
     const { data, error } = await getSupabase()
-      .from("strategies")
-      .update({ ...toStrategyPatch(changes), version })
-      .eq("id", id)
-      .select(STRATEGY_COLUMNS)
+      .rpc("save_strategy_version", {
+        p_strategy_id: id,
+        p_patch: toStrategyPatch(changes),
+        p_change_summary: changeSummary,
+      })
       .single();
 
     if (error) fail("save the new version", error);
 
-    const entry: StrategyVersion = { version, createdAt: nowIso(), changeSummary };
-    await insertVersionRow(id, userId, entry);
-    return toStrategy(data as unknown as StrategyRow, [...existing.versions, entry]);
+    const row = data as unknown as StrategyRow;
+    const entry: StrategyVersion = {
+      version: row.version,
+      // The trigger's `now()` and the version row's `created_at` default are the
+      // same transaction timestamp, so the strategy's updated_at *is* the moment
+      // this version came into being — and it comes from the database rather than
+      // from a client clock that may be minutes out.
+      createdAt: row.updated_at,
+      changeSummary,
+      definition: toStrategyDefinition(row),
+      definitionSource: "snapshot",
+    };
+    return toStrategy(row, [...existing.versions, entry]);
   },
 
   async duplicate(id: string): Promise<Strategy> {
@@ -282,10 +314,15 @@ export const strategyService = {
     if (error) fail("duplicate the strategy", error);
 
     const row = data as unknown as StrategyRow;
-    const version: StrategyVersion = {
+    const version: StrategyVersion & { definition: StrategyDefinition } = {
       version: FIRST_VERSION,
       createdAt,
       changeSummary: `Duplicated from ${source.name} v${source.version}`,
+      // A genuine snapshot even though the rules came from elsewhere: this row is
+      // the copy's v1.0 and these are the rules it was created with. What the
+      // source has done since is the source's own history.
+      definition: toStrategyDefinition(row),
+      definitionSource: "snapshot",
     };
     await insertVersionRow(row.id, userId, version);
     return toStrategy(row, [version]);

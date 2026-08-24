@@ -1,6 +1,6 @@
 import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
-import { toStrategyInsert } from "@/lib/supabase/rows";
+import { toStrategyDefinition, toStrategyInsert } from "@/lib/supabase/rows";
 import { starterStrategies } from "@/lib/templates/strategies";
 
 /**
@@ -101,6 +101,13 @@ export const seedService = {
         // measured, and nothing has been measured yet.
         win_rate_snapshot: null,
         net_return_snapshot: null,
+        // The rules this v1.0 is, frozen (migration 0009). Taken from the same
+        // payload that was just written to strategies, so the two cannot disagree.
+        // Without this the insert fails outright — the column is `not null`, on
+        // purpose, because a version row without rules is the defect 0009 exists to
+        // stop and seeding four of them into every new account would be a poor start.
+        definition: toStrategyDefinition(row.insert),
+        definition_source: "snapshot",
       })),
     );
     if (versionError) fail("create your version history", versionError);

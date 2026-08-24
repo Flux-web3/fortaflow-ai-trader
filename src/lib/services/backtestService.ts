@@ -106,6 +106,23 @@ export const backtestService = {
     const strategy = await strategyService.get(config.strategyId);
     if (!strategy) throw new Error("Strategy not found");
 
+    // The version row whose stored definition this run replays — the reproducibility
+    // anchor migration 0009 added. Looked up by the unique (strategy_id, version) pair
+    // rather than taken from strategy.versions positionally: the type carries no row id,
+    // and "the last element" would silently point at the wrong rules if the ordering in
+    // strategyService ever changed. maybeSingle so a strategy written before 0009 whose
+    // backfill matched no label resolves to null — honest, and distinguishable from a run
+    // that has a version on file. RLS scopes the read to the caller, so no user_id filter.
+    const { data: versionRow, error: versionError } = await getSupabase()
+      .from("strategy_versions")
+      .select("id")
+      .eq("strategy_id", strategy.id)
+      .eq("version", strategy.version)
+      .maybeSingle();
+
+    if (versionError) fail("resolve the strategy version", versionError);
+    const versionRowId = (versionRow as { id: string } | null)?.id ?? null;
+
     const series = await marketDataService.candles({
       instrument: config.instrument,
       timeframe: config.timeframe,
@@ -139,6 +156,10 @@ export const backtestService = {
     const draft = {
       strategyId: strategy.id,
       strategyVersion: strategy.version,
+      // The version row whose stored definition this run replayed — resolved above from
+      // the unique (strategy_id, version) pair; null for a pre-0009 strategy the backfill
+      // could not match to a label.
+      strategyVersionId: versionRowId,
       instrument: config.instrument,
       timeframe: config.timeframe,
       periodStart: config.periodStart,

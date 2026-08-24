@@ -11,6 +11,7 @@ import type {
   BrokerConnectionStatus,
   BrokerPlatform,
   BrokerTrade,
+  DefinitionSource,
   Direction,
   EquityPoint,
   JournalEntry,
@@ -20,6 +21,7 @@ import type {
   Strategy,
   StrategyAction,
   StrategyCondition,
+  StrategyDefinition,
   StrategyStatus,
   StrategyVersion,
   Timeframe,
@@ -81,6 +83,8 @@ export interface StrategyVersionRow {
   win_rate_snapshot: number | string | null;
   net_return_snapshot: number | string | null;
   created_at: string;
+  definition: StrategyDefinition;
+  definition_source: DefinitionSource;
 }
 
 /** The columns every strategy read needs. Spelled out so a later `select("*")` */
@@ -90,7 +94,38 @@ export const STRATEGY_COLUMNS =
   "entry_conditions, exit_conditions, actions, risk, version, stats, created_at, updated_at";
 
 export const STRATEGY_VERSION_COLUMNS =
-  "version, change_summary, win_rate_snapshot, net_return_snapshot, created_at";
+  "version, change_summary, win_rate_snapshot, net_return_snapshot, created_at, " +
+  "definition, definition_source";
+
+/**
+ * The frozen definition to store on a version row.
+ *
+ * Built from the row as the database returned it, not from the patch that produced
+ * it, so anything a trigger or a column default changed on the way in is inside the
+ * snapshot. The snapshot is the only account of events a later backtest can be
+ * checked against, so it has to describe the row that exists rather than the row
+ * that was requested.
+ *
+ * Mirrors the `jsonb_build_object` in migration 0009 key for key. Two copies is one
+ * more than ideal; the alternative was building the snapshot in SQL from the patch,
+ * which would have made the merge logic a second source of truth free to drift from
+ * `toStrategyPatch`. Keeping the shape in one TypeScript type (StrategyDefinition)
+ * and asserting it in a test is the cheaper guard.
+ */
+export function toStrategyDefinition(row: Omit<StrategyRow, "id">): StrategyDefinition {
+  return {
+    name: row.name,
+    description: row.description,
+    market: row.market,
+    instruments: row.instruments,
+    timeframe: row.timeframe,
+    sessions: row.sessions,
+    entryConditions: row.entry_conditions,
+    exitConditions: row.exit_conditions,
+    actions: row.actions,
+    risk: row.risk,
+  };
+}
 
 export function toStrategyVersion(row: StrategyVersionRow): StrategyVersion {
   // Both snapshots are nullable in the database and optional in TypeScript. With
@@ -104,6 +139,13 @@ export function toStrategyVersion(row: StrategyVersionRow): StrategyVersion {
     ...(row.net_return_snapshot === null
       ? {}
       : { netReturnSnapshot: num(row.net_return_snapshot) }),
+    // `definition` is `not null` in the schema, so a nullish value here means the
+    // caller selected a narrower column list — not that the version has no rules.
+    // Left absent in that case rather than defaulted, because an empty definition
+    // would render as "this version had no conditions", which is a different and
+    // false claim.
+    ...(row.definition ? { definition: row.definition } : {}),
+    ...(row.definition_source ? { definitionSource: row.definition_source } : {}),
   };
 }
 
@@ -194,6 +236,7 @@ export interface BacktestRow {
   user_id: string;
   strategy_id: string;
   strategy_version: string;
+  strategy_version_id: string | null;
   instrument: string;
   timeframe: Timeframe;
   period_start: string;
@@ -221,8 +264,9 @@ export const BACKTEST_TRADE_COLUMNS =
   "id, traded_at, instrument, direction, entry_price, exit_price, r_multiple, pnl, session";
 
 export const BACKTEST_COLUMNS =
-  "id, user_id, strategy_id, strategy_version, instrument, timeframe, period_start, period_end, " +
-  "initial_capital, risk_per_trade_pct, status, run_at, metrics, equity_curve, r_distribution, " +
+  "id, user_id, strategy_id, strategy_version, strategy_version_id, instrument, timeframe, " +
+  "period_start, period_end, initial_capital, risk_per_trade_pct, status, run_at, metrics, " +
+  "equity_curve, r_distribution, " +
   `session_breakdown, ai_summary, diagnostics, strategies (name), backtest_trades (${BACKTEST_TRADE_COLUMNS})`;
 
 export function toBacktestTrade(row: BacktestTradeRow): BacktestTrade {
@@ -249,6 +293,10 @@ export function toBacktest(row: BacktestRow): Backtest {
     // is typed as nullable, not because the data can be.
     strategyName: row.strategies?.name ?? "",
     strategyVersion: row.strategy_version,
+    // `?? null` rather than trusting the type: a caller selecting a narrower column
+    // list gets undefined here, and the domain type promises null for "no version
+    // row on file". Collapsing both to null keeps the UI's one check honest.
+    strategyVersionId: row.strategy_version_id ?? null,
     instrument: row.instrument,
     timeframe: row.timeframe,
     periodStart: row.period_start,
@@ -304,6 +352,7 @@ export function toBacktestInsert(
     user_id: userId,
     strategy_id: backtest.strategyId,
     strategy_version: backtest.strategyVersion,
+    strategy_version_id: backtest.strategyVersionId,
     instrument: backtest.instrument,
     timeframe: backtest.timeframe,
     period_start: backtest.periodStart,

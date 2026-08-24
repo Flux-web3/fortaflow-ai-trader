@@ -60,12 +60,60 @@ export interface RiskRules {
   positionSizing: string;
 }
 
+/**
+ * The rules as they stood at one version, frozen.
+ *
+ * This is the whole point of versioning, and until migration 0009 it did not
+ * exist: `strategy_versions` recorded a label and a change summary but not the
+ * definition, so a backtest labelled v1.0 pointed at a string rather than at
+ * rules, and editing the strategy silently re-attributed every past result to
+ * whatever the conditions had become.
+ *
+ * Wider than just the conditions on purpose. `timeframe`, `instruments` and
+ * `sessions` all change what a backtest measures, so a version that changed only
+ * the timeframe is still a different thing to have tested. `name` is here because
+ * the AI summary quotes it back, and a stored result citing a name the strategy no
+ * longer has reads as a bug even when the numbers are right.
+ *
+ * Kept structurally identical to the `jsonb_build_object` in migration 0009 — both
+ * the backfill and the `save_strategy_version` RPC build this shape, so a key
+ * renamed here has to be renamed there in the same commit.
+ */
+export interface StrategyDefinition {
+  name: string;
+  description: string;
+  market: string;
+  instruments: string[];
+  timeframe: Timeframe;
+  sessions: Session[];
+  entryConditions: StrategyCondition[];
+  exitConditions: StrategyCondition[];
+  actions: StrategyAction[];
+  risk: RiskRules;
+}
+
+/** Whether a version's stored definition is the real snapshot or a later guess. */
+export type DefinitionSource = "snapshot" | "reconstructed";
+
 export interface StrategyVersion {
   version: string;
   createdAt: string;
   changeSummary: string;
   winRateSnapshot?: number;
   netReturnSnapshot?: number;
+  /**
+   * The rules this version was. Absent only on rows read through a query that did
+   * not ask for it — the column itself is `not null`.
+   */
+  definition?: StrategyDefinition;
+  /**
+   * `reconstructed` means the definition is the strategy's state at the time
+   * migration 0009 ran, not what this version actually contained — the real one had
+   * already been overwritten and is not recoverable. Surfaced rather than hidden:
+   * a reconstruction presented as a snapshot is worse than an absence, because the
+   * trader has no reason to doubt it.
+   */
+  definitionSource?: DefinitionSource;
 }
 
 export interface Strategy {
@@ -200,7 +248,17 @@ export interface Backtest {
   id: string;
   strategyId: string;
   strategyName: string;
+  /** The label. Human-facing, and the only link runs written before 0009 have. */
   strategyVersion: string;
+  /**
+   * The version row whose stored definition this run actually replayed.
+   *
+   * null for runs written before migration 0009 that could not be matched to a
+   * version row, and for runs whose version row was deleted. The distinction the UI
+   * cares about is between this being null (no rules on file) and the version row's
+   * `definitionSource` being `reconstructed` (rules on file, but a guess).
+   */
+  strategyVersionId: string | null;
   instrument: string;
   timeframe: Timeframe;
   periodStart: string;
