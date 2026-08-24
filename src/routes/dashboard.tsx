@@ -7,6 +7,7 @@ import { MetricCard, StatRow } from "@/components/ui/metric-card";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EquityCurveChart } from "@/components/charts";
 import { Button } from "@/components/ui/button";
+import { AccountSwitcher } from "@/components/integrations/AccountSwitcher";
 import { analyticsService, alertService, journalService } from "@/lib/services";
 import { currency, percent, dateTime, rMultiple } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -55,6 +56,17 @@ function Dashboard() {
         </Button>
       }
     >
+      {/*
+        Outside the loading branch below, on purpose. The switcher answers "whose
+        numbers am I looking at", which is a question the trader has *while* the
+        figures are still arriving — replacing it with a skeleton would blank the one
+        piece of context that makes the skeleton legible. It also owns its own three
+        states, so it has nothing to gain from this route's.
+      */}
+      <div className="mb-6 max-w-2xl">
+        <AccountSwitcher />
+      </div>
+
       {isLoading || !data ? (
         <div className="grid gap-4 md:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (

@@ -1,10 +1,41 @@
-export const currency = (value: number, opts: { sign?: boolean } = {}) => {
-  const formatted = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Math.abs(value));
+/**
+ * A monetary amount.
+ *
+ * `code` overrides the currency. It defaults to USD because most of the app is
+ * denominated there, but a synced broker account reports its own — a EUR account's
+ * balance has to render as `€12,430.55`, never `$12,430.55 EUR`, which is what
+ * appending the ISO code beside a hardcoded dollar sign used to produce.
+ *
+ * A code Intl will not accept is suffixed instead of substituted: exchange accounts
+ * settle in things that are not ISO 4217 currencies, and `USDT` is four letters, so
+ * `Intl.NumberFormat` rejects it outright. Falling back to USD there would print a
+ * dollar sign over a stablecoin balance — plausible-looking and wrong — so the number
+ * is formatted plainly and the asset named after it: `1,234.56 USDT`.
+ *
+ * `sign: true` forces a leading `+` or `-`; otherwise only negatives are marked.
+ */
+export const currency = (value: number, opts: { sign?: boolean; code?: string } = {}) => {
+  const magnitude = Math.abs(value);
+  const code = opts.code?.trim().toUpperCase();
+
+  let formatted: string;
+  try {
+    formatted = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: code || "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(magnitude);
+  } catch {
+    // RangeError: not a well-formed currency code. Name the asset rather than
+    // guessing a symbol for it.
+    const plain = new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(magnitude);
+    formatted = code ? `${plain} ${code}` : plain;
+  }
+
   if (!opts.sign) return value < 0 ? `-${formatted}` : formatted;
   return `${value < 0 ? "-" : "+"}${formatted}`;
 };

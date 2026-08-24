@@ -1,14 +1,17 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type KeyboardEvent } from "react";
-import { Check, Plus, X } from "lucide-react";
+import { Check, Loader2, Plus, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
+import { ProviderPicker } from "@/components/integrations/ProviderPicker";
+import { useProviders } from "@/components/integrations/queries";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { profileService } from "@/lib/services";
 import { cn } from "@/lib/utils";
+import type { PublicDescriptor } from "@/lib/types";
 
 export const Route = createFileRoute("/onboarding")({
   head: () => ({
@@ -21,7 +24,8 @@ export const Route = createFileRoute("/onboarding")({
       { property: "og:title", content: "Set up your workspace — FortaFlow" },
       {
         property: "og:description",
-        content: "Choose markets, style and risk to personalise FortaFlow.",
+        content:
+          "Choose markets, style and risk, then connect a broker or exchange to personalise FortaFlow.",
       },
     ],
   }),
@@ -92,9 +96,26 @@ const steps: readonly StepConfig[] = [
   },
 ];
 
+/**
+ * The last step of the wizard, which is not one of the three above.
+ *
+ * Connecting an account is not a chip grid: it has no `options` to toggle, no
+ * `other` escape hatch, and its answer is a provider id rather than a label. Giving
+ * it a StepConfig would mean inventing a fake option list for the grid to render and
+ * then teaching `toggle`, `stepComplete` and `resolvePreferences` to skip it — so it
+ * lives outside `steps` and `stepIndex` simply runs one past the end. Everything the
+ * user sees still counts to four.
+ */
+const CONNECT_STEP = steps.length;
+const TOTAL_STEPS = steps.length + 1;
+
 function Onboarding() {
   const { completeOnboarding } = useAuth();
   const navigate = useNavigate();
+  // Fetched on mount rather than on the last step: the list is a cheap read behind a
+  // ten-minute stale time, and asking for it while the trader answers the first three
+  // questions means the connect step is usually already populated when they get there.
+  const providers = useProviders();
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
 
@@ -109,18 +130,24 @@ function Onboarding() {
   const [marketDraft, setMarketDraft] = useState("");
   /** The typed percentage behind "Other". Kept as a string so a half-typed "0." is not clobbered. */
   const [customRisk, setCustomRisk] = useState("");
+  /** The provider chosen on the connect step, or null while none is. */
+  const [connectProviderId, setConnectProviderId] = useState<string | null>(null);
 
-  const step = steps[stepIndex]!;
-  const chosen = selected[step.key];
-  const otherActive = step.other !== null && chosen.includes(step.other);
+  /** True on the connect step, where `step` is deliberately undefined. */
+  const onConnectStep = stepIndex === CONNECT_STEP;
+  const step = steps[stepIndex];
+  const chosen = step ? selected[step.key] : [];
+  const otherActive = step !== undefined && step.other !== null && chosen.includes(step.other);
 
   function toggle(option: string) {
+    if (!step) return;
+    const { key, multi } = step;
     setSelected((prev) => {
-      const current = prev[step.key];
-      if (!step.multi) return { ...prev, [step.key]: [option] };
+      const current = prev[key];
+      if (!multi) return { ...prev, [key]: [option] };
       return {
         ...prev,
-        [step.key]: current.includes(option)
+        [key]: current.includes(option)
           ? current.filter((o) => o !== option)
           : [...current, option],
       };
@@ -160,8 +187,12 @@ function Onboarding() {
    * Whether this step has enough of an answer to move on. The escape-hatch
    * options each need their field filled in as well — selecting "Others" and
    * typing nothing is strictly less information than not selecting it.
+   *
+   * Only ever asked about the three preference steps; the connect step's answer is a
+   * provider id, which `canAdvance` checks instead.
    */
   function stepComplete(): boolean {
+    if (!step) return false;
     if (chosen.length === 0) return false;
     if (step.key === "markets" && otherActive) {
       return customMarkets.length > 0 || marketDraft.trim().length > 0;
@@ -191,17 +222,19 @@ function Onboarding() {
     return { markets, styles: selected.styles, riskPct };
   }
 
-  async function next() {
-    const pendingMarket = step.key === "markets" ? marketDraft : "";
-    // A draft still sitting in the field is an answer the user believes they gave;
-    // committing it on Continue is what they meant by typing it.
-    if (pendingMarket.trim()) addMarket(pendingMarket);
-
-    if (stepIndex < steps.length - 1) {
-      setStepIndex(stepIndex + 1);
-      return;
-    }
-
+  /**
+   * Write the answers, mark the account onboarded, and report whether the caller may
+   * navigate. One function because both endings of the last step run it — the one that
+   * goes on to connect an account and the one that skips — and the account has to be
+   * left in the same state either way.
+   *
+   * THE ORDER IS THE WHOLE POINT
+   * `completeOnboarding` has to have resolved before anything navigates. AuthGate sends
+   * any signed-in user whose profile is not `onboarded` back to /onboarding, so leaving
+   * for /accounts/connect first would bounce the trader straight back here with the
+   * provider they picked thrown away — a loop, not a slow page.
+   */
+  async function finishSetup(pendingMarket: string): Promise<boolean> {
     setSaving(true);
     try {
       try {
@@ -218,14 +251,55 @@ function Onboarding() {
         );
       }
       await completeOnboarding();
-      navigate({ to: "/dashboard", replace: true });
+      return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not finish setting up");
       setSaving(false);
+      return false;
     }
   }
 
-  const lastStep = stepIndex === steps.length - 1;
+  async function next() {
+    const pendingMarket = step?.key === "markets" ? marketDraft : "";
+    // A draft still sitting in the field is an answer the user believes they gave;
+    // committing it on Continue is what they meant by typing it.
+    if (pendingMarket.trim()) addMarket(pendingMarket);
+
+    if (stepIndex < CONNECT_STEP) {
+      setStepIndex(stepIndex + 1);
+      return;
+    }
+
+    if (!(await finishSetup(pendingMarket))) return;
+    // Carries the provider so /accounts/connect opens on it, and `from` so that
+    // route's exits lead to the dashboard instead of /accounts — a page this trader
+    // has never seen.
+    navigate({
+      to: "/accounts/connect",
+      replace: true,
+      search: {
+        from: "onboarding",
+        ...(connectProviderId === null ? {} : { provider: connectProviderId }),
+      },
+    });
+  }
+
+  /** The other ending of the connect step: same save, straight to the dashboard. */
+  async function skipConnect() {
+    if (!(await finishSetup(""))) return;
+    navigate({ to: "/dashboard", replace: true });
+  }
+
+  /** Whether the primary button on the step now on screen has what it needs. */
+  const canAdvance = onConnectStep ? connectProviderId !== null : stepComplete();
+
+  const heading = step
+    ? { title: step.title, subtitle: step.subtitle }
+    : {
+        title: "Connect your broker or exchange",
+        subtitle:
+          "Pick where you trade and FortaFlow fills the journal and analytics with your real trades instead of an empty account.",
+      };
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-6">
@@ -244,9 +318,9 @@ function Onboarding() {
         />
 
         <div className="mb-8 flex gap-2">
-          {steps.map((s, i) => (
+          {Array.from({ length: TOTAL_STEPS }, (_, i) => (
             <span
-              key={s.key}
+              key={i}
               className={cn(
                 "h-1 flex-1 rounded-full",
                 i <= stepIndex ? "bg-primary" : "bg-surface-container-high",
@@ -256,35 +330,45 @@ function Onboarding() {
         </div>
 
         <p className="label-caps text-on-surface-variant">
-          Step {stepIndex + 1} of {steps.length}
+          Step {stepIndex + 1} of {TOTAL_STEPS}
         </p>
-        <h1 className="mt-2 font-display text-3xl font-bold text-on-surface">{step.title}</h1>
-        <p className="mt-2 text-sm text-on-surface-variant">{step.subtitle}</p>
+        <h1 className="mt-2 font-display text-3xl font-bold text-on-surface">{heading.title}</h1>
+        <p className="mt-2 text-sm text-on-surface-variant">{heading.subtitle}</p>
 
-        <div className="mt-8 grid grid-cols-2 gap-3">
-          {step.options.map((option) => {
-            const active = chosen.includes(option);
-            return (
-              <button
-                key={option}
-                type="button"
-                onClick={() => toggle(option)}
-                aria-pressed={active}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-lg border px-4 py-3 text-sm transition-colors",
-                  active
-                    ? "border-primary bg-primary/10 font-semibold text-primary"
-                    : "border-outline-variant bg-surface-container text-on-surface hover:border-outline",
-                )}
-              >
-                <span className="truncate">{option}</span>
-                {active ? <Check className="h-4 w-4 shrink-0" /> : null}
-              </button>
-            );
-          })}
-        </div>
+        {step ? (
+          <div className="mt-8 grid grid-cols-2 gap-3">
+            {step.options.map((option) => {
+              const active = chosen.includes(option);
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => toggle(option)}
+                  aria-pressed={active}
+                  className={cn(
+                    "flex items-center justify-between gap-2 rounded-lg border px-4 py-3 text-sm transition-colors",
+                    active
+                      ? "border-primary bg-primary/10 font-semibold text-primary"
+                      : "border-outline-variant bg-surface-container text-on-surface hover:border-outline",
+                  )}
+                >
+                  <span className="truncate">{option}</span>
+                  {active ? <Check className="h-4 w-4 shrink-0" /> : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <ConnectStep
+            providers={providers.data}
+            loading={providers.isLoading}
+            error={providers.error}
+            selectedId={connectProviderId}
+            onSelect={(id) => setConnectProviderId(id)}
+          />
+        )}
 
-        {step.key === "markets" && otherActive ? (
+        {step?.key === "markets" && otherActive ? (
           <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-4">
             <Label htmlFor="other-markets">Which other markets?</Label>
             <p className="mt-1 text-[12px] text-on-surface-variant">
@@ -331,7 +415,7 @@ function Onboarding() {
           </div>
         ) : null}
 
-        {step.key === "risk" && otherActive ? (
+        {step?.key === "risk" && otherActive ? (
           <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-4">
             <Label htmlFor="other-risk">Your risk per trade</Label>
             <div className="mt-3 flex items-center gap-2">
@@ -357,7 +441,7 @@ function Onboarding() {
           </div>
         ) : null}
 
-        <div className="mt-10 flex items-center justify-between gap-3">
+        <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
           <Button
             variant="ghost"
             onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
@@ -365,11 +449,93 @@ function Onboarding() {
           >
             Back
           </Button>
-          <Button onClick={next} disabled={!stepComplete() || saving}>
-            {saving ? "Setting up…" : lastStep ? "Enter FortaFlow" : "Continue"}
-          </Button>
+          <div className="flex items-center gap-2">
+            {/* Sits next to the primary rather than under it. FortaFlow is a research,
+                backtesting and journalling tool first, so a trader with no live account —
+                or none they want to attach on day one — is a normal user and not a
+                blocked one. Hiding this behind a link they have to hunt for would make
+                the connection feel mandatory when it is not. */}
+            {onConnectStep ? (
+              <Button variant="outline" onClick={skipConnect} disabled={saving}>
+                Skip for now
+              </Button>
+            ) : null}
+            <Button onClick={next} disabled={!canAdvance || saving}>
+              {saving ? "Setting up…" : onConnectStep ? "Connect account" : "Continue"}
+            </Button>
+          </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Step 4: pick where you trade.
+ *
+ * Only picks. The credential itself is typed on /accounts/connect, which owns the
+ * whole connection flow — provider, permissions, key, account selection and the first
+ * backfill. Rebuilding any of that here would mean a second copy of the one screen in
+ * the product where a mistake costs the trader an API key.
+ */
+function ConnectStep({
+  providers,
+  loading,
+  error,
+  selectedId,
+  onSelect,
+}: {
+  providers: PublicDescriptor[] | undefined;
+  loading: boolean;
+  error: unknown;
+  selectedId: string | null;
+  onSelect: (providerId: string) => void;
+}) {
+  return (
+    <div className="mt-8 flex flex-col gap-4">
+      {/* The tint goes on this block, which sits on bg-surface-container, rather than
+          straight onto the page — the page's canvas is pure black in dark mode and a
+          /5 wash over it is invisible. */}
+      <div className="flex items-start gap-2.5 rounded-lg border border-outline-variant bg-surface-container-high p-4">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" />
+        <div>
+          <p className="text-[13px] font-semibold text-on-surface">
+            Read-only, and only the accounts you choose
+          </p>
+          <p className="mt-1 text-[12px] leading-relaxed text-on-surface-variant">
+            FortaFlow reads your filled trades, open positions and balances, so your journal and
+            analytics open with your own numbers. It never places an order and never withdraws. You
+            create the key on the next screen — nothing typed here is sent to your exchange.
+          </p>
+        </div>
+      </div>
+
+      {loading ? (
+        <p className="flex items-center gap-2 text-[13px] text-on-surface-variant">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+          Loading the exchanges and brokers this deployment can read from…
+        </p>
+      ) : error ? (
+        <div className="rounded-lg border border-destructive/40 bg-surface-container p-4">
+          <p className="text-[13px] text-destructive">
+            {error instanceof Error ? error.message : "Could not load the list of providers."}
+          </p>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-on-surface-variant">
+            Nothing is lost — skip this step and connect from Accounts once it loads.
+          </p>
+        </div>
+      ) : (
+        <ProviderPicker
+          providers={providers ?? []}
+          selectedId={selectedId}
+          onSelect={(provider) => onSelect(provider.id)}
+        />
+      )}
+
+      <p className="text-[12px] leading-relaxed text-on-surface-variant">
+        Nothing to connect yet? Backtesting, the strategy library and the journal all work without a
+        broker, and Accounts will take a connection whenever you are ready.
+      </p>
     </div>
   );
 }

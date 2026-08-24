@@ -155,4 +155,60 @@ export const profileService = {
     if (error) throw new Error(`Could not save your trading preferences: ${error.message}`);
     return { markets, styles, riskPct };
   },
+
+  /**
+   * Which connected account the trader is currently looking at, or null.
+   *
+   * Null is a real answer here and not a failure — see migration 0010. FortaFlow
+   * works with no broker attached, so "nothing selected" is the steady state for
+   * anyone who skipped the connect step, and it is also what the column falls back
+   * to when a selected account is disconnected.
+   *
+   * The id is returned raw rather than resolved to an account, because resolving it
+   * needs the connections list this layer does not fetch. `useActiveAccount` joins
+   * the two, and is where the fallback to "the first live account" lives.
+   */
+  async activeAccountId(): Promise<string | null> {
+    const { data, error } = await getSupabase()
+      .from("profiles")
+      .select("active_account_id")
+      .maybeSingle();
+
+    // Same graceful degradation as the reads above: an unselected account costs
+    // the trader a dropdown that opens on "no account", not a blank dashboard.
+    if (error || !data) return null;
+    return (data as { active_account_id: string | null }).active_account_id ?? null;
+  },
+
+  /**
+   * Select an account, or pass null to clear the selection.
+   *
+   * @param accountId a `provider_accounts.id` belonging to the caller. Ownership is
+   *   enforced by a trigger rather than by the foreign key, which only checks that
+   *   the row exists — so a wrong id fails at the database and surfaces here as a
+   *   sentence rather than being silently accepted.
+   */
+  async setActiveAccountId(accountId: string | null): Promise<string | null> {
+    const userId = await requireUserId();
+
+    const { error } = await getSupabase()
+      .from("profiles")
+      .update({ active_account_id: accountId })
+      .eq("id", userId);
+
+    if (error) {
+      /*
+       * The trigger in 0010 raises with errcode foreign_key_violation, and so does
+       * the foreign key itself, so both arrive as 23503. Either way the cause is
+       * the same from the trader's position — the account is gone or was never
+       * theirs — and the fix is to pick again from a fresh list.
+       */
+      if (error.code === "23503") {
+        throw new Error("That account is no longer connected. Reload and pick again.");
+      }
+      throw new Error(`Could not switch accounts: ${error.message}`);
+    }
+
+    return accountId;
+  },
 };

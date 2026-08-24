@@ -8,16 +8,31 @@ import { ThemeToggleButton } from "@/components/theme/ThemeToggle";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { cn } from "@/lib/utils";
 
+/**
+ * The chrome every signed-in route renders inside: rail, header, content, mobile tabs.
+ *
+ * WHAT USED TO BE IN THE HEADER AND WHY IT IS GONE
+ * A pill reading "London Session" behind a green status dot, defaulted in this
+ * component's own signature and never passed by any of the 25 routes that render it.
+ * So it said "London Session" at 03:00 in Tokyo, on a Sunday, to a trader who only
+ * trades crypto — and the green dot claimed a live feed behind it. Nothing in this app
+ * tracks a trading session; the dot was decoration wearing the costume of telemetry,
+ * which is the one thing an analytical product cannot afford in its own chrome. It is
+ * removed rather than corrected because the honest version — a clock-derived session
+ * label — is a different feature, and it belongs where a trader would act on it rather
+ * than in a corner of every screen.
+ *
+ * The active-account switcher is the header's real answer to "what am I looking at",
+ * and it lives on the dashboard next to the figures it changes.
+ */
 export function AppShell({
   title,
   action,
-  session = "London Session",
   children,
   className,
 }: {
   title: string;
   action?: ReactNode;
-  session?: string;
   children: ReactNode;
   className?: string;
 }) {
@@ -41,26 +56,27 @@ export function AppShell({
               {title}
             </h1>
           </div>
-          <div className="flex shrink-0 items-center gap-2 md:gap-4">
-            <span className="hidden items-center gap-2 rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 text-[13px] text-on-surface md:flex">
-              <span className="h-2 w-2 rounded-full bg-secondary" />
-              {session}
-            </span>
+          <div className="flex shrink-0 items-center gap-1 md:gap-2">
             <Link
               to="/alerts"
-              className="text-on-surface-variant transition-colors hover:text-primary"
+              className="flex h-9 w-9 items-center justify-center rounded-md text-on-surface-variant transition-colors hover:text-primary focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
               aria-label="Alerts"
             >
               <Bell className="h-5 w-5" />
             </Link>
             <Link
               to="/copilot"
-              className="text-secondary transition-colors hover:text-primary"
+              className="flex h-9 w-9 items-center justify-center rounded-md text-secondary transition-colors hover:text-primary focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
               aria-label="AI trading coach"
             >
               <Bot className="h-5 w-5" />
             </Link>
-            <ThemeToggleButton />
+            {/* h-9 w-9 on all three, and not the bare 20x20 icons this row used to be.
+                WCAG 2.2 SC 2.5.8 puts the minimum target at 24x24 CSS px; a 20px svg
+                with no padding is below it in both dimensions, and these are the
+                controls most likely to be pressed on a phone. The icons are unchanged
+                — only the hit area grew. */}
+            <ThemeToggleButton className="flex h-9 w-9 items-center justify-center" />
             {action}
             <Link
               to="/settings"

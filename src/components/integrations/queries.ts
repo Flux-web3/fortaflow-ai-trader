@@ -1,0 +1,306 @@
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { integrationService, profileService } from "@/lib/services";
+import type { PublicAccount, PublicConnection, PublicSyncJob } from "@/lib/types";
+
+/**
+ * TanStack Query wiring for the integrations surface.
+ *
+ * WHY A KEY FACTORY AND NOT INLINE ARRAYS
+ * Three routes and eight components read the same three reads. Inline keys drift —
+ * one component writes `["integrations","connections"]` and another
+ * `["integration","connections"]`, and the bug is silent: the second one simply
+ * never sees the first one's invalidation, so a card shows a stale last-synced time
+ * forever. One factory makes the prefix invalidation below correct by construction.
+ *
+ * WHY NO CREDENTIAL APPEARS ANYWHERE IN THIS FILE
+ * A query key is persisted in memory for the lifetime of the cache, is printable in
+ * devtools, and is exactly the sort of place a secret gets forgotten. So `connect`
+ * is a mutation and never a query, its variables are not retained, and nothing here
+ * accepts a credential as an argument. The one place a secret exists is inside
+ * CredentialForm's submit handler.
+ */
+
+export const integrationKeys = {
+  all: ["integrations"] as const,
+  providers: () => ["integrations", "providers"] as const,
+  connections: () => ["integrations", "connections"] as const,
+  jobs: (connectionId: string) => ["integrations", "jobs", connectionId] as const,
+  reconciliation: (connectionId: string, accountId?: string) =>
+    ["integrations", "reconciliation", connectionId, accountId ?? "all"] as const,
+  /**
+   * Under the `integrations` prefix even though the value lives on `profiles`,
+   * because it is only meaningful against the connections list and has to be
+   * invalidated by the same events — a disconnect can clear it server-side (0010's
+   * `on delete set null`), and a read that missed that would keep showing a
+   * switcher pointed at an account that no longer exists.
+   */
+  activeAccount: () => ["integrations", "active-account"] as const,
+};
+
+/** True while the worker still has something to do for this list of jobs. */
+export function hasLiveJob(jobs: PublicSyncJob[] | undefined): boolean {
+  return (jobs ?? []).some((job) => job.status === "queued" || job.status === "running");
+}
+
+/**
+ * Everything a connect form needs, cached for the session.
+ *
+ * Long stale time because a descriptor changes when the deployment is redeployed,
+ * not while a trader is filling in a form.
+ */
+export function useProviders() {
+  return useQuery({
+    queryKey: integrationKeys.providers(),
+    queryFn: () => integrationService.providers(),
+    staleTime: 10 * 60 * 1000,
+  });
+}
+
+/**
+ * The read model: connections, their accounts, and the stored balances and equity.
+ *
+ * Polls only while something is mid-flight. A connection sitting in `syncing` is
+ * waiting on a worker outside this browser, and making the trader reload to find out
+ * their backfill finished is the whole failure this page exists to avoid; a page of
+ * settled connections polling every 15s for no reason is the opposite failure.
+ */
+export function useConnections() {
+  return useQuery({
+    queryKey: integrationKeys.connections(),
+    queryFn: () => integrationService.connections(),
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((c) => c.status === "pending" || c.status === "syncing")
+        ? 15_000
+        : false,
+  });
+}
+
+/**
+ * Sync jobs for one connection, polled while any of them is live.
+ *
+ * WHY THIS READ ALSO NUDGES THE WORKER
+ * `run-jobs` is the worker tick, and the contract says it is called by a scheduled
+ * invocation *and* by the UI while a job is visibly running. Both, on purpose: a
+ * deployment whose cron runs once a minute would otherwise show a trader a progress
+ * bar that advances in one-minute steps while they watch it, which reads as broken.
+ * Ticking from the poll is self-limiting — it can only happen as often as the poll,
+ * only while a job is unfinished, and only for a signed-in user whose own job it is.
+ * Failures are swallowed deliberately: the tick is an optimisation, and turning a
+ * transient worker error into a red banner over a job that is progressing fine would
+ * be a lie about the job.
+ *
+ * The 2.5s interval is a compromise. A backfill takes minutes, so nothing is gained
+ * by going faster, but a phase change the trader never sees makes a long sync feel
+ * stalled — the phase line is the part that proves work is happening when
+ * `progress.total` is null and the bar cannot move.
+ */
+export function useSyncJobs(connectionId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: integrationKeys.jobs(connectionId ?? "none"),
+    enabled: Boolean(connectionId) && enabled,
+    queryFn: async () => {
+      const jobs = await integrationService.syncStatus({ connectionId: connectionId as string });
+      if (hasLiveJob(jobs)) {
+        void integrationService.runJobs().catch(() => undefined);
+      }
+      return jobs;
+    },
+    refetchInterval: (query) => (hasLiveJob(query.state.data) ? 2_500 : false),
+  });
+}
+
+/**
+ * Refresh everything a finished sync could have changed.
+ *
+ * Deliberately wider than the integrations prefix. A completed backfill changes the
+ * dashboard's numbers and the analytics page's inputs, and leaving those stale is how
+ * a trader ends up comparing a freshly synced account against yesterday's equity
+ * curve and reporting a bug in the maths.
+ */
+export async function refreshIntegrations(client: QueryClient): Promise<void> {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: integrationKeys.all }),
+    client.invalidateQueries({ queryKey: ["dashboard"] }),
+    client.invalidateQueries({ queryKey: ["analytics"] }),
+  ]);
+}
+
+/** Enqueue a sync. Returns the job id so the caller can watch that specific job. */
+export function useSyncMutation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<typeof integrationService.sync>[0]) =>
+      integrationService.sync(input),
+    onSuccess: (_result, input) => {
+      // Only the job list and the connection's status need to move now; the row
+      // counts change when the worker finishes, and the poll picks that up.
+      void client.invalidateQueries({ queryKey: integrationKeys.jobs(input.connectionId) });
+      void client.invalidateQueries({ queryKey: integrationKeys.connections() });
+    },
+  });
+}
+
+/** Re-check a live connection without syncing. Surfaces permission warnings again. */
+export function useVerifyMutation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (connectionId: string) => integrationService.verify(connectionId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: integrationKeys.connections() });
+    },
+  });
+}
+
+export function useReconcileMutation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { connectionId: string; accountId?: string }) =>
+      integrationService.reconcile(input.connectionId, input.accountId),
+    onSuccess: (report, input) => {
+      // Cached under its own key so the panel survives a remount without re-running
+      // a reconcile — the pass costs provider rate limit, so it is a thing the trader
+      // asks for rather than something a component fires on mount.
+      client.setQueryData(
+        integrationKeys.reconciliation(input.connectionId, input.accountId),
+        report,
+      );
+    },
+  });
+}
+
+export function useDisconnectMutation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { connectionId: string; purge: boolean }) =>
+      integrationService.disconnect(input.connectionId, input.purge),
+    onSuccess: () => refreshIntegrations(client),
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* The active account                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One account, with the connection it came from.
+ *
+ * The pair travels together everywhere it is displayed: an account label is
+ * "Spot" or "Main", which is not identifying on its own — a trader with Binance
+ * and Bybit connected has two of them. The provider name is what disambiguates,
+ * and it lives on the connection.
+ */
+export interface ActiveAccount {
+  account: PublicAccount;
+  connection: PublicConnection;
+}
+
+/**
+ * Connections whose accounts are worth offering.
+ *
+ * `pending` is excluded because its accounts have not been discovered yet, and
+ * `disconnected` because the credential is gone. `error` is deliberately kept: a
+ * connection that failed its last verify still has real accounts with real last-known
+ * balances, and hiding the account the trader is looking at because a refresh failed
+ * would be a worse answer than showing it with its connection's status attached.
+ */
+function isSelectable(connection: PublicConnection): boolean {
+  return connection.status !== "pending" && connection.status !== "disconnected";
+}
+
+/** Every account the trader could switch to, flattened out of the connections list. */
+export function selectableAccounts(connections: PublicConnection[] | undefined): ActiveAccount[] {
+  return (connections ?? [])
+    .filter(isSelectable)
+    .flatMap((connection) => connection.accounts.map((account) => ({ account, connection })));
+}
+
+/**
+ * Which account the dashboard's numbers are about.
+ *
+ * Joins the stored id against the live connections list rather than trusting it,
+ * because the two can legitimately disagree: 0010's `on delete set null` clears the
+ * column when an account is deleted, but a connection that merely stopped reporting a
+ * subaccount leaves the id pointing at a row this list no longer contains. Resolving
+ * through the list means the switcher can only ever offer something that exists.
+ *
+ * WHY IT FALLS BACK RATHER THAN SHOWING NOTHING
+ * A trader who has connected exactly one account has made their choice by connecting
+ * it, and asking them to also pick it from a menu of one is a step that exists only
+ * because the column defaults to null. So an unset — or unresolvable — id resolves to
+ * the first selectable account. The fallback is not written back to the database: it
+ * is a display default, and persisting it would turn "never chose" into "chose this",
+ * which then survives connecting a second account the trader might have preferred.
+ *
+ * `isPending` is true while *either* half is still loading, so a caller cannot render
+ * a fallback account as though it were the stored one.
+ */
+export function useActiveAccount() {
+  const connections = useConnections();
+  const stored = useQuery({
+    queryKey: integrationKeys.activeAccount(),
+    queryFn: () => profileService.activeAccountId(),
+    // The value changes when this trader picks from the switcher — which invalidates
+    // it directly — and otherwise not at all. Refetching it on every remount of the
+    // dashboard buys nothing.
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const options = selectableAccounts(connections.data);
+  const storedId = stored.data ?? null;
+  const matched = storedId === null ? undefined : options.find((o) => o.account.id === storedId);
+  const active = matched ?? options[0] ?? null;
+
+  return {
+    /** The resolved account, or null when nothing is connected. */
+    active,
+    options,
+    /**
+     * True when `active` came from the fallback rather than from a stored choice —
+     * either nothing is stored, or what is stored no longer resolves. Lets a caller
+     * avoid describing a default as a selection.
+     */
+    isFallback: active !== null && matched === undefined,
+    isPending: connections.isPending || stored.isPending,
+    isError: connections.isError || stored.isError,
+    error: connections.error ?? stored.error,
+    refetch: () => {
+      void connections.refetch();
+      void stored.refetch();
+    },
+  };
+}
+
+/**
+ * Switch accounts.
+ *
+ * Optimistic, because this is a UI-latency problem rather than a data-integrity one:
+ * the trader clicked a name in a menu they are looking at, and a round trip before the
+ * label changes makes the app feel like it did not register the click. The previous id
+ * is captured and restored on failure, so a rejected write — the account was
+ * disconnected in another tab, the ownership trigger refused it — puts the switcher
+ * back where it was instead of leaving the label and the numbers disagreeing.
+ *
+ * On settle it invalidates rather than trusting the returned value, which is what
+ * reconciles the optimistic guess with whatever the database actually holds.
+ */
+export function useSetActiveAccount() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (accountId: string | null) => profileService.setActiveAccountId(accountId),
+    onMutate: async (accountId) => {
+      await client.cancelQueries({ queryKey: integrationKeys.activeAccount() });
+      const previous = client.getQueryData<string | null>(integrationKeys.activeAccount());
+      client.setQueryData(integrationKeys.activeAccount(), accountId);
+      return { previous };
+    },
+    onError: (_error, _accountId, context) => {
+      if (context) client.setQueryData(integrationKeys.activeAccount(), context.previous ?? null);
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: integrationKeys.activeAccount() });
+      // The dashboard is denominated in the active account, so its numbers are stale
+      // the moment this changes.
+      void client.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+  });
+}

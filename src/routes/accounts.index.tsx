@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { IntegrationsSection } from "@/components/integrations/IntegrationsSection";
 import { brokerService, platformLabels } from "@/lib/services";
 import { currency, dateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -171,10 +172,18 @@ function AccountsPage() {
   return (
     <AppShell title="Connected accounts">
       <div className="flex flex-col gap-5">
+        {/*
+          Exchanges and brokers, above the MetaTrader and cTrader form rather than
+          replacing it. The two systems are deliberately parallel: legacy connections
+          keep their own service, tables and cards, and adding a provider here changes
+          nothing about them.
+        */}
+        <IntegrationsSection />
+
         <Panel>
           <PanelHeader
             title="Connect a trading account"
-            subtitle="FortaFlow reads your closed trades and account details. It never places orders."
+            subtitle="MetaTrader and cTrader. FortaFlow reads your closed trades and account details. It never places orders."
           />
 
           <div className="mt-4 flex gap-2 overflow-x-auto">
@@ -316,10 +325,16 @@ function AccountsPage() {
           <div className="grid gap-4 lg:grid-cols-2">
             {connections.data.map((connection) => {
               const pill = statusPill[connection.status];
-              const money = (value: number | null) =>
-                value === null
-                  ? "—"
-                  : `${currency(value)}${connection.currency ? ` ${connection.currency}` : ""}`;
+              // The account's own denomination, not USD with a code stapled on the
+              // end. `currency(12430.55)` renders "$12,430.55", so appending the code
+              // produced "$12,430.55 EUR" — two currencies in one figure, of which
+              // one was wrong.
+              const money = (value: number | null) => {
+                if (value === null) return "—";
+                return connection.currency
+                  ? currency(value, { code: connection.currency })
+                  : currency(value);
+              };
 
               return (
                 <Panel key={connection.id} className="flex flex-col">
