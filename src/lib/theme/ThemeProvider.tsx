@@ -89,19 +89,80 @@ function paint(resolved: ResolvedTheme) {
 }
 
 /**
+ * The dark canvas, as a plain hex, for the one consumer that cannot read the
+ * stylesheet: the `<meta name="theme-color">` tag in the server-rendered markup.
+ *
+ * Exported so `__root.tsx` does not keep its own copy. It has to agree with
+ * `--background` on `:root` in styles.css, and it is dark rather than light for the
+ * same reason `SSR_RESOLVED` is: markup with no theme class paints dark.
+ */
+export const DARK_THEME_COLOR = "#000000";
+
+/**
+ * Convert any colour the browser can parse into `#rrggbb`.
+ *
+ * Painting one pixel and reading it back, rather than the more usual trick of
+ * assigning to `fillStyle` and reading the serialisation. That shortcut used to
+ * work because canvas clamped everything to sRGB hex, and it no longer does:
+ * current Chrome round-trips `oklch(0 0 305)` back out as `oklch(0 0 305)`,
+ * unchanged. `getImageData` has to hand back actual sRGB bytes from an `srgb`
+ * context, so it is the only part of the pipeline that still forces the issue.
+ *
+ * Returns null rather than a fallback when the colour cannot be used, so the
+ * caller leaves the existing tag alone instead of overwriting it with a guess.
+ */
+function normaliseColor(value: string): string | null {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext("2d", { colorSpace: "srgb" });
+  if (!context) return null;
+
+  /*
+   * Assigning an unparseable colour to fillStyle is a silent no-op, so a failure
+   * is only detectable by what was there before. SENTINEL is a colour no palette
+   * would produce, which makes reading it back mean "refused to parse" rather
+   * than "happened to be that value".
+   */
+  const SENTINEL = [1, 2, 3] as const;
+  context.fillStyle = "#010203";
+  context.fillStyle = value;
+  context.fillRect(0, 0, 1, 1);
+
+  const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+  if (r === undefined || g === undefined || b === undefined) return null;
+  if (r === SENTINEL[0] && g === SENTINEL[1] && b === SENTINEL[2]) return null;
+  // theme-color has to be opaque; a translucent canvas would reveal whatever the
+  // browser paints behind it, which is not ours to predict.
+  if (a !== 255) return null;
+
+  return "#" + [r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("");
+}
+
+/**
  * Point <meta name="theme-color"> at whatever the stylesheet says the background
  * is, read back from the live computed value instead of a hex duplicated here.
  *
  * Hardcoding it would mean two copies of the same colour drifting apart the next
  * time the palette is retuned; this way the browser chrome follows styles.css by
  * construction.
+ *
+ * The computed value goes through `normaliseColor` first. `getComputedStyle`
+ * serialises a colour in the function it was authored in, and the palette is
+ * authored in `oklch()` — which is outside the subset of CSS colours that
+ * `theme-color` is specified against, so browsers drop it and the tag silently
+ * keeps whatever it had. Verified in Chrome: without this the tag ends up holding
+ * the literal string `oklch(0 0 305)` and the browser chrome ignores it.
  */
 function syncThemeColor() {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (!meta) return;
 
   const background = getComputedStyle(document.body).backgroundColor;
-  if (background) meta.content = background;
+  if (!background) return;
+
+  const normalised = normaliseColor(background);
+  if (normalised) meta.content = normalised;
 }
 
 /**
@@ -141,10 +202,21 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setReady(true);
   }, []);
 
-  // Someone on "system" who flips their OS appearance should see this app follow
-  // immediately, not on next reload.
+  /*
+   * Someone on "system" who flips their OS appearance should see this app follow
+   * immediately, not on next reload.
+   *
+   * `ready` is in the guard and the deps for a reason that is not obvious. On the
+   * first commit `choice` is still SSR_CHOICE — "system" — because the effect above
+   * has queued its update but not yet re-rendered. Without the `ready` gate this
+   * effect therefore runs once believing the user is on "system", and its eager
+   * `onChange()` writes the OS preference over the value the cookie just produced.
+   * The visible symptom is that an explicit "light" pick is ignored on a machine
+   * whose OS prefers dark: the head script paints light correctly, then this
+   * overwrites `resolved`, and the paint effect below puts `.dark` back.
+   */
   useEffect(() => {
-    if (choice !== "system") return;
+    if (!ready || choice !== "system") return;
 
     const media = window.matchMedia(DARK_QUERY);
     const onChange = () => setResolved(media.matches ? "dark" : "light");
@@ -152,7 +224,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     onChange();
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
-  }, [choice]);
+  }, [choice, ready]);
 
   // Kept separate from the state updates so every route to a new resolved value —
   // mount, OS change, explicit pick — lands on the DOM through one path.

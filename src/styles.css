@@ -129,18 +129,39 @@
  * Hues: brand violet 313 (measured), neutrals 305 at chroma <= 0.023 so surfaces
  * carry a hint of the brand without the interface reading purple, mint 165 and red
  * 20/25 kept at their own hues because they encode P&L sign, not branding.
+ *
+ * The canvas is true black. Only the canvas moved: background, surface, surface-dim
+ * and surface-container-lowest all collapse to #000000 — with nothing below zero,
+ * "lowest" and the canvas are necessarily the same colour, which mirrors light mode
+ * where surface-bright and container-lowest both land on white. Every container
+ * *above* the canvas keeps the lightness it already had, so a panel is now defined
+ * by its own 0.245 lift out of black (dL 0.245) rather than by a hairline, and
+ * nothing that was already tuned against a card had to be re-tuned.
+ *
+ * Two tokens did have to move, and both are in brand-extract/palette.py's matrix:
+ * --input carries an interactive component boundary (WCAG SC 1.4.11) and at 0.32
+ * cleared 3:1 against neither black nor a card; --popover was 0.22, i.e. *below*
+ * the 0.245 card it floats over, an inversion that is invisible on a 0.19 canvas
+ * and obvious on a black one.
+ *
+ * Note for anyone reading contrast numbers off this block: WCAG's ratio is not a
+ * usable measure of one dark surface against another. Its +0.05 flare term
+ * compresses the whole near-black region, so #000000 against #221f25 scores 1.29:1
+ * — close to what two identical colours would score, despite being plainly two
+ * different greys. Surface separation is checked in OKLab dL instead; WCAG is kept
+ * for text and component boundaries, where it is the normative measure.
  */
 :root,
 .dark {
   --radius: 0.5rem;
   color-scheme: dark;
 
-  --background: oklch(0.19 0.012 305);
+  --background: oklch(0 0 305);
   --foreground: oklch(0.92 0.007 305);
-  --surface: oklch(0.19 0.012 305);
-  --surface-dim: oklch(0.19 0.012 305);
+  --surface: oklch(0 0 305);
+  --surface-dim: oklch(0 0 305);
   --surface-bright: oklch(0.34 0.009 305);
-  --surface-container-lowest: oklch(0.15 0.012 305);
+  --surface-container-lowest: oklch(0 0 305);
   --surface-container-low: oklch(0.22 0.011 305);
   --surface-container: oklch(0.245 0.011 305);
   --surface-container-high: oklch(0.28 0.01 305);
@@ -152,10 +173,13 @@
 
   --card: oklch(0.245 0.011 305);
   --card-foreground: oklch(0.92 0.007 305);
-  --popover: oklch(0.22 0.011 305);
+  /* Above --card, not below it. A popover floats over a panel, so it has to be the
+     lighter of the two; at 0.22 it was darker and only got away with it because the
+     old canvas was 0.19 and hid the inversion. */
+  --popover: oklch(0.28 0.01 305);
   --popover-foreground: oklch(0.92 0.007 305);
 
-  /* 10.25:1 on --background, so primary is safe as link and label text, not just as a fill. */
+  /* 11.60:1 on --background, so primary is safe as link and label text, not just as a fill. */
   --primary: oklch(0.82 0.1 313);
   --primary-foreground: oklch(0.28 0.1 313);
   --on-primary: oklch(0.28 0.1 313);
@@ -181,7 +205,15 @@
   --warning: oklch(0.83 0.145 82);
 
   --border: oklch(0.38 0.021 305);
-  --input: oklch(0.32 0.009 305);
+  /*
+   * Lighter than it looks like it should be, and deliberately so. --border is
+   * decoration and only has to be seen; --input is the boundary that tells you a
+   * field is a field, which SC 1.4.11 puts at 3:1 against whatever it sits on. A
+   * field can sit on the canvas, on a card or inside a popover, so this clears all
+   * three: 4.47:1 on black, 3.46:1 on --card, 3.10:1 on --popover. The old 0.32
+   * cleared none of them once the canvas went black.
+   */
+  --input: oklch(0.56 0.016 305);
   --ring: oklch(0.82 0.1 313);
 
   /*
@@ -213,79 +245,106 @@
  * lets an accent be bright and saturated, a near-white page needs the same accent
  * dark, and hue 165 physically cannot hold the dark scheme's 0.156 chroma at the
  * lightness light mode requires. Every accent here is the darkest, most saturated
- * value that both clears 4.5:1 on --background and stays inside sRGB; the surface
- * ramp inverts, so containers get *darker* as they get higher rather than lighter.
+ * value that both clears 4.5:1 on --background and stays inside sRGB.
+ *
+ * This scheme was rebuilt because it was hard to read, and the reason was structural
+ * rather than a matter of text being too pale. The canvas used to be 0.99 — all but
+ * white — with cards at 0.965 and --outline-variant at 0.87, which is 1.44:1 against
+ * the page. At 1.44:1 a border is not a border, so nothing on the screen had an edge:
+ * a panel was a white rectangle on a white page, found only by a line you could not
+ * quite see.
+ *
+ * So the canvas came off the top of the ramp to a real grey, 0.945, and the cards
+ * stayed near-white above it. A panel now lifts off the page by dL 0.035 and needs no
+ * help from its border; --surface-container-high, at 0.915, sits *below* the canvas,
+ * so a hover state sinks into the page while the card it is on rises out of it. The
+ * ramp still inverts — higher containers are darker — but the canvas is now a rung on
+ * it rather than the brightest thing in the room.
+ *
+ * Then everything that draws a line or reads as secondary went darker:
+ * --outline-variant 0.87 -> 0.78 (1.44:1 -> 1.71:1 on the canvas, 1.90:1 on a card),
+ * --input 0.80 -> 0.62 (now clears SC 1.4.11's 3:1 on the canvas, a card and a white
+ * popover), --outline 0.60 -> 0.52, --on-surface-variant 0.47 -> 0.415 (7.42:1 on the
+ * canvas), body text 0.24 -> 0.20.
  *
  * --radius is not repeated: it is scheme-independent and inherits from :root.
  */
 .light {
   color-scheme: light;
 
-  --background: oklch(0.99 0.003 305);
-  --foreground: oklch(0.24 0.014 305);
-  --surface: oklch(0.99 0.003 305);
-  --surface-dim: oklch(0.92 0.01 305);
+  --background: oklch(0.945 0.005 305);
+  --foreground: oklch(0.2 0.014 305);
+  --surface: oklch(0.945 0.005 305);
+  --surface-dim: oklch(0.855 0.012 305);
   /* Both land on plain white: in light mode the brightest surface and the lowest
      container are the same thing, the way the darkest two coincide in dark mode. */
   --surface-bright: oklch(1 0 305);
   --surface-container-lowest: oklch(1 0 305);
-  --surface-container-low: oklch(0.975 0.004 305);
-  --surface-container: oklch(0.965 0.006 305);
-  --surface-container-high: oklch(0.945 0.008 305);
-  --surface-container-highest: oklch(0.925 0.01 305);
-  --on-surface: oklch(0.24 0.014 305);
-  --on-surface-variant: oklch(0.47 0.019 305);
-  --outline: oklch(0.6 0.02 305);
-  --outline-variant: oklch(0.87 0.012 305);
+  --surface-container-low: oklch(0.99 0.002 305);
+  --surface-container: oklch(0.98 0.004 305);
+  --surface-container-high: oklch(0.915 0.009 305);
+  --surface-container-highest: oklch(0.88 0.011 305);
+  --on-surface: oklch(0.2 0.014 305);
+  --on-surface-variant: oklch(0.415 0.019 305);
+  --outline: oklch(0.52 0.021 305);
+  --outline-variant: oklch(0.78 0.014 305);
 
-  --card: oklch(0.965 0.006 305);
-  --card-foreground: oklch(0.24 0.014 305);
-  --popover: oklch(0.975 0.004 305);
-  --popover-foreground: oklch(0.24 0.014 305);
+  --card: oklch(0.98 0.004 305);
+  --card-foreground: oklch(0.2 0.014 305);
+  /* Pure white, one rung above --card. In light mode a menu cannot out-lighten the
+     panel underneath it by much, so its separation is carried by elevation shadow and
+     its own outline; the dL 0.020 here is a nudge, not the mechanism. */
+  --popover: oklch(1 0 305);
+  --popover-foreground: oklch(0.2 0.014 305);
 
-  /* 7.24:1 on --background. Chroma is capped by readability, not by taste: anything
-     brighter than this stops working as text on a near-white page. */
-  --primary: oklch(0.47 0.165 313);
+  /* 6.94:1 on --background, 7.72:1 on a card. Chroma is capped by readability, not by
+     taste: anything brighter than this stops working as text on a light page. */
+  --primary: oklch(0.45 0.17 313);
   --primary-foreground: oklch(0.99 0.004 313);
   --on-primary: oklch(0.99 0.004 313);
-  --primary-container: oklch(0.4 0.15 313);
+  --primary-container: oklch(0.38 0.15 313);
 
-  /* 0.093 rather than the dark scheme's 0.156 — hue 165 has no more chroma to give at
-     this lightness, and asking for more clips to a colour the browser picks. */
-  --secondary: oklch(0.515 0.093 165);
+  /* 0.095 rather than the dark scheme's 0.156 — hue 165 has 0.103 of chroma available
+     at this lightness and no more, and asking for more clips to a colour the browser
+     picks. See the headroom table printed by brand-extract/palette.py. */
+  --secondary: oklch(0.49 0.095 165);
   --secondary-foreground: oklch(0.99 0.004 165);
-  --secondary-container: oklch(0.43 0.08 165);
+  --secondary-container: oklch(0.41 0.08 165);
 
-  --muted: oklch(0.945 0.008 305);
-  --muted-foreground: oklch(0.47 0.019 305);
-  --accent: oklch(0.945 0.008 305);
-  --accent-foreground: oklch(0.24 0.014 305);
+  --muted: oklch(0.915 0.009 305);
+  --muted-foreground: oklch(0.415 0.019 305);
+  --accent: oklch(0.915 0.009 305);
+  --accent-foreground: oklch(0.2 0.014 305);
 
-  /* Same semantic hues as dark, dropped in lightness until they read as text on white.
-     Amber at hue 82 goes dark-gold here; that is the gamut, not a choice. */
-  --destructive: oklch(0.505 0.185 25);
+  /* Same semantic hues as dark, dropped in lightness until they read as text on a
+     light page. Amber at hue 82 goes dark-gold here; that is the gamut, not a choice
+     — 0.088 of a possible 0.098 at this lightness. */
+  --destructive: oklch(0.48 0.19 25);
   --destructive-foreground: oklch(0.99 0.004 25);
-  --success: oklch(0.515 0.093 165);
-  --warning: oklch(0.5 0.093 82);
+  --success: oklch(0.49 0.095 165);
+  --warning: oklch(0.47 0.088 82);
 
-  --border: oklch(0.87 0.012 305);
-  --input: oklch(0.8 0.014 305);
-  --ring: oklch(0.47 0.165 313);
+  --border: oklch(0.78 0.014 305);
+  --input: oklch(0.62 0.018 305);
+  --ring: oklch(0.45 0.17 313);
 
-  --chart-1: oklch(0.47 0.165 313);
-  --chart-2: oklch(0.515 0.093 165);
-  --chart-3: oklch(0.505 0.185 25);
-  --chart-4: oklch(0.5 0.093 82);
-  --chart-5: oklch(0.47 0.14 255);
+  --chart-1: oklch(0.45 0.17 313);
+  --chart-2: oklch(0.49 0.095 165);
+  --chart-3: oklch(0.48 0.19 25);
+  --chart-4: oklch(0.47 0.088 82);
+  --chart-5: oklch(0.45 0.14 255);
 
-  --sidebar: oklch(0.975 0.004 305);
-  --sidebar-foreground: oklch(0.47 0.019 305);
-  --sidebar-primary: oklch(0.47 0.165 313);
+  /* White, like the cards — the rail reads as a surface the page sits beside rather
+     than a tinted panel, which is what made the old 0.975 rail ambiguous against a
+     0.99 canvas. */
+  --sidebar: oklch(1 0 305);
+  --sidebar-foreground: oklch(0.415 0.019 305);
+  --sidebar-primary: oklch(0.45 0.17 313);
   --sidebar-primary-foreground: oklch(0.99 0.004 313);
-  --sidebar-accent: oklch(0.945 0.008 305);
-  --sidebar-accent-foreground: oklch(0.24 0.014 305);
-  --sidebar-border: oklch(0.87 0.012 305);
-  --sidebar-ring: oklch(0.47 0.165 313);
+  --sidebar-accent: oklch(0.915 0.009 305);
+  --sidebar-accent-foreground: oklch(0.2 0.014 305);
+  --sidebar-border: oklch(0.78 0.014 305);
+  --sidebar-ring: oklch(0.45 0.17 313);
 }
 
 @utility label-caps {
@@ -344,13 +403,32 @@
     background: transparent;
   }
   /*
-   * The thumb tracks --outline-variant rather than a surface step. On a near-white
-   * light track the top of the surface ramp is only 1.21:1 and effectively vanishes;
+   * The thumb tracks --outline-variant rather than a surface step. The top of the
+   * light surface ramp is only 1.22:1 against the canvas and effectively vanishes;
    * outline-variant is the token that already means "just-visible boundary" and lands
-   * at 1.85:1 dark / 1.44:1 light, matching the subtlety the dark scrollbar had.
+   * at 2.09:1 dark / 1.71:1 light — present in both schemes without shouting.
    */
   ::-webkit-scrollbar-thumb {
     background: var(--color-outline-variant);
     border-radius: 999px;
+  }
+
+  /*
+   * One global honouring of the OS setting, rather than per-component opt-outs that
+   * get forgotten. Motion is collapsed to ~0 rather than removed outright: a duration
+   * of exactly 0 makes some transition/animation end events never fire, and components
+   * that sequence off those would hang. `scroll-behavior` is included because a
+   * scripted smooth scroll is motion too. Nothing here touches opacity or colour
+   * transitions' end state, so a reduced-motion user still sees every final style.
+   */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }

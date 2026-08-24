@@ -13,7 +13,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AuthGate } from "@/lib/auth/AuthGate";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
-import { ThemeProvider, themeInitScript } from "@/lib/theme/ThemeProvider";
+import { DARK_THEME_COLOR, ThemeProvider, themeInitScript } from "@/lib/theme/ThemeProvider";
 import { Toaster } from "@/components/ui/sonner";
 
 function NotFoundComponent() {
@@ -107,8 +107,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       // A starting value only. ThemeProvider rewrites this from the stylesheet's
       // own background once mounted, so mobile browser chrome tracks the palette
       // instead of needing a second copy of the hex kept in step by hand. The tag
-      // has to exist in the markup for that to have something to point at.
-      { name: "theme-color", content: "#0D0B10" },
+      // has to exist in the markup for that to have something to point at, and the
+      // constant lives beside the provider so there is still only one copy.
+      { name: "theme-color", content: DARK_THEME_COLOR },
     ],
     links: [
       {

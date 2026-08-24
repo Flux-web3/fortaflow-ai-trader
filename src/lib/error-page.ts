@@ -27,7 +27,7 @@ export function renderErrorPage(): string {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>
       :root { color-scheme: dark; }
-      body { font: 15px/1.5 system-ui, -apple-system, sans-serif; background: #151218; color: #e5e3e8; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 1.5rem; }
+      body { font: 15px/1.5 system-ui, -apple-system, sans-serif; background: #000000; color: #e5e3e8; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 1.5rem; }
       .card { max-width: 28rem; width: 100%; text-align: center; padding: 2rem; }
       .mark { display: block; width: 2.75rem; height: 2.75rem; margin: 0 auto 1.25rem; }
       h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
