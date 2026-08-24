@@ -1162,10 +1162,11 @@ That last one matters more than it looks — see the next subsection.
 
 **`0008` was deliberately held back on 2026-08-22** — the file was moved out of
 `migrations/` for the duration of that push, because `db push` cannot apply a subset,
-and put back afterwards. It is therefore not in the "applied" list at the top of this
-file, and the next `db push` from this repository will apply it. Confirm afterwards the
-same way the rest of this file confirms: probe one of the new tables through PostgREST
-with the anon key and look for `[]` rather than `PGRST205`.
+and put back afterwards. **It was applied on 2026-08-24**, and `migration list` now
+reports `0008` on both the local and remote side, along with `0009` and `0010`;
+`db push --dry-run` reports `upToDate`. Confirmed the same way the rest of this file
+confirms: all eleven tables answer through PostgREST with the anon key, returning `[]`
+rather than `PGRST205`.
 
 ### c. Row Level Security, including the table that deliberately has no policy
 
@@ -1355,12 +1356,23 @@ deployment whose cron runs once a minute would otherwise show a trader a progres
 that does not move for a minute. Two overlapping ticks are the normal case here, not a
 rare race, which is the whole reason for the lease.
 
-One caveat to check before relying on the schedule: the deployed router in
-`supabase/functions/integrations/index.ts` currently registers two actions,
-`providers` and `verify`. `run-jobs` is the wire contract the engine, the client and
-the migration are all written against, but it is not in `ROUTES` yet — so a cron job
-pointed at it today gets the router's "not something this function does" reply until
-the sync actions are registered. Verify with a manual call before scheduling one.
+One caveat to resolve before relying on the schedule, and it is not the one this
+section used to describe. `run-jobs` **is** registered — `ROUTES` in
+`supabase/functions/integrations/index.ts` carries all eleven actions and the function
+is deployed — but `identify()` runs before every handler and requires a bearer token
+that `auth.getUser()` resolves to a **real user**. A service-role key does not satisfy
+it: a service-role JWT carries no user, so `data.user` is null and the call returns
+401. A `net.http_post` cron holding the service-role key therefore gets an
+authentication failure rather than a tick, and no amount of scheduling will fix that.
+
+The mismatch is worth stating plainly because the fix is a design decision, not a
+patch: `runJobsAction` re-scopes every job to the job row's own `user_id`, so the
+caller identity the gate demands is never used for scoping. Either the router gains a
+narrow branch that accepts a shared secret **for `run-jobs` only** — never for a
+user-scoped action — or the scheduler mints a genuine user JWT. Until one of those
+exists, the browser poll in `src/components/integrations/queries.ts` is the only thing
+that advances the queue, which means jobs progress only while a trader has the page
+open.
 
 ### Checking it works
 
@@ -1372,7 +1384,7 @@ the sync actions are registered. Verify with a manual call before scheduling one
 | `select tablename, policyname from pg_policies where tablename like 'provider_%'` | Ten rows, all named `read own rows`, and **no row for `provider_credentials`**.                                                 |
 | `select relname, relrowsecurity from pg_class where relname like 'provider_%'`    | `relrowsecurity` true for all eleven.                                                                                           |
 | `POST` the function with `{"action":"providers"}` and a valid bearer token        | A descriptor per provider, each with a `configured` flag reflecting whether its `serverSecrets` are set on this deployment.     |
-| `POST` `{"action":"run-jobs"}`                                                    | `{ ran, remaining, failed }` once the action is registered; the router's "not something this function does" message until then. |
+| `POST` `{"action":"run-jobs"}`                                                    | `{ ran, remaining, failed }` when called with a signed-in user's token. With a service-role key instead: 401 — `identify()` requires a token resolving to a real user.  |
 | `POST` `{"action":"run-jobs"}` twice at the same instant                          | Two responses, and each job `ran` at most once across the pair. A doubled `ran` count means the lease is not holding.           |
 | `select status, count(*) from provider_sync_jobs group by status`                 | No row stuck in `running` with `locked_until` in the past for longer than a lease. One that is means no tick is reclaiming.     |
 

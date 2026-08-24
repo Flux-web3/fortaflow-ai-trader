@@ -120,11 +120,13 @@ threats it does not address; do not treat the paragraphs here as the specificati
 **No provider is live yet.** All seven registrations — MT5, MT4, Binance, Bybit, OKX, Coinbase and
 Kraken — are written, listed in `providers/index.ts` and type-clean, so the sync engine can select
 any of them. None has been exercised against a live venue account from this deployment. Migration
-`0008_integrations.sql` has not been applied to the live database either — the local migration list
-carries it and the remote carries nothing — so there is nowhere yet to store a credential or a sync
-cursor, and no end-to-end run against real infrastructure is possible until it is applied. MetaTrader
+`0008_integrations.sql` **was applied to the live database on 2026-08-24**, together with `0009` and
+`0010`, and the `integrations` function is deployed, so there is now somewhere to store a credential
+and a sync cursor — but no end-to-end run against a real venue has been performed, because that needs
+a live API key this deployment does not hold. MetaTrader
 additionally depends on MetaApi, an external hosted bridge needing an account and a token this
-deployment does not provision automatically. Test coverage is uneven: unit tests cover the MetaTrader
+deployment does not provision automatically; `METAAPI_TOKEN` is **not** set on the deployment as of
+2026-08-24, so both MetaTrader descriptors report `configured: false`. Test coverage is uneven: unit tests cover the MetaTrader
 and Binance mappers, and the Bybit, OKX, Coinbase and Kraken adapters have none of their own yet.
 [`exchanges.md`](./exchanges.md) §1 is the per-provider truth table and is kept deliberately blunt;
 its closing sections list what closes each gap. Nothing in these documents should be read as a
