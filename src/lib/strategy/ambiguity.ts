@@ -273,6 +273,33 @@ const TERM_CHECKS: TermCheck[] = [
     question: "RSI on what period, above or below what value?",
   },
   {
+    // Ahead of the moving-average entry deliberately. "Moving average convergence
+    // divergence" contains "moving average", so whichever entry matches first claims
+    // the phrase, and the containment guard above only suppresses the second report
+    // when the first one's subject is the longer string. Hence both the long spellings
+    // before the acronym: a description that writes the name out in full registers
+    // the whole phrase, the moving-average entry then dedupes against it, and the
+    // trader is asked about MACD rather than about a moving average they never
+    // mentioned separately.
+    terms: ["moving average convergence divergence", "moving average convergence", "macd"],
+    mode: "mention",
+    mentions: ["macd"],
+    kind: "dropped-phrase",
+    detail: "MACD is mentioned but no rule reads it.",
+    question: "MACD compared against what — its signal line, its histogram, or zero?",
+  },
+  {
+    // Both spellings in `mentions`, because a rule that does read a band says so as
+    // either "BB upper" or "bollinger lower" depending on how it was written, and
+    // only one of those contains the word "bollinger".
+    terms: ["bollinger bands", "bollinger band", "bollinger", "bb"],
+    mode: "mention",
+    mentions: ["bollinger", "bb"],
+    kind: "dropped-phrase",
+    detail: "Bollinger Bands are mentioned but no rule reads one.",
+    question: "Which band — upper, lower, or the middle basis — and what is compared to it?",
+  },
+  {
     terms: ["volume"],
     mode: "mention",
     mentions: ["volume"],

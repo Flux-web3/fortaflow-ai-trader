@@ -226,6 +226,74 @@ describe("detectAmbiguity — words that named a rule no condition implements", 
     expect(kindsOf(detectAmbiguity(droppedSketch))).not.toContain("missing-threshold");
   });
 
+  test("reports MACD when the prose names it and no condition reads it", () => {
+    const report = detectAmbiguity(
+      sketch({
+        description: "Long cable on the hourly when MACD crosses up. Stop at the low.",
+      }),
+    );
+    const dropped = of(report, "dropped-phrase");
+    expect(dropped.map((f) => f.subject)).toContain("MACD");
+    expect(dropped.find((f) => f.subject === "MACD")?.question).toBe(
+      "MACD compared against what — its signal line, its histogram, or zero?",
+    );
+  });
+
+  test("says nothing about MACD once a condition actually reads it", () => {
+    // The whole point of the vocabulary entry is that it goes quiet when the rule is
+    // there. `SeriesCache` resolves "MACD" against "signal", so this is a real rule.
+    const report = detectAmbiguity(
+      sketch({
+        description: "Long cable on the hourly when MACD crosses its signal. Stop at the low.",
+        entryConditions: [cond("e1", "indicator", "MACD", "crosses_above", "signal", "IF")],
+      }),
+    );
+    expect(subjectsOf(report, "dropped-phrase")).not.toContain("MACD");
+  });
+
+  test("spelling MACD out in full does not also raise a moving-average finding", () => {
+    // The overlap the table's ordering exists for: "moving average convergence
+    // divergence" contains "moving average". One phrase must produce one finding, or
+    // the trader is asked twice about a gap they can only close once — and the clarity
+    // denominator counts it twice.
+    const report = detectAmbiguity(
+      sketch({
+        description:
+          "Long cable on the hourly when moving average convergence divergence turns up. " +
+          "Stop at the low.",
+      }),
+    );
+    const subjects = subjectsOf(report, "dropped-phrase");
+    expect(subjects).toEqual(["moving average convergence divergence"]);
+  });
+
+  test("reports Bollinger Bands under either spelling", () => {
+    for (const phrase of ["Bollinger Bands", "the bollinger band", "BB"]) {
+      const report = detectAmbiguity(
+        sketch({
+          description: `Long cable on the hourly when price closes outside ${phrase}. Stop at the low.`,
+        }),
+      );
+      expect(of(report, "dropped-phrase").length).toBeGreaterThan(0);
+    }
+  });
+
+  test("says nothing about Bollinger once a rule reads a band, in either spelling", () => {
+    for (const [description, value] of [
+      ["price closes above the bollinger band", "bollinger upper"],
+      ["price closes above the bollinger band", "BB upper"],
+    ]) {
+      const report = detectAmbiguity(
+        sketch({
+          description: `Long cable on the hourly when ${description}. Stop at the low.`,
+          entryConditions: [cond("e1", "indicator", "Price", "above", value!, "IF")],
+        }),
+      );
+      const subjects = subjectsOf(report, "dropped-phrase").map((s) => s.toLowerCase());
+      expect(subjects.some((s) => s.includes("bollinger"))).toBe(false);
+    }
+  });
+
   test("reports a comparison with nothing at all on the other side of it", () => {
     // "Above" with neither a number nor a level behind it cannot be tested twice the
     // same way, and the question has to name which of the two is missing.

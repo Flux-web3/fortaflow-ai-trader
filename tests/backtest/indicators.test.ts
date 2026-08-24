@@ -49,8 +49,9 @@ function ramp(n: number): number[] {
  * sides of the band.
  */
 function wave(n: number, cycles = 2, amplitude = 20): number[] {
-  return Array.from({ length: n }, (_, i) =>
-    100 + amplitude * Math.sin((i / (n - 1)) * cycles * 2 * Math.PI),
+  return Array.from(
+    { length: n },
+    (_, i) => 100 + amplitude * Math.sin((i / (n - 1)) * cycles * 2 * Math.PI),
   );
 }
 
