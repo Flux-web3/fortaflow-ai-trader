@@ -31,6 +31,18 @@ export interface Resolved {
   ticker: string;
   /** What to show the trader when naming the price source. */
   sourceLabel: string;
+  /**
+   * A standing caveat about the mapping itself, shown on every run of this
+   * instrument.
+   *
+   * Distinct from the window notice in index.ts, which is about the dates asked
+   * for. This one is about the instrument: when the closest free series is not
+   * the thing the trader named — gold futures standing in for gold spot — the
+   * substitution has to travel with the data rather than being buried in a
+   * label nobody reads. A backtest that quietly measured a different contract
+   * is the exact failure this file's own docblock warns about.
+   */
+  notice?: string;
 }
 
 /**
@@ -49,10 +61,44 @@ const EXPLICIT: Record<string, Resolved> = {
   BTCUSDT: { provider: "binance", ticker: "BTCUSDT", sourceLabel: "Binance BTC/USDT" },
   ETHUSDT: { provider: "binance", ticker: "ETHUSDT", sourceLabel: "Binance ETH/USDT" },
 
-  // Metals. Spot rather than the futures contract, because that is what a retail
-  // MT5 account actually trades and what the trader's own fills will compare to.
-  XAUUSD: { provider: "yahoo", ticker: "XAUUSD=X", sourceLabel: "Yahoo XAU/USD spot" },
-  XAGUSD: { provider: "yahoo", ticker: "XAGUSD=X", sourceLabel: "Yahoo XAG/USD spot" },
+  /*
+   * Metals, pointed at the COMEX futures contract rather than spot.
+   *
+   * Spot was the intent and it is still the right instrument — XAU/USD is what a
+   * retail MT5 account trades, and what the trader's own fills compare to. But
+   * "XAUUSD=X" and "XAGUSD=X" both return 404 "No data found, symbol may be
+   * delisted" from Yahoo, so the previous mapping produced no bars at all for
+   * either metal. A silent 404 on gold is worse than a disclosed substitution.
+   *
+   * Nothing free serves spot metals honestly. Yahoo does list "XAU-USD" and it
+   * answers 200, which makes it look like the obvious fix — it is not. Its
+   * metadata says instrumentType CRYPTOCURRENCY with a price around 1e-11: some
+   * token that happens to be called XAU. Mapping to it would have backtested
+   * gold against a dead coin's tape and every number would have looked fine.
+   *
+   * So: futures, named as futures, with the caveat attached to the data. Gold
+   * futures track spot within roughly a percent, but they carry contango and a
+   * quarterly contract roll that spot does not, and both show up as price action
+   * a spot strategy never saw.
+   */
+  XAUUSD: {
+    provider: "yahoo",
+    ticker: "GC=F",
+    sourceLabel: "COMEX gold futures (GC=F)",
+    notice:
+      "Gold is priced from the COMEX futures contract, not spot XAU/USD — no free spot " +
+      "series is available. Futures track spot closely but carry contango and a quarterly " +
+      "contract roll, so treat entries near a roll date with suspicion.",
+  },
+  XAGUSD: {
+    provider: "yahoo",
+    ticker: "SI=F",
+    sourceLabel: "COMEX silver futures (SI=F)",
+    notice:
+      "Silver is priced from the COMEX futures contract, not spot XAG/USD — no free spot " +
+      "series is available. Futures track spot closely but carry contango and a quarterly " +
+      "contract roll, so treat entries near a roll date with suspicion.",
+  },
 
   // Indices, under the CFD names brokers use. Yahoo has no CFD, so these point at
   // the underlying cash index — which tracks the CFD closely but not at the open,

@@ -107,14 +107,42 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
     );
   }
 
-  // Clamp before requesting. The trader asked for something the provider cannot
-  // serve at this granularity, and the honest answer is the shorter window plus a
-  // sentence explaining it — not a 422, and not silently pretending the full period
-  // was tested.
+  /*
+   * Clamp before requesting, anchored on now rather than on `to`.
+   *
+   * The provider's limit is "the last N days" counted from the moment of the
+   * request — not from the end of the window asked for. Anchoring on `to` looks
+   * equivalent and is not: a run ending last Friday would compute `to - 729d`,
+   * which is several days older than `now - 729d`, and Yahoo rejects the whole
+   * request with "the requested range must be within the last 730 days". Not
+   * fewer bars — a 400, for a window the trader was entitled to. Every backtest
+   * with a full-lookback H1 range and an end date in the past failed this way.
+   *
+   * The trader asked for something the provider cannot serve at this granularity,
+   * and the honest answer is the shorter window plus a sentence explaining it —
+   * not an error, and not silently pretending the full period was tested.
+   */
   const limitDays = lookbackLimitDays(resolved.provider, timeframe);
-  const earliest = new Date(to.getTime() - limitDays * DAY_MS);
+  const earliest = new Date(Date.now() - limitDays * DAY_MS);
   const clamped = from < earliest;
   const effectiveFrom = clamped ? earliest : from;
+
+  /*
+   * The whole window predates what this granularity can reach, so there is
+   * nothing to clamp to — narrowing it would leave `from` after `to`.
+   *
+   * Only reachable now that the anchor is `now`; when it was `to` the clamp could
+   * never overtake the end of the window. Worth an explicit error rather than
+   * letting the provider answer an inverted range: a coarser timeframe usually
+   * does cover the period, so name it and let the trader choose.
+   */
+  if (effectiveFrom >= to) {
+    throw new MarketDataError(
+      `${resolved.sourceLabel} only serves ${timeframe} bars for the last ${limitDays} days, ` +
+        `and the period requested ends before that window begins. Try a coarser timeframe — ` +
+        `D1 reaches back decades — or move the period closer to today.`,
+    );
+  }
 
   const candles = await fetchCandles(
     resolved.provider,
@@ -123,6 +151,22 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
     effectiveFrom,
     to,
   );
+
+  /*
+   * Two different caveats, joined rather than one overwriting the other.
+   *
+   * The clamp is about the dates — the window served is shorter than the window
+   * asked for. A resolver notice is about the instrument itself, where the closest
+   * free series is not the thing the trader named. They are independent, and gold
+   * over a two-year window trips both at once. Picking one would drop the other,
+   * and the one dropped would be the substitution, which is the more serious of
+   * the two to leave unsaid.
+   */
+  const windowNotice = clamped
+    ? `${resolved.sourceLabel} only serves ${timeframe} bars for the last ${limitDays} days, ` +
+      `so this run covers that window rather than the full period requested.`
+    : null;
+  const notices = [resolved.notice, windowNotice].filter(Boolean);
 
   const payload: CandlesResponse = {
     candles,
@@ -133,10 +177,7 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
     from: new Date(candles[0]?.[0] ?? effectiveFrom.getTime()).toISOString(),
     to: new Date(candles[candles.length - 1]?.[0] ?? to.getTime()).toISOString(),
     clampedFrom: clamped ? effectiveFrom.toISOString() : null,
-    notice: clamped
-      ? `${resolved.sourceLabel} only serves ${timeframe} bars for the last ${limitDays} days, ` +
-        `so this run covers that window rather than the full period requested.`
-      : null,
+    notice: notices.length > 0 ? notices.join(" ") : null,
   };
 
   return new Response(JSON.stringify(payload), {

@@ -265,25 +265,48 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
    */
   const minStopDistance = perSideCost * 4;
 
-  function stopDistanceAt(i: number, entryFill: number, dir: 1 | -1): number {
+  /**
+   * How far the stop sits from entry, in price.
+   *
+   * `fillIndex` is the bar the trade fills on, at its open. The signal that
+   * produced it closed on the bar before, and that one-bar distinction decides
+   * which index each series is read at — the two conventions differ:
+   *
+   *  - ATR is inclusive of its own bar: atr[k] is built from a true range that
+   *    uses high[k] and low[k]. Read at the fill bar it would size the position
+   *    from the very range the trade is about to trade through, so a volatile bar
+   *    would hand the trade a wider stop and a smaller position *because* of the
+   *    move it is about to catch. The entry price would be honest and the risk
+   *    attached to it would not. So it is read at the signal bar: the last one
+   *    whose range was genuinely known when the signal fired.
+   *  - rollingLow/rollingHigh are already exclusive of their own bar: swingLow[k]
+   *    spans [k - lookback, k - 1]. Read at the fill bar it covers exactly the
+   *    bars that had closed before the fill, ending at the signal bar. Reading it
+   *    one earlier would discard the most recent completed bar for nothing.
+   *
+   * Hence two names rather than one `i`. Both resolve to data available at the
+   * moment of the signal; they just count from different ends.
+   */
+  function stopDistanceAt(fillIndex: number, entryFill: number, dir: 1 | -1): number {
+    const signalIndex = fillIndex - 1;
     switch (plan.stop.kind) {
       case "pips":
         return plan.stop.pips * spec.pipSize;
       case "percent":
         return (entryFill * plan.stop.pct) / 100;
       case "atr": {
-        const value = atrSeries[i];
+        const value = atrSeries[signalIndex];
         return value !== undefined && Number.isFinite(value) ? value * plan.stop.multiple : NaN;
       }
       case "swing": {
-        const level = dir > 0 ? swingLow?.[i] : swingHigh?.[i];
+        const level = dir > 0 ? swingLow?.[fillIndex] : swingHigh?.[fillIndex];
         const distance =
           level === undefined ? NaN : dir > 0 ? entryFill - level : level - entryFill;
         if (Number.isFinite(distance) && distance > 0) return distance;
         // The swing point sits on the wrong side of entry, which happens when price
         // has already run past it. ATR is the fallback rather than skipping the trade,
         // because the strategy did ask for a stop and this is still a stop.
-        const value = atrSeries[i];
+        const value = atrSeries[signalIndex];
         return value !== undefined && Number.isFinite(value) ? value * 1.5 : NaN;
       }
     }
