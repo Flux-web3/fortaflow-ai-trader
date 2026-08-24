@@ -1,0 +1,605 @@
+/**
+ * `src/lib/strategy/builderVocabulary.ts` — the guarantee that the builder cannot offer
+ * a rule the backtest quietly ignores.
+ *
+ * WHY THIS NEEDS TESTS
+ * `compileRules` does not throw on a rule it cannot read. It puts the rule in `skipped`
+ * and returns the rest, and the run proceeds — so a trader who assembled five
+ * conditions in the visual builder gets a win rate computed from four, reported under
+ * the name of five. Nothing on screen distinguishes that from a working backtest.
+ *
+ * The subject and value strings are the whole surface where this can go wrong.
+ * `resolveOperand` matches them with regexes, so "BB(20,2) middle" resolves and
+ * "Bollinger centre (20,2)" does not, and the difference is invisible until a number is
+ * wrong. Both files are edited by hand and neither imports the other's strings.
+ *
+ * So the load-bearing test is the exhaustive one: enumerate every selection the catalog
+ * can express, spell each into a condition, compile all of them, and fail if a single
+ * one is skipped. It is a real guarantee rather than a sample because the catalog is
+ * finite by construction — presets, not free text — which is why it is finite.
+ */
+
+import { describe, expect, test } from "bun:test";
+
+import { compileRules, SeriesCache } from "../../../src/lib/backtest/rules.ts";
+import { probeBars } from "../../../src/lib/strategy/ambiguity.ts";
+import {
+  BUILDER_INDICATORS,
+  buildCondition,
+  defaultFieldValues,
+  defaultSelection,
+  describeRow,
+  enumerateSelections,
+  findIndicator,
+  INDICATOR_GROUPS,
+  indicatorGroups,
+  OPERATOR_LABELS,
+  operatorsFor,
+  parseSelection,
+  readField,
+  reconcileSelection,
+  valuesFor,
+  type BuilderSelection,
+} from "../../../src/lib/strategy/builderVocabulary.ts";
+import type { StrategyCondition } from "../../../src/lib/types/index.ts";
+
+const cache = () => new SeriesCache(probeBars());
+
+/** One condition, compiled alone, so a failure names the rule that caused it. */
+function compileOne(condition: StrategyCondition) {
+  return compileRules([condition], cache());
+}
+
+describe("every condition the catalog can build", () => {
+  const selections = enumerateSelections();
+  const conditions = selections.map((selection, index) =>
+    buildCondition(selection, `builder-${index}`),
+  );
+
+  test("the enumeration is broad enough to be a guarantee", () => {
+    // A floor rather than an exact count, so adding an indicator does not fail this —
+    // but a catalog that collapsed to a handful of rows would stop being a check.
+    expect(selections.length).toBeGreaterThan(200);
+    expect(conditions.every((condition) => condition !== null)).toBe(true);
+  });
+
+  test("no selection is skipped by the backtest engine", () => {
+    const shared = cache();
+    const skipped: string[] = [];
+    let testable = 0;
+
+    for (const condition of conditions) {
+      if (!condition) continue;
+      const compiled = compileRules([condition], shared);
+      testable += compiled.groups.reduce((n, group) => n + group.length, 0);
+      for (const entry of compiled.skipped) skipped.push(`${entry.label} — ${entry.reason}`);
+    }
+
+    // Listed rather than counted: the message is what a maintainer who renamed a
+    // spelling reads, and "3 skipped" would send them back to enumerate by hand.
+    expect(skipped).toEqual([]);
+    expect(testable).toBe(conditions.length);
+  });
+
+  test("each compiles into exactly one testable rule with a restated label", () => {
+    for (const condition of conditions) {
+      if (!condition) continue;
+      const compiled = compileOne(condition);
+      expect(compiled.groups).toHaveLength(1);
+      expect(compiled.groups[0]).toHaveLength(1);
+      // The label is the engine's own restatement, which is what the results screen
+      // shows. Empty would mean a rule ran under no name at all.
+      expect(compiled.groups[0]![0]!.label.length).toBeGreaterThan(0);
+      expect(compiled.groups[0]![0]!.id).toBe(condition.id);
+    }
+  });
+
+  test("the engine reads back the numbers that were chosen", () => {
+    // Spot check rather than a sweep: the exhaustive test above proves everything
+    // resolves, this proves it resolves to the *right* series. A typo that swapped the
+    // Bollinger period and deviation would pass the first test and fail this one.
+    const bollinger = findIndicator("bollinger")!;
+    const condition = buildCondition(
+      {
+        indicatorId: bollinger.id,
+        params: {},
+        operator: "crosses_above",
+        valueId: "bb-upper",
+        valueParams: { period: 50, deviation: 3 },
+        join: "IF",
+      },
+      "bb-check",
+    )!;
+    expect(condition.value).toBe("BB(50,3) upper");
+    expect(compileOne(condition).groups[0]![0]!.label).toContain("Bollinger upper (50, 3σ)");
+
+    // The middle band takes no deviation because it is the basis SMA and the engine
+    // computes it from the period alone. The spelling is the only place that is stated,
+    // so it is pinned here.
+    const basis = buildCondition(
+      {
+        indicatorId: "bollinger",
+        params: {},
+        operator: "above",
+        valueId: "bb-middle",
+        valueParams: { period: 50 },
+        join: "IF",
+      },
+      "basis-check",
+    )!;
+    expect(basis.value).toBe("BB(50) middle");
+    expect(compileOne(basis).groups[0]![0]!.label).toContain("Bollinger middle (50, 2σ)");
+
+    const macd = buildCondition(
+      {
+        indicatorId: "macd",
+        params: { fast: 8, slow: 21, signal: 5 },
+        operator: "crosses_above",
+        valueId: "macd-signal",
+        valueParams: {},
+        join: "IF",
+      },
+      "macd-check",
+    )!;
+    // The signal line has to carry the MACD's own periods; a default-smoothed signal
+    // compared against an 8/21 MACD is two different indicators on one row.
+    expect(macd.subject).toBe("MACD(8,21,5)");
+    expect(macd.value).toBe("MACD(8,21,5) signal");
+    expect(compileOne(macd).groups[0]![0]!.label).toBe(
+      "MACD(8,21,5) crosses above MACD signal(8,21,5)",
+    );
+  });
+
+  test("`within` ranges and pip tolerances reach the engine as ranges, not comparisons", () => {
+    const band = buildCondition(
+      {
+        indicatorId: "rsi",
+        params: { period: 14 },
+        operator: "within",
+        valueId: "band",
+        valueParams: { low: 40, high: 60 },
+        join: "IF",
+      },
+      "rsi-band",
+    )!;
+    expect(band.value).toBe("40-60");
+    expect(compileOne(band).groups[0]![0]!.label).toBe("RSI(14) between 40 and 60");
+
+    const near = buildCondition(
+      {
+        indicatorId: "price",
+        params: {},
+        operator: "within",
+        valueId: "near-ema",
+        valueParams: { pips: 20, period: 200 },
+        join: "IF",
+      },
+      "near-ema",
+    )!;
+    // The unit word is load-bearing: without "pips" the engine reads 20 as raw price,
+    // which on a currency pair is a tolerance four orders of magnitude too wide.
+    expect(near.value).toBe("20 pips of EMA(200)");
+    expect(compileOne(near).groups[0]![0]!.label).toBe("Close within 20 pips of EMA(200)");
+  });
+
+  test("a rule actually fires on the probe bars", () => {
+    // Resolving is not the same as being testable. A condition that resolves to NaN on
+    // every bar would pass every assertion above and still never signal, so at least
+    // one of the plainest rules has to come out true somewhere.
+    const condition = buildCondition(
+      {
+        indicatorId: "price",
+        params: {},
+        operator: "crosses_above",
+        valueId: "ema",
+        valueParams: { period: 20 },
+        join: "IF",
+      },
+      "fires",
+    )!;
+    const compiled = compileOne(condition);
+    const rule = compiled.groups[0]![0]!;
+    const hits = Array.from({ length: 600 }, (_, i) => i).filter((i) => rule.test(i));
+    expect(hits.length).toBeGreaterThan(0);
+  });
+});
+
+describe("catalog integrity", () => {
+  test("indicator ids are unique", () => {
+    const ids = BUILDER_INDICATORS.map((indicator) => indicator.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test("value ids are unique within an indicator, and field keys within a value", () => {
+    for (const indicator of BUILDER_INDICATORS) {
+      const valueIds = indicator.values.map((value) => value.id);
+      expect(new Set(valueIds).size).toBe(valueIds.length);
+
+      const indicatorKeys = indicator.fields.map((field) => field.key);
+      expect(new Set(indicatorKeys).size).toBe(indicatorKeys.length);
+
+      for (const value of indicator.values) {
+        const keys = value.fields.map((field) => field.key);
+        expect(new Set(keys).size).toBe(keys.length);
+      }
+    }
+  });
+
+  test("the five spec'd indicators are all reachable", () => {
+    // §18 names these by name. A refactor that dropped one would otherwise leave every
+    // other test green.
+    const spelled = enumerateSelections()
+      .map((selection) => buildCondition(selection, "x"))
+      .flatMap((condition) => (condition ? [condition.subject, condition.value] : []));
+    for (const token of ["SMA(", "EMA(", "RSI(", "MACD(", "BB("]) {
+      expect(spelled.some((text) => text.includes(token))).toBe(true);
+    }
+  });
+
+  test("every indicator offers at least one operator and one value per operator", () => {
+    for (const indicator of BUILDER_INDICATORS) {
+      const operators = operatorsFor(indicator);
+      expect(operators.length).toBeGreaterThan(0);
+      for (const operator of operators) {
+        expect(valuesFor(indicator, operator).length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  test("no field offers an empty preset list", () => {
+    // An unenumerable field is a spelling the exhaustive test above never reaches, so
+    // this is what keeps that test honest as the catalog grows.
+    for (const indicator of BUILDER_INDICATORS) {
+      const fields = [...indicator.fields, ...indicator.values.flatMap((value) => value.fields)];
+      for (const field of fields) {
+        expect(field.presets.length).toBeGreaterThan(0);
+        expect(field.min).toBeLessThanOrEqual(field.max);
+        expect(field.defaultValue).toBeGreaterThanOrEqual(field.min);
+        expect(field.defaultValue).toBeLessThanOrEqual(field.max);
+      }
+    }
+  });
+
+  test("every operator has a trader-readable label", () => {
+    for (const [operator, label] of Object.entries(OPERATOR_LABELS)) {
+      expect(label.length).toBeGreaterThan(0);
+      // Underscores are the wire spelling; a select showing "crosses_above" is the
+      // internal name leaking onto the screen. "breaks" and "sweeps" read the same
+      // either way, which is why the check is on the underscore and not on equality.
+      expect(label).not.toContain("_");
+      if (operator.includes("_")) expect(label).toContain(" ");
+    }
+  });
+
+  test("grouping keeps every indicator exactly once", () => {
+    const grouped = indicatorGroups().flatMap((entry) => entry.indicators);
+    expect(grouped).toHaveLength(BUILDER_INDICATORS.length);
+    expect(new Set(indicatorGroups().map((entry) => entry.group)).size).toBe(
+      indicatorGroups().length,
+    );
+  });
+});
+
+describe("defaults and reconciliation", () => {
+  test("the default row is a valid, testable condition", () => {
+    const condition = buildCondition(defaultSelection(), "default")!;
+    expect(condition.join).toBe("IF");
+    expect(compileOne(condition).skipped).toEqual([]);
+  });
+
+  test("every indicator's defaults compile", () => {
+    for (const indicator of BUILDER_INDICATORS) {
+      const condition = buildCondition(defaultSelection("AND", indicator.id), indicator.id)!;
+      expect(condition.category).toBe("indicator");
+      const compiled = compileRules([condition], cache());
+      expect(compiled.skipped).toEqual([]);
+      expect(compiled.groups[0]).toHaveLength(1);
+    }
+  });
+
+  test("defaultFieldValues fills exactly the declared keys", () => {
+    for (const indicator of BUILDER_INDICATORS) {
+      const params = defaultFieldValues(indicator.fields);
+      expect(Object.keys(params).sort()).toEqual(indicator.fields.map((f) => f.key).sort());
+    }
+  });
+
+  test("switching indicator repairs an operator and value that no longer apply", () => {
+    // The UI changes one select at a time, so this is the state it actually produces:
+    // RSI's `within` band, still selected, on an indicator that has no band.
+    const stale: BuilderSelection = {
+      indicatorId: "macd",
+      params: {},
+      operator: "within",
+      valueId: "band",
+      valueParams: { low: 40, high: 60 },
+      join: "AND",
+    };
+    const fixed = reconcileSelection(stale);
+    expect(operatorsFor(findIndicator("macd")!)).toContain(fixed.operator);
+    expect(fixed.operator).not.toBe("within");
+    expect(fixed.valueId).not.toBe("band");
+    expect(fixed.join).toBe("AND");
+    expect(compileOne(buildCondition(fixed, "fixed")!).skipped).toEqual([]);
+  });
+
+  test("reconciliation drops stale numbers but keeps ones the new shape shares", () => {
+    const fixed = reconcileSelection({
+      indicatorId: "sma",
+      params: { period: 100, deviation: 2.5 },
+      operator: "crosses_above",
+      valueId: "sma",
+      valueParams: {},
+      join: "IF",
+    });
+    expect(fixed.params).toEqual({ period: 100 });
+    expect(buildCondition(fixed, "kept")!.subject).toBe("SMA(100)");
+  });
+
+  test("an unknown indicator falls back rather than producing a dead row", () => {
+    const fixed = reconcileSelection({
+      indicatorId: "does-not-exist",
+      params: {},
+      operator: "above",
+      valueId: "nope",
+      valueParams: {},
+      join: "OR",
+    });
+    expect(findIndicator(fixed.indicatorId)).toBeDefined();
+    expect(compileOne(buildCondition(fixed, "fallback")!).skipped).toEqual([]);
+  });
+
+  test("buildCondition returns null for a selection nothing backs", () => {
+    // Null rather than a guessed row: the caller renders the condition read-only, which
+    // is honest about not knowing, where a guess would rewrite the trader's rule.
+    expect(buildCondition({ ...defaultSelection(), indicatorId: "ghost" }, "x")).toBeNull();
+    expect(buildCondition({ ...defaultSelection(), valueId: "ghost" }, "x")).toBeNull();
+  });
+});
+
+describe("numbers that were never offered", () => {
+  // The exhaustive test enumerates presets, so on its own it only proves the catalog is
+  // safe when used as intended. These cover the rest of the input space, which is what a
+  // free-typed field, a stored strategy and the AI parser can all deliver.
+
+  test("a fractional period would be skipped by the engine, and cannot be produced", () => {
+    // First half of the point: this really is a silent failure and not a hypothetical.
+    const handWritten: StrategyCondition = {
+      id: "frac",
+      category: "indicator",
+      subject: "Price",
+      operator: "crosses_above",
+      value: "EMA(20.5)",
+      join: "IF",
+    };
+    expect(compileOne(handWritten).skipped).toHaveLength(1);
+
+    // Second half: the same number routed through the catalog comes out whole.
+    const built = buildCondition(
+      {
+        indicatorId: "price",
+        params: {},
+        operator: "crosses_above",
+        valueId: "ema",
+        valueParams: { period: 20.5 },
+        join: "IF",
+      },
+      "frac-built",
+    )!;
+    expect(built.value).toBe("EMA(21)");
+    expect(compileOne(built).skipped).toEqual([]);
+  });
+
+  test("out-of-range and non-finite numbers are pulled back to the declared bounds", () => {
+    const wild = buildCondition(
+      {
+        indicatorId: "price",
+        params: {},
+        operator: "within",
+        valueId: "near-ema",
+        valueParams: { pips: 9000, period: Number.NaN },
+        join: "IF",
+      },
+      "wild",
+    )!;
+    // 500 is the pips field's max and 200 the period field's default, so neither the
+    // absurd tolerance nor the missing period reaches the engine.
+    expect(wild.value).toBe("500 pips of EMA(200)");
+    expect(compileOne(wild).skipped).toEqual([]);
+  });
+
+  test("every field's own bounds hold for every indicator, by construction", () => {
+    // Rather than enumerate hostile values per field, push the same three past every
+    // field the catalog has and assert the result is inside the bounds it advertises.
+    for (const indicator of BUILDER_INDICATORS) {
+      const fields = [...indicator.fields, ...indicator.values.flatMap((value) => value.fields)];
+      for (const field of fields) {
+        for (const hostile of [Number.NaN, -1e6, 1e6, field.max + 0.5]) {
+          const value = readField({ [field.key]: hostile }, field);
+          expect(Number.isFinite(value)).toBe(true);
+          expect(value).toBeGreaterThanOrEqual(field.min);
+          expect(value).toBeLessThanOrEqual(field.max);
+          if (field.integer) expect(Number.isInteger(value)).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe("operators the catalog withholds", () => {
+  // These are engine gaps, recorded here rather than left as an unexplained absence. Each
+  // one is an operator a trader would reasonably expect to pick, and each is withheld
+  // because of what the engine does with it — so if the engine is fixed, the test fails
+  // and points at the catalog entry to add.
+
+  const offered = new Set(BUILDER_INDICATORS.flatMap((indicator) => operatorsFor(indicator)));
+
+  test("`is_true` is offered by nothing, because no indicator can satisfy it", () => {
+    expect(offered.has("is_true")).toBe(false);
+    // It resolves candle shapes only, so any indicator subject is skipped — an "RSI is
+    // true" row would have looked reasonable in a select and silently never run.
+    for (const subject of ["RSI(14)", "Price", "MACD(12,26,9)"]) {
+      const compiled = compileOne({
+        id: "t",
+        category: "indicator",
+        subject,
+        operator: "is_true",
+        value: "70",
+        join: "IF",
+      });
+      expect(compiled.skipped).toHaveLength(1);
+    }
+  });
+
+  test("`sweeps` is withheld because it reads both Bollinger bands as bullish", () => {
+    expect(offered.has("sweeps")).toBe(false);
+    const bias = (value: string) =>
+      compileOne({
+        id: "s",
+        category: "indicator",
+        subject: "Price",
+        operator: "sweeps",
+        value,
+        join: "IF",
+      }).groups[0]![0]!.bias;
+    // Both +1: the engine decides direction by looking for "high"/"resistance" in the
+    // value, and no Bollinger spelling contains either word. Sweeping the upper band is a
+    // bearish setup, so offering this would feed `inferDirection` a vote for the wrong
+    // side of the market — worse than a skip, because nothing is reported at all.
+    expect(bias("BB(20,2) upper")).toBe(1);
+    expect(bias("BB(20,2) lower")).toBe(1);
+  });
+
+  test("`breaks` is withheld because its direction is asymmetric", () => {
+    expect(offered.has("breaks")).toBe(false);
+    const bias = (value: string) =>
+      compileOne({
+        id: "b",
+        category: "indicator",
+        subject: "Price",
+        operator: "breaks",
+        value,
+        join: "IF",
+      }).groups[0]![0]!.bias;
+    // "lower" matches the engine's /low|support/ test and "upper" matches nothing, so a
+    // break of the lower band is bearish and a break of the upper band has no opinion.
+    expect(bias("BB(20,2) lower")).toBe(-1);
+    expect(bias("BB(20,2) upper")).toBe(0);
+  });
+
+  test("withheld operators still have labels, for rows the AI produced", () => {
+    // The builder will not create them, but LogicTree and the read-only row have to name
+    // them, so the label map covers the whole union rather than only what is offered.
+    for (const operator of ["is_true", "sweeps", "breaks"] as const) {
+      expect(OPERATOR_LABELS[operator].length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("the rendering contract", () => {
+  test("a row model arrives complete for every selection the catalog can make", () => {
+    for (const [index, selection] of enumerateSelections().entries()) {
+      const row = describeRow(selection, `row-${index}`);
+      expect(row.indicatorOptions.length).toBeGreaterThan(0);
+      expect(row.operatorOptions.length).toBeGreaterThan(0);
+      expect(row.valueOptions.length).toBeGreaterThan(0);
+      // Every control the component draws is present with a number already in it, so
+      // there is nothing left for it to infer.
+      expect(row.subjectFields).toHaveLength(row.indicator.fields.length);
+      expect(row.valueFields).toHaveLength(row.value.fields.length);
+      expect(row.hint.length).toBeGreaterThan(0);
+      expect(row.valueHint.length).toBeGreaterThan(0);
+      // The currently selected value must be among the offered ones, or the select would
+      // render with nothing chosen.
+      expect(row.valueOptions.map((value) => value.id)).toContain(row.value.id);
+      expect(row.condition.id).toBe(`row-${index}`);
+    }
+  });
+
+  test("a row model repairs the half-changed selection the UI actually produces", () => {
+    // What one click on the indicator select leaves behind: RSI's band, on MACD.
+    const row = describeRow(
+      {
+        indicatorId: "macd",
+        params: {},
+        operator: "within",
+        valueId: "band",
+        valueParams: { low: 40, high: 60 },
+        join: "AND",
+      },
+      "repaired",
+    );
+    expect(row.indicator.id).toBe("macd");
+    expect(row.operatorOptions.map((entry) => entry.operator)).toContain(row.operator);
+    expect(row.condition.join).toBe("AND");
+    expect(compileOne(row.condition).skipped).toEqual([]);
+  });
+
+  test("the option groups are one shared frozen value, not a fresh array per call", () => {
+    // A new array each render is a new identity for every memo downstream, and a frozen
+    // one cannot be mutated by a consumer that sorts it in place.
+    expect(indicatorGroups()).toBe(INDICATOR_GROUPS);
+    expect(Object.isFrozen(INDICATOR_GROUPS)).toBe(true);
+  });
+
+  test("no indicator needs to be special-cased by name to render it", () => {
+    // The design smell this contract exists to prevent: a component branching on an id.
+    // If a subject's controls cannot be drawn from `fields` + `presets` + `free` alone,
+    // that is missing information here, not a missing branch there.
+    for (const indicator of BUILDER_INDICATORS) {
+      const row = describeRow(defaultSelection("IF", indicator.id), "smell");
+      for (const { field, value } of [...row.subjectFields, ...row.valueFields]) {
+        expect(field.label.length).toBeGreaterThan(0);
+        expect(field.presets.length).toBeGreaterThan(0);
+        expect(typeof field.free).toBe("boolean");
+        expect(value).toBeGreaterThanOrEqual(field.min);
+      }
+    }
+  });
+});
+
+describe("reading a condition back into the builder", () => {
+  test("every catalog condition round-trips to a selection that rebuilds it", () => {
+    for (const [index, selection] of enumerateSelections().entries()) {
+      const condition = buildCondition(selection, `rt-${index}`)!;
+      const parsed = parseSelection(condition);
+      expect(parsed).not.toBeNull();
+      const rebuilt = buildCondition(parsed!, `rt-${index}`)!;
+      expect(rebuilt.subject).toBe(condition.subject);
+      expect(rebuilt.value).toBe(condition.value);
+      expect(rebuilt.operator).toBe(condition.operator);
+    }
+  });
+
+  test("the join survives the round trip", () => {
+    const condition = buildCondition(defaultSelection("OR"), "join")!;
+    expect(parseSelection(condition)?.join).toBe("OR");
+  });
+
+  test("wording the catalog does not use returns null", () => {
+    // The AI parser's output, and the reason `parseSelection` is nullable at all:
+    // "20 EMA" resolves in the engine but is not a spelling this builder emits.
+    const foreign: StrategyCondition = {
+      id: "ai",
+      category: "indicator",
+      subject: "20 EMA",
+      operator: "crosses_above",
+      value: "50 EMA",
+      join: "IF",
+    };
+    expect(parseSelection(foreign)).toBeNull();
+    // It still compiles — untouchable in the builder is not the same as untestable.
+    expect(compileOne(foreign).skipped).toEqual([]);
+  });
+
+  test("case and spacing differences still match", () => {
+    const condition = buildCondition(defaultSelection(), "case")!;
+    expect(
+      parseSelection({
+        ...condition,
+        subject: condition.subject.toUpperCase(),
+        value: `  ${condition.value.toLowerCase()}  `,
+      }),
+    ).not.toBeNull();
+  });
+});
