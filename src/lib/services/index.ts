@@ -157,14 +157,31 @@ export const aiService = {
         join: "AND",
       });
     }
-    const rsi = input.match(/rsi[^0-9]*(\d{2})/i);
-    if (rsi) {
+    // Two numbers can follow "RSI" and they mean opposite things: a period bound to the
+    // name ("RSI(14)", "RSI 14") and a threshold bound to the comparison ("above 70").
+    // Reading whichever two-digit run came first turned "RSI(14) above 70" into
+    // "RSI(14) above 14" — a rule the trader never wrote, and one that fires on nearly
+    // every bar rather than failing loudly. So match the two positions separately.
+    //
+    // The period only counts when the digits sit against the name, before any comparison
+    // word; `rules.ts` resolves any period, so passing the real one through is safe.
+    const rsiPeriod = input.match(/\brsi\s*\(?\s*(\d{1,3})\s*\)?/i);
+    const rsiThreshold = input.match(
+      /\brsi\b[^.!?]{0,40}?(above|over|greater than|below|under|less than|>|<)\s*(\d{1,3})/i,
+    );
+    if (rsiThreshold) {
+      // Direction from the operator this rule actually used, not from a search of the
+      // whole description: "close below the previous day low ... RSI above 70" contains
+      // "below", and testing the full prose flipped the RSI rule to the opposite of what
+      // was written.
+      const comparator = rsiThreshold[1]!.toLowerCase();
+      const period = Number(rsiPeriod?.[1] ?? 14);
       conditions.push({
         id: "p3",
         category: "indicator",
-        subject: "RSI(14)",
-        operator: /below|under/i.test(input) ? "below" : "above",
-        value: rsi[1]!,
+        subject: `RSI(${period})`,
+        operator: /below|under|less than|</.test(comparator) ? "below" : "above",
+        value: rsiThreshold[2]!,
         join: "AND",
       });
     }

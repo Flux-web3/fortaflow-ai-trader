@@ -46,6 +46,17 @@ const DESCRIPTIONS = {
   fullRisk:
     "Buy EUR/USD above the previous day high on the hourly. Risk 1% of equity per trade, " +
     "stop below the previous day low, maximum one open position.",
+  /** Period and threshold both present — the pair that used to collide. */
+  rsiPeriodAndThreshold: "Long EUR/USD when RSI(14) is above 70 on the hourly.",
+  /** Threshold only. The period is unstated, so 14 is the convention, not an invention. */
+  rsiThresholdOnly: "Long EUR/USD when RSI is above 70 on the hourly.",
+  /** A single-digit period, which the old two-digit-only match could not see. */
+  rsiShortPeriod: "Long EUR/USD when RSI(9) is above 70 on the hourly.",
+  /** "below" appears in a different rule entirely. */
+  rsiDirectionElsewhere:
+    "Sell EUR/USD when price closes below the previous day low and RSI is above 70.",
+  /** Names the indicator, never says what it is compared to. */
+  rsiNoThreshold: "Long EUR/USD when RSI turns up on the hourly.",
 } as const;
 
 const keys = Object.keys(DESCRIPTIONS) as (keyof typeof DESCRIPTIONS)[];
@@ -56,6 +67,10 @@ const parsed = Object.fromEntries(
 ) as Record<keyof typeof DESCRIPTIONS, ParsedStrategyDraft>;
 
 const values = (draft: ParsedStrategyDraft) => draft.exitConditions.map((c) => c.value);
+
+/** The RSI rule, if extraction produced one at all. */
+const rsiOf = (draft: ParsedStrategyDraft) =>
+  draft.entryConditions.find((c) => c.category === "indicator" && /^rsi/i.test(c.subject));
 
 describe("parseStrategy — exits", () => {
   test("returns none when the description never mentions one", () => {
@@ -101,6 +116,53 @@ describe("parseStrategy — risk notes", () => {
       "Stop below the previous day low",
       "Maximum one open position per instrument",
     ]);
+  });
+});
+
+describe("parseStrategy — RSI", () => {
+  test("reads the threshold from the comparison, not the period from the name", () => {
+    // The bug this file's opening note describes, in a second form. "RSI(14) above 70"
+    // used to compile to *RSI above 14*, because the match took whichever two-digit run
+    // came first and that is the period. Nothing failed: the backtest ran a real rule,
+    // just not the trader's, and one that is true on almost every bar — so the strategy
+    // looked like it had an RSI filter while having no filter at all.
+    const rsi = rsiOf(parsed.rsiPeriodAndThreshold);
+    expect(rsi?.subject).toBe("RSI(14)");
+    expect(rsi?.value).toBe("70");
+    expect(rsi?.operator).toBe("above");
+  });
+
+  test("defaults the period to 14 when the trader gives only a threshold", () => {
+    // 14 is Wilder's period and every charting package's default, so this is the
+    // convention rather than an invention. The threshold is still the trader's.
+    const rsi = rsiOf(parsed.rsiThresholdOnly);
+    expect(rsi?.subject).toBe("RSI(14)");
+    expect(rsi?.value).toBe("70");
+  });
+
+  test("keeps a single-digit period instead of dropping the rule", () => {
+    // The old pattern required exactly two digits, so "RSI(9)" matched nothing and the
+    // whole condition vanished — the silent-omission failure, not a wrong value.
+    // `rules.ts` resolves any period, so passing 9 through is safe rather than unmapped.
+    const rsi = rsiOf(parsed.rsiShortPeriod);
+    expect(rsi?.subject).toBe("RSI(9)");
+    expect(rsi?.value).toBe("70");
+  });
+
+  test("takes its direction from its own comparison, not from elsewhere in the prose", () => {
+    // Direction used to come from testing the entire description for "below", so an
+    // unrelated "closes below the previous day low" inverted this rule into RSI *below*
+    // 70 — the exact opposite of what was written, and again with nothing failing.
+    const rsi = rsiOf(parsed.rsiDirectionElsewhere);
+    expect(rsi?.operator).toBe("above");
+    expect(rsi?.value).toBe("70");
+  });
+
+  test("produces no rule when the indicator is named but never compared", () => {
+    // Phrased as an absence, like the exit tests above: "RSI turns up" carries no
+    // threshold, and guessing one would be the same class of invention. The gap is
+    // reported to the trader by `detectAmbiguity` instead.
+    expect(rsiOf(parsed.rsiNoThreshold)).toBeUndefined();
   });
 });
 
