@@ -144,7 +144,17 @@ chunk forty has still durably written thirty-nine.
 
 A sync is never run inside the request that asked for it. Two years of executions across
 six capabilities cannot finish inside one Edge Function's wall clock, so the action
-enqueues a job and returns; `run-jobs` does the work, called by cron and by the browser.
+enqueues a job and returns; `run-jobs` does the work.
+
+Which raises the question of what calls `run-jobs`, and the honest answer is that only the
+browser does. This deployment has no scheduler at all — no `pg_cron` migration, no
+`vercel.json` cron, no workflow — and adding one would not help as the router stands,
+because `identify()` in `supabase/functions/integrations/index.ts` runs ahead of every
+action including `run-jobs` and requires a bearer token that `auth.getUser()` resolves to a
+real end user. A service-role JWT carries no user, so a scheduled `net.http_post` receives
+a 401 rather than a tick. The one thing that advances the queue is the 2.5-second poll in
+`src/components/integrations/queries.ts`, which fires only while a job is live and only
+while the trader has the page open. Close the tab and the sync stops where it stands.
 
 ```mermaid
 stateDiagram-v2
@@ -172,8 +182,11 @@ A claim sets it to `now + LEASE_MS` (five minutes); a failure pushes it out by t
 delay; a continuation or a release sets it to *now*, so the next tick can pick the job up
 immediately.
 
-**Why a lease rather than read-then-update.** `run-jobs` is called by cron and by the
-browser at the same time — the wire contract requires it to be safe to call concurrently.
+**Why a lease rather than read-then-update.** `run-jobs` is called concurrently in practice —
+several traders' browsers polling at once, each on its own interval, and one trader's second
+tab counts too — so the wire contract requires it to be safe to call concurrently. The cron
+that would have been the other caller does not exist here, and the requirement survives
+without it.
 Two ticks that each selected `status = 'queued'` and then each marked it running would
 both run the whole backfill, doubling every provider request and racing each other's
 cursor writes. So claiming is *one* statement, a Postgres function
@@ -369,7 +382,11 @@ connection from spreading:
    forever and taking a claim slot on every tick.
 4. **The tick's budget check.** When a tick's wall clock is nearly spent, remaining claimed
    jobs are *released* — lease set to now, no failure recorded — so the next tick picks them
-   up immediately rather than waiting five minutes for a lease to lapse.
+   up immediately rather than waiting five minutes for a lease to lapse. "Immediately"
+   assumes another tick arrives, and in this deployment only an open page produces one: a
+   trader who closes the tab mid-backfill leaves those released jobs sitting at `queued`
+   indefinitely, which is a better outcome than a five-minute stall only for as long as
+   somebody is watching.
 5. **Tenancy in the type system.** The cross-user handle is reached only through
    `repo.service(reason)`, and the one legitimate use is claiming from the queue. Each job's
    own data is touched through `repo.scoped(userId)` re-entered with the `user_id` off the
@@ -415,7 +432,7 @@ only.
 
 ```mermaid
 sequenceDiagram
-    participant UI as Browser / cron
+    participant UI as Browser poll (the only caller)
     participant Q as run-jobs (worker tick)
     participant E as sync engine
     participant A as ProviderAdapter

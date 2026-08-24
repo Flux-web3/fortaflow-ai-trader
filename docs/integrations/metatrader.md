@@ -297,14 +297,17 @@ and a sync costs one request against a free rate limit. Cost there is a function
 MetaApi account is a running terminal in a datacentre, and it stays deployed whether or not
 anybody reads it, because the terminal has to remain logged into the broker to keep history
 synchronised — that persistence *is* the product. So an account connected in January and never
-looked at again bills every month at the same rate as an account synced hourly. Cost here is a
+looked at again bills every month at the same rate as an account synced hourly — hourly being
+the arithmetic here, not a cadence this deployment runs. Cost here is a
 function of *accounts*: syncing more often is close to free, connecting one more trader is not.
 
 Three consequences, none of them obvious from the code:
 
 - **Sync frequency is not the cost lever.** Tuning the schedule to save money optimises the wrong
   term. Rate-limit pressure is a real constraint on frequency, but it is a capacity constraint,
-  not a billing one.
+  not a billing one. Note that there is no schedule to tune in this deployment: nothing but an
+  open browser tab drives the queue, so frequency is bounded by attention rather than by cron or
+  by cost.
 - **Abandoned accounts are pure loss.** A trader who churns but whose connection is never removed
   bills forever. `deleteAccount()` on disconnect exists for two reasons and billing is the
   second; the first is that MetaApi, not FortaFlow, holds that trader's broker password, and
@@ -324,7 +327,11 @@ accounts deployed, so quota grows with the fleet and the smallest fleets are the
 the rest. The longer windows cannot be expressed in a limiter at all: 43,200 per six hours is 2
 credits a second against 1,000 in the short window, and honouring that means choosing how often to
 sync rather than how fast to send. It is a scheduling constraint, and the reason sync frequency has
-a ceiling even though frequency is free in money terms.
+a ceiling even though frequency is free in money terms — a ceiling nothing in this deployment comes
+near, because there is no scheduler here to set a cadence with in the first place. What bounds a
+trader's sync frequency today is how long they leave the page open: the queue advances only while
+the app is polling `run-jobs`. So the credit windows above describe the constraint a scheduled
+deployment would have to respect, not one that is currently being exercised.
 
 The costs are copied from MetaApi's rate-limit page into `CREDITS` in `client.ts` rather than
 estimated: 50 for a flat read, 500 for the whole symbol list, and `75 + rows × 0.65` for a history

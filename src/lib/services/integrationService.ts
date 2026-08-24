@@ -397,15 +397,30 @@ export const integrationService = {
   /**
    * A worker tick.
    *
-   * The worker is normally driven by a scheduled invocation, but a trader who has
-   * just connected an account is watching a spinner *now* and the gap to the next
-   * schedule is dead time in front of them. So while a job is visibly running the
-   * page also ticks the worker itself. The function claims job rows under a lease
-   * precisely so that this is safe to call while the cron is also running.
+   * This was designed as the impatient half of a pair. A scheduled invocation would drain
+   * the queue on a cadence, and the page would tick the worker as well, so that a trader
+   * watching a spinner right after connecting does not sit through the gap to the next
+   * schedule. The function claims job rows under a lease precisely so that two callers
+   * racing is safe.
    *
-   * Failures are swallowed by the caller on purpose: a tick that did not happen is
-   * invisible, because the scheduled one will, and an error toast for a background
-   * nudge the trader never asked for is noise.
+   * The scheduled half does not exist in this deployment, and a plain cron cannot supply
+   * it: `index.ts` calls `identify()` before every action including this one, and a
+   * service-role JWT carries no end user, so an unattended caller gets 401. That makes
+   * this call — driven by the poll in `src/components/integrations/queries.ts` — the only
+   * thing that moves a job forward. Sync advances while the trader has the page open and
+   * stops when they close the tab. `supabase/README.md` §f is the authority on what
+   * closing that gap actually requires; it is not a matter of adding a cron line.
+   *
+   * A tick is also not scoped to the caller. The worker claims across the whole
+   * deployment, so this request may execute another trader's jobs, and `remaining` is a
+   * global count rather than this user's queue depth. Do not present it as "your jobs
+   * remaining" in the UI.
+   *
+   * Failures are still swallowed by the caller, and that is now a real gap rather than a
+   * harmless one, since no scheduled tick covers for a lost one. It stays swallowed
+   * because the poll retries every 2.5s and a red banner over a background nudge the
+   * trader never asked for is worse noise than a slow spinner — but a *persistently*
+   * failing tick is silent, and nothing else will report it.
    */
   runJobs(max?: number): Promise<RunJobsResult> {
     return call<RunJobsResult>({ action: "run-jobs", ...(max === undefined ? {} : { max }) });

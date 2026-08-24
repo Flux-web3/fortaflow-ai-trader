@@ -121,9 +121,16 @@ service-role key bypasses RLS by design, so `.eq("user_id", userId)` is the only
 and a missing one is invisible in any functional test with a single user. That half is
 enforced by the double: every read and write through `repo.scoped(userId)` is filtered and
 stamped, and an unscoped operation throws with the table and operation named. The worker tick
-is the one legitimate exception — a cron run of `run-jobs` processes the queue across all
-users — so it goes through `service()`, which is counted and assertable with
-`expect(repo.serviceCalls).toBe(0)` from any request-path test.
+is the one legitimate exception — `run-jobs` claims from the queue across all users — so it
+goes through `service()`, which is counted and assertable with
+`expect(repo.serviceCalls).toBe(0)` from any request-path test. Read that exception as design
+intent rather than as a description of the deployment, because the cross-user service-role
+caller it was written for is precisely the caller `identify()` rejects: the gate in
+`supabase/functions/integrations/index.ts` runs ahead of `run-jobs` too and wants a token
+that resolves to a real end user, so a service-role tick gets a 401. Today the only thing
+that reaches the tick is a trader's own browser polling while the page is open. The assertion
+is still worth keeping — the unscoped reach has to end at the queue before any scheduled
+caller could be let in.
 
 ## Writing a test for a new provider adapter
 

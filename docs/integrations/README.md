@@ -32,6 +32,11 @@ A new provider id is written onto persisted rows and may never change afterwards
 
 **I am debugging a sync that imported nothing**
 
+Establish first that anything ran at all. Nothing schedules the queue in this deployment — the
+2.5-second poll in `src/components/integrations/queries.ts` advances it, and only while a trader has
+the page open — so a job abandoned when somebody closed the tab is still sitting at `queued`, and
+"imported nothing" means "nothing ran" rather than a cursor or a mapping being wrong.
+
 1. [`sync.md`](./sync.md) — how the cursor decides between incremental and backfill, the job lease,
    and the two retry layers. A sync that reports success and imports nothing is usually a cursor
    or a horizon, not a bug in a mapping.
@@ -125,9 +130,21 @@ any of them. None has been exercised against a live venue account from this depl
 and a sync cursor — but no end-to-end run against a real venue has been performed, because that needs
 a live API key this deployment does not hold. MetaTrader
 additionally depends on MetaApi, an external hosted bridge needing an account and a token this
-deployment does not provision automatically; `METAAPI_TOKEN` is **not** set on the deployment as of
-2026-08-24, so both MetaTrader descriptors report `configured: false`. Test coverage is uneven: unit tests cover the MetaTrader
-and Binance mappers, and the Bybit, OKX, Coinbase and Kraken adapters have none of their own yet.
+deployment does not provision automatically; `METAAPI_TOKEN` **is** set as of 2026-08-24, so both
+MetaTrader descriptors now report `configured: true` — which says a secret is present, not that
+anything works, and no live account has been synced through them. Test coverage is uneven: unit
+tests cover the MetaTrader and Binance mappers, and the Bybit, OKX, Coinbase and Kraken adapters
+have none of their own yet.
 [`exchanges.md`](./exchanges.md) §1 is the per-provider truth table and is kept deliberately blunt;
 its closing sections list what closes each gap. Nothing in these documents should be read as a
 capability claim on its own.
+
+**Nothing schedules the sync queue.** There is no `pg_cron` migration, no `vercel.json` cron and no
+workflow in this repository, and one cannot simply be added: `identify()` runs ahead of every action
+in `supabase/functions/integrations/index.ts`, `run-jobs` included, and requires a bearer token that
+`auth.getUser()` resolves to a real end user — which a service-role JWT is not, so a scheduled call
+gets a 401 instead of a tick. The only thing that advances the queue is the poll in
+`src/components/integrations/queries.ts`, every 2.5 seconds, while a job is live and the trader has
+the page open. A trader's sync therefore stops the moment they close the tab, and jobs left queued or
+released sit there indefinitely. §7f of `supabase/README.md` is the authority on this, including what
+a fix would have to decide.

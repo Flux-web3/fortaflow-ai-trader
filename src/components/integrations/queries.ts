@@ -79,15 +79,25 @@ export function useConnections() {
  * Sync jobs for one connection, polled while any of them is live.
  *
  * WHY THIS READ ALSO NUDGES THE WORKER
- * `run-jobs` is the worker tick, and the contract says it is called by a scheduled
- * invocation *and* by the UI while a job is visibly running. Both, on purpose: a
- * deployment whose cron runs once a minute would otherwise show a trader a progress
- * bar that advances in one-minute steps while they watch it, which reads as broken.
- * Ticking from the poll is self-limiting — it can only happen as often as the poll,
- * only while a job is unfinished, and only for a signed-in user whose own job it is.
- * Failures are swallowed deliberately: the tick is an optimisation, and turning a
- * transient worker error into a red banner over a job that is progressing fine would
- * be a lie about the job.
+ * `run-jobs` is the worker tick. It was designed with two callers — a scheduled
+ * invocation on a cadence, and this poll while a job is visibly running — because a
+ * deployment whose cron ran once a minute would otherwise show a trader a progress bar
+ * that advances in one-minute steps while they watch it, which reads as broken.
+ *
+ * The scheduled caller does not exist, and a plain cron cannot become it: the function
+ * runs `identify()` before every action, and a service-role JWT resolves to no end user,
+ * so an unattended caller gets 401. This poll is therefore not an optimisation on top of
+ * a worker — it *is* the worker's only driver. A trader's sync advances while this page
+ * is open and stops when they close the tab.
+ *
+ * Two consequences worth knowing before you rely on this. The tick's *trigger* is scoped
+ * to one signed-in user watching their own job, but its *effect* is not: the worker claims
+ * queued jobs across the whole deployment, so this call may run other traders' syncs, and
+ * the `remaining` it reports is a global queue depth rather than this user's. Never label
+ * it as the trader's own backlog. Failures are still swallowed deliberately — turning a
+ * transient worker error into a red banner over a job that is progressing fine would be a
+ * lie about the job, and the poll retries in 2.5s anyway — but with no scheduled tick
+ * behind it, a *persistently* failing nudge is silent.
  *
  * The 2.5s interval is a compromise. A backfill takes minutes, so nothing is gained
  * by going faster, but a phase change the trader never sees makes a long sync feel
