@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { AlertTriangle, Bot, Info, SendHorizonal, User } from "lucide-react";
+import { AlertTriangle, Bot, Info, RefreshCw, SendHorizonal, User } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -71,7 +71,13 @@ function suggestionsFor(context: CoachContext | undefined): string[] {
 const HISTORY_TURNS = 8;
 
 function Copilot() {
-  const { data: context, isLoading } = useQuery({
+  const {
+    data: context,
+    isLoading,
+    isError: contextFailed,
+    error: contextError,
+    refetch: refetchContext,
+  } = useQuery({
     queryKey: ["coach-context"],
     queryFn: () => coachService.buildContext(),
     // Rebuilt on every visit rather than served from cache. A coach quoting a win
@@ -142,11 +148,51 @@ function Copilot() {
   const suggestions = suggestionsFor(context);
 
   return (
+    /*
+      `p-0` deliberately cancels AppShell's own `p-4 pb-24` — this page is a full-height
+      chat column that owns its own gutters, and the composer has to sit flush against
+      the bottom edge rather than floating in page padding.
+      Cancelling it also cancels the `pb-24` that clears the fixed MobileTabBar, because
+      twMerge treats `p-0` as a superset of `pb-24` and drops it. The inset is therefore
+      re-applied on the composer below, where it belongs: putting it back on `main` would
+      strand a band of page background between the composer and the tab bar.
+    */
     <AppShell title="Trading Coach" className="flex flex-col p-0 md:p-0">
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex-1 overflow-y-auto px-4 py-6 md:px-6">
           <div className="mx-auto flex max-w-3xl flex-col gap-5">
-            <Bubble role="assistant">{greeting}</Bubble>
+            {/*
+              A failed context build is not a slow one. Without this branch the greeting
+              sat on "Loading your record…" for good and the composer stayed disabled,
+              which reads as the coach thinking rather than as a request that failed.
+            */}
+            {contextFailed ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-destructive/40 bg-surface-container px-4 py-3">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-medium text-on-surface">
+                    Could not load your record
+                  </p>
+                  <p className="text-[12px] text-on-surface-variant">
+                    {contextError instanceof Error
+                      ? contextError.message
+                      : "Your strategies, backtests and journal did not come back."}{" "}
+                    The coach will not answer without them.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  onClick={() => void refetchContext()}
+                >
+                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                  Try again
+                </Button>
+              </div>
+            ) : (
+              <Bubble role="assistant">{greeting}</Bubble>
+            )}
 
             {messages.map((message) => (
               <Bubble
@@ -160,8 +206,9 @@ function Copilot() {
             ))}
 
             {thinking ? (
-              <div className="flex gap-3">
+              <div className="flex gap-3" role="status" aria-live="polite">
                 <Avatar role="assistant" />
+                <span className="sr-only">The coach is working on your question.</span>
                 <div className="flex items-center gap-1.5 rounded-lg border border-outline-variant bg-surface-container px-4 py-4">
                   {[0, 150, 300].map((delay) => (
                     <span
@@ -177,7 +224,16 @@ function Copilot() {
           </div>
         </div>
 
-        <div className="border-t border-outline-variant bg-surface px-4 py-4 md:px-6">
+        {/*
+          `pb-24 md:pb-4` is the tab-bar inset AppShell normally provides. The bar is
+          `md:hidden` — it hands off to the sidebar's icon rail at 768px, not at 1024 — so
+          the clearance is needed at every width below `md` and nowhere above it. This
+          breakpoint has to track `MobileTabBar`'s own: when the two disagree the composer
+          either sits under the bar or floats above 96px of nothing. Keeping the inset on
+          this element means the composer's own background runs behind the bar instead of
+          stopping short of it.
+        */}
+        <div className="border-t border-outline-variant bg-surface px-4 py-4 pb-24 md:px-6 md:pb-4">
           <div className="mx-auto max-w-3xl">
             {!messages.length && suggestions.length ? (
               <div className="mb-3 flex flex-wrap gap-2">
@@ -185,7 +241,7 @@ function Copilot() {
                   <button
                     key={suggestion}
                     onClick={() => send(suggestion)}
-                    className="rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 text-[12px] text-on-surface-variant transition-colors hover:border-primary/50 hover:text-primary"
+                    className="rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 text-[12px] text-on-surface-variant transition-colors hover:border-primary/50 hover:text-on-surface"
                   >
                     {suggestion}
                   </button>
@@ -199,11 +255,20 @@ function Copilot() {
               }}
               className="grid grid-cols-[minmax(0,1fr)_auto] gap-2"
             >
+              {/* A placeholder is not an accessible name, and this one changes with state. */}
+              <label htmlFor="coach-question" className="sr-only">
+                Ask the trading coach a question
+              </label>
               <Input
+                id="coach-question"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={
-                  isLoading ? "Loading your record…" : "Ask about a strategy, session or run…"
+                  contextFailed
+                    ? "Your record could not be loaded"
+                    : isLoading
+                      ? "Loading your record…"
+                      : "Ask about a strategy, session or run…"
                 }
                 disabled={isLoading || !context}
               />
@@ -238,8 +303,8 @@ function Avatar({ role, failed }: { role: Message["role"]; failed?: boolean }) {
         role === "user"
           ? "border-outline-variant bg-surface-container-high text-on-surface-variant"
           : failed
-            ? "border-destructive/40 bg-destructive/10 text-destructive"
-            : "border-primary/40 bg-primary/15 text-primary",
+            ? "border-destructive/40 bg-surface-container-high text-destructive"
+            : "border-primary/40 bg-primary text-primary-foreground",
       )}
     >
       {role === "user" ? (
@@ -279,9 +344,9 @@ function Bubble({
         className={cn(
           "max-w-[80%] whitespace-pre-wrap rounded-lg border px-4 py-3 text-[13px] leading-relaxed",
           role === "user"
-            ? "border-primary/30 bg-primary/10 text-on-surface"
+            ? "border-primary/30 bg-surface-container-high text-on-surface"
             : failed
-              ? "border-destructive/40 bg-destructive/5 text-on-surface"
+              ? "border-destructive/40 bg-surface-container-high text-on-surface"
               : "border-outline-variant bg-surface-container text-on-surface",
         )}
       >

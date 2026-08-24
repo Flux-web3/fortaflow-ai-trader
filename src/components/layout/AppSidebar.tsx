@@ -1,96 +1,112 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import {
-  Bell,
-  BookOpen,
-  Bot,
-  CircleHelp,
-  History,
-  LayoutDashboard,
-  LineChart,
-  Network,
-  Plug,
-  Settings,
-  UserRound,
-} from "lucide-react";
 import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
+import { compareNav, navGroups, primaryNav } from "./nav";
 import { cn } from "@/lib/utils";
-
-export const primaryNav = [
-  { to: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { to: "/journal", label: "Journal", icon: BookOpen },
-  { to: "/strategies", label: "Strategies", icon: Network },
-  { to: "/backtests", label: "Backtests", icon: History },
-  { to: "/alerts", label: "Alerts", icon: Bell },
-  { to: "/analytics", label: "Analytics", icon: LineChart },
-  // Last because it is set up once and then forgotten, unlike everything above it.
-  // Not in MobileTabBar for the same reason — those five slots are for daily use;
-  // the way in on a phone is through Settings.
-  { to: "/accounts", label: "Accounts", icon: Plug },
-] as const;
 
 export function AppSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isActive = (to: string) => pathname === to || pathname.startsWith(`${to}/`);
 
   return (
-    <nav className="fixed left-0 top-0 z-50 hidden h-full w-[280px] flex-col border-r border-outline-variant bg-surface-container-low py-5 lg:flex">
-      <div className="mb-8 px-4">
-        <Link to="/dashboard" className="flex items-center gap-3">
-          <FortaFlowMark className="h-9 w-9" />
-          <span className="min-w-0">
-            <FortaFlowWordmark className="block text-xl" />
-            <span className="block text-[13px] text-on-surface-variant">Trading Intelligence</span>
-          </span>
-        </Link>
-      </div>
+    /*
+     * Sits below the canvas, not above it: --sidebar is 0.105 against a 0.13
+     * page, so the rail recedes and the research surface is the brightest thing
+     * on screen. Navigation is chrome.
+     *
+     * Three widths, not two. Below md the MobileTabBar takes over entirely; at md
+     * this is a 64px icon rail, because a tablet has the pointer for a rail but
+     * not the width to spend 240px of it on labels; at lg the labels appear.
+     * AppShell's content margin steps in the same places and has to stay in step.
+     */
+    <nav
+      aria-label="Main"
+      className="fixed left-0 top-0 z-50 hidden h-full w-16 flex-col border-r border-sidebar-border bg-sidebar py-3 md:flex lg:w-60"
+    >
+      <Link
+        to="/dashboard"
+        aria-label="FortaFlow home"
+        className="mb-2 flex items-center justify-center gap-2.5 rounded-md px-3 py-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring lg:justify-start"
+      >
+        {/* The bare mark, not the gradient tile. At 32px in a nav rail a filled rounded
+            square is the shape of an avatar or a button, so the tile would read as one —
+            which is the rule `FortaFlowBadge`'s own doc states, and this was the one call
+            site breaking it. It also made the same chrome slot render two different
+            treatments by viewport, since `AppShell`'s mobile header already paints
+            `FortaFlowMark` here. The tile belongs on sign-in and sign-up, where the brand
+            is the subject. This is still the logo; it is just the running-chrome cut of it. */}
+        <FortaFlowMark className="h-8 w-8" label={null} />
+        {/* text-on-surface, never the brand violet: the mark is where the colour
+            lives, and tinting both makes them compete. */}
+        <FortaFlowWordmark className="hidden truncate text-[17px] leading-none lg:block" />
+      </Link>
 
-      <div className="flex flex-1 flex-col gap-1 px-2">
-        {primaryNav.map(({ to, label, icon: Icon }) => {
-          const active = pathname === to || pathname.startsWith(`${to}/`);
-          return (
-            <Link
-              key={to}
-              to={to}
-              className={cn(
-                "flex items-center gap-3 rounded-lg px-4 py-2 text-sm transition-colors",
-                active
-                  ? "border-r-2 border-primary bg-surface-container-high font-semibold text-primary"
-                  : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface",
-              )}
-            >
-              <Icon className="h-[18px] w-[18px] shrink-0" />
-              <span className="truncate">{label}</span>
-            </Link>
-          );
-        })}
-
-        <Link
-          to="/copilot"
-          className={cn(
-            "mt-4 flex items-center gap-3 border-t border-outline-variant px-4 pb-2 pt-5 text-sm transition-colors",
-            pathname.startsWith("/copilot")
-              ? "font-semibold text-primary"
-              : "text-on-surface-variant hover:text-on-surface",
-          )}
-        >
-          <Bot className="h-[18px] w-[18px] shrink-0 text-secondary" />
-          <span className="truncate">AI Coach</span>
-        </Link>
-      </div>
-
-      <div className="mt-auto flex flex-col gap-1 border-t border-outline-variant px-2 pt-2">
-        {[
-          { to: "/settings", label: "Settings", icon: Settings },
-          { to: "/settings", label: "Help", icon: CircleHelp },
-          { to: "/settings", label: "Profile", icon: UserRound },
-        ].map(({ to, label, icon: Icon }) => (
-          <Link
-            key={label}
-            to={to}
-            className="flex items-center gap-3 rounded-lg px-4 py-2 text-sm text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+      <div className="flex flex-1 flex-col overflow-y-auto">
+        {navGroups.map((group, groupIndex) => (
+          <div
+            key={group.id}
+            className={cn(
+              "flex flex-col gap-0.5 px-2",
+              // A 1px rule between groups so the structure survives the icon-only
+              // rail, where the caps labels below are hidden and would otherwise
+              // be the only thing separating one group from the next.
+              groupIndex > 0 && "mt-2 border-t border-sidebar-border pt-2",
+              group.id === "account" && "mt-auto",
+            )}
           >
-            <Icon className="h-[18px] w-[18px] shrink-0" />
-            <span className="truncate">{label}</span>
-          </Link>
+            <p className="label-caps hidden px-3 pb-1 pt-1.5 text-on-surface-variant lg:block">
+              {group.label}
+            </p>
+            {primaryNav
+              .filter((item) => item.group === group.id)
+              .map(({ to, label, icon: Icon }) => {
+                const active = isActive(to);
+                return (
+                  <div key={to} className="flex flex-col gap-0.5">
+                    <Link
+                      to={to}
+                      aria-label={label}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "relative flex items-center justify-center gap-2.5 rounded-md px-3 py-2 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring lg:justify-start",
+                        active
+                          ? /*
+                             * Surface lift, weight, a 2px rule and aria-current —
+                             * four signals, none of them a purple label. The rule
+                             * is on the leading edge because this is a left-hand
+                             * rail; the previous version drew it on the right, on
+                             * the border the content area already owns.
+                             */
+                            "bg-sidebar-accent font-semibold text-sidebar-accent-foreground before:absolute before:inset-y-1 before:left-0 before:w-[2px] before:rounded-full before:bg-sidebar-primary before:content-['']"
+                          : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                      )}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="hidden truncate lg:block">{label}</span>
+                    </Link>
+
+                    {to === "/backtests" && active ? (
+                      /* Shown only while the Backtests section is open, which keeps
+                         the resting rail quiet and puts the link where someone
+                         already looking at runs is looking. */
+                      <Link
+                        to={compareNav.to}
+                        aria-label={compareNav.label}
+                        aria-current={isActive(compareNav.to) ? "page" : undefined}
+                        className={cn(
+                          "flex items-center justify-center gap-2.5 rounded-md px-3 py-1.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring lg:justify-start lg:pl-9",
+                          isActive(compareNav.to)
+                            ? "font-semibold text-sidebar-accent-foreground"
+                            : "text-on-surface-variant hover:text-sidebar-accent-foreground",
+                        )}
+                      >
+                        <compareNav.icon className="h-4 w-4 shrink-0 lg:hidden" />
+                        <span className="hidden truncate lg:block">{compareNav.label}</span>
+                      </Link>
+                    ) : null}
+                  </div>
+                );
+              })}
+          </div>
         ))}
       </div>
     </nav>
