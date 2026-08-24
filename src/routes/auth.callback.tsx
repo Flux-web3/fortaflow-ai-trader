@@ -128,7 +128,7 @@ function AuthCallback() {
             {failure}
           </p>
           <Button asChild className="mt-6">
-            <Link to="/">Back to sign in</Link>
+            <Link to="/login">Back to sign in</Link>
           </Button>
         </div>
       </main>

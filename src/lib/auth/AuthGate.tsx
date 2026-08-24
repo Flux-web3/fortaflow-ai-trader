@@ -7,11 +7,17 @@ import type { AuthUser } from "@/lib/types";
 /** Paths reachable without a session. Anything absent from this table is gated, so a route added
  *  later is protected the moment its file exists — forgetting this table fails closed.
  *
+ *  `/` is the public marketing landing page now, not the sign-in form; the form lives at `/login`
+ *  and `/signup`, and all three are open because a signed-out visitor has to be able to reach the
+ *  page that lets them sign in. `/privacy` and `/terms` are open for a different reason: they are
+ *  linked from the landing page footer, which a signed-out visitor is looking at, so gating them
+ *  would bounce someone reading the privacy policy to a sign-in form.
+ *
  *  /auth/callback has to be here even though it exists only to *produce* a session: the visitor
  *  arrives back from Google with a code in the URL and no session yet, and gating that path
  *  would bounce them to sign-in before the code could be exchanged. The route redirects the
  *  moment the session lands, so nothing behind the gate is reachable through it. */
-const publicPaths = new Set(["/", "/auth/callback"]);
+const publicPaths = new Set(["/", "/login", "/signup", "/privacy", "/terms", "/auth/callback"]);
 
 /** Onboarding needs a session but not a completed one, or it could never be finished. */
 const onboardingPath = "/onboarding";
@@ -21,11 +27,15 @@ function redirectFor(
   pathname: string,
   isLoading: boolean,
   user: AuthUser | null,
-): "/" | "/onboarding" | null {
+): "/" | "/login" | "/onboarding" | null {
   // A null user while the session is still being read means "not known yet", not "signed out" —
   // on the server and on the first client paint that is every visitor.
   if (isLoading || publicPaths.has(pathname)) return null;
-  if (!user) return "/";
+  // `/login` and not `/` since the split: someone who typed or bookmarked a gated URL is trying
+  // to get *in*, and dropping them on the marketing page — which they have demonstrably already
+  // moved past — makes them find the sign-in link before they can do the thing they came for.
+  // `/` stays in the return type because it is still a legitimate destination for other rules.
+  if (!user) return "/login";
   if (!user.onboarded && pathname !== onboardingPath) return "/onboarding";
   return null;
 }

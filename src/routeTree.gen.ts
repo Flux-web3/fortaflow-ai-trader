@@ -13,8 +13,12 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as CopilotRouteImport } from './routes/copilot'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SignupRouteImport } from './routes/signup'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AccountsIndexRouteImport } from './routes/accounts.index'
 import { Route as AccountsCallbackRouteImport } from './routes/accounts.callback'
 import { Route as AccountsConnectRouteImport } from './routes/accounts.connect'
@@ -59,14 +63,34 @@ const DashboardRoute = DashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OnboardingRoute = OnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignupRoute = SignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AccountsIndexRoute = AccountsIndexRouteImport.update({
@@ -193,8 +217,12 @@ export interface FileRoutesByFullPath {
   '/analytics': typeof AnalyticsRoute
   '/copilot': typeof CopilotRoute
   '/dashboard': typeof DashboardRoute
+  '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
+  '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/accounts/callback': typeof AccountsCallbackRoute
   '/accounts/connect': typeof AccountsConnectRoute
   '/accounts/oauth': typeof AccountsOauthRoute
@@ -224,8 +252,12 @@ export interface FileRoutesByTo {
   '/analytics': typeof AnalyticsRoute
   '/copilot': typeof CopilotRoute
   '/dashboard': typeof DashboardRoute
+  '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
+  '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/accounts/callback': typeof AccountsCallbackRoute
   '/accounts/connect': typeof AccountsConnectRoute
   '/accounts/oauth': typeof AccountsOauthRoute
@@ -256,8 +288,12 @@ export interface FileRoutesById {
   '/analytics': typeof AnalyticsRoute
   '/copilot': typeof CopilotRoute
   '/dashboard': typeof DashboardRoute
+  '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
+  '/privacy': typeof PrivacyRoute
   '/settings': typeof SettingsRoute
+  '/signup': typeof SignupRoute
+  '/terms': typeof TermsRoute
   '/accounts/callback': typeof AccountsCallbackRoute
   '/accounts/connect': typeof AccountsConnectRoute
   '/accounts/oauth': typeof AccountsOauthRoute
@@ -289,8 +325,12 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/copilot'
     | '/dashboard'
+    | '/login'
     | '/onboarding'
+    | '/privacy'
     | '/settings'
+    | '/signup'
+    | '/terms'
     | '/accounts/callback'
     | '/accounts/connect'
     | '/accounts/oauth'
@@ -320,8 +360,12 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/copilot'
     | '/dashboard'
+    | '/login'
     | '/onboarding'
+    | '/privacy'
     | '/settings'
+    | '/signup'
+    | '/terms'
     | '/accounts/callback'
     | '/accounts/connect'
     | '/accounts/oauth'
@@ -351,8 +395,12 @@ export interface FileRouteTypes {
     | '/analytics'
     | '/copilot'
     | '/dashboard'
+    | '/login'
     | '/onboarding'
+    | '/privacy'
     | '/settings'
+    | '/signup'
+    | '/terms'
     | '/accounts/callback'
     | '/accounts/connect'
     | '/accounts/oauth'
@@ -383,8 +431,12 @@ export interface RootRouteChildren {
   AnalyticsRoute: typeof AnalyticsRoute
   CopilotRoute: typeof CopilotRoute
   DashboardRoute: typeof DashboardRoute
+  LoginRoute: typeof LoginRoute
   OnboardingRoute: typeof OnboardingRoute
+  PrivacyRoute: typeof PrivacyRoute
   SettingsRoute: typeof SettingsRoute
+  SignupRoute: typeof SignupRoute
+  TermsRoute: typeof TermsRoute
   AccountsCallbackRoute: typeof AccountsCallbackRoute
   AccountsConnectRoute: typeof AccountsConnectRoute
   AccountsOauthRoute: typeof AccountsOauthRoute
@@ -440,6 +492,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/onboarding': {
       id: '/onboarding'
       path: '/onboarding'
@@ -447,11 +506,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OnboardingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signup': {
+      id: '/signup'
+      path: '/signup'
+      fullPath: '/signup'
+      preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/accounts/': {
@@ -623,8 +703,12 @@ const rootRouteChildren: RootRouteChildren = {
   AnalyticsRoute: AnalyticsRoute,
   CopilotRoute: CopilotRoute,
   DashboardRoute: DashboardRoute,
+  LoginRoute: LoginRoute,
   OnboardingRoute: OnboardingRoute,
+  PrivacyRoute: PrivacyRoute,
   SettingsRoute: SettingsRoute,
+  SignupRoute: SignupRoute,
+  TermsRoute: TermsRoute,
   AccountsCallbackRoute: AccountsCallbackRoute,
   AccountsConnectRoute: AccountsConnectRoute,
   AccountsOauthRoute: AccountsOauthRoute,
