@@ -1,6 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Dices, ScrollText, ShieldCheck } from "lucide-react";
+import {
+  ArrowDownRight,
+  ArrowLeft,
+  ArrowUpRight,
+  Dices,
+  RotateCcw,
+  ScrollText,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard, StatRow } from "@/components/ui/metric-card";
@@ -8,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { DrawdownChart, EquityCurveChart, RDistributionChart } from "@/components/charts";
 import { ProvenanceUnavailable, RunProvenance } from "@/components/backtest/RunProvenance";
 import { backtestService } from "@/lib/services";
-import { currency, percent, shortDate, rMultiple } from "@/lib/format";
+import { count, currency, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -28,9 +37,25 @@ export const Route = createFileRoute("/backtests/$backtestId")({
   component: BacktestDetail,
 });
 
+/**
+ * Below this, the page is describing a sample rather than a strategy.
+ *
+ * 30 is the floor lib/backtest/summary.ts already uses for the same judgement, so the
+ * caution shown here and the wording of the run summary agree instead of contradicting
+ * each other. It is the conventional point at which a mean is treated as stable.
+ */
+const MEANINGFUL_SAMPLE = 30;
+
+/**
+ * Expectancy in R at two decimals. It lives in the 0.0x–0.5x range, where the shared
+ * helper's one-decimal default prints +0.16R and +0.24R identically — so the option is
+ * the point, not a local reimplementation of it.
+ */
+const expectancyR = (value: number) => rMultiple(value, { digits: 2 });
+
 function BacktestDetail() {
   const { backtestId } = Route.useParams();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["backtest", backtestId],
     queryFn: () => backtestService.get(backtestId),
   });
@@ -38,7 +63,30 @@ function BacktestDetail() {
   if (isLoading) {
     return (
       <AppShell title="Backtest">
-        <Skeleton className="h-96 rounded-lg" />
+        <div role="status" aria-live="polite">
+          <span className="sr-only">Loading backtest results</span>
+          <Skeleton className="h-96 rounded-lg" />
+        </div>
+      </AppShell>
+    );
+  }
+
+  // A failed request and a backtest that does not exist are different facts, and the
+  // page used to render the second for both. A trader looking at "not found" after a
+  // dropped connection deletes the wrong thing next.
+  if (isError) {
+    return (
+      <AppShell title="Backtest">
+        <Panel className="border-destructive py-16 text-center">
+          <h2 className="type-section-title text-on-surface">Could not load these results</h2>
+          <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
+            The request for this backtest did not come back. The run itself is unaffected — this is
+            the page failing to fetch it, not the result being lost.
+          </p>
+          <Button className="mt-6" onClick={() => void refetch()}>
+            <RotateCcw className="h-4 w-4" /> Try again
+          </Button>
+        </Panel>
       </AppShell>
     );
   }
@@ -47,7 +95,7 @@ function BacktestDetail() {
     return (
       <AppShell title="Backtest">
         <Panel className="py-16 text-center">
-          <h2 className="font-display text-lg font-semibold text-on-surface">Backtest not found</h2>
+          <h2 className="type-section-title text-on-surface">Backtest not found</h2>
           <Button asChild className="mt-6">
             <Link to="/backtests">Back to backtests</Link>
           </Button>
@@ -58,6 +106,7 @@ function BacktestDetail() {
 
   const m = data.metrics;
   const d = data.diagnostics;
+  const thinSample = m.totalTrades < MEANINGFUL_SAMPLE;
 
   // Skipped rules change what every other number on the page means, so the panel
   // explaining them goes above the charts when there are any. With nothing skipped
@@ -79,7 +128,7 @@ function BacktestDetail() {
       <div className="flex flex-col gap-6">
         <Link
           to="/backtests"
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
+          className="inline-flex items-center gap-2 type-value text-on-surface-variant transition-colors hover:text-on-surface"
         >
           <ArrowLeft className="h-4 w-4" /> Back to backtests
         </Link>
@@ -87,10 +136,8 @@ function BacktestDetail() {
         <Panel>
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4">
             <div className="min-w-0">
-              <h2 className="truncate font-display text-xl font-bold text-on-surface">
-                {data.strategyName}
-              </h2>
-              <p className="data-mono mt-1 text-[12px] text-on-surface-variant">
+              <h2 className="truncate type-page-title text-on-surface">{data.strategyName}</h2>
+              <p className="data-mono mt-1 type-meta text-on-surface-variant">
                 v{data.strategyVersion} · {data.instrument} · {data.timeframe} ·{" "}
                 {shortDate(data.periodStart)} – {shortDate(data.periodEnd)} ·{" "}
                 {currency(data.initialCapital)} start · {percent(data.riskPerTradePct)} risk
@@ -116,31 +163,57 @@ function BacktestDetail() {
           </div>
         </Panel>
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {/*
+          Trade count sits in the headline row rather than only in the Metrics panel below.
+          It is the figure that decides how much any of the other four are worth, and a
+          reader who never scrolls past the first screen has to see it.
+        */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
           <MetricCard
             label="Net return"
             value={percent(m.netReturnPct, { sign: true })}
             tone={m.netReturnPct >= 0 ? "positive" : "negative"}
           />
-          <MetricCard label="Profit factor" value={m.profitFactor.toFixed(2)} tone="accent" />
+          <MetricCard label="Profit factor" value={ratio(m.profitFactor)} />
           <MetricCard label="Win rate" value={percent(m.winRate)} />
           <MetricCard label="Max drawdown" value={percent(m.maxDrawdownPct)} tone="negative" />
+          <MetricCard label="Trades" value={count(m.totalTrades)} hint="in the sample" />
         </div>
 
-        <Panel className="border-primary/30 bg-primary/5">
+        {thinSample ? (
+          <div className="flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <p className="type-value text-on-surface-variant">
+              <span className="font-semibold text-on-surface">
+                {count(m.totalTrades)} {m.totalTrades === 1 ? "trade" : "trades"} is too small a
+                sample to judge this strategy on.
+              </span>{" "}
+              Every figure above is arithmetic on those {count(m.totalTrades)} results, so the win
+              rate, the profit factor and the drawdown could each move a long way on one more trade.
+              Around {MEANINGFUL_SAMPLE} trades is where these numbers start to describe the rules
+              rather than the sample. Test a longer period or a second instrument before changing
+              how you trade.
+            </p>
+          </div>
+        ) : null}
+
+        <Panel className="border-primary/40 bg-surface-container-high">
           <div className="flex items-center gap-2">
-            <ScrollText className="h-4 w-4 shrink-0 text-primary" />
+            <ScrollText className="h-4 w-4 shrink-0 text-on-surface-variant" />
             {/*
               Labelled "Run summary" and not "AI summary" because it is not one. The
               paragraph is computed from this run's own metrics in lib/backtest/summary.ts.
               The label it replaced sat above a hardcoded claim about the London session
               that was printed regardless of the result.
+
+              Emphasis is carried by the primary border and a surface step, not by a
+              bg-primary/5 tint: an alpha wash barely lifts off a near-black canvas, and in
+              className it also out-merged Panel's own bg-surface-container, leaving the
+              panel with no surface at all.
             */}
-            <span className="label-caps text-primary">Run summary</span>
+            <span className="label-caps text-on-surface-variant">Run summary</span>
           </div>
-          <p className="mt-3 max-w-4xl text-[13px] leading-relaxed text-on-surface-variant">
-            {data.aiSummary}
-          </p>
+          <p className="mt-3 max-w-4xl type-value text-on-surface-variant">{data.aiSummary}</p>
         </Panel>
 
         {provenanceFirst ? provenance : null}
@@ -152,8 +225,8 @@ function BacktestDetail() {
                 title="Equity curve"
                 subtitle={
                   d
-                    ? `${m.totalTrades} trades over ${d.barsTested.toLocaleString("en-US")} bars`
-                    : `${m.totalTrades} trades`
+                    ? `${count(m.totalTrades)} trades over ${count(d.barsTested)} bars`
+                    : `${count(m.totalTrades)} trades`
                 }
               />
               <div className="pt-4">
@@ -175,7 +248,7 @@ function BacktestDetail() {
             <Panel>
               <PanelHeader title="Metrics" />
               <div className="divide-y divide-outline-variant pt-2">
-                <StatRow label="Total trades" value={m.totalTrades} />
+                <StatRow label="Total trades" value={count(m.totalTrades)} />
                 <StatRow
                   label="Average R"
                   value={rMultiple(m.avgR)}
@@ -183,10 +256,18 @@ function BacktestDetail() {
                 />
                 <StatRow label="Average win" value={currency(m.avgWin)} tone="positive" />
                 <StatRow label="Average loss" value={currency(m.avgLoss)} tone="negative" />
-                <StatRow label="Expectancy" value={currency(m.expectancy, { sign: true })} />
-                <StatRow label="Risk / reward" value={`1 : ${m.riskReward.toFixed(2)}`} />
-                <StatRow label="Max winning streak" value={m.maxWinningStreak} />
-                <StatRow label="Max losing streak" value={m.maxLosingStreak} />
+                {/* Expectancy is carried in R by lib/backtest/metrics.ts, not in account
+                    currency. It used to render through currency(), which stamped a dollar
+                    sign on an R-multiple — the same number reading as $0.24 rather than
+                    +0.24R, which is a different quantity entirely. */}
+                <StatRow
+                  label="Expectancy"
+                  value={expectancyR(m.expectancy)}
+                  tone={m.expectancy >= 0 ? "positive" : "negative"}
+                />
+                <StatRow label="Risk / reward" value={`1 : ${ratio(m.riskReward)}`} />
+                <StatRow label="Max winning streak" value={count(m.maxWinningStreak)} />
+                <StatRow label="Max losing streak" value={count(m.maxLosingStreak)} />
               </div>
             </Panel>
 
@@ -206,11 +287,14 @@ function BacktestDetail() {
                   value={percent(m.cagr, { sign: true })}
                   tone={m.cagr >= 0 ? "positive" : "negative"}
                 />
-                <StatRow label="Sharpe" value={m.sharpe.toFixed(2)} />
-                <StatRow label="Sortino" value={m.sortino.toFixed(2)} />
-                <StatRow label="Calmar" value={m.calmar.toFixed(2)} />
+                {/* Calmar divides CAGR by max drawdown, so a run that never drew down makes
+                    it unbounded. ratio() prints that as ∞ rather than the literal Infinity
+                    a bare toFixed(2) would throw at the reader. */}
+                <StatRow label="Sharpe" value={ratio(m.sharpe)} />
+                <StatRow label="Sortino" value={ratio(m.sortino)} />
+                <StatRow label="Calmar" value={ratio(m.calmar)} />
               </div>
-              <p className="mt-3 text-[12px] leading-relaxed text-on-surface-variant">
+              <p className="mt-3 type-meta text-on-surface-variant">
                 Sortino counts only losing days in the denominator, so it reads higher than Sharpe
                 for a strategy whose good days are the volatile ones. Calmar divides CAGR by the
                 worst drawdown along the way.
@@ -230,7 +314,7 @@ function BacktestDetail() {
           <Panel>
             <PanelHeader title="Session breakdown" />
             {data.sessionBreakdown.length === 0 ? (
-              <p className="pt-4 text-[13px] leading-relaxed text-on-surface-variant">
+              <p className="pt-4 type-value text-on-surface-variant">
                 No trades to attribute to a session yet.
               </p>
             ) : (
@@ -241,17 +325,12 @@ function BacktestDetail() {
                     className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-[13px] text-on-surface">{row.session}</p>
-                      <p className="data-mono text-[12px] text-on-surface-variant">
-                        {row.trades} trades · {percent(row.winRate)} WR
+                      <p className="truncate type-value text-on-surface">{row.session}</p>
+                      <p className="data-mono type-meta text-on-surface-variant">
+                        {count(row.trades)} trades · {percent(row.winRate)} WR
                       </p>
                     </div>
-                    <span
-                      className={cn(
-                        "data-mono shrink-0 text-[13px]",
-                        row.netR >= 0 ? "text-secondary" : "text-destructive",
-                      )}
-                    >
+                    <span className={cn("data-mono shrink-0 type-value", toneFor(row.netR))}>
                       {rMultiple(row.netR)}
                     </span>
                   </div>
@@ -265,7 +344,9 @@ function BacktestDetail() {
               <PanelHeader
                 title="Trade log"
                 subtitle={
-                  data.trades.length ? `Every trade the rules produced, oldest first` : "No trades"
+                  data.trades.length
+                    ? `${count(data.trades.length)} trades, oldest first`
+                    : "No trades"
                 }
               />
             </div>
@@ -273,7 +354,7 @@ function BacktestDetail() {
               // A strategy whose rules never all aligned is a real and useful answer, but
               // an empty table looks like a broken page. Say which of the two it is.
               <div className="px-5 pb-6 pt-1">
-                <p className="text-[13px] leading-relaxed text-on-surface-variant">
+                <p className="type-value text-on-surface-variant">
                   The rules never all aligned on the same bar over this period, so there was nothing
                   to trade. That is a result rather than an error: the conditions are stricter than
                   the market offered here. Loosening one of them, widening the date range, or
@@ -283,7 +364,7 @@ function BacktestDetail() {
             ) : (
               <div className="max-h-[420px] overflow-auto">
                 <table className="w-full min-w-[620px] text-left">
-                  <thead className="sticky top-0 bg-surface-container-low">
+                  <thead className="sticky top-0 bg-surface-raised">
                     <tr className="border-y border-outline-variant">
                       {["Date", "Instrument", "Side", "Entry", "Exit", "R", "P&L"].map((h) => (
                         <th
@@ -297,41 +378,51 @@ function BacktestDetail() {
                   </thead>
                   <tbody>
                     {data.trades.map((trade) => (
-                      <tr key={trade.id} className="border-b border-outline-variant last:border-0">
-                        <td className="whitespace-nowrap px-5 py-2.5 text-[12px] text-on-surface-variant">
+                      <tr
+                        key={trade.id}
+                        /* Row hover has to clear both the panel it sits on (container) and the
+                           sticky thead above it (surface-raised, which is byte-identical to
+                           container-high), so the step goes to container-highest. */
+                        className="border-b border-outline-variant transition-colors last:border-0 hover:bg-surface-container-highest"
+                      >
+                        <td className="whitespace-nowrap px-5 py-2.5 type-meta text-on-surface-variant">
                           {shortDate(trade.date)}
                         </td>
-                        <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface">
+                        <td className="data-mono px-5 py-2.5 type-value text-on-surface">
                           {trade.instrument}
                         </td>
-                        <td
-                          className={cn(
-                            "px-5 py-2.5 text-[12px] font-semibold uppercase",
-                            trade.direction === "long" ? "text-secondary" : "text-destructive",
-                          )}
-                        >
-                          {trade.direction}
+                        {/*
+                          Side is a direction, not an outcome. This cell used to paint every
+                          short red and every long green, which tells a trader their profitable
+                          shorts lost money — the one colour pair on this page that has to mean
+                          P&L and nothing else. The arrow carries the direction, so it does not
+                          rest on colour either (WCAG 1.4.1).
+                        */}
+                        <td className="px-5 py-2.5 type-meta font-semibold uppercase text-on-surface-variant">
+                          <span className="inline-flex items-center gap-1.5">
+                            {trade.direction === "long" ? (
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <ArrowDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            {trade.direction}
+                          </span>
                         </td>
-                        <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface-variant">
+                        <td className="data-mono px-5 py-2.5 type-value text-on-surface-variant">
                           {trade.entry}
                         </td>
-                        <td className="data-mono px-5 py-2.5 text-[13px] text-on-surface-variant">
+                        <td className="data-mono px-5 py-2.5 type-value text-on-surface-variant">
                           {trade.exit}
                         </td>
                         <td
                           className={cn(
-                            "data-mono px-5 py-2.5 text-[13px]",
-                            trade.rMultiple >= 0 ? "text-secondary" : "text-destructive",
+                            "data-mono px-5 py-2.5 type-value",
+                            toneFor(trade.rMultiple),
                           )}
                         >
                           {rMultiple(trade.rMultiple)}
                         </td>
-                        <td
-                          className={cn(
-                            "data-mono px-5 py-2.5 text-[13px]",
-                            trade.pnl >= 0 ? "text-secondary" : "text-destructive",
-                          )}
-                        >
+                        <td className={cn("data-mono px-5 py-2.5 type-value", toneFor(trade.pnl))}>
                           {currency(trade.pnl, { sign: true })}
                         </td>
                       </tr>

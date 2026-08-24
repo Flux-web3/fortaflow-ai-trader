@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowLeft, RotateCcw, ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { stressTestService } from "@/lib/services";
-import { dateTime, percent } from "@/lib/format";
+import { count, dateTime, percent, ratio, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { RobustnessBand, StressTestScenarioResult } from "@/lib/types";
 
@@ -80,19 +80,26 @@ const columns = [
   { label: "Status", align: "text-right" },
 ];
 
-/** Scenario expectancy is carried in R at three decimals; the shared rMultiple() helper rounds to
- *  one, which flattens the very differences these scenarios exist to expose. */
-const expectancyR = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}R`;
+/**
+ * Below this, the baseline is describing a sample rather than a strategy, and every Δ measured
+ * against it inherits that. 30 is the floor lib/backtest/summary.ts already uses for the same
+ * judgement, so the two do not contradict each other.
+ */
+const MEANINGFUL_SAMPLE = 30;
+
+/**
+ * Scenario expectancy is carried in R at three decimals, and the shared helper's
+ * one-decimal default would flatten the very differences these scenarios exist to expose.
+ * Two decimals is the resolution that shows them; the option carries it.
+ */
+const expectancyR = (value: number) => rMultiple(value, { digits: 2 });
 
 const numericCell = (value: number) =>
-  cn(
-    "data-mono whitespace-nowrap px-5 py-3 text-right text-[13px]",
-    value >= 0 ? "text-secondary" : "text-destructive",
-  );
+  cn("data-mono whitespace-nowrap px-5 py-3 text-right type-value tabular-nums", toneFor(value));
 
 function StressTestPage() {
   const { backtestId } = Route.useParams();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["stress-test", backtestId],
     queryFn: () => stressTestService.run(backtestId),
   });
@@ -100,7 +107,29 @@ function StressTestPage() {
   if (isLoading) {
     return (
       <AppShell title="Stress Test">
-        <Skeleton className="h-96 rounded-lg" />
+        <div role="status" aria-live="polite">
+          <span className="sr-only">Running the stress scenarios</span>
+          <Skeleton className="h-96 rounded-lg" />
+        </div>
+      </AppShell>
+    );
+  }
+
+  // Separate from "backtest not found" below. A dropped request tells the trader nothing
+  // about their strategy, and rendering the not-found copy for it says something false.
+  if (isError) {
+    return (
+      <AppShell title="Stress Test">
+        <Panel className="border-destructive py-16 text-center">
+          <h2 className="type-section-title text-on-surface">Could not run the stress test</h2>
+          <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
+            The request for these scenarios did not come back, so no robustness score was
+            calculated. Nothing here is a judgement on the strategy.
+          </p>
+          <Button className="mt-6" onClick={() => void refetch()}>
+            <RotateCcw className="h-4 w-4" /> Try again
+          </Button>
+        </Panel>
       </AppShell>
     );
   }
@@ -109,8 +138,8 @@ function StressTestPage() {
     return (
       <AppShell title="Stress Test">
         <Panel className="py-16 text-center">
-          <h2 className="font-display text-lg font-semibold text-on-surface">Backtest not found</h2>
-          <p className="mt-2 text-[13px] text-on-surface-variant">
+          <h2 className="type-section-title text-on-surface">Backtest not found</h2>
+          <p className="mt-2 type-value text-on-surface-variant">
             A stress test re-runs a completed backtest, so there is nothing to stress here.
           </p>
           <Button asChild className="mt-6">
@@ -129,18 +158,22 @@ function StressTestPage() {
     .filter((r) => r.status !== "pass")
     .slice(0, 3);
 
-  const baselineStats: { label: string; value: string | number; tone?: string }[] = [
-    { label: "Trades", value: base.trades },
+  const baselineStats: { label: string; value: string; tone?: string }[] = [
+    { label: "Trades", value: count(base.trades) },
     { label: "Win rate", value: percent(base.winRate) },
     { label: "Expectancy", value: expectancyR(base.expectancy) },
-    { label: "Profit factor", value: base.profitFactor.toFixed(2) },
+    // Profit factor is gross win over gross loss — dimensionless. ratio() also prints the
+    // zero-gross-loss case as ∞ rather than the literal Infinity a bare toFixed(2) returns.
+    { label: "Profit factor", value: ratio(base.profitFactor) },
     {
       label: "Net return",
       value: percent(base.netReturnPct, { sign: true }),
-      tone: base.netReturnPct >= 0 ? "text-secondary" : "text-destructive",
+      tone: toneFor(base.netReturnPct),
     },
     { label: "Max drawdown", value: percent(base.maxDrawdownPct), tone: "text-destructive" },
   ];
+
+  const thinSample = base.trades < MEANINGFUL_SAMPLE;
 
   return (
     <AppShell title="Stress Test">
@@ -148,7 +181,7 @@ function StressTestPage() {
         <Link
           to="/backtests/$backtestId"
           params={{ backtestId }}
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
+          className="inline-flex items-center gap-2 type-value text-on-surface-variant transition-colors hover:text-on-surface"
         >
           <ArrowLeft className="h-4 w-4" /> Back to results
         </Link>
@@ -156,17 +189,36 @@ function StressTestPage() {
         <Panel>
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4">
             <div className="min-w-0">
-              <h2 className="truncate font-display text-xl font-bold text-on-surface">
-                {data.strategyName}
-              </h2>
-              <p className="data-mono mt-1 text-[12px] text-on-surface-variant">
-                v{data.strategyVersion} · {data.results.length} scenarios · run{" "}
-                {dateTime(data.runAt)}
+              <h2 className="truncate type-page-title text-on-surface">{data.strategyName}</h2>
+              <p className="data-mono mt-1 type-meta text-on-surface-variant">
+                v{data.strategyVersion} · {count(base.trades)} baseline trades ·{" "}
+                {count(data.results.length)} scenarios · run {dateTime(data.runAt)}
               </p>
             </div>
             <StatusPill status={band.tone} label={data.band} className="shrink-0" />
           </div>
         </Panel>
+
+        {/*
+          Every scenario on this page is measured as a delta against the baseline, so a thin
+          baseline makes the robustness score thin too — a score of 92 over 11 trades is not a
+          stronger claim than a score of 62 over 400. Said before the score rather than after.
+        */}
+        {thinSample ? (
+          <div className="flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <p className="type-value text-on-surface-variant">
+              <span className="font-semibold text-on-surface">
+                The baseline is only {count(base.trades)} {base.trades === 1 ? "trade" : "trades"},
+                so the robustness score is not statistically meaningful.
+              </span>{" "}
+              Each scenario re-runs that same short sequence, which means one trade flipping under a
+              wider spread can move a scenario from pass to fail. Around {MEANINGFUL_SAMPLE} trades
+              is where these deltas start to describe the rules rather than the sample. Read the
+              score as a direction, not a grade.
+            </p>
+          </div>
+        ) : null}
 
         <Panel>
           <PanelHeader
@@ -177,7 +229,12 @@ function StressTestPage() {
             {baselineStats.map((s) => (
               <div key={s.label}>
                 <span className="label-caps text-on-surface-variant">{s.label}</span>
-                <p className={cn("data-mono mt-1.5 text-[15px]", s.tone ?? "text-on-surface")}>
+                <p
+                  className={cn(
+                    "data-mono mt-1.5 type-value tabular-nums",
+                    s.tone ?? "text-on-surface",
+                  )}
+                >
                   {s.value}
                 </p>
               </div>
@@ -188,19 +245,17 @@ function StressTestPage() {
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           <Panel>
             <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-primary" />
-              <span className="label-caps text-primary">Robustness score</span>
+              <ShieldCheck className="h-4 w-4 shrink-0 text-on-surface-variant" />
+              <span className="label-caps text-on-surface-variant">Robustness score</span>
             </div>
             <div className="mt-5 flex items-end gap-2">
-              <span className="data-mono text-[44px] leading-none text-on-surface">
-                {data.robustnessScore}
-              </span>
-              <span className="data-mono pb-1 text-[15px] text-on-surface-variant">/ 100</span>
+              <span className="type-metric-hero text-on-surface">{data.robustnessScore}</span>
+              <span className="data-mono pb-1 type-value text-on-surface-variant">/ 100</span>
             </div>
             <Progress value={data.robustnessScore} className="mt-5" />
-            <p className="mt-3 text-[12px] leading-relaxed text-on-surface-variant">
+            <p className="mt-3 type-meta text-on-surface-variant">
               The weighted share of baseline expectancy that survives across all{" "}
-              {data.results.length} scenarios. {passed} passed.
+              {count(data.results.length)} scenarios. {count(passed)} passed.
             </p>
           </Panel>
 
@@ -209,20 +264,27 @@ function StressTestPage() {
               title={`What "${data.band}" means`}
               subtitle="Bands are cut at 90, 75, 55 and 40"
             />
-            <p className="mt-4 text-[13px] leading-relaxed text-on-surface-variant">{band.note}</p>
+            <p className="mt-4 type-value text-on-surface-variant">{band.note}</p>
             <div className="mt-5 flex flex-col gap-1">
               {bandScale.map((row) => (
                 <div
                   key={row.band}
                   className={cn(
-                    "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-3 py-2 text-[13px]",
+                    "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md px-3 py-2 type-value",
                     row.band === data.band
-                      ? "bg-surface-container-high text-on-surface"
+                      ? "bg-surface-container-high font-semibold text-on-surface"
                       : "text-on-surface-variant",
                   )}
                 >
-                  <span className="min-w-0 truncate">{row.band}</span>
-                  <span className="data-mono shrink-0 text-[12px]">{row.range}</span>
+                  <span className="min-w-0 truncate">
+                    {row.band}
+                    {/* The band a run landed in was marked by surface tint alone, which a
+                        screen reader does not see and a washed-out display may not either. */}
+                    {row.band === data.band ? (
+                      <span className="ml-2 label-caps text-on-surface-variant">this run</span>
+                    ) : null}
+                  </span>
+                  <span className="data-mono shrink-0 type-meta tabular-nums">{row.range}</span>
                 </div>
               ))}
             </div>
@@ -238,7 +300,7 @@ function StressTestPage() {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left">
-              <thead className="bg-surface-container-low">
+              <thead className="bg-surface-raised">
                 <tr className="border-y border-outline-variant">
                   {columns.map((c) => (
                     <th
@@ -257,11 +319,11 @@ function StressTestPage() {
                 {data.results.map((row) => (
                   <tr
                     key={row.scenario.id}
-                    className="border-b border-outline-variant last:border-0"
+                    className="border-b border-outline-variant transition-colors last:border-0 hover:bg-surface-container-highest"
                   >
                     <td className="px-5 py-3">
-                      <p className="text-[13px] text-on-surface">{row.scenario.name}</p>
-                      <p className="mt-0.5 text-[12px] text-on-surface-variant">
+                      <p className="type-value text-on-surface">{row.scenario.name}</p>
+                      <p className="mt-0.5 type-meta text-on-surface-variant">
                         <span className="capitalize">{row.scenario.category}</span> ·{" "}
                         {row.scenario.description}
                       </p>
@@ -284,20 +346,23 @@ function StressTestPage() {
         </Panel>
 
         <div className="grid gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <Panel className="border-primary/30 bg-primary/5">
+          <Panel className="border-primary/40 bg-surface-container-high">
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 shrink-0 text-primary" />
+              <Sparkles className="h-4 w-4 shrink-0 text-on-surface-variant" />
               {/*
                 Not "AI read". buildStressTest names the scenarios that hurt this
                 strategy most and whether any broke it outright — both taken from the
                 scenario results in the table beside it, so the sentence is a summary
                 of visible arithmetic rather than a model's opinion of it.
+
+                Emphasis is a surface step plus a primary border. The bg-primary/5 this
+                replaced was passed to Panel in className, where twMerge resolved it
+                against Panel's own bg-surface-container and dropped the real surface,
+                leaving a tint too faint to see against the canvas.
               */}
-              <span className="label-caps text-primary">What the scenarios showed</span>
+              <span className="label-caps text-on-surface-variant">What the scenarios showed</span>
             </div>
-            <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
-              {data.summary}
-            </p>
+            <p className="mt-3 type-value text-on-surface-variant">{data.summary}</p>
           </Panel>
 
           <Panel>
@@ -310,30 +375,32 @@ function StressTestPage() {
                 {weakest.map((row) => (
                   <li
                     key={row.scenario.id}
+                    /* These cards sit inside a bg-surface-container Panel, so the severity
+                       needs a surface step of its own plus the border — the /5 washes this
+                       replaced were invisible against the panel behind them. The StatusPill
+                       states pass/warning/fail in words, so nothing rests on colour alone. */
                     className={cn(
-                      "rounded-lg border p-4",
-                      row.status === "fail"
-                        ? "border-destructive/30 bg-destructive/5"
-                        : "border-warning/30 bg-warning/5",
+                      "rounded-lg border bg-surface-container-high p-4",
+                      row.status === "fail" ? "border-destructive" : "border-warning",
                     )}
                   >
                     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
-                      <span className="min-w-0 truncate text-[13px] font-semibold text-on-surface">
+                      <span className="min-w-0 truncate type-value font-semibold text-on-surface">
                         {row.scenario.name}
                       </span>
                       <StatusPill {...statusPill[row.status]} dot={false} />
                     </div>
-                    <p className="mt-2 text-[12px] leading-relaxed text-on-surface-variant">
+                    <p className="mt-2 type-meta text-on-surface-variant">
                       Expectancy moves {percent(row.deltaExpectancyPct, { sign: true })} to{" "}
-                      {expectancyR(row.expectancy)} per trade across {row.trades} trades.
+                      {expectancyR(row.expectancy)} per trade across {count(row.trades)} trades.
                     </p>
                   </li>
                 ))}
               </ul>
             ) : (
-              <div className="mt-5 flex items-center gap-2 rounded-lg border border-secondary/30 bg-secondary/5 p-4">
+              <div className="mt-5 flex items-center gap-2 rounded-lg border border-secondary/60 bg-surface-container-high p-4">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-secondary" />
-                <span className="text-[13px] text-on-surface-variant">
+                <span className="type-value text-on-surface-variant">
                   Every scenario kept at least 70% of baseline expectancy.
                 </span>
               </div>
@@ -342,7 +409,7 @@ function StressTestPage() {
         </div>
 
         <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
-          <p className="text-[12px] leading-relaxed text-on-surface-variant">
+          <p className="type-meta text-on-surface-variant">
             <span className="label-caps mr-2 text-on-surface-variant">Disclaimer</span>
             {data.disclaimer}
           </p>

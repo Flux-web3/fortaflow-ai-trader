@@ -146,6 +146,28 @@ describe("rMultiple", () => {
   test("a flat trade carries no plus", () => {
     expect(rMultiple(0)).toBe("0.0R");
   });
+
+  test("digits: 2 separates expectancies one decimal would collapse", () => {
+    // The reason the option exists. Expectancy in R is an average, so it lives in the
+    // 0.0x–0.5x band; at the one-decimal default these two are the same string, which
+    // erases the difference the figure is being read for.
+    //
+    // 0.16 and 0.24, not 0.15 and 0.24 — the obvious pair does not actually collide.
+    // 0.15 is a hair under 0.15 in binary64, so toFixed(1) rounds it *down* to "0.1"
+    // while 0.24 goes up to "0.2". Pick the pair by running the numbers, not by eye.
+    expect(rMultiple(0.16)).toBe("+0.2R");
+    expect(rMultiple(0.24)).toBe("+0.2R");
+    expect(rMultiple(0.16, { digits: 2 })).toBe("+0.16R");
+    expect(rMultiple(0.24, { digits: 2 })).toBe("+0.24R");
+  });
+
+  test("an unbounded multiple keeps the unit; a non-numeric one drops it", () => {
+    // The old bare `toFixed` printed "+InfinityR" here. `∞R` is a quantity; `—R` is not,
+    // so the negative and NaN cases render as the em dash alone.
+    expect(rMultiple(Number.POSITIVE_INFINITY)).toBe("∞R");
+    expect(rMultiple(Number.NEGATIVE_INFINITY)).toBe("—");
+    expect(rMultiple(Number.NaN)).toBe("—");
+  });
 });
 
 describe("compactCurrency", () => {

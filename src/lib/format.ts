@@ -55,8 +55,6 @@ export const percent = (value: number, opts: { sign?: boolean; digits?: number }
   return `${value < 0 ? "-" : "+"}${body}`;
 };
 
-export const rMultiple = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(1)}R`;
-
 /**
  * A dimensionless ratio — profit factor, Sharpe, win/loss, expectancy in R. Two
  * decimals, no unit, no sign forcing. Distinct from `currency` (which would stamp a
@@ -68,6 +66,37 @@ export const rMultiple = (value: number) => `${value > 0 ? "+" : ""}${value.toFi
 export const ratio = (value: number, opts: { digits?: number } = {}) => {
   if (!Number.isFinite(value)) return value > 0 ? "∞" : "—";
   return value.toFixed(opts.digits ?? 2);
+};
+
+/**
+ * A risk multiple — a result expressed in units of the risk taken, signed and suffixed
+ * `R`. One decimal by default, which is the right resolution for a single trade's result
+ * or an accumulated net R: those live in whole-R territory, where a second decimal is
+ * noise.
+ *
+ * `digits` exists because expectancy does not live there. Expectancy in R is an average,
+ * so it sits in the 0.0x–0.5x band where one decimal prints +0.16R and +0.24R as the same
+ * string — collapsing the difference the figure is read for. Three separate route files
+ * had each grown a private two-decimal copy of this function for exactly that reason, and
+ * a fourth (`chart.ts`'s `formatR`) is byte-equivalent to `{ digits: 2 }`. A local copy is
+ * how a formatter drifts: the same expectancy currently reads +0.16R on a backtest page
+ * and +0.2R on the strategy page that owns it, because those two call sites disagree
+ * about digits rather than about the number.
+ *
+ * Digits and non-finite handling both delegate to `ratio`, so an unbounded input prints
+ * `∞R` instead of the `+InfinityR` a bare `toFixed` produced — and a negative non-finite
+ * prints a bare em dash, because `—R` is not a quantity. Only the leading `+` and the `R`
+ * are added here.
+ *
+ * Still to align, and deliberately not touched in this commit: `strategies.$strategyId`
+ * and `coachService` render `stats.expectancyR` at the one-decimal default. Both files
+ * carry unstaged work by other authors, so switching them to `{ digits: 2 }` belongs with
+ * whoever lands those.
+ */
+export const rMultiple = (value: number, opts: { digits?: number } = {}) => {
+  const body = ratio(value, { digits: opts.digits ?? 1 });
+  if (!Number.isFinite(value)) return body === "∞" ? "∞R" : body;
+  return `${value > 0 ? "+" : ""}${body}R`;
 };
 
 /**
