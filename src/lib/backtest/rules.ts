@@ -28,7 +28,19 @@
  */
 
 import type { Session, SkippedCondition, StrategyCondition } from "../types";
-import { atr, ema, previousDayLevels, rollingHigh, rollingLow, rsi, sma } from "./indicators";
+import {
+  atr,
+  bollinger,
+  ema,
+  macd,
+  previousDayLevels,
+  rollingHigh,
+  rollingLow,
+  rsi,
+  sma,
+  type BollingerBands,
+  type MacdSeries,
+} from "./indicators";
 
 /** The bars a run is evaluated against, in the column layout the engine uses. */
 export interface Bars {
@@ -50,6 +62,8 @@ export interface Bars {
  */
 export class SeriesCache {
   private readonly cache = new Map<string, number[]>();
+  private readonly macdCache = new Map<string, MacdSeries>();
+  private readonly bollingerCache = new Map<string, BollingerBands>();
   private prevDay: { prevHigh: number[]; prevLow: number[] } | null = null;
 
   /**
@@ -84,6 +98,22 @@ export class SeriesCache {
     return this.memo(`atr:${period}`, () =>
       atr(this.bars.high, this.bars.low, this.bars.close, period),
     );
+  }
+  macd(fast = 12, slow = 26, signal = 9) {
+    const key = `macd:${fast}:${slow}:${signal}`;
+    const hit = this.macdCache.get(key);
+    if (hit) return hit;
+    const built = macd(this.bars.close, fast, slow, signal);
+    this.macdCache.set(key, built);
+    return built;
+  }
+  bollinger(period = 20, multiplier = 2) {
+    const key = `bb:${period}:${multiplier}`;
+    const hit = this.bollingerCache.get(key);
+    if (hit) return hit;
+    const built = bollinger(this.bars.close, period, multiplier);
+    this.bollingerCache.set(key, built);
+    return built;
   }
   rollingHigh(period: number) {
     return this.memo(`rh:${period}`, () => rollingHigh(this.bars.high, period));
@@ -313,6 +343,50 @@ function resolveOperand(raw: string, cache: SeriesCache): Operand | null {
     const values = cache.atr(Number(atrMultiple[2] ?? 14));
     const mult = Number(atrMultiple[1]);
     return { at: (i) => (values[i] ?? NaN) * mult, label: text, constant: false };
+  }
+
+  // MACD and its two derived lines, each a series in its own right. Read separately
+  // so "MACD crosses above signal" resolves both sides here and the generic crossover
+  // operator does the comparison — the same path EMA-vs-EMA already takes. Optional
+  // "(12,26,9)" parameters; a bare "MACD" is the line, "signal"/"histogram" the rest.
+  const macdMatch =
+    /^macd(?:\s*\(?\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)?)?(?:\s*(signal(?:\s*line)?|line|histogram|hist))?$/.exec(
+      key,
+    );
+  if (macdMatch) {
+    const fast = Number(macdMatch[1] ?? 12);
+    const slow = Number(macdMatch[2] ?? 26);
+    const sig = Number(macdMatch[3] ?? 9);
+    const params = macdMatch[1] ? `(${fast},${slow},${sig})` : "";
+    const part = macdMatch[4] ?? "";
+    const m = cache.macd(fast, slow, sig);
+    if (/^signal/.test(part)) return series(m.signal, `MACD signal${params}`);
+    if (/^hist/.test(part)) return series(m.histogram, `MACD histogram${params}`);
+    return series(m.macd, `MACD${params}`);
+  }
+  // "signal" or "signal line" on its own is the MACD signal — the only signal line
+  // this app draws, and the right-hand side "MACD crosses above signal" needs.
+  if (/^signal(?:\s*line)?$/.test(key)) return series(cache.macd().signal, "MACD signal");
+
+  // Bollinger Bands: upper, middle (basis) or lower. "BB upper", "bollinger lower",
+  // "upper band", "bollinger(20,2) upper". A bare "bollinger" is the middle band,
+  // which is what "price crosses the bollinger" conventionally means.
+  const bbMatch =
+    /^(?:bb|bollinger(?:\s*bands?)?)(?:\s*\(?\s*(\d+)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)?)?(?:\s*(upper|top|middle|mid|basis|lower|bottom))?$/.exec(
+      key,
+    );
+  const bbAlt = bbMatch
+    ? null
+    : /^(upper|top|middle|mid|basis|lower|bottom)\s*(?:bollinger\s*)?band$/.exec(key);
+  if (bbMatch || bbAlt) {
+    const period = Number(bbMatch?.[1] ?? 20);
+    const mult = Number(bbMatch?.[2] ?? 2);
+    const side = bbMatch?.[3] ?? bbAlt?.[1] ?? "middle";
+    const b = cache.bollinger(period, mult);
+    const suffix = `(${period}, ${mult}σ)`;
+    if (/^(upper|top)$/.test(side)) return series(b.upper, `Bollinger upper ${suffix}`);
+    if (/^(lower|bottom)$/.test(side)) return series(b.lower, `Bollinger lower ${suffix}`);
+    return series(b.middle, `Bollinger middle ${suffix}`);
   }
 
   // Indicators, in either order: "RSI(14)", "EMA 200", "20 EMA", "50 SMA".

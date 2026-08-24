@@ -60,6 +60,22 @@ export {
   type ConnectMtInput,
   type SyncOutcome,
 } from "@/lib/services/brokerService";
+export {
+  integrationService,
+  IntegrationError,
+  capabilityDescriptions,
+  capabilityLabels,
+  datasetLabels,
+  historyHorizonLabel,
+  syncPhaseLabel,
+  type AccountDataSnapshot,
+  type ConnectInput,
+  type ConnectResult,
+  type RunJobsResult,
+  type SyncEnqueued,
+  type SyncInput,
+  type VerifyResult,
+} from "@/lib/services/integrationService";
 
 export interface ParsedStrategyDraft {
   name: string;

@@ -887,6 +887,16 @@ export interface SyncProgress {
 }
 
 /**
+ * Which auth flow a provider's connect UI runs.
+ *
+ * Mirrors `AuthKind` in `supabase/functions/integrations/core/capabilities.ts`. Every
+ * kind but `oauth2` renders the generated form from `authFields`; `oauth2` redirects.
+ * No registered provider declares `oauth2` today, so that branch is unreachable until
+ * one does — see `docs/integrations/adding-a-provider.md`.
+ */
+export type AuthKind = "hmac" | "ed25519" | "oauth2" | "bearer" | "bridge";
+
+/**
  * One credential input on the connect form.
  *
  * The form is generated from these, never written per provider. `type` is only
@@ -940,6 +950,16 @@ export interface PublicDescriptor {
   /** Known limitations, in prose, addressed to a trader. */
   notes: string;
   configured: boolean;
+  /**
+   * Which auth flow the connect UI should run: a generated form, or a redirect.
+   *
+   * Read this rather than inferring the flow from an empty `authFields`. The absence
+   * of fields is a proxy for the real answer and diverges from it the moment a
+   * form-based provider legitimately declares none.
+   */
+  authKind: AuthKind;
+  /** Where the trader creates the credential, for the link beside the form. */
+  createKeyUrl: string | null;
 }
 
 /**

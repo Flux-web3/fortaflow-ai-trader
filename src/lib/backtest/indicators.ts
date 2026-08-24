@@ -125,6 +125,121 @@ export function atr(high: number[], low: number[], close: number[], period = 14)
   return out;
 }
 
+/** The three series a MACD is read as. */
+export interface MacdSeries {
+  /** Fast EMA minus slow EMA. */
+  macd: number[];
+  /** EMA of the MACD line — what crossovers are measured against. */
+  signal: number[];
+  /** MACD minus signal: the histogram bars. */
+  histogram: number[];
+}
+
+/**
+ * MACD, with its signal line and histogram.
+ *
+ * The signal line is an EMA *of the MACD line*, and that is where the naive
+ * implementation goes wrong. The MACD line is NaN throughout its own warm-up, and
+ * `ema` seeds from the mean of its first `period` values — so feeding it a series
+ * that starts with 25 NaNs poisons the seed and returns NaN for every bar to the end
+ * of the history. Nothing errors; the strategy just never fires, and the trader is
+ * left looking at a backtest with no trades and no explanation.
+ *
+ * So the signal EMA is computed over the valid stretch alone and written back at its
+ * true offset. That also gives the right answer rather than merely a non-NaN one: the
+ * signal warms up `signalPeriod` bars after the MACD line does, which is exactly
+ * where a chart starts drawing it.
+ */
+export function macd(
+  values: number[],
+  fastPeriod = 12,
+  slowPeriod = 26,
+  signalPeriod = 9,
+): MacdSeries {
+  const n = values.length;
+  const blank = () => new Array<number>(n).fill(NaN);
+  const out: MacdSeries = { macd: blank(), signal: blank(), histogram: blank() };
+  if (fastPeriod < 1 || slowPeriod < 1 || signalPeriod < 1) return out;
+
+  const fast = ema(values, fastPeriod);
+  const slow = ema(values, slowPeriod);
+
+  // The first bar where both EMAs exist, found by looking rather than by assuming it
+  // is max(fast, slow) - 1: the arithmetic is right only while the history is longer
+  // than the slow period, and `ema` returns an all-NaN series when it is not.
+  let firstValid = -1;
+  for (let i = 0; i < n; i += 1) {
+    const f = fast[i]!;
+    const s = slow[i]!;
+    if (Number.isNaN(f) || Number.isNaN(s)) continue;
+    out.macd[i] = f - s;
+    if (firstValid < 0) firstValid = i;
+  }
+  if (firstValid < 0) return out;
+
+  const signal = ema(out.macd.slice(firstValid), signalPeriod);
+  for (let i = 0; i < signal.length; i += 1) {
+    const value = signal[i]!;
+    if (Number.isNaN(value)) continue;
+    const at = firstValid + i;
+    out.signal[at] = value;
+    out.histogram[at] = out.macd[at]! - value;
+  }
+  return out;
+}
+
+/** The three lines of a Bollinger Band. */
+export interface BollingerBands {
+  /** The `period` SMA the bands are drawn around. */
+  middle: number[];
+  /** Middle plus `multiplier` standard deviations. */
+  upper: number[];
+  /** Middle minus `multiplier` standard deviations. */
+  lower: number[];
+}
+
+/**
+ * Bollinger Bands: an SMA with a standard-deviation envelope.
+ *
+ * Population standard deviation — dividing by N, not by N-1. Statistically the
+ * sample form is the defensible one, but every charting package a trader could have
+ * written the rule against uses the population form, and on a 20-period band the two
+ * differ by about 2.6% of the band width. That is enough to change whether a close
+ * counted as outside the band, which is the entire content of the rule. Same reason
+ * `rsi` above uses Wilder smoothing: agreeing with the chart beats being purer.
+ */
+export function bollinger(values: number[], period = 20, multiplier = 2): BollingerBands {
+  const n = values.length;
+  const blank = () => new Array<number>(n).fill(NaN);
+  const out: BollingerBands = { middle: blank(), upper: blank(), lower: blank() };
+  if (period < 1) return out;
+
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0; i < n; i += 1) {
+    const value = values[i]!;
+    sum += value;
+    sumSq += value * value;
+    if (i >= period) {
+      const dropped = values[i - period]!;
+      sum -= dropped;
+      sumSq -= dropped * dropped;
+    }
+    if (i < period - 1) continue;
+
+    const mean = sum / period;
+    // Clamped at zero because the two terms are both large and nearly equal — on a
+    // window of near-identical closes their difference is made of rounding error, and
+    // a variance of -1e-12 would hand Math.sqrt a NaN for a band that is simply flat.
+    const variance = Math.max(0, sumSq / period - mean * mean);
+    const spread = multiplier * Math.sqrt(variance);
+    out.middle[i] = mean;
+    out.upper[i] = mean + spread;
+    out.lower[i] = mean - spread;
+  }
+  return out;
+}
+
 /**
  * Highest high over the previous `period` bars, excluding the current one.
  *

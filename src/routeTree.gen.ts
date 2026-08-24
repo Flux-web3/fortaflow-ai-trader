@@ -17,6 +17,8 @@ import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AccountsIndexRouteImport } from './routes/accounts.index'
 import { Route as AccountsCallbackRouteImport } from './routes/accounts.callback'
+import { Route as AccountsConnectRouteImport } from './routes/accounts.connect'
+import { Route as AccountsOauthRouteImport } from './routes/accounts.oauth'
 import { Route as AlertsIndexRouteImport } from './routes/alerts.index'
 import { Route as AlertsAlertIdRouteImport } from './routes/alerts.$alertId'
 import { Route as AlertsNewRouteImport } from './routes/alerts.new'
@@ -27,10 +29,13 @@ import { Route as BacktestsCompareRouteImport } from './routes/backtests.compare
 import { Route as BacktestsNewRouteImport } from './routes/backtests.new'
 import { Route as JournalIndexRouteImport } from './routes/journal.index'
 import { Route as JournalEntryIdRouteImport } from './routes/journal.$entryId'
+import { Route as JournalImportRouteImport } from './routes/journal.import'
 import { Route as JournalNewRouteImport } from './routes/journal.new'
 import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
 import { Route as StrategiesStrategyIdRouteImport } from './routes/strategies.$strategyId'
 import { Route as StrategiesNewRouteImport } from './routes/strategies.new'
+import { Route as AccountsConnectionsConnectionIdRouteImport } from './routes/accounts.connections.$connectionId'
+import { Route as BacktestsBacktestIdMonteCarloRouteImport } from './routes/backtests.$backtestId_.monte-carlo'
 import { Route as BacktestsBacktestIdStressTestRouteImport } from './routes/backtests.$backtestId_.stress-test'
 import { Route as StrategiesStrategyIdDnaRouteImport } from './routes/strategies.$strategyId_.dna'
 
@@ -72,6 +77,16 @@ const AccountsIndexRoute = AccountsIndexRouteImport.update({
 const AccountsCallbackRoute = AccountsCallbackRouteImport.update({
   id: '/accounts/callback',
   path: '/accounts/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountsConnectRoute = AccountsConnectRouteImport.update({
+  id: '/accounts/connect',
+  path: '/accounts/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountsOauthRoute = AccountsOauthRouteImport.update({
+  id: '/accounts/oauth',
+  path: '/accounts/oauth',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AlertsIndexRoute = AlertsIndexRouteImport.update({
@@ -124,6 +139,11 @@ const JournalEntryIdRoute = JournalEntryIdRouteImport.update({
   path: '/journal/$entryId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const JournalImportRoute = JournalImportRouteImport.update({
+  id: '/journal/import',
+  path: '/journal/import',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const JournalNewRoute = JournalNewRouteImport.update({
   id: '/journal/new',
   path: '/journal/new',
@@ -144,6 +164,18 @@ const StrategiesNewRoute = StrategiesNewRouteImport.update({
   path: '/strategies/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AccountsConnectionsConnectionIdRoute =
+  AccountsConnectionsConnectionIdRouteImport.update({
+    id: '/accounts/connections/$connectionId',
+    path: '/accounts/connections/$connectionId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const BacktestsBacktestIdMonteCarloRoute =
+  BacktestsBacktestIdMonteCarloRouteImport.update({
+    id: '/backtests/$backtestId_/monte-carlo',
+    path: '/backtests/$backtestId/monte-carlo',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const BacktestsBacktestIdStressTestRoute =
   BacktestsBacktestIdStressTestRouteImport.update({
     id: '/backtests/$backtestId_/stress-test',
@@ -164,6 +196,8 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/accounts/callback': typeof AccountsCallbackRoute
+  '/accounts/connect': typeof AccountsConnectRoute
+  '/accounts/oauth': typeof AccountsOauthRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -171,6 +205,7 @@ export interface FileRoutesByFullPath {
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
   '/journal/$entryId': typeof JournalEntryIdRoute
+  '/journal/import': typeof JournalImportRoute
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -179,6 +214,8 @@ export interface FileRoutesByFullPath {
   '/backtests/': typeof BacktestsIndexRoute
   '/journal/': typeof JournalIndexRoute
   '/strategies/': typeof StrategiesIndexRoute
+  '/accounts/connections/$connectionId': typeof AccountsConnectionsConnectionIdRoute
+  '/backtests/$backtestId/monte-carlo': typeof BacktestsBacktestIdMonteCarloRoute
   '/backtests/$backtestId/stress-test': typeof BacktestsBacktestIdStressTestRoute
   '/strategies/$strategyId/dna': typeof StrategiesStrategyIdDnaRoute
 }
@@ -190,6 +227,8 @@ export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/accounts/callback': typeof AccountsCallbackRoute
+  '/accounts/connect': typeof AccountsConnectRoute
+  '/accounts/oauth': typeof AccountsOauthRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -197,6 +236,7 @@ export interface FileRoutesByTo {
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
   '/journal/$entryId': typeof JournalEntryIdRoute
+  '/journal/import': typeof JournalImportRoute
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -205,6 +245,8 @@ export interface FileRoutesByTo {
   '/backtests': typeof BacktestsIndexRoute
   '/journal': typeof JournalIndexRoute
   '/strategies': typeof StrategiesIndexRoute
+  '/accounts/connections/$connectionId': typeof AccountsConnectionsConnectionIdRoute
+  '/backtests/$backtestId/monte-carlo': typeof BacktestsBacktestIdMonteCarloRoute
   '/backtests/$backtestId/stress-test': typeof BacktestsBacktestIdStressTestRoute
   '/strategies/$strategyId/dna': typeof StrategiesStrategyIdDnaRoute
 }
@@ -217,6 +259,8 @@ export interface FileRoutesById {
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/accounts/callback': typeof AccountsCallbackRoute
+  '/accounts/connect': typeof AccountsConnectRoute
+  '/accounts/oauth': typeof AccountsOauthRoute
   '/alerts/$alertId': typeof AlertsAlertIdRoute
   '/alerts/new': typeof AlertsNewRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -224,6 +268,7 @@ export interface FileRoutesById {
   '/backtests/compare': typeof BacktestsCompareRoute
   '/backtests/new': typeof BacktestsNewRoute
   '/journal/$entryId': typeof JournalEntryIdRoute
+  '/journal/import': typeof JournalImportRoute
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
@@ -232,6 +277,8 @@ export interface FileRoutesById {
   '/backtests/': typeof BacktestsIndexRoute
   '/journal/': typeof JournalIndexRoute
   '/strategies/': typeof StrategiesIndexRoute
+  '/accounts/connections/$connectionId': typeof AccountsConnectionsConnectionIdRoute
+  '/backtests/$backtestId_/monte-carlo': typeof BacktestsBacktestIdMonteCarloRoute
   '/backtests/$backtestId_/stress-test': typeof BacktestsBacktestIdStressTestRoute
   '/strategies/$strategyId_/dna': typeof StrategiesStrategyIdDnaRoute
 }
@@ -245,6 +292,8 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/settings'
     | '/accounts/callback'
+    | '/accounts/connect'
+    | '/accounts/oauth'
     | '/alerts/$alertId'
     | '/alerts/new'
     | '/auth/callback'
@@ -252,6 +301,7 @@ export interface FileRouteTypes {
     | '/backtests/compare'
     | '/backtests/new'
     | '/journal/$entryId'
+    | '/journal/import'
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -260,6 +310,8 @@ export interface FileRouteTypes {
     | '/backtests/'
     | '/journal/'
     | '/strategies/'
+    | '/accounts/connections/$connectionId'
+    | '/backtests/$backtestId/monte-carlo'
     | '/backtests/$backtestId/stress-test'
     | '/strategies/$strategyId/dna'
   fileRoutesByTo: FileRoutesByTo
@@ -271,6 +323,8 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/settings'
     | '/accounts/callback'
+    | '/accounts/connect'
+    | '/accounts/oauth'
     | '/alerts/$alertId'
     | '/alerts/new'
     | '/auth/callback'
@@ -278,6 +332,7 @@ export interface FileRouteTypes {
     | '/backtests/compare'
     | '/backtests/new'
     | '/journal/$entryId'
+    | '/journal/import'
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -286,6 +341,8 @@ export interface FileRouteTypes {
     | '/backtests'
     | '/journal'
     | '/strategies'
+    | '/accounts/connections/$connectionId'
+    | '/backtests/$backtestId/monte-carlo'
     | '/backtests/$backtestId/stress-test'
     | '/strategies/$strategyId/dna'
   id:
@@ -297,6 +354,8 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/settings'
     | '/accounts/callback'
+    | '/accounts/connect'
+    | '/accounts/oauth'
     | '/alerts/$alertId'
     | '/alerts/new'
     | '/auth/callback'
@@ -304,6 +363,7 @@ export interface FileRouteTypes {
     | '/backtests/compare'
     | '/backtests/new'
     | '/journal/$entryId'
+    | '/journal/import'
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
@@ -312,6 +372,8 @@ export interface FileRouteTypes {
     | '/backtests/'
     | '/journal/'
     | '/strategies/'
+    | '/accounts/connections/$connectionId'
+    | '/backtests/$backtestId_/monte-carlo'
     | '/backtests/$backtestId_/stress-test'
     | '/strategies/$strategyId_/dna'
   fileRoutesById: FileRoutesById
@@ -324,6 +386,8 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   SettingsRoute: typeof SettingsRoute
   AccountsCallbackRoute: typeof AccountsCallbackRoute
+  AccountsConnectRoute: typeof AccountsConnectRoute
+  AccountsOauthRoute: typeof AccountsOauthRoute
   AlertsAlertIdRoute: typeof AlertsAlertIdRoute
   AlertsNewRoute: typeof AlertsNewRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
@@ -331,6 +395,7 @@ export interface RootRouteChildren {
   BacktestsCompareRoute: typeof BacktestsCompareRoute
   BacktestsNewRoute: typeof BacktestsNewRoute
   JournalEntryIdRoute: typeof JournalEntryIdRoute
+  JournalImportRoute: typeof JournalImportRoute
   JournalNewRoute: typeof JournalNewRoute
   StrategiesStrategyIdRoute: typeof StrategiesStrategyIdRoute
   StrategiesNewRoute: typeof StrategiesNewRoute
@@ -339,6 +404,8 @@ export interface RootRouteChildren {
   BacktestsIndexRoute: typeof BacktestsIndexRoute
   JournalIndexRoute: typeof JournalIndexRoute
   StrategiesIndexRoute: typeof StrategiesIndexRoute
+  AccountsConnectionsConnectionIdRoute: typeof AccountsConnectionsConnectionIdRoute
+  BacktestsBacktestIdMonteCarloRoute: typeof BacktestsBacktestIdMonteCarloRoute
   BacktestsBacktestIdStressTestRoute: typeof BacktestsBacktestIdStressTestRoute
   StrategiesStrategyIdDnaRoute: typeof StrategiesStrategyIdDnaRoute
 }
@@ -399,6 +466,20 @@ declare module '@tanstack/react-router' {
       path: '/accounts/callback'
       fullPath: '/accounts/callback'
       preLoaderRoute: typeof AccountsCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/accounts/connect': {
+      id: '/accounts/connect'
+      path: '/accounts/connect'
+      fullPath: '/accounts/connect'
+      preLoaderRoute: typeof AccountsConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/accounts/oauth': {
+      id: '/accounts/oauth'
+      path: '/accounts/oauth'
+      fullPath: '/accounts/oauth'
+      preLoaderRoute: typeof AccountsOauthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/alerts/': {
@@ -471,6 +552,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof JournalEntryIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/journal/import': {
+      id: '/journal/import'
+      path: '/journal/import'
+      fullPath: '/journal/import'
+      preLoaderRoute: typeof JournalImportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/journal/new': {
       id: '/journal/new'
       path: '/journal/new'
@@ -499,6 +587,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StrategiesNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/accounts/connections/$connectionId': {
+      id: '/accounts/connections/$connectionId'
+      path: '/accounts/connections/$connectionId'
+      fullPath: '/accounts/connections/$connectionId'
+      preLoaderRoute: typeof AccountsConnectionsConnectionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/backtests/$backtestId_/monte-carlo': {
+      id: '/backtests/$backtestId_/monte-carlo'
+      path: '/backtests/$backtestId/monte-carlo'
+      fullPath: '/backtests/$backtestId/monte-carlo'
+      preLoaderRoute: typeof BacktestsBacktestIdMonteCarloRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/backtests/$backtestId_/stress-test': {
       id: '/backtests/$backtestId_/stress-test'
       path: '/backtests/$backtestId/stress-test'
@@ -524,6 +626,8 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   SettingsRoute: SettingsRoute,
   AccountsCallbackRoute: AccountsCallbackRoute,
+  AccountsConnectRoute: AccountsConnectRoute,
+  AccountsOauthRoute: AccountsOauthRoute,
   AlertsAlertIdRoute: AlertsAlertIdRoute,
   AlertsNewRoute: AlertsNewRoute,
   AuthCallbackRoute: AuthCallbackRoute,
@@ -531,6 +635,7 @@ const rootRouteChildren: RootRouteChildren = {
   BacktestsCompareRoute: BacktestsCompareRoute,
   BacktestsNewRoute: BacktestsNewRoute,
   JournalEntryIdRoute: JournalEntryIdRoute,
+  JournalImportRoute: JournalImportRoute,
   JournalNewRoute: JournalNewRoute,
   StrategiesStrategyIdRoute: StrategiesStrategyIdRoute,
   StrategiesNewRoute: StrategiesNewRoute,
@@ -539,6 +644,8 @@ const rootRouteChildren: RootRouteChildren = {
   BacktestsIndexRoute: BacktestsIndexRoute,
   JournalIndexRoute: JournalIndexRoute,
   StrategiesIndexRoute: StrategiesIndexRoute,
+  AccountsConnectionsConnectionIdRoute: AccountsConnectionsConnectionIdRoute,
+  BacktestsBacktestIdMonteCarloRoute: BacktestsBacktestIdMonteCarloRoute,
   BacktestsBacktestIdStressTestRoute: BacktestsBacktestIdStressTestRoute,
   StrategiesStrategyIdDnaRoute: StrategiesStrategyIdDnaRoute,
 }

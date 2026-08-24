@@ -1042,3 +1042,340 @@ costing me the most". Three outcomes, each meaning something different:
 If the answer quotes a number you cannot find anywhere in the app, that is a bug
 worth reporting rather than a quirk — the whole design exists to make that
 impossible.
+
+---
+
+## 7. Broker and exchange integrations (migration `0008`)
+
+Section 4 connects MetaTrader and cTrader through one function and two tables. This
+is the general version of that: a provider-agnostic sync engine with its own schema,
+its own queue and its own encrypted credential store. It runs **beside** 0006 rather
+than replacing it — 0008 does not drop, rename or alter a single object belonging to
+`0001`–`0007`, and `broker_connections`, `broker_trades` and `broker_credentials`
+keep working unchanged.
+
+### a. What migration `0008_integrations.sql` adds
+
+Eleven tables, in dependency order. Every one of them carries `user_id` referencing
+`auth.users (id) on delete cascade`, and `on delete cascade` runs the whole way down,
+so disconnecting is one `DELETE` of the `provider_connections` row.
+
+- **`provider_connections`** — one credential grant: `provider_id` (the descriptor
+  id, text rather than an enum so a new provider is a code deploy), `label`,
+  `status`, `environment`, `external_id`, `last_verified_at`, `last_error`.
+  Deliberately **not** unique on `(user_id, provider_id)`, because a trader may
+  legitimately hold two Binance keys and a unique key there would make connecting
+  the second silently overwrite the first.
+- **`provider_credentials`** — the sealed secret, keyed by `connection_id` as its
+  primary key: `ciphertext`, `iv`, `key_version` (checked against
+  `^[0-9a-f]{12}$`, no default) and an optional `expires_at` for OAuth. One row per
+  connection, not per account. RLS on, **no policy** — see subsection c.
+- **`provider_accounts`** — a tradable account inside a connection, plus its latest
+  snapshot as columns on the row (`balance`, `equity`, `leverage`, `margin_used`,
+  `margin_free`, `unrealised_pnl`, `observed_at`) rather than as a history table.
+  Every figure is nullable because some providers report balance without equity, and
+  reporting the balance twice under two labels would tell a trader they had no
+  floating loss. Unique on `(user_id, connection_id, external_id)`.
+- **`provider_instruments`** — the markets an account can trade: `provider_symbol`,
+  the normalised `symbol`, `base`/`quote`, `kind`, precisions and `min_quantity`.
+  Unique on `(user_id, account_id, provider_symbol)`.
+- **`provider_orders`** — intent. The provider's `external_id`, `side`, `"type"`
+  (quoted, because `type` is a keyword in enough dialects to make an unquoted
+  occurrence a coin flip), `status`, `quantity`, `filled_quantity`, prices and
+  `time_in_force`. `reduce_only` and `post_only` are nullable rather than defaulted
+  false, so "the provider does not expose this flag" stays distinguishable from "it
+  does and the answer was no". Unique on `(user_id, account_id, external_id)`.
+- **`provider_executions`** — fills, kept separate from orders because the two
+  disagree usefully: a cancelled order has no fill and one order can fill in eleven
+  pieces at eleven prices. `fee` is **signed**, negative when it cost the trader, so
+  that a maker rebate sums correctly. Unique on
+  `(user_id, account_id, external_id)` — the most important index in the file.
+- **`provider_positions`** — current exposure, present tense. Unique on
+  `(user_id, account_id, provider_symbol, side)`. `side` is in the key because a
+  hedge-mode futures account holds a long and a short on the same market at once,
+  and keying on the symbol alone would show one leg of a hedge as the whole
+  exposure. `external_id` is stored but is not part of the key, since most providers
+  give an open position no durable id.
+- **`provider_balances`** — one asset's balance in one account: `free`, `locked`,
+  `total`. `total` is stored as the provider reports it rather than computed as
+  `free + locked`, because on several exchanges it is not that sum. Unique on
+  `(user_id, account_id, asset)`.
+- **`provider_transactions`** — everything that moved money and was not a fill:
+  deposits, withdrawals, funding, interest, transfers, adjustments. The
+  discriminated union is flattened into one table with the per-kind columns
+  (`network`, `tx_id`, `funding_rate`, `from_account`, `to_account`, …) nullable,
+  because reconciling a balance reads the ledger as one stream ordered by time.
+  `amount` is **signed**. Unique on `(user_id, account_id, kind, external_id)` —
+  `kind` is in the key because providers draw ledger ids from per-endpoint
+  sequences, so a deposit and a funding payment can genuinely share the id `12345`.
+- **`provider_sync_jobs`** — the queue. `mode`, `scope`, `status`, `attempts`,
+  `locked_until`, `started_at`, `finished_at`, `window_from`/`window_to` and a
+  `payload`. `account_id` is nullable, because the first sync of a connection has to
+  discover the accounts before it can have one to work on. No unique constraint:
+  jobs are inserted, never upserted.
+- **`provider_sync_cursors`** — where the last durable write reached, per account and
+  per capability. The cursor is an opaque `text` owned by the adapter that produced
+  it: a Binance `fromId`, a Bybit `nextPageCursor` and an ISO instant are all valid
+  values, which is what lets one paging loop serve every provider. Unique on
+  `(user_id, account_id, capability)`.
+
+Alongside the tables the migration creates the enum types those columns use,
+indexes, `updated_at` triggers, and two SQL functions the queue needs because they
+cannot be expressed over REST: `provider_claim_sync_jobs()` and
+`provider_count_runnable_sync_jobs()`. `EXECUTE` on both is revoked from `PUBLIC`
+and granted to `service_role` only.
+
+**The unique constraints are the contract, not an afterthought.** Every synced row is
+written with `upsert`, never `insert`, because the incremental window deliberately
+re-reads days already pulled — a three-day overlap, since brokers book swap and
+commission after the fill. A conflict is therefore the _normal_ case, which means a
+wrong conflict key does not raise an error: it silently doubles a trader's trade
+history. Each key above matches `CONFLICT_KEYS` in
+`supabase/functions/integrations/repo/tables.ts` exactly, and the two must be changed
+together or not at all.
+
+Every key leads with `user_id` even where `account_id` alone would be unique. That is
+deliberate: the service-role key bypasses RLS, so `user_id` in the key means a row
+can only ever collide with a row belonging to the same trader, and a bug that
+confused two accounts inserts a duplicate rather than overwriting somebody else's
+history.
+
+### b. How to apply it
+
+From the project directory, one command:
+
+```bash
+bunx supabase db push
+```
+
+That is the whole step. It runs against the live project without Docker and without
+being asked for a database password. **Do not run `supabase config push`** — the
+project's auth configuration is managed in the dashboard and documented in the
+sections above, and pushing the config template would overwrite it with defaults.
+
+`db push` is safe to re-run. The migration is idempotent by construction, because it
+was written to be pasted into the SQL editor by hand and possibly twice: every table
+is `create table if not exists`, every index `create index if not exists`, every
+enum is wrapped in the `duplicate_object` handler that 0006 established, both
+functions are `create or replace`, and every policy is dropped before it is created.
+That last one matters more than it looks — see the next subsection.
+
+**`0008` was deliberately held back on 2026-08-22** — the file was moved out of
+`migrations/` for the duration of that push, because `db push` cannot apply a subset,
+and put back afterwards. It is therefore not in the "applied" list at the top of this
+file, and the next `db push` from this repository will apply it. Confirm afterwards the
+same way the rest of this file confirms: probe one of the new tables through PostgREST
+with the anon key and look for `[]` rather than `PGRST205`.
+
+### c. Row Level Security, including the table that deliberately has no policy
+
+All eleven tables have RLS enabled. Ten of them get exactly one policy, and it is the
+house idiom this project has used since 0006:
+
+```sql
+create policy "read own rows" on public.provider_executions
+  for select using ((select auth.uid()) = user_id);
+```
+
+The `select` wrapper is not decoration. Wrapped in a subquery the planner can hoist
+the call out of the per-row loop and evaluate it once per statement; written bare as
+`auth.uid() = user_id` it is a function call per row, which on a history table of a
+hundred thousand fills is the difference between a page that loads and one that times
+out. The two forms are otherwise identical in meaning.
+
+**The policies are `for select` only, including on `provider_connections`.** Nothing
+below the connection row is ever written by a browser: everything from
+`provider_accounts` down is a mirror of what the provider said happened, written
+exclusively by the Edge Function under the service-role key. Letting a client edit one
+would make the row disagree with the account it claims to reflect until the next sync
+silently overwrote the change, and would make a fabricated fill indistinguishable from
+a real one in the trader's own performance statistics. Connecting, verifying and
+disconnecting are all function-mediated, and `src/` contains no reference to any
+`provider_*` table, so nothing loses a capability.
+
+An earlier draft gave `provider_connections` a `for all` policy named `own rows`. The
+predicate held, so it was never a cross-tenant hole — but it let a client fabricate a
+row with `status = 'connected'` that never went through the connect flow. The
+migration still drops that policy by name, so a database carrying it from that draft
+is narrowed rather than left with both.
+
+#### `provider_credentials` has RLS enabled and no policy at all, and that is the point
+
+This is not an omission and it is not a to-do. With RLS on and no policy, every
+request carrying the publishable key — the key compiled into the JavaScript every
+visitor downloads — matches **zero rows for `select`, `insert`, `update` and `delete`
+alike**, including a request from the very user who owns the credential. No client can
+read a credential row under any circumstances. Only `service_role` bypasses RLS, and
+that key exists solely inside the `integrations` Edge Function.
+
+So: **adding a policy here is a security bug, not a loosening.** A change titled
+"add the missing RLS policy to provider_credentials" would look like tidying up and
+would make sealed API secrets and OAuth refresh tokens readable by anyone holding the
+publishable key alongside any session. The migration defends against this twice over.
+It drops any policy on the table by name every time it is applied, so one added by
+hand in the dashboard does not survive the next push; and §17 additionally runs
+`revoke all on public.provider_credentials from anon` and the same for
+`authenticated`, so that a future migration which adds a policy by accident still
+finds no table privilege underneath it to unlock.
+
+If you are reading a linter or advisor report that flags this table as "RLS enabled
+with no policies", that finding is correct and the design is intentional. Leave it.
+
+### d. The service-role key, and why tenancy is in the type system
+
+The function needs the service-role key for two things RLS makes impossible: opening
+a credential row on a table no policy admits, and draining a queue that spans every
+trader. The key bypasses RLS entirely — which means that inside this function
+`.eq("user_id", userId)` is the only thing separating one trader's history from
+another's, and a missing one is invisible in every functional test, because a test
+with a single user passes either way.
+
+`supabase/functions/integrations/repo/port.ts` answers that by making the choice
+unavoidable rather than conventional. The port's root interface offers no operations
+at all, only two ways to obtain a handle:
+
+```ts
+export interface Repo {
+  scoped(userId: string): ScopedRepo;
+  service(reason: string): ServiceRepo;
+}
+```
+
+- **`scoped(userId)`** is the request path. Every read and write through the handle is
+  filtered by the user id taken from the verified JWT, and every write is stamped with
+  it. It also owns the cursor operations (`cursor`, `setCursor`, `clearCursor`),
+  because a cursor belongs to one trader's account.
+- **`service(reason)`** is the cross-user handle, for the worker tick and nothing
+  else. `reason` names the operation and is required, so the escape hatch cannot be
+  reached without saying why in code a reviewer reads — and so its uses are
+  greppable. It carries the two queue operations, `claimJobs` and `countRunnable`,
+  and no cursor methods.
+
+The unscoped reach ends at the queue. Every job row carries its own `user_id`, and the
+worker re-enters `scoped()` with the id off the row before it touches any of that
+trader's data.
+
+Two further consequences worth knowing. The service-role key is read lazily by
+`repo/db.ts` rather than handed around in the config object, so a request path with no
+business bypassing RLS cannot accidentally hold it. And `selectOne` throws when its
+filter matched several rows rather than quietly taking the first, because two rows
+where one was expected means either a loose filter or a missing unique index, and the
+quiet version produces a wrong answer nobody can reproduce.
+
+The port exists for a second reason as well: nothing under `sync/**` may import
+supabase-js or touch `Deno`, so the engine can be tested under `bun` against an
+in-memory implementation of this same interface. `tests/architecture/testability.test.ts`
+enforces that by reading the source of every other file in the tree.
+
+### e. Environment variables the integration layer needs
+
+Read in one place, `supabase/functions/integrations/config.ts`, which is one of only
+three files in the tree permitted to touch `Deno`. `requireEnv` fails with a sentence
+naming the missing variable rather than sending `""` into a Supabase client and
+producing "unauthorized" from three layers down. Blank and whitespace-only values
+count as absent.
+
+| Variable                               | Required               | What it is for                                                                                                                                                   |
+| -------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SUPABASE_URL`                         | Yes — auto-injected    | The project the function talks to.                                                                                                                               |
+| `SUPABASE_ANON_KEY`                    | Yes — auto-injected    | The request-scoped client, which carries the caller's JWT and therefore their RLS.                                                                               |
+| `SUPABASE_SERVICE_ROLE_KEY`            | Yes — auto-injected    | The queue worker and the credential store. Bypasses RLS; read lazily by `repo/db.ts`.                                                                            |
+| `INTEGRATIONS_ENCRYPTION_KEY`          | **Yes — you must set** | Base64 of the 32-byte AES key that seals `provider_credentials`. No default, and none is possible.                                                               |
+| `INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS` | No                     | The outgoing key during a rotation, so credentials sealed under it still open.                                                                                   |
+| `INTEGRATIONS_ALLOWED_ORIGINS`         | For any browser caller | Comma-separated origins the function will return CORS headers for. Never `*`.                                                                                    |
+| `INTEGRATIONS_TIMEOUT_MS`              | No — defaults to 15000 | Per-request timeout for provider calls.                                                                                                                          |
+| `INTEGRATIONS_MAX_ATTEMPTS`            | No — defaults to 3     | Total attempts per provider request, including the first.                                                                                                        |
+| `METAAPI_TOKEN`                        | Only for MetaTrader    | The MetaApi bearer token. Named in the MetaTrader descriptor's `serverSecrets`, so the registry can report the provider as unconfigured without ever reading it. |
+
+`INTEGRATIONS_BUDGET_MS` (default `50000`) is also read: it is how long one invocation
+may spend before it stops starting new work and returns what it has, kept well inside
+the platform's own wall-clock limit because a job killed mid-write leaves a lease held
+and a cursor unadvanced. Raise it only if you know the platform limit it sits under.
+
+Three notes that are easy to get wrong:
+
+- **The three `SUPABASE_*` variables are injected into every Edge Function
+  automatically.** There is nothing to set and nothing to paste, exactly as in
+  section 4.
+- **An empty `INTEGRATIONS_ALLOWED_ORIGINS` is a valid deployment, not a broken one.**
+  An unrecognised origin gets no CORS headers at all — which the browser turns into a
+  refusal, rather than a 403 that confirms the endpoint exists. The empty list means
+  "no browser origin configured", which is correct for a deployment whose only caller
+  is the queue. It is also exactly what you will see if you forget to set it and then
+  wonder why the app cannot reach the function.
+- **Nothing is read at module scope.** An Edge Function isolate is reused across
+  invocations and survives a secrets update, so a value captured at boot can be hours
+  stale. `readConfig()` and `loadKeyring()` are called per request for that reason —
+  and `loadKeyring()` additionally must not be cached, because it zeroes the decoded
+  key material after use.
+
+### f. Scheduling the sync worker
+
+The queue is drained by one worker tick: `runJobs` in
+`supabase/functions/integrations/sync/jobs.ts`, reached over the wire as the
+`integrations` function's **`run-jobs`** action. A tick claims up to five jobs
+(`DEFAULT_MAX_JOBS`), runs them one after another rather than concurrently — five
+concurrent backfills is the reliable way to get five traders' API keys throttled at
+the same instant — wraps each job individually so one revoked key cannot take the
+other four down, and returns `{ ran, remaining, failed }`.
+
+**It is safe to call concurrently, by design rather than by luck.** Claiming is a
+single conditional write inside `claimJobs`, which takes the lease and selects the row
+in one statement (`provider_claim_sync_jobs()` in §16 of the migration). The row goes
+to whichever transaction gets there first; the loser sees a row that is no longer
+claimable and moves on. Two ticks that each selected `status = 'queued'` and then each
+wrote `running` would both run the whole backfill — every provider request doubled and
+two paging loops writing the same cursor row in an order neither controls.
+
+Every write a tick makes is additionally fenced on the lease it still holds, so a
+worker whose lease expired mid-job changes zero rows instead of overwriting the
+successor that took over.
+
+The lease is five minutes (`LEASE_MS`). That number is chosen against the failures
+either side of it: shorter, and a lease expires while the job is still legitimately
+working; longer, and a job killed by the platform's wall-clock limit sits unclaimable
+for that long, which the trader sees as a connection stuck at "syncing". Five minutes
+clears the Edge Function wall-clock ceiling, so no honest tick can outlive its own
+lease.
+
+**Schedule it about once a minute.** One minute is the granularity the five-minute
+lease was sized for: a job lost to a timeout is back in play within roughly one lease
+rather than one backfill. With `pg_cron` and `pg_net` enabled, that is one
+`cron.schedule` call in the SQL editor — a `net.http_post` to the function's URL with
+`{"action":"run-jobs"}` as the body, `'* * * * *'` as the schedule, and the
+authorization header it needs. Store the key it authenticates with in Vault rather
+than inlining it in the job definition, and confirm the enabled extensions and the
+exact call shape against Supabase's current cron documentation at deployment time —
+this repo contains no cron migration to copy from, so that call is something you write
+once and check.
+
+**The browser calls it too, and that is intended.** While a job is visibly running the
+app polls `run-jobs` from `src/lib/services/integrationService.ts`, precisely because a
+deployment whose cron runs once a minute would otherwise show a trader a progress bar
+that does not move for a minute. Two overlapping ticks are the normal case here, not a
+rare race, which is the whole reason for the lease.
+
+One caveat to check before relying on the schedule: the deployed router in
+`supabase/functions/integrations/index.ts` currently registers two actions,
+`providers` and `verify`. `run-jobs` is the wire contract the engine, the client and
+the migration are all written against, but it is not in `ROUTES` yet — so a cron job
+pointed at it today gets the router's "not something this function does" reply until
+the sync actions are registered. Verify with a manual call before scheduling one.
+
+### Checking it works
+
+| What to run                                                                       | What you should see                                                                                                             |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `bunx supabase db push` from the project directory                                | Every statement applied, and a second run reporting nothing left to do. `0008` is idempotent.                                   |
+| `curl` a `provider_executions?select=id&limit=1` with the anon key                | `[]` — the table resolved and RLS matched no rows for an anonymous caller. `PGRST205` means the migration is not applied.       |
+| The same probe against `provider_credentials`, signed in as a real user           | `[]`, always, for every caller. Anything else means a policy has been added and the credential store is exposed.                |
+| `select tablename, policyname from pg_policies where tablename like 'provider_%'` | Ten rows, all named `read own rows`, and **no row for `provider_credentials`**.                                                 |
+| `select relname, relrowsecurity from pg_class where relname like 'provider_%'`    | `relrowsecurity` true for all eleven.                                                                                           |
+| `POST` the function with `{"action":"providers"}` and a valid bearer token        | A descriptor per provider, each with a `configured` flag reflecting whether its `serverSecrets` are set on this deployment.     |
+| `POST` `{"action":"run-jobs"}`                                                    | `{ ran, remaining, failed }` once the action is registered; the router's "not something this function does" message until then. |
+| `POST` `{"action":"run-jobs"}` twice at the same instant                          | Two responses, and each job `ran` at most once across the pair. A doubled `ran` count means the lease is not holding.           |
+| `select status, count(*) from provider_sync_jobs group by status`                 | No row stuck in `running` with `locked_until` in the past for longer than a lease. One that is means no tick is reclaiming.     |
+
+If a freshly applied column or table still reports `PGRST204` or `PGRST205`, suspect
+PostgREST's schema cache before suspecting the migration — the same trap documented for
+`0005` above.

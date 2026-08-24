@@ -1,0 +1,493 @@
+/**
+ * The Edge Function entry point: HTTP in, HTTP out, and nothing else.
+ *
+ * Four responsibilities, and deliberately no fifth. It decides which action a request
+ * is asking for, establishes who is asking, turns a thrown `IntegrationError` into a
+ * status code and a sentence, and answers a preflight. It does not know what Binance
+ * is, does not sign anything, does not map a fill, and does not decide when to retry a
+ * job. Every one of those lives below the adapter seam where it can be tested without
+ * an HTTP request.
+ *
+ * It is one of the three files allowed to touch `Deno` and `@supabase/supabase-js`,
+ * and it uses that permission to do exactly one thing: assemble the ports and hand
+ * them down. Everything it constructs — the transport, the repo, the keyring, the
+ * clock — is passed as an argument from here on.
+ */
+
+import { createClient } from "npm:@supabase/supabase-js@2.112.3";
+
+import type { Repo } from "./repo/port.ts";
+import { supabaseRepo } from "./repo/db.ts";
+import { fetchTransport, isConfigured, readConfig, type IntegrationsConfig } from "./config.ts";
+import { retryingTransport } from "./core/http.ts";
+import type { Transport } from "./core/adapter.ts";
+import { badRequest, IntegrationError, isIntegrationError, redact, redactDeep } from "./core/errors.ts";
+import { providers } from "./providers/index.ts";
+import type { LimiterLike, LoggerLike } from "./sync/ports.ts";
+import { systemClock } from "./sync/ports.ts";
+import {
+  connectAction,
+  connectionsAction,
+  disconnectAction,
+  verifyAction,
+} from "./actions/connections.ts";
+import { oauthCallbackAction, oauthUrlAction } from "./actions/oauth.ts";
+import { reconcileAction, runJobsAction, syncAction, syncStatusAction } from "./actions/sync.ts";
+
+/* ------------------------------------------------------------------ */
+/* CORS                                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The headers a browser needs, for an origin we recognise.
+ *
+ * Never `*`. This function reads a trader's credentials and their entire trading
+ * history, and it authenticates with a bearer token the browser holds — so a wildcard
+ * origin combined with a token any page can replay is the difference between a
+ * same-origin app and one that any site can read from. An unrecognised origin gets no
+ * CORS headers at all, which the browser turns into a refusal, rather than a 403 that
+ * confirms the endpoint exists.
+ *
+ * An empty allow-list means "no browser origin configured", which is the correct
+ * default for a deployment whose only caller is the queue.
+ */
+function corsHeaders(origin: string | null, config: IntegrationsConfig): Record<string, string> {
+  if (origin === null || !config.allowedOrigins.includes(origin)) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-headers": "authorization, x-client-info, apikey, content-type",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-max-age": "86400",
+    vary: "origin",
+  };
+}
+
+/** A JSON response with the CORS headers already on it. */
+function json(body: unknown, status: number, cors: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors, "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Identity                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface Caller {
+  userId: string;
+  /** The caller's own JWT, so a request-scoped client can carry their RLS. */
+  token: string;
+}
+
+/**
+ * Who is asking, verified.
+ *
+ * WHY THIS VERIFIES RATHER THAN DECODING
+ * The tempting shortcut is to base64-decode the JWT payload and read `sub`, on the
+ * grounds that the platform already verified the signature when `verify_jwt` is on.
+ * That is true until someone deploys with `--no-verify-jwt` to debug something, at
+ * which point the shortcut is an authentication bypass: any string with a `sub` in it
+ * becomes any trader. `auth.getUser` costs one in-region round trip and does not have
+ * that failure mode, and the id it returns is what `ScopedRepo` binds every query to.
+ */
+async function identify(request: Request, config: IntegrationsConfig): Promise<Caller> {
+  const header = request.headers.get("authorization") ?? "";
+  const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
+  if (token === "") {
+    throw new IntegrationError("auth", "You need to be signed in to do this.", {
+      retryable: false,
+    });
+  }
+
+  const client = createClient(config.supabaseUrl, config.anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { authorization: `Bearer ${token}` } },
+  });
+
+  const { data, error } = await client.auth.getUser(token);
+  if (error || !data.user) {
+    throw new IntegrationError("auth", "That sign-in has expired. Sign in again.", {
+      retryable: false,
+    });
+  }
+  return { userId: data.user.id, token };
+}
+
+/* ------------------------------------------------------------------ */
+/* Error shaping                                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Which status an `ErrorKind` is worth to a browser.
+ *
+ * `permission` is 403 and `auth` is 401 because the app does different things with
+ * them: one asks the trader to sign in again, the other tells them their exchange key
+ * lacks a read permission. `rateLimit` is 429 with the wait, so the client can show
+ * "picking up again shortly" instead of an error. Everything transient is 503, which
+ * is the honest answer to "the provider is down" and the one a retrying client already
+ * understands.
+ */
+const STATUS: Record<string, number> = {
+  auth: 401,
+  permission: 403,
+  notSupported: 400,
+  badRequest: 400,
+  dataIntegrity: 422,
+  rateLimit: 429,
+  timeout: 504,
+  network: 503,
+  providerDown: 503,
+  unknown: 500,
+};
+
+/**
+ * A thrown value as the response the trader's browser gets.
+ *
+ * Two properties matter. The message is the one the error was constructed with, which
+ * `core/errors.ts` wrote as a sentence for a person rather than a code for a log — and
+ * it is redacted on the way out regardless, because an adapter that put a provider's
+ * echo of a request into a message must not be the reason a key appears in a browser's
+ * network tab. And an error that is *not* an `IntegrationError` is never shown: an
+ * unexpected `TypeError` is our bug, its message describes our internals, and the
+ * trader gets a sentence saying so while the detail goes to the log.
+ */
+function errorResponse(
+  error: unknown,
+  cors: Record<string, string>,
+  log: (message: string, fields?: unknown) => void,
+): Response {
+  if (isIntegrationError(error)) {
+    const status = STATUS[error.kind] ?? 500;
+    log("integration error", {
+      kind: error.kind,
+      status,
+      providerId: error.providerId,
+      providerCode: error.providerCode,
+      retryable: error.retryable,
+    });
+    return json(
+      {
+        error: {
+          kind: error.kind,
+          message: redact(error.message),
+          retryable: error.retryable,
+          ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+        },
+      },
+      status,
+      error.retryAfterMs === undefined
+        ? cors
+        : { ...cors, "retry-after": String(Math.ceil(error.retryAfterMs / 1000)) },
+    );
+  }
+
+  log("unhandled error in integrations function", {
+    detail: redact(error instanceof Error ? error.message : String(error)),
+    stack: error instanceof Error ? error.stack : undefined,
+  });
+  return json(
+    {
+      error: {
+        kind: "unknown",
+        message: "Something went wrong at our end. Nothing was changed, and this has been logged.",
+        retryable: true,
+      },
+    },
+    500,
+    cors,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Routing                                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * What a handler is given: the caller, the config, the ports, and the parsed body.
+ *
+ * A handler receives `transport` as a factory rather than as a value because the
+ * limiter is per provider — one budget per exchange, not one per function — and the
+ * handler is the first place that knows which provider a request is about.
+ */
+export interface RouteContext {
+  request: Request;
+  caller: Caller;
+  config: IntegrationsConfig;
+  repo: Repo;
+  body: Record<string, unknown>;
+  log: LoggerLike;
+  /** A transport with this deployment's timeout, retry policy and the given limiter. */
+  transportFor(options: { providerId: string; limiter?: LimiterLike }): Transport;
+}
+
+export type Handler = (context: RouteContext) => Promise<unknown>;
+
+/**
+ * The actions this function answers, by name.
+ *
+ * A flat table rather than a `switch`, so that the sync engine registers `sync` and
+ * `worker` by adding an entry here and does not have to touch CORS, identity or error
+ * shaping to do it. A handler returns a value and throws an `IntegrationError`; it
+ * never builds a `Response`, which is what keeps the error contract in one place.
+ */
+export const ROUTES: Record<string, Handler> = {
+  /**
+   * Everything the connect screen needs to render itself, for every provider.
+   *
+   * The `authFields` in here are what generates the form, which is the frontend's half
+   * of the no-provider-conditionals rule: a seventh provider gets a working form
+   * without a component being touched.
+   */
+  providers: () =>
+    Promise.resolve({ providers: providers.publicDescriptors(isConfigured) }),
+
+  /**
+   * Hand over a credential: check it against the provider, then store it sealed.
+   *
+   * The check runs before the first write and the whole thing rolls back if any of the
+   * three writes fails, so the state this cannot leave behind is a connection that reads
+   * as connected with no working credential behind it.
+   */
+  connect: connectAction,
+
+  /**
+   * Every connection this trader has, with accounts, balances and open positions.
+   *
+   * Reaches no provider and decrypts nothing — it renders what is already stored, in five
+   * queries however many connections there are.
+   */
+  connections: connectionsAction,
+
+  /**
+   * Check a credential and report what it can see.
+   *
+   * Answers for a stored connection given `{connectionId}`, and for a credential that has
+   * not been stored yet given `{provider, credentials}`. The second form is what the
+   * connect wizard uses to tell a trader they mistyped a secret before a row exists, and
+   * to refuse a key carrying withdrawal rights before it has ever been written down.
+   */
+  verify: verifyAction,
+
+  /**
+   * Remove a connection. `purge` decides whether the history goes with it.
+   *
+   * Without `purge`, the credential is deleted and the trades stay — revoking a key and
+   * erasing a journal are not the same request, so the safe reading is the default and the
+   * destructive one has to be asked for.
+   */
+  disconnect: disconnectAction,
+
+  /**
+   * Queue a sync for a connection, or for one account under it.
+   *
+   * Returns as soon as the rows are written and does not wait for the import. A first
+   * backfill reads years of history across several paginated endpoints and would outlive
+   * any request timeout; the trader watches `sync-status` instead, which is why the
+   * frozen response is a job id rather than a result.
+   */
+  sync: syncAction,
+
+  /**
+   * The state of a trader's sync jobs.
+   *
+   * Polled every few seconds while a spinner is up, so it is deliberately the cheapest
+   * action here: one indexed read, no provider call, no credential.
+   */
+  "sync-status": syncStatusAction,
+
+  /**
+   * Drain the queue: claim what is runnable, run it until the budget is spent, report
+   * what is left.
+   *
+   * The only action that reaches across traders, and it does so through a lease rather
+   * than a read-then-update, so two callers cannot take the same job. Every read of a
+   * trader's data inside it is re-scoped to the `user_id` on the job row — see
+   * `contextForUser` in `actions/sync.ts`, which is where that boundary is enforced.
+   */
+  "run-jobs": runJobsAction,
+
+  /**
+   * Compare what we stored against what the provider reports today.
+   *
+   * Separate from `sync` because it answers a different question. A sync that succeeded
+   * still leaves the possibility that a page was silently short or a fill arrived after
+   * the cursor moved past it, and no amount of green job rows detects that — only asking
+   * the provider again and counting does.
+   */
+  reconcile: reconcileAction,
+
+  /**
+   * The two redirect actions, which currently refuse.
+   *
+   * Registered rather than omitted on purpose. Without an entry here the router answers
+   * `"oauth-url" is not something this function does`, which reads as a broken
+   * deployment; the handlers say instead that this provider is connected with an API key
+   * and the form is the way in. See `actions/oauth.ts` for what building the real flow
+   * requires — no registered provider declares `oauth2`, so none of it is guessed.
+   */
+  "oauth-url": oauthUrlAction,
+  "oauth-callback": oauthCallbackAction,
+};
+
+/* ------------------------------------------------------------------ */
+/* Wiring                                                              */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The body validators used to live here as private functions. They moved to
+ * `actions/validate.ts` when the handlers moved out of this file, because two copies of
+ * "what counts as a valid connectionId" is how the message a trader reads starts
+ * depending on which action they happened to call.
+ */
+
+/**
+ * Every environment variable name some registered provider declares as its own.
+ *
+ * The bridge between the registry and `readConfig`, which deliberately does not import
+ * the registry — see `readServerSecrets` in `config.ts` for why. Deduplicated because
+ * two providers may legitimately share a server secret, and `readConfig` would
+ * otherwise read the same variable twice.
+ */
+function declaredServerSecrets(): string[] {
+  const names = new Set<string>();
+  for (const descriptor of providers.descriptors()) {
+    for (const name of descriptor.auth.serverSecrets) names.add(name);
+  }
+  return [...names];
+}
+
+/**
+ * A JSON body, or an empty object for a GET. Malformed JSON is a `badRequest`.
+ */
+async function readBody(request: Request): Promise<Record<string, unknown>> {
+  if (request.method === "GET" || request.method === "HEAD") return {};
+  const text = await request.text();
+  if (text.trim() === "") return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw badRequest("The request body was not valid JSON.");
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw badRequest("The request body must be a JSON object.");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
+ * Which action a request is asking for.
+ *
+ * Read from the last path segment, falling back to an `action` field in the body, so
+ * that both `POST /integrations/verify` and `POST /integrations` with
+ * `{"action":"verify"}` work. The second form is what `supabase.functions.invoke()`
+ * produces without extra configuration, and requiring the first would mean every call
+ * site in the app spelling out a URL.
+ */
+function readAction(request: Request, body: Record<string, unknown>): string {
+  const segments = new URL(request.url).pathname.split("/").filter((part) => part !== "");
+  const last = segments.at(-1);
+  if (last !== undefined && last !== "integrations" && ROUTES[last] !== undefined) return last;
+  const fromBody = body["action"];
+  if (typeof fromBody === "string" && fromBody.trim() !== "") return fromBody.trim();
+  return last ?? "";
+}
+
+/* ------------------------------------------------------------------ */
+/* Logging                                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A structured logger over `console`, with every field redacted on the way out.
+ *
+ * `redactDeep` runs here rather than at each call site because a rule that depends on
+ * six adapters remembering it is a rule that holds until the first time somebody logs
+ * a response body to debug a mapping. Redacting centrally means the worst case is an
+ * over-redacted log line instead of a key in a log aggregator that retains for a year.
+ */
+function requestLogger(fields: Record<string, unknown>): LoggerLike {
+  const emit = (level: string, message: string, extra?: unknown): void => {
+    const line = JSON.stringify({
+      level,
+      message,
+      ...fields,
+      ...(extra === undefined ? {} : { fields: redactDeep(extra) }),
+    });
+    if (level === "error") console.error(line);
+    else if (level === "warn") console.warn(line);
+    else console.log(line);
+  };
+  return {
+    debug: (message, extra) => emit("debug", message, extra),
+    info: (message, extra) => emit("info", message, extra),
+    warn: (message, extra) => emit("warn", message, extra),
+    error: (message, extra) => emit("error", message, extra),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* The handler                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One request, start to finish.
+ *
+ * Exported separately from `Deno.serve` so that the routing, the identity check and the
+ * error shaping can be exercised by a test that constructs a `Request` — the only part
+ * of this file that is worth testing, and the part that would otherwise be reachable
+ * only by deploying.
+ */
+export async function handleRequest(request: Request): Promise<Response> {
+  let cors: Record<string, string> = {};
+  const log = requestLogger({ requestId: crypto.randomUUID() });
+
+  try {
+    const config = readConfig(declaredServerSecrets());
+    cors = corsHeaders(request.headers.get("origin"), config);
+
+    // Answered before authentication, because a preflight never carries the
+    // Authorization header: rejecting it as unauthenticated fails every browser call.
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+
+    const body = await readBody(request);
+    const action = readAction(request, body);
+    const handler = ROUTES[action];
+    if (handler === undefined) {
+      throw badRequest(
+        `"${action}" is not something this function does. It answers: ${Object.keys(ROUTES).sort().join(", ")}.`,
+      );
+    }
+
+    const caller = await identify(request, config);
+    const repo = supabaseRepo(
+      createClient(config.supabaseUrl, config.serviceRoleKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      }),
+    );
+
+    const result = await handler({
+      request,
+      caller,
+      config,
+      repo,
+      body,
+      log,
+      transportFor: ({ providerId, limiter }) =>
+        retryingTransport(fetchTransport(), {
+          clock: systemClock,
+          limiter,
+          log,
+          providerId,
+          timeoutMs: config.timeoutMs,
+          maxAttempts: config.maxAttempts,
+        }),
+    });
+
+    return json(result, 200, cors);
+  } catch (error) {
+    return errorResponse(error, cors, (message, fields) => log.error(message, fields));
+  }
+}
+
+Deno.serve(handleRequest);
