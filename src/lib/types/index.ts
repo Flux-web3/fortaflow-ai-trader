@@ -192,12 +192,24 @@ export interface BacktestBar {
 /**
  * One completed trade.
  *
- * The first nine fields are columns in `backtest_trades` and predate the chart work;
- * everything optional below is produced by the engine in memory and is NOT persisted
- * yet, so a trade re-read from Supabase has the nine and none of the rest. Treat every
- * optional field as absent rather than as "0" — a run stored before this existed is
+ * The first nine fields are columns in `backtest_trades` and predate the chart work.
+ * Everything optional below is produced by the engine in memory, and since 0011 four of
+ * them are stored too — so "optional" no longer means one thing, and a consumer that
+ * treats it as one will be wrong about at least one case:
+ *
+ *   - `exitTime`, `stopPrice`, `targetPrice`, `units` are columns as of 0011. Present on
+ *     any run backtested since it was applied, absent on every run stored before, because
+ *     those columns are nullable and there was no honest value to backfill them with.
+ *   - `entryTime` is always present on a trade read back, filled from `traded_at` — the
+ *     two are the same instant, which is why 0011 adds no column for it.
+ *   - `entryIndex` / `exitIndex` are never stored, deliberately. They index the `bars`
+ *     array of the run that produced them, and that array is not persisted, so a stored
+ *     value would keep looking valid while pointing at the wrong bar.
+ *
+ * Treat every optional field as absent rather than as "0" — a run stored before 0011 is
  * still a valid run, and the result page has to render it without markers rather than
- * placing them at price zero on 1 January 1970.
+ * placing them at price zero on 1 January 1970. `toBacktestTrade` omits the keys entirely
+ * rather than setting them to undefined, so `in` and `?.` both give the right answer.
  */
 export interface BacktestTrade {
   id: string;
@@ -232,7 +244,7 @@ export interface BacktestTrade {
    * which end of the trade it marks.
    */
   entryTime?: string;
-  /** The bar the exit filled on, ISO. Absent on trades stored before this existed. */
+  /** The bar the exit filled on, ISO. A column as of 0011; absent on runs stored before. */
   exitTime?: string;
   /**
    * Index of the entry and exit bars into the `bars` array on the same run's result.
