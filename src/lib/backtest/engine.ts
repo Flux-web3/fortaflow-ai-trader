@@ -25,8 +25,16 @@
  * WHAT THE RESULT CARRIES BESIDES METRICS
  * `diagnostics` — the rules that were skipped as untestable, the defaults that got
  * substituted for unparseable stops, the costs assumed, whether the direction was
- * declared or inferred. A profit factor with no provenance is a rumour; the UI shows
- * these next to the number.
+ * declared or inferred, and `engineVersion`. A profit factor with no provenance is a
+ * rumour; the UI shows these next to the number.
+ *
+ * `bars` — the price series the run replayed, and on each trade the timestamps, bar
+ * indices, stop, target and size behind it. All of it was already computed to produce
+ * the metrics and all of it used to be thrown away at the return statement, which left
+ * the result page able to report that a strategy made 84 trades but unable to show
+ * where any of them happened. The trade fields are optional on the type because they
+ * are new and `BacktestTrade` is a persisted row; a run this engine produces always
+ * fills them.
  *
  * Pure by construction: types and sibling modules only. No fetch, no Supabase, no
  * DOM, no clock. That is what lets the same code run in the browser tab now and in a
@@ -34,6 +42,7 @@
  */
 
 import type {
+  BacktestBar,
   BacktestDiagnostics,
   BacktestTrade,
   EquityPoint,
@@ -64,7 +73,30 @@ import {
   type CompiledCondition,
 } from "./rules";
 
-export type { BacktestDiagnostics } from "../types";
+export type { BacktestBar, BacktestDiagnostics } from "../types";
+
+/**
+ * The engine build, recorded on every run's diagnostics.
+ *
+ * Reproducibility is the product requirement this exists for: a stored backtest has to
+ * be re-derivable, and it is not re-derivable from the strategy definition and the price
+ * data alone — the same rules over the same bars give different trades under different
+ * fill, cost and stop-management arithmetic. Without a version stamp there is no way to
+ * tell a strategy that changed from an engine that changed, and the first time the two
+ * are confused someone re-tunes a working strategy against a bug fix.
+ *
+ * BUMP THIS when a change to this file, `exits.ts`, `rules.ts`, `indicators.ts`,
+ * `instrument.ts` or `metrics.ts` could make an existing run produce different numbers.
+ * Minor for a change in output, patch for one that provably cannot alter any result
+ * (new fields, comments, refactors). Adding the chart fields below is a minor bump and
+ * not a major one on purpose: nothing existing changed value, the result only carries
+ * more of what was already computed.
+ *
+ * It is not derived from package.json. The app version moves for reasons that have
+ * nothing to do with the arithmetic — a button colour would invalidate every stored
+ * run's provenance — and this has to move only when the numbers can.
+ */
+export const ENGINE_VERSION = "1.1.0";
 
 /** A run that cannot produce a meaningful answer, with a reason a trader can act on. */
 export class BacktestError extends Error {
@@ -114,6 +146,30 @@ export interface BacktestRunResult {
   rDistribution: RBucket[];
   sessionBreakdown: { session: Session; trades: number; winRate: number; netR: number }[];
   diagnostics: BacktestDiagnostics;
+  /**
+   * The bars the run was evaluated against, oldest first and index-aligned with the
+   * `entryIndex`/`exitIndex` on every trade.
+   *
+   * ROW-ORIENTED, NOT THE ENGINE'S COLUMNAR `Bars`. The loop wants columns — it walks
+   * one field across thousands of bars and a columnar layout keeps that on one
+   * contiguous array — but every charting library this could plausibly feed
+   * (lightweight-charts, Recharts, visx, uPlot's data adapters) takes an array of
+   * objects, so exposing `Bars` would push a transposition into the render path where
+   * it would run on every re-render rather than once here. The transposition is the
+   * same cost either way; doing it in the engine puts it somewhere it happens once.
+   *
+   * The other reason is coupling. `Bars` is `rules.ts`'s internal shape, shared with
+   * `SeriesCache` and the compiled conditions. Returning it would make a UI component
+   * an importer of the rules module and would mean any future column added for the
+   * indicator machinery silently becomes part of the public result contract.
+   *
+   * This is a copy, not a view: the caller cannot corrupt the run's own bars, and the
+   * engine cannot be made to alias `input.candles`. At 12,000 bars it is roughly 1MB
+   * of objects, which is affordable in a tab and is why nothing persists it — this
+   * field exists to be drawn by the page that ran the backtest, and a run re-read from
+   * Supabase re-fetches the candles instead.
+   */
+  bars: BacktestBar[];
 }
 
 /** Columnar layout, because the loop touches one field across many bars, not one bar. */
@@ -137,6 +193,29 @@ function toBars(candles: Candle[]): Bars {
     bars.volume[i] = c[VOLUME];
   }
   return bars;
+}
+
+/**
+ * Transpose the replay bars back into one object per bar, for the chart.
+ *
+ * Built from `Bars` rather than from `candles` on purpose, even though the two hold the
+ * same numbers today. `Bars` is what the loop indexed and what every recorded bar index
+ * counts against, so deriving the chart series from it makes index alignment a property
+ * of the code rather than a coincidence that survives until someone makes `toBars` drop
+ * a malformed bar.
+ */
+function toChartBars(bars: Bars): BacktestBar[] {
+  const out = new Array<BacktestBar>(bars.time.length);
+  for (let i = 0; i < bars.time.length; i += 1) {
+    out[i] = {
+      time: bars.time[i]!,
+      open: bars.open[i]!,
+      high: bars.high[i]!,
+      low: bars.low[i]!,
+      close: bars.close[i]!,
+    };
+  }
+  return out;
 }
 
 const LONG_WORDS = /\b(long|buy|bull(ish)?|upside)\b/i;
@@ -175,6 +254,15 @@ interface Position {
   entryFill: number;
   /** Moves with a trailing or breakeven rule, so it is not the original stop. */
   stop: number;
+  /**
+   * The stop as it stood at entry, kept because `stop` above does not stay put.
+   *
+   * Held as a field rather than recomputed as `entryFill - dir * stopDist` at exit
+   * time so the recorded level and the level the position actually opened with come
+   * from one assignment. The recomputation is algebraically identical right now, which
+   * is exactly what makes it the kind of duplicate that stops being identical quietly.
+   */
+  initialStop: number;
   target: number;
   units: number;
   /** The original risk distance. R multiples stay anchored to it after trailing. */
@@ -348,12 +436,25 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     const pnl = gross - commission;
 
     equity += pnl;
+    /**
+     * Both bars are the ones the fills happened on, not the ones that decided them.
+     *
+     * Entry: `p.entryIndex` is the bar the position opened at the open of; the signal
+     * closed one bar earlier. Exit: `index` is the bar being managed in the loop, which
+     * is the bar whose range hit the stop or target, or whose close an exit rule fired
+     * on. In every path an exit is decided and filled on the same bar, so unlike the
+     * entry there is no one-bar offset to correct for here — a stop-out prints on the
+     * bar it was touched on. Getting the entry side wrong would draw every marker a bar
+     * early and imply a fill at a price nobody could have traded at yet.
+     */
+    const entryTime = new Date(bars.time[p.entryIndex]!).toISOString();
+    const exitTime = new Date(bars.time[index]!).toISOString();
     trades.push({
       id: `bt-${p.entryIndex}-${index}`,
       // Entry time, not exit. It is what the session and hour-of-day breakdowns are
       // asking about, and with one position at a time entry order equals exit order,
       // so the equity curve stays correctly sequenced either way.
-      date: new Date(bars.time[p.entryIndex]!).toISOString(),
+      date: entryTime,
       instrument,
       direction: p.dir > 0 ? "long" : "short",
       entry: Number(p.entryFill.toFixed(spec.precision)),
@@ -361,6 +462,18 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       rMultiple: Number(((p.dir * (exitFill - p.entryFill)) / p.stopDist).toFixed(2)),
       pnl: Number(pnl.toFixed(2)),
       session: primarySession(bars.time[p.entryIndex]!),
+      // Chart fields. Same instant as `date` for the entry — one variable, so they
+      // cannot drift apart.
+      entryTime,
+      exitTime,
+      entryIndex: p.entryIndex,
+      exitIndex: index,
+      // Rounded to the instrument's precision like `entry` and `exit`, so a chart
+      // plotting all four levels on one axis is not drawing a stop at ten decimal
+      // places beside an entry at two. `units` is left raw — see the type.
+      stopPrice: Number(p.initialStop.toFixed(spec.precision)),
+      targetPrice: Number(p.target.toFixed(spec.precision)),
+      units: p.units,
     });
     position = null;
 
@@ -394,11 +507,17 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       if (Number.isFinite(stopDist) && stopDist >= minStopDistance) {
         const units = (equity * riskPerTradePct) / 100 / stopDist;
         if (Number.isFinite(units) && units > 0) {
+          const stop = entryFill - dir * stopDist;
           position = {
             dir,
+            // `i`, not `i - 1`: this is the bar the fill happened on. The signal closed
+            // on `i - 1` and is already gone by here. Every timestamp and index the
+            // result reports for an entry derives from this field, so a chart marker
+            // lands on the bar whose open was the fill price.
             entryIndex: i,
             entryFill,
-            stop: entryFill - dir * stopDist,
+            stop,
+            initialStop: stop,
             target: targetPriceFor(entryFill, dir, stopDist),
             units,
             stopDist,
@@ -511,10 +630,12 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     equityCurve: buildEquityCurve(trades, initialCapital),
     rDistribution: buildRDistribution(trades),
     sessionBreakdown: buildSessionBreakdown(trades),
+    bars: toChartBars(bars),
     diagnostics: {
       barsTested: n,
       firstBar: new Date(bars.time[0]!).toISOString(),
       lastBar: new Date(bars.time[n - 1]!).toISOString(),
+      engineVersion: ENGINE_VERSION,
       direction: direction as "long" | "short" | "both",
       rulesTested: entryRules.groups.map((group) =>
         group.map((condition) => condition.label).join(" AND "),

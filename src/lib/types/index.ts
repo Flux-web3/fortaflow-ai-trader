@@ -166,8 +166,48 @@ export interface RBucket {
   count: number;
 }
 
+/**
+ * One price bar, in the row-per-bar shape every charting library takes.
+ *
+ * `time` is epoch milliseconds rather than an ISO string, because it is what the
+ * engine already holds and what a chart's time scale wants — the ISO strings on
+ * BacktestTrade exist for the database and for humans, and converting bars to
+ * strings only to parse them back on the axis would cost a Date allocation per bar
+ * on a series that can run to five figures.
+ *
+ * No volume field, deliberately. The chart the spec asks for draws price with
+ * entry/exit/stop/target markers and nothing else, and volume would add a sixth
+ * number to every bar for a series nothing renders. Whoever wants a volume pane has
+ * the candles that produced these bars already — the engine is handed them.
+ */
+export interface BacktestBar {
+  /** Bar open time, epoch milliseconds. */
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+/**
+ * One completed trade.
+ *
+ * The first nine fields are columns in `backtest_trades` and predate the chart work;
+ * everything optional below is produced by the engine in memory and is NOT persisted
+ * yet, so a trade re-read from Supabase has the nine and none of the rest. Treat every
+ * optional field as absent rather than as "0" — a run stored before this existed is
+ * still a valid run, and the result page has to render it without markers rather than
+ * placing them at price zero on 1 January 1970.
+ */
 export interface BacktestTrade {
   id: string;
+  /**
+   * The ENTRY bar's open time, ISO. Not the exit — see `exitTime`.
+   *
+   * Stored as `traded_at`, and load-bearing well beyond the chart: the DNA profile
+   * buckets by its hour and every read sorts on it. `entryTime` below is the same
+   * instant under a name that says which end of the trade it is.
+   */
   date: string;
   instrument: string;
   direction: Direction;
@@ -176,6 +216,60 @@ export interface BacktestTrade {
   rMultiple: number;
   pnl: number;
   session: Session;
+
+  /**
+   * The bar the entry actually FILLED on, not the bar whose close produced the signal.
+   *
+   * The engine evaluates a signal at one bar's close and opens the position at the
+   * next bar's open, so these are always one bar apart. Placing a marker on the signal
+   * bar would draw every entry one bar early and, worse, one bar *before* the price it
+   * claims to have been filled at was knowable.
+   *
+   * Duplicates `date` by construction — both are assigned from one expression in the
+   * engine so they cannot drift. The duplication buys a symmetric `entryTime`/`exitTime`
+   * pair at the call site, which is worth more than the bytes: `date` cannot be renamed
+   * (it is a persisted column read by four other modules) and its name does not say
+   * which end of the trade it marks.
+   */
+  entryTime?: string;
+  /** The bar the exit filled on, ISO. Absent on trades stored before this existed. */
+  exitTime?: string;
+  /**
+   * Index of the entry and exit bars into the `bars` array on the same run's result.
+   *
+   * Present so a chart can look a marker's bar up directly instead of scanning the
+   * series for a matching timestamp — O(1) per marker rather than O(bars) per marker,
+   * which on a few hundred trades over ten thousand bars is the difference between
+   * instant and visibly slow.
+   *
+   * Only meaningful against the bars of the run that produced the trade. A trade read
+   * back from the database has no bars to index into, which is the other reason these
+   * are optional rather than required.
+   */
+  entryIndex?: number;
+  exitIndex?: number;
+  /**
+   * The stop as it stood at entry — the distance risk was sized from, and what
+   * `rMultiple` stays anchored to for the life of the trade.
+   *
+   * NOT necessarily the level the trade exited at. A trailing or break-even rule moves
+   * the working stop after entry, so a stopped-out long can print an `exit` above this
+   * price. A chart drawing this as a line and the exit as a marker will show the two
+   * apart on those strategies; that is the truth of what happened, not a bug, but do
+   * not label the line "exit price".
+   */
+  stopPrice?: number;
+  /** The take-profit level, which nothing in the engine moves after entry. */
+  targetPrice?: number;
+  /**
+   * Position size in units, unrounded.
+   *
+   * Deliberately not rounded the way `entry`, `exit` and `pnl` are: `pnl` was computed
+   * from this exact value, and recording a tidier one would break the identity
+   * `pnl = dir * (exit - entry) * units - commission` that the engine's tests use to
+   * recover the stop distance.
+   */
+  units?: number;
 }
 
 export interface BacktestMetrics {
@@ -240,6 +334,21 @@ export interface BacktestDiagnostics {
   sourceLabel?: string;
   /** Set when the provider could not reach as far back as the trader asked. */
   dataNotice?: string | null;
+  /**
+   * The engine build that produced this run, e.g. "1.1.0".
+   *
+   * Here rather than in a column of its own for a reason worth stating: `diagnostics`
+   * is a single jsonb column, so a new key inside it needs no migration and no change
+   * to the row mappers — it round-trips on the next write for free. A parallel
+   * `engine_version` column would have been the same fact, gated behind a schema
+   * change, in a second place that could disagree with this one.
+   *
+   * Absent on every run written before the engine recorded itself. That absence is
+   * information, not a gap to paper over: a stored backtest whose engine version is
+   * unknown cannot be claimed to be reproducible, because the arithmetic that produced
+   * its numbers is no longer identifiable. Do not default it to the current version.
+   */
+  engineVersion?: string;
 }
 
 export type BacktestStatus = "queued" | "running" | "complete" | "failed";
