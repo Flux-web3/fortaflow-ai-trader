@@ -26,7 +26,7 @@ import type {
   StrategyVersion,
   Timeframe,
   TradeOutcome,
-} from "@/lib/types";
+} from "../types";
 
 /**
  * Translation layer between Postgres rows and the domain types in @/lib/types.
@@ -229,6 +229,15 @@ export interface BacktestTradeRow {
   r_multiple: number | string;
   pnl: number | string;
   session: Session;
+  /**
+   * Added by 0011 and nullable there, so every one of these is genuinely absent on any
+   * trade stored before it — not merely unset in TypeScript. There is no `entry_time`
+   * because `traded_at` is the entry time.
+   */
+  exit_time?: string | null;
+  stop_price?: number | string | null;
+  target_price?: number | string | null;
+  units?: number | string | null;
 }
 
 export interface BacktestRow {
@@ -261,7 +270,8 @@ export interface BacktestRow {
 }
 
 export const BACKTEST_TRADE_COLUMNS =
-  "id, traded_at, instrument, direction, entry_price, exit_price, r_multiple, pnl, session";
+  "id, traded_at, instrument, direction, entry_price, exit_price, r_multiple, pnl, session, " +
+  "exit_time, stop_price, target_price, units";
 
 export const BACKTEST_COLUMNS =
   "id, user_id, strategy_id, strategy_version, strategy_version_id, instrument, timeframe, " +
@@ -270,6 +280,15 @@ export const BACKTEST_COLUMNS =
   `session_breakdown, ai_summary, diagnostics, strategies (name), backtest_trades (${BACKTEST_TRADE_COLUMNS})`;
 
 export function toBacktestTrade(row: BacktestTradeRow): BacktestTrade {
+  // Spread in rather than assigned, because `exactOptionalPropertyTypes` makes
+  // `{ stopPrice: undefined }` a different type from `{}`. That distinction is the
+  // useful one here: a trade stored before 0011 has no stop on record, and a 0 would
+  // read as "the stop was at zero" everywhere downstream — including on the chart,
+  // which would draw the line.
+  const stop = row.stop_price ?? undefined;
+  const target = row.target_price ?? undefined;
+  const units = row.units ?? undefined;
+  const exitTime = row.exit_time ?? undefined;
   return {
     id: row.id,
     date: row.traded_at,
@@ -280,6 +299,13 @@ export function toBacktestTrade(row: BacktestTradeRow): BacktestTrade {
     rMultiple: num(row.r_multiple),
     pnl: num(row.pnl),
     session: row.session,
+    // Filled from `traded_at` rather than from a column of its own: they are the same
+    // instant by construction, and 0011 deliberately adds no `entry_time` to drift.
+    entryTime: row.traded_at,
+    ...(exitTime !== undefined ? { exitTime } : {}),
+    ...(stop !== undefined ? { stopPrice: num(stop) } : {}),
+    ...(target !== undefined ? { targetPrice: num(target) } : {}),
+    ...(units !== undefined ? { units: num(units) } : {}),
   };
 }
 
@@ -387,6 +413,15 @@ export function toBacktestTradeInserts(
     r_multiple: trade.rMultiple,
     pnl: trade.pnl,
     session: trade.session,
+    // Explicit null rather than omitted, unlike the read side. These are nullable
+    // columns, so null is the value the database has for "this run did not record it",
+    // and writing it keeps every inserted row the same shape. A trade the engine
+    // produced always carries all four; one reconstructed from an older stored run
+    // carries none, and that difference is worth being able to see in the table.
+    exit_time: trade.exitTime ?? null,
+    stop_price: trade.stopPrice ?? null,
+    target_price: trade.targetPrice ?? null,
+    units: trade.units ?? null,
   }));
 }
 
