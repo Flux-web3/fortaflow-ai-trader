@@ -261,13 +261,18 @@ describe("catalog integrity", () => {
   });
 
   test("every operator has a trader-readable label", () => {
-    for (const [operator, label] of Object.entries(OPERATOR_LABELS)) {
+    for (const label of Object.values(OPERATOR_LABELS)) {
       expect(label.length).toBeGreaterThan(0);
       // Underscores are the wire spelling; a select showing "crosses_above" is the
       // internal name leaking onto the screen. "breaks" and "sweeps" read the same
       // either way, which is why the check is on the underscore and not on equality.
+      //
+      // There is deliberately no "an underscored key must produce a multi-word label"
+      // rule. That held only by coincidence, for the two crossings. `is_true` reads best
+      // as the single word "shows" — "Structure shows opposing structure break" against
+      // "Structure is true opposing structure break" — and one word leaks nothing. The
+      // underscore is the leak; word count is not.
       expect(label).not.toContain("_");
-      if (operator.includes("_")) expect(label).toContain(" ");
     }
   });
 
