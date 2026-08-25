@@ -1,13 +1,36 @@
 import { cn } from "@/lib/utils";
+import { phraseJoin, phraseOperator } from "@/lib/strategy";
 import type { StrategyCondition } from "@/lib/types";
 
+/**
+ * The joiner chip. Hue sits on the border and the surface step, never on the word.
+ *
+ * A purple label reads as a link, and it was carrying nothing here anyway — the word
+ * "WHEN" is already the entire signal that a rule group starts. What the colour is for
+ * is marking the two places the shape of the logic changes: where the group opens, and
+ * where its meaning branches.
+ *
+ * All three chips sit on container-high and separate by border alone, because the chip is
+ * 40px of surface — far too little area to read a one-rung ramp step from. The condition
+ * body under them is deliberately container-*low*, so the chip reads as raised against the
+ * row it opens without either of them having to be tinted.
+ */
 const joinTone: Record<StrategyCondition["join"], string> = {
-  IF: "bg-primary/15 text-primary border-primary/30",
-  AND: "bg-surface-container-high text-on-surface-variant border-outline-variant",
-  OR: "bg-warning/15 text-warning border-warning/30",
+  IF: "border-primary bg-surface-container-high text-on-surface",
+  AND: "border-outline-variant bg-surface-container-high text-on-surface-variant",
+  OR: "border-warning bg-surface-container-high text-on-surface",
 };
 
-/** Vertical IF / AND / THEN logic tree with connecting rail — matches the design's structure view. */
+/*
+ * The two word maps that used to live here — `joinLabel` and `operatorPhrase` — are now
+ * `phraseJoin` and `phraseOperator` in `src/lib/strategy/ruleLanguage.ts`. They are domain
+ * vocabulary rather than presentation: the same rule is rendered by the editor
+ * (`ConditionBuilder`) and by this read-only tree, and while each held a private copy the
+ * two had already drifted on `equals` and `is_true`. Only `joinTone` stays, because a
+ * border colour genuinely is this component's business.
+ */
+
+/** Vertical WHEN / AND / THEN logic tree with connecting rail — the strategy read as prose. */
 export function LogicTree({
   conditions,
   outcome,
@@ -25,35 +48,45 @@ export function LogicTree({
           <li key={condition.id} className="relative flex gap-3">
             <span
               className={cn(
-                "z-10 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md border text-[10px] font-bold uppercase",
+                "label-caps z-10 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md border",
                 joinTone[condition.join],
               )}
             >
-              {condition.join}
+              {phraseJoin(condition.join)}
             </span>
             <div className="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-low px-4 py-3">
               <div className="label-caps text-on-surface-variant">{condition.category}</div>
-              <p className="mt-1 text-sm text-on-surface">
-                <span className="data-mono text-primary">{condition.subject}</span>{" "}
+              <p className="mt-1 type-value text-on-surface">
+                <span className="data-mono">{condition.subject}</span>{" "}
                 <span className="text-on-surface-variant">
-                  {condition.operator.replace(/_/g, " ")}
+                  {phraseOperator(condition.operator)}
                 </span>{" "}
-                <span className="data-mono text-on-surface">{condition.value}</span>
+                <span className="data-mono">{condition.value}</span>
               </p>
               {condition.note ? (
-                <p className="mt-1 text-[12px] text-on-surface-variant">{condition.note}</p>
+                <p className="mt-1 type-meta text-on-surface-variant">{condition.note}</p>
               ) : null}
             </div>
           </li>
         ))}
         {outcome ? (
           <li className="relative flex gap-3">
-            <span className="z-10 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-secondary/40 bg-secondary/15 text-[10px] font-bold uppercase text-secondary">
+            {/*
+              The action used to be mint green, which is the colour this app uses for
+              profit — so "Enter long" read as a winning trade rather than as a direction.
+              A side is not a result. The row earns its emphasis by lifting off the
+              condition rows instead — they sit on container-low, this one a full two rungs
+              up — with the brand edge kept to the 40px chip so the conclusion is marked
+              without outlining a whole block in violet. Neither uses --surface-raised: it
+              is an alias of container-high in dark but collapses to near-white in light,
+              and this row has to read as the conclusion in both.
+            */}
+            <span className="label-caps z-10 mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-primary bg-surface-container-high text-on-surface">
               Then
             </span>
-            <div className="min-w-0 flex-1 rounded-lg border border-secondary/40 bg-secondary/10 px-4 py-3">
-              <div className="label-caps text-secondary">{outcome.label}</div>
-              <p className="data-mono mt-1 text-sm text-secondary">{outcome.value}</p>
+            <div className="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-high px-4 py-3">
+              <div className="label-caps text-on-surface-variant">{outcome.label}</div>
+              <p className="mt-1 type-value text-on-surface">{outcome.value}</p>
             </div>
           </li>
         ) : null}

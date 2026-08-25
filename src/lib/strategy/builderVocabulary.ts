@@ -49,6 +49,7 @@
 // Relative rather than `@/`, for the reason given at the top of `ambiguity.ts`:
 // `tsconfig.tests.json` declares no `paths`.
 import type { ConditionCategory, ConditionOperator, StrategyCondition } from "../types";
+import { OPERATOR_PHRASES } from "./ruleLanguage";
 
 /* -------------------------------------------------------------------------- */
 /* Shapes                                                                      */
@@ -156,21 +157,18 @@ export interface BuilderSelection {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Trader wording for each operator. Every member of the union has an entry so this
- * stays exhaustive against `ConditionOperator`, including the three the catalog never
- * offers — a label is still needed wherever a condition arrives from the AI parser.
+ * Trader wording for each operator — imported from `ruleLanguage.ts`, which owns it.
+ *
+ * This was a second copy, and it had already drifted from the one in `LogicTree.tsx` on two
+ * of the nine operators (`equals` said "is at" here and "is" there; `is_true` said "is true"
+ * here and "shows" there). The same rule therefore read differently in the editor and in the
+ * read-only tree. The name is kept because `ConditionBuilder.tsx` and this file's tests are
+ * already on it, but the values now come from the single owner and cannot diverge again.
+ *
+ * Re-exported via a local binding rather than `export { x as y } from`, because the row
+ * model below reads it too and a bare re-export would not put it in local scope.
  */
-export const OPERATOR_LABELS: Record<ConditionOperator, string> = {
-  crosses_above: "crosses above",
-  crosses_below: "crosses below",
-  above: "is above",
-  below: "is below",
-  equals: "is at",
-  within: "is within",
-  breaks: "breaks",
-  sweeps: "sweeps",
-  is_true: "is true",
-};
+export const OPERATOR_LABELS = OPERATOR_PHRASES;
 
 /**
  * Display order, most used first. Kept separate from `OPERATOR_LABELS` because the

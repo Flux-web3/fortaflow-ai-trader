@@ -14,3 +14,16 @@
 export { clarityLabel, detectAmbiguity, probeBars } from "./ambiguity";
 
 export type { AmbiguityFinding, AmbiguityKind, AmbiguityReport, StrategySketch } from "./ambiguity";
+
+export {
+  ACTION_KIND_LABELS,
+  JOIN_LABELS,
+  OPERATOR_PHRASES,
+  phraseActionKind,
+  phraseCondition,
+  phraseConditionGroup,
+  phraseJoin,
+  phraseOperator,
+} from "./ruleLanguage";
+
+export type { ActionKind, ConditionJoin } from "./ruleLanguage";
