@@ -121,12 +121,24 @@ void _capabilityCoverage;
  * secret. `ed25519` is separate because Binance and OKX both now accept
  * asymmetric keys where the private key never leaves the client, which is a
  * materially better story for us and worth being able to prefer. `oauth2` is
- * cTrader and Coinbase's newer flow. `bridge` is the odd one: MetaTrader accounts
- * authenticate to a third party we hold a token for, so the trader's own
- * credential is forwarded once and never stored, and the deployment's secret is
- * what actually authorises every later call.
+ * cTrader and Coinbase's newer flow.
+ *
+ * `connector` is the odd one, and it is odd in the opposite direction to the rest:
+ * there is no credential at all. MetaTrader is read by software running on the
+ * trader's own machine, beside a terminal they logged into themselves, which pushes
+ * what it finds to us. Nothing here calls out to anything, so there is no key to
+ * collect, no vendor token for this deployment to hold, and — the property worth
+ * naming — no master trading password ever reaches a FortaFlow server. What the
+ * trader supplies is a short-lived pairing code, and that is exchanged for a device
+ * credential the connector keeps locally.
+ *
+ * `bridge` used to sit here, defined as "authenticate to a third party we hold a
+ * token for", which described MetaTrader over MetaApi: one vendor token covering
+ * every trader's accounts. That model is gone, `connector` replaced it, and the kind
+ * is removed rather than left behind — an auth kind no descriptor names is an
+ * invitation to reintroduce the arrangement it described.
  */
-export type AuthKind = "hmac" | "ed25519" | "oauth2" | "bearer" | "bridge";
+export type AuthKind = "hmac" | "ed25519" | "oauth2" | "bearer" | "connector";
 
 /**
  * What the connect form needs to ask for, and what the deployment must already

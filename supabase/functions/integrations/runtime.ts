@@ -203,12 +203,27 @@ export async function storeCredential(
  * The deployment's own secrets, added to a connection's credential fields.
  *
  * WHY THIS EXISTS AT ALL
- * Not every provider's credential comes entirely from the trader. MetaApi is the case
- * in point: the trader supplies a login, a server and an investor password, but the
- * token that actually authorises every HTTP call belongs to this deployment and lives
- * in an Edge Function secret. It must never be stored in `provider_credentials` — it is
- * not the trader's, it is the same value for every trader, and putting it in a
- * per-connection ciphertext would mean rotating it required re-sealing every row.
+ * Not every provider's credential comes entirely from the trader. Where a provider
+ * authenticates partly with a value that belongs to this deployment — an OAuth client
+ * secret is the archetype — that value must never be stored in `provider_credentials`: it
+ * is not the trader's, it is the same value for every trader, and putting it in a
+ * per-connection ciphertext would mean rotating it required re-sealing every row. So it
+ * stays an Edge Function secret and is merged in here, per request, on the way to the
+ * adapter.
+ *
+ * NO REGISTERED PROVIDER USES THIS TODAY, AND IT IS KEPT ANYWAY
+ * Worth stating plainly, because the honest reading of `grep serverSecrets` is that every
+ * descriptor declares `[]` and this function therefore returns its input unchanged every
+ * time it is called. MetaApi was its only user: the trader supplied a login, a server and an
+ * investor password, and the token that authorised every HTTP call belonged to FortaFlow.
+ * That arrangement is gone — MetaTrader is now read by a connector on the trader's own
+ * machine and holds no vendor credential of ours at all.
+ *
+ * It is not deleted, for two reasons. It is not a dead *path* — it is called unconditionally
+ * in the connect flow and no-ops on the empty list, so there is nothing here that could be
+ * accidentally invoked. And `AuthKind` still has `oauth2`, which cannot work without exactly
+ * this hook; deleting it would mean rediscovering the "never per-connection ciphertext"
+ * argument above from scratch when the first OAuth provider lands.
  *
  * The values arrive on `IntegrationsConfig.serverSecrets` rather than being read from
  * the environment here, because this is a restricted module: `tests/architecture`
@@ -217,12 +232,12 @@ export async function storeCredential(
  * objects and no Deno.
  *
  * WHY THE MAPPING IS MECHANICAL AND NOT A TABLE
- * `SCREAMING_SNAKE` to `camelCase`, so `METAAPI_TOKEN` arrives as `metaapiToken`. A
- * lookup table keyed by provider id would work and would also be the first place a
- * provider name leaked into shared code. The descriptor's `serverSecrets` list is the
- * contract: an adapter that wants a server secret names the environment variable there
- * and reads the camelCase form, and `providers/metatrader/client.ts` exports
- * `TOKEN_CREDENTIAL` precisely so the two sides agree by reference rather than by
+ * `SCREAMING_SNAKE` to `camelCase`, so a declared `ACME_CLIENT_SECRET` arrives to the
+ * adapter as `acmeClientSecret`. A lookup table keyed by provider id would work and would
+ * also be the first place a provider name leaked into shared code. The descriptor's
+ * `serverSecrets` list is the contract: an adapter that wants a server secret names the
+ * environment variable there and reads the camelCase form, and the convention is that it
+ * exports the field name as a constant so the two sides agree by reference rather than by
  * coincidence.
  *
  * A declared secret that is not set is left absent rather than added as an empty

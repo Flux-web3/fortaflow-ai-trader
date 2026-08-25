@@ -412,6 +412,18 @@ export interface WorkerTickInput {
   signal?: AbortSignal;
   /** Injected so a test can assert the backoff ladder instead of tolerating it. */
   random?: () => number;
+  /**
+   * Drain only this trader's jobs. Absent means every trader's.
+   *
+   * WHY A TICK HAS A SCOPE AT ALL
+   * `run-jobs` has two callers with two entitlements. The unattended scheduler serves the
+   * whole deployment and leaves this off; a browser polling its own spinner passes its own
+   * id, because a signed-in trader draining the deployment's queue spends other traders'
+   * provider rate-limit budget and is told a queue depth that is not theirs. The value
+   * arrives from the request's verified credential in `actions/sync.ts` and is never read
+   * from the body — a client-supplied id here would be the same hole with extra steps.
+   */
+  userId?: string;
 }
 
 /** Whether the tick may still start another job. */
@@ -465,16 +477,27 @@ export async function runJobs(input: WorkerTickInput): Promise<{
   const max = input.max ?? DEFAULT_MAX_JOBS;
 
   // The one legitimately cross-user handle in the engine, and the reason is stated so it
-  // is greppable: a cron tick serves every trader and cannot scope itself to one. The
+  // is greppable: a scheduled tick serves every trader and cannot scope itself to one. The
   // unscoped reach ends at the queue — each job's own data is touched through a scoped
   // handle re-entered with the `user_id` off the row.
-  const service = input.repo.service("worker tick claims queued sync jobs across all users");
+  //
+  // `input.userId` narrows even that. When it is set the handle is still the service one —
+  // the queue functions are granted to `service_role` alone — but the claim carries a
+  // user predicate, so a browser-triggered tick reaches only its own rows. The reason
+  // string says which of the two this is, because "the worker claimed across all users"
+  // in a log next to a browser request is the shape of the bug this closes.
+  const service = input.repo.service(
+    input.userId === undefined
+      ? "scheduled worker tick claims queued sync jobs across all users"
+      : "browser-triggered worker tick claims queued sync jobs for its own caller",
+  );
 
   const claimed = await service.claimJobs({
     max,
     now: input.clock.now(),
     leaseMs,
     maxAttempts: policy.maxAttempts,
+    userId: input.userId,
   });
 
   let ran = 0;
@@ -600,10 +623,13 @@ export async function runJobs(input: WorkerTickInput): Promise<{
 
   // Measured after the work, so a browser polling `run-jobs` sees the queue shrink. The
   // count uses the same attempt cap as the claim, or a dead-lettered job would be counted
-  // as outstanding for ever and the UI would never report the queue as drained.
+  // as outstanding for ever and the UI would never report the queue as drained. It uses
+  // the same scope for the same reason: `remaining` is the number a trader reads as their
+  // own backlog, and answering it with the deployment's depth is the leak this closes.
   const remaining = await service.countRunnable({
     now: input.clock.now(),
     maxAttempts: policy.maxAttempts,
+    userId: input.userId,
   });
 
   return { ran, remaining, failed };

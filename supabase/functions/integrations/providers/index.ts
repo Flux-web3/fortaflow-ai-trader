@@ -34,7 +34,7 @@ import type { AdapterContext, ProviderAdapter, ProviderModule } from "../core/ad
 import { methodFor } from "../core/adapter.ts";
 import { badRequest, IntegrationError } from "../core/errors.ts";
 import { silentLogger, systemClock } from "../sync/ports.ts";
-import { mt4Module, mt5Module } from "./metatrader/adapter.ts";
+import { mt5Module } from "./metatrader/adapter.ts";
 import { binanceModule } from "./binance/adapter.ts";
 import { bybitModule } from "./bybit/adapter.ts";
 import { coinbaseModule } from "./coinbase/adapter.ts";
@@ -55,12 +55,19 @@ import { okxModule } from "./okx/adapter.ts";
  * unreviewable in a diff.
  */
 const MODULES: readonly ProviderModule[] = [
-  // MetaTrader is two registrations of one adapter, not one registration that branches.
-  // The platforms differ in what they can be asked for — MT5 reaches exchange futures and
-  // has real position objects, MT4 has neither — and `descriptor.id` is persisted on every
-  // row, so a single `metatrader` id could never be split later without a migration.
+  // MetaTrader is two descriptors and one adapter, and only MT5 is registered. The platforms
+  // differ in what they can be asked for — MT5 reaches exchange futures and has real position
+  // objects, MT4 has neither — and `descriptor.id` is persisted on every row, so a single
+  // `metatrader` id could never be split later without a migration.
+  //
+  // `mt4Module` exists and is deliberately absent. Data now arrives from a connector the
+  // trader installs beside their own terminal, built on the official `MetaTrader5` Python
+  // package, and that package does not speak to an MT4 terminal. Registering MT4 would offer
+  // a connection that verifies, stores, and then never receives a single row — which is worse
+  // than not offering it, because the trader would have no way to tell it apart from a
+  // connector they had misconfigured. `providers.get("metatrader4")` answers `notSupported`
+  // instead, which is true. It comes back when there is an MQL4 path behind it.
   mt5Module,
-  mt4Module,
   // One entry for the whole exchange: spot, linear and inverse are accounts inside a single
   // connection, selected by `AccountRef.externalId`, not separate provider ids.
   bybitModule,

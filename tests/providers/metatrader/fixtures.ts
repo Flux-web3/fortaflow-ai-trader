@@ -1,238 +1,206 @@
 /**
- * MetaApi wire payloads, taken from MetaApi's own published examples rather than
- * invented.
+ * Connector wire payloads — the rows the trader's own machine pushes to us.
  *
- * Every base object below is the example object printed in MetaApi's REST reference
- * for that model — the AUDNZD deal from `docs/client/models/metatraderDeal`, the
- * AUDNZD limit order from `metatraderOrder`, the AUDNZD position from
- * `metatraderPosition`, the ICMarketsSC-Demo header from `metatraderAccountInformation`
- * and the AUDNZD specification from `metatraderSymbolSpecification`. They are kept
- * whole, including the fields the mapper ignores, because a mapper that breaks when a
- * field it does not read changes should break in a test rather than in production.
+ * PROVENANCE, WHICH IS THE ONLY REASON THIS FILE IS SEPARATE
+ * The keys below are not transcribed from this repo's own interfaces. Every one is the
+ * camel-cased MQL5 attribute name the connector emits, read off the `_POSITION`, `_ORDER`
+ * and `_DEAL` spec tables in `connector/fortaflow_connector/adapters/mt5.py` — the same
+ * tables its `_map()` walks when it serialises a row. A fixture written from the mapper's
+ * reading of the wire agrees with the mapper by construction, which is exactly how a
+ * field-name bug survives a green suite; written from the sender, it cannot.
  *
- * Hand-written fixtures are how mapping bugs survive: they get written from the same
- * misreading of the docs as the mapper, so they agree with it. These do not.
+ * The values are the AUDNZD rows these fixtures have always carried — MetaApi's published
+ * `metatraderDeal`, `metatraderOrder` and `metatraderPosition` examples, themselves printed
+ * from a live ICMarketsSC-Demo terminal. The transport changed; the numbers one AUDNZD
+ * position reports did not, so they were re-keyed rather than re-invented. Where MetaApi
+ * carried something MT5 has no field for — `unrealizedProfit`, `realizedProfit`,
+ * `currentTickValue`, and `commission` on a *position* — it is gone, because the terminal
+ * never sent it and a fixture that keeps it implies otherwise.
  *
- * Each factory takes an overrides object so a test can state only the field it is
- * about. Where MT4 and MT5 genuinely differ there is a second, MT4-flavoured factory
- * rather than an override at the call site, because the differences come in sets: an
- * MT4 deal has no `positionId` *and* names `platform: "mt4"`, and a test that changed
- * one without the other would be testing a payload no bridge produces.
+ * EVERY KEY IS PRESENT, INCLUDING THE NULL ONES
+ * The connector writes each field in the spec unconditionally, so absence on the wire means
+ * the row did not come from this connector, and `asConnector*` turns that into `null` rather
+ * than `undefined`. `null` is therefore the shape a mapper actually receives for a field the
+ * terminal had nothing for, and the tests that used to delete a key now pass `null`. That is
+ * not a weaker input: it is the only one the guards can produce.
+ *
+ * BOTH RESOLUTIONS OF EVERY TIMESTAMP ARE SENT
+ * `time` is epoch seconds and `timeMsc` is epoch milliseconds, and the connector converts
+ * both to ISO-8601 UTC before they leave the machine. So the pairs below differ only in
+ * their milliseconds, exactly as the wire does — which is what makes each mapper's
+ * `…Msc ?? …` preference observable instead of accidentally satisfied by two equal strings.
+ *
+ * NO MT4 FACTORIES
+ * There were two, and there is no MT4 payload left for them to model: the `MetaTrader5`
+ * package cannot attach to an MT4 terminal, so nothing can push an MT4 row. The shapes they
+ * really supplied — an order with no `volumeCurrent`, a deal with no `positionId` — are
+ * per-field overrides now, at the one or two call sites that need them.
  */
 
 import type {
-  MetaApiAccountInformation,
-  MetaApiDeal,
-  MetaApiOrder,
-  MetaApiPosition,
-  MetaApiProvisionedAccount,
-  MetaApiSymbolSpecification,
+  ConnectorAccount,
+  ConnectorDeal,
+  ConnectorOrder,
+  ConnectorPosition,
 } from "../../../supabase/functions/integrations/providers/metatrader/payloads.ts";
 
 /**
- * The MT5 buy deal from MetaApi's `metatraderDeal` example.
+ * The MT5 buy deal from MetaApi's `metatraderDeal` example, re-keyed.
  *
- * Note `positionId === orderId` here: that is genuinely what MT5 reports on the deal
- * that opened a position, and it is why the MT4 fallback in `positionIdFor` needs its
- * own fixture to be observable at all.
+ * Note `positionId === order` here: that is genuinely what MT5 reports on the deal that
+ * opened a position, so a test about the two fields diverging has to say so itself.
+ *
+ * `comment` is empty on purpose. `DEAL_COMMENT` is whatever the broker wrote — often "",
+ * often something like `[sl 1.05]` — and the mappers prefer it over any wording they would
+ * derive from the deal type. A base object with text in it would silently win over the
+ * derived description in every test that does not mention comments at all.
  */
-export const deal = (overrides: Partial<MetaApiDeal> = {}): MetaApiDeal => ({
-  clientId: "AS_AUDNZD_3zfxXl3RvJ",
-  commission: -0.42,
-  entryType: "DEAL_ENTRY_IN",
-  id: "33582357",
-  magic: 1000,
-  platform: "mt5",
-  orderId: "46648037",
+export const deal = (overrides: Partial<ConnectorDeal> = {}): ConnectorDeal => ({
+  ticket: "33582357",
+  order: "46648037",
   positionId: "46648037",
-  price: 1.05782,
-  profit: 0,
-  swap: 0,
-  symbol: "AUDNZD",
-  time: "2020-04-17T04:30:03.223Z",
-  brokerTime: "2020-04-17 07:30:03.223",
-  type: "DEAL_TYPE_BUY",
+  time: "2020-04-17T04:30:03.000Z",
+  timeMsc: "2020-04-17T04:30:03.223Z",
+  magic: 1000,
+  // `ENUM_DEAL_REASON.DEAL_REASON_EXPERT`. Nothing reads it; it is here because the
+  // connector sends it and a row missing a field it always sends is not a row.
+  reason: 3,
   volume: 0.12,
+  price: 1.05782,
+  commission: -0.42,
+  swap: 0,
+  profit: 0,
+  // `DEAL_FEE`, which MT5 books separately from commission. MetaApi had no equivalent, so
+  // this key is new rather than re-keyed, and zero is what a retail broker charges here.
+  fee: 0,
+  symbol: "AUDNZD",
+  comment: "",
+  // The broker's exchange-side id, and NOT the `externalId` a mapped row carries — that one
+  // comes from `ticket`. Empty on every retail MT5 account, which is why it is easy to
+  // confuse the two and worth a fixture that spells the difference out.
+  externalId: "",
+  type: "DEAL_TYPE_BUY",
+  entry: "DEAL_ENTRY_IN",
   ...overrides,
 });
 
 /**
- * The same deal as MetaApi's MT4 bridge presents it: no `positionId`, because MT4 has
- * no position object to have a ticket, and the order id doing double duty.
- */
-export const mt4Deal = (overrides: Partial<MetaApiDeal> = {}): MetaApiDeal => {
-  const { positionId: _dropped, ...base } = deal({ platform: "mt4" });
-  return { ...base, ...overrides };
-};
-
-/**
- * The resting MT5 limit order from MetaApi's `metatraderOrder` example.
+ * The resting MT5 limit order from MetaApi's `metatraderOrder` example, re-keyed.
  *
- * `currentVolume === volume` on it, which is what an untouched pending order looks
+ * `volumeCurrent === volumeInitial` on it, which is what an untouched pending order looks
  * like: nothing has filled, so everything is still outstanding.
+ *
+ * The two integer enums are the reason this object needs a paragraph. `typeTime` and
+ * `typeFilling` are outside the connector's five enum tables and arrive as the raw MQL5
+ * integers, so the values here are numbers, not `ORDER_TIME_GTC`-style names. `typeTime: 0`
+ * is `ORDER_TIME_GTC`, which is what a resting limit order really carries. `typeFilling: 2`
+ * is the contested value `map/orders.ts` deliberately reports as `"unknown"` — it is RETURN
+ * under one reading of `ENUM_ORDER_TYPE_FILLING` and BOC under the other, and putting it in
+ * the base object asserts nothing about which, because every test that cares passes its own
+ * integer.
  */
-export const order = (overrides: Partial<MetaApiOrder> = {}): MetaApiOrder => ({
-  id: "47067192",
+export const order = (overrides: Partial<ConnectorOrder> = {}): ConnectorOrder => ({
+  ticket: "47067192",
+  // Absent on a pending order that never filled, which is what this one is.
+  positionId: null,
+  positionById: null,
+  timeSetup: "2020-04-21T07:39:18.000Z",
+  timeSetupMsc: "2020-04-21T07:39:18.904Z",
+  // History-only. A working order has not finished, and that absence is not an error.
+  timeDone: null,
+  timeDoneMsc: null,
+  timeExpiration: null,
+  magic: 123456,
+  reason: 3,
+  typeTime: 0,
+  typeFilling: 2,
+  volumeInitial: 0.01,
+  volumeCurrent: 0.01,
+  priceOpen: 1.05235,
+  priceCurrent: 1.05335,
+  sl: null,
+  tp: null,
+  priceStoplimit: null,
+  symbol: "AUDNZD",
+  comment: "",
+  externalId: "",
   type: "ORDER_TYPE_BUY_LIMIT",
   state: "ORDER_STATE_PLACED",
-  symbol: "AUDNZD",
-  magic: 123456,
-  time: "2020-04-21T07:39:18.904Z",
-  brokerTime: "2020-04-21 10:39:18.904",
-  openPrice: 1.05235,
-  currentPrice: 1.05335,
-  platform: "mt5",
-  volume: 0.01,
-  currentVolume: 0.01,
   ...overrides,
 });
 
 /**
- * An MT4 open market order — the payload `positionsFromOpenOrders` was written for.
+ * The AUDNZD position from MetaApi's `metatraderPosition` example, re-keyed.
  *
- * `currentVolume` is deliberately absent, `fillingMode` too: MT4 has neither concept,
- * and several brokers' G1 bridges omit `currentVolume` on top of that. `positionId` is
- * absent because on MT4 the ticket in `id` *is* the position.
+ * `identifier === ticket` here, as it is until a partial close on a netting account moves
+ * the ticket and leaves the identifier where it was.
+ *
+ * `profit` is the *unrealised* figure and the only profit a position row carries. MetaApi
+ * sent `unrealizedProfit` and `realizedProfit` as separate fields and the terminal does not,
+ * so there is nothing to re-key the second one to — see `map/positions.ts`, which documents
+ * what happens instead rather than reporting a zero.
  */
-export const mt4Order = (overrides: Partial<MetaApiOrder> = {}): MetaApiOrder => {
-  const { currentVolume: _dropped, ...base } = order({
-    id: "47067192",
-    type: "ORDER_TYPE_BUY",
-    state: "ORDER_STATE_PLACED",
-    platform: "mt4",
-    volume: 0.1,
-  });
-  return { ...base, ...overrides };
-};
-
-/** The AUDNZD position from MetaApi's `metatraderPosition` example. */
-export const position = (overrides: Partial<MetaApiPosition> = {}): MetaApiPosition => ({
-  id: "46648037",
-  type: "POSITION_TYPE_BUY",
-  symbol: "AUDNZD",
+export const position = (overrides: Partial<ConnectorPosition> = {}): ConnectorPosition => ({
+  ticket: "46648037",
+  identifier: "46648037",
+  time: "2020-04-17T04:30:03.000Z",
+  timeMsc: "2020-04-17T04:30:03.223Z",
+  timeUpdate: "2020-04-20T08:54:42.000Z",
+  timeUpdateMsc: "2020-04-20T08:54:42.119Z",
   magic: 1000,
-  time: "2020-04-17T04:30:03.223Z",
-  brokerTime: "2020-04-17 07:30:03.223",
-  openPrice: 1.05782,
-  currentPrice: 1.05299,
-  currentTickValue: 0.59971,
-  stopLoss: 0.99877,
+  reason: 3,
   volume: 0.1,
+  priceOpen: 1.05782,
+  priceCurrent: 1.05299,
   swap: -0.5,
   profit: -28.96846699999893,
-  updateTime: "2020-04-20T08:54:42.119Z",
-  commission: -0.5,
-  clientId: "AS_AUDNZD_46648037",
-  unrealizedProfit: -28.96599299999934,
-  realizedProfit: -0.002473999999590859,
-  reason: "POSITION_REASON_EXPERT",
+  sl: 0.99877,
+  tp: null,
+  symbol: "AUDNZD",
+  comment: "",
+  externalId: "",
+  type: "POSITION_TYPE_BUY",
   ...overrides,
 });
 
 /**
- * The ICMarketsSC-Demo header from MetaApi's `metatraderAccountInformation` example.
+ * `account_info()` for the same ICMarketsSC-Demo account, re-keyed.
  *
- * MetaApi's own example omits both `platform` and `investorMode` — the first because
- * the example predates the field, the second because it is g2-only. Both absences are
- * load-bearing and are therefore left exactly as published: `normalisePlatform` has to
- * default and `mapPermissions` has to report "not introspected".
+ * Three of these fields have no MetaApi ancestor and are the reason the account mapper
+ * changed at all: `tradeAllowed` and `tradeExpert` are the two flags permissions are now
+ * derived from, and `platform` is stamped by the connector rather than inferred. The enum
+ * integers are raw — `tradeMode: 0` is `ACCOUNT_TRADE_MODE_DEMO` and `marginMode: 2` is
+ * `ACCOUNT_MARGIN_MODE_RETAIL_HEDGING`, the two values MetaApi spelled out in full.
  */
-export const accountInformation = (
-  overrides: Partial<MetaApiAccountInformation> = {},
-): MetaApiAccountInformation => ({
-  broker: "True ECN Trading Ltd",
-  currency: "USD",
+export const accountInfo = (overrides: Partial<ConnectorAccount> = {}): ConnectorAccount => ({
+  platform: "mt5",
+  login: 367906877,
+  name: "Will Turner",
   server: "ICMarketsSC-Demo",
+  currency: "USD",
+  company: "True ECN Trading Ltd",
+  tradeMode: 0,
+  marginMode: 2,
+  marginSoMode: 0,
+  leverage: 100,
+  limitOrders: 200,
+  currencyDigits: 2,
+  tradeAllowed: true,
+  tradeExpert: true,
+  fifoClose: false,
   balance: 7319.9,
+  credit: 0,
+  profit: -13.250086799999,
   equity: 7306.649913200001,
   margin: 184.1,
-  freeMargin: 7120.22,
-  leverage: 100,
+  marginFree: 7120.22,
   marginLevel: 3967.58283542,
-  tradeAllowed: true,
-  marginMode: "ACCOUNT_MARGIN_MODE_RETAIL_HEDGING",
-  name: "Will Turner",
-  login: 367906877,
-  credit: 0,
-  accountCurrencyExchangeRate: 1,
-  type: "ACCOUNT_TRADE_MODE_DEMO",
-  currencyDigits: 2,
+  marginSoCall: 100,
+  marginSoSo: 50,
+  marginInitial: 0,
+  marginMaintenance: 0,
+  assets: 0,
+  liabilities: 0,
+  commissionBlocked: 0,
   ...overrides,
 });
-
-/**
- * The AUDNZD specification from MetaApi's `metatraderSymbolSpecification` example.
- *
- * `marginCurrency` is "AUD" while `profitCurrency` is "NZD", which is the real case
- * `symbolPartsFromSpecification` populates `settle` for — a CFD whose margin is not
- * charged in its quote asset.
- *
- * The session tables and `hedgedMargin` from the published example are the one
- * omission: they are not declared on `MetaApiSymbolSpecification`, so no mapper can
- * see them and carrying them here would only fail the excess-property check.
- */
-export const symbolSpec = (
-  overrides: Partial<MetaApiSymbolSpecification> = {},
-): MetaApiSymbolSpecification => ({
-  symbol: "AUDNZD",
-  tickSize: 0.00001,
-  minVolume: 0.01,
-  maxVolume: 100,
-  volumeStep: 0.01,
-  contractSize: 100000,
-  initialMargin: 100000,
-  maintenanceMargin: 0,
-  priceCalculationMode: "SYMBOL_CALC_MODE_FOREX",
-  marginCurrency: "AUD",
-  baseCurrency: "AUD",
-  profitCurrency: "NZD",
-  swapMode: "SYMBOL_SWAP_MODE_DISABLED",
-  allowedExpirationModes: [
-    "SYMBOL_EXPIRATION_GTC",
-    "SYMBOL_EXPIRATION_DAY",
-    "SYMBOL_EXPIRATION_SPECIFIED",
-    "SYMBOL_EXPIRATION_SPECIFIED_DAY",
-  ],
-  allowedOrderTypes: [
-    "SYMBOL_ORDER_MARKET",
-    "SYMBOL_ORDER_LIMIT",
-    "SYMBOL_ORDER_STOP",
-    "SYMBOL_ORDER_STOP_LIMIT",
-    "SYMBOL_ORDER_SL",
-    "SYMBOL_ORDER_TP",
-    "SYMBOL_ORDER_CLOSEBY",
-  ],
-  digits: 5,
-  description: "Australian Dollar vs New Zealand Dollar",
-  ...overrides,
-});
-
-/**
- * A provisioning-API account row: `version: 5` and a string `login`, which is how the
- * provisioning API spells what account information spells `platform` and a number.
- */
-export const provisionedAccount = (
-  overrides: Partial<MetaApiProvisionedAccount> = {},
-): MetaApiProvisionedAccount => ({
-  _id: "1eda642a-a9b3-457c-99af-3bb5eb44c7e9",
-  name: "Trading account #1",
-  login: "5128834",
-  server: "ICMarketsSC-Live",
-  version: 5,
-  region: "new-york",
-  state: "DEPLOYED",
-  connectionStatus: "CONNECTED",
-  type: "cloud-g2",
-  reliability: "high",
-  resourceSlots: 1,
-  tags: ["tag1"],
-  baseCurrency: "USD",
-  brokerTimezone: "EET",
-  ...overrides,
-});
-
-/** The `specs` map every mapper takes, keyed the way `symbolRef` looks it up. */
-export const specsFor = (
-  ...specs: readonly MetaApiSymbolSpecification[]
-): Map<string, MetaApiSymbolSpecification> =>
-  new Map(specs.map((spec) => [spec.symbol, spec] as const));

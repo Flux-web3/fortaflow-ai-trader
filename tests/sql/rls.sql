@@ -39,8 +39,9 @@
 -- WHAT A PASS MEANS
 -- Every assertion is a `raise exception`, so silence is success and the run ends
 -- with one NOTICE per section. A pass means: as Alice, every table shows Alice's
--- rows and only Alice's; as Bob, likewise; `provider_credentials` shows nothing
--- to either of them; and Alice cannot write a row that claims to be Bob's.
+-- rows and only Alice's; as Bob, likewise; `provider_credentials` and the two
+-- `connector_*` tables show nothing to either of them, or refuse them outright;
+-- and Alice cannot write a row that claims to be Bob's.
 -- ===========================================================================
 
 begin;
@@ -123,6 +124,40 @@ values (:'alice', 'aaaaaaaa-0000-4000-8000-0000000000a1', 'executions', '1700000
 insert into public.provider_sync_jobs (user_id, connection_id, account_id, scope)
 values (:'alice', :'alice_conn', 'aaaaaaaa-0000-4000-8000-0000000000a1', '{executions}'),
        (:'bob',   :'bob_conn',   'bbbbbbbb-0000-4000-8000-0000000000b1', '{executions}');
+
+-- The two connector tables, seeded the same way as everything above and asserted the
+-- opposite way. A device row is one installed connector; a pairing row is the one-time code
+-- that produced it. Both belong to `provider_credentials`' class rather than the data
+-- tables' class, so the assertions on them are "no rows, ever" and this seed exists only to
+-- give those assertions something that would show up if the boundary were open.
+--
+-- Devices before pairings: `connector_pairings.claimed_device_id` carries a non-deferred
+-- foreign key to `connector_devices.id` (0012:176-179), so a claimed pairing cannot be
+-- written before the device that claimed it. That ordering is the same constraint that makes
+-- the Edge Function claim and insert in one statement rather than two calls (0012:433-475).
+--
+-- The hashes are 64 lower-case hex characters because that is what the sha256 of a token or
+-- a pairing code actually is. Neither column constrains its format today, so this is
+-- documentation rather than a constraint being satisfied — but a fixture shaped like the
+-- real thing is what makes a future check constraint fail here, loudly, at the top of the
+-- run, instead of making an assertion below quietly count zero rows.
+insert into public.connector_devices
+  (id, user_id, connection_id, label, platform, token_hash, last_seen_at, terminal_online)
+values ('aaaaaaaa-0000-4000-8000-0000000000d1', :'alice', :'alice_conn', 'Alice VPS', 'mt5',
+        'a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2', now(), true),
+       ('bbbbbbbb-0000-4000-8000-0000000000d2', :'bob',   :'bob_conn',   'Bob VPS',   'mt5',
+        'b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2', now(), true);
+
+-- `expires_at` ten minutes out because `PAIRING_CODE_TTL_MS` is ten minutes, and claimed,
+-- because a claimed pairing is the row that survives long enough to be read by anything.
+insert into public.connector_pairings
+  (id, user_id, connection_id, code_hash, expires_at, claimed_at, claimed_device_id)
+values ('aaaaaaaa-0000-4000-8000-0000000000c1', :'alice', :'alice_conn',
+        'a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1',
+        now() + interval '10 minutes', now(), 'aaaaaaaa-0000-4000-8000-0000000000d1'),
+       ('bbbbbbbb-0000-4000-8000-0000000000c2', :'bob',   :'bob_conn',
+        'b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1',
+        now() + interval '10 minutes', now(), 'bbbbbbbb-0000-4000-8000-0000000000d2');
 
 -- Bob's id, stashed where a `do` block can read it. psql expands `:'bob'` everywhere
 -- except inside a quoted literal, and a dollar-quoted plpgsql body counts as one — so the
@@ -225,12 +260,165 @@ having count(*) > 0;
 -- the opposite direction: not "one row" but "no rows, ever". A sealed blob is useless
 -- without the key, but the row also carries `key_version`, and knowing which key sealed
 -- another trader's credential is a step towards knowing when it changed.
-select ('RLS FAIL as alice — provider_credentials returned ' || count(*) ||
-  ' row(s); this table must be invisible to every non-service-role request')::uuid
-from public.provider_credentials
-having count(*) <> 0;
+--
+-- In a `do` block for the same reason the connector tables below are, and this was a real
+-- defect rather than a stylistic preference: `0008:1298-1302` revokes all privileges on this
+-- table from `anon` and from `authenticated`, and a revoked table privilege is checked before
+-- any policy, so the refusal arrives as SQLSTATE 42501 rather than as an empty result. As a
+-- plain `select ... having count(*) <> 0` it never reached the count — it raised, and under
+-- `ON_ERROR_STOP=1` the run stopped here, which meant every assertion in the rest of this
+-- file (all of Bob's, all of anon's, both connector tables, the owner-side checks) had never
+-- run at all. A gate that aborts before its own subject is indistinguishable from a gate that
+-- passes, if nobody reads the transcript to the end.
+do $$
+declare
+  visible bigint;
+begin
+  begin
+    select count(*) into visible from public.provider_credentials;
+  exception
+    when insufficient_privilege then
+      -- 42501: the privilege was revoked, so the request never reached the policy. This is
+      -- the expected outcome today and it is a stronger refusal than an empty result.
+      visible := 0;
+  end;
+
+  if visible <> 0 then
+    raise exception 'RLS FAIL as alice — provider_credentials returned % row(s); this table '
+      'must be invisible to every non-service-role request', visible;
+  end if;
+end $$;
 
 \echo '  ok  as alice: every table shows exactly her own row, credentials show nothing'
+
+-- ---------------------------------------------------------------------------
+-- THE CONNECTOR TABLES, STILL AS ALICE
+--
+-- `connector_pairings` and `connector_devices` join `provider_credentials` in the class of
+-- tables with RLS enabled and *no policy at all*, which grants no row to anything that is not
+-- the service role — not another trader's row, and not the trader's own either. Both hold a
+-- hash (`code_hash`, `token_hash`), RLS is row-level, and there is no column-level filter to
+-- add, so a policy generous enough to let a browser read its own device row would hand it the
+-- hash as well (0012:245-262). Nothing needs one: the connection card gets liveness through
+-- the Edge Function under service_role, on the same path the balances already take.
+--
+-- WHY THIS IS A `do` BLOCK WHEN THE `provider_credentials` CHECK ABOVE IS A PLAIN SELECT
+-- 0012:265-281 shuts a second door on top of the missing policy — `revoke all` from `anon`
+-- and from `authenticated`, so that a future migration adding a policy by accident still
+-- unlocks nothing underneath it. A revoked table privilege is checked *before* any policy, so
+-- the refusal arrives as SQLSTATE 42501 rather than as an empty result, and a plain
+-- `select count(*) ... having count(*) <> 0` never reaches the count: it raises, and under
+-- `ON_ERROR_STOP=1` the run stops on it. Catching 42501 is the only shape that can observe a
+-- table with two doors shut.
+--
+-- Either refusal is a pass — a caught 42501, or zero rows if some future migration grants the
+-- privilege back and leaves only the missing policy standing — and anything else is the leak.
+-- The assertions raise P0001, which the handler does not catch, so a row that really did come
+-- back is still reported rather than swallowed by the block that tolerates the refusal.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  visible bigint;
+begin
+  begin
+    select count(*) into visible from public.connector_pairings;
+    if visible <> 0 then
+      raise exception 'RLS FAIL as alice — connector_pairings returned % row(s); this table '
+        'must be invisible to every non-service-role request, and the privilege revoked in '
+        '0012:273-278 is gone too, or the read would have raised 42501 instead of counting',
+        visible;
+    end if;
+  exception
+    when insufficient_privilege then null;  -- 42501: no privilege, refused ahead of RLS
+  end;
+
+  begin
+    select count(*) into visible from public.connector_devices;
+    if visible <> 0 then
+      raise exception 'RLS FAIL as alice — connector_devices returned % row(s); a device row '
+        'carries token_hash, which is the credential a connector authenticates with', visible;
+    end if;
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+end $$;
+
+-- Writes, spelled out for the same reason the section below spells them out for the data
+-- tables: a table with no policy refuses them today, and the failure worth catching is a
+-- later `for all` policy with a `using` clause and no `with check`. Pairings are minted and
+-- claimed by the Edge Function and devices are written by it, so the correct answer to all
+-- five of these is refusal — including the ones alice aims at her own rows.
+--
+-- `update` and `delete` need `get diagnostics` and not an exception handler alone, because a
+-- missing policy is not an error for them: with no policy to select rows, both match nothing
+-- and report success having changed nothing. Zero affected rows is the pass; a non-zero count
+-- is a policy that appeared.
+do $$
+declare
+  bob uuid := current_setting('fortaflow.bob')::uuid;
+  me uuid := (select user_id from public.provider_connections limit 1);
+  myconn uuid := (select id from public.provider_connections limit 1);
+  affected bigint;
+begin
+  if myconn is null then
+    raise exception 'RLS FAIL: alice cannot see her own provider_connections row, so the '
+      'connector write-boundary checks cannot run';
+  end if;
+
+  begin
+    insert into public.connector_devices (user_id, connection_id, token_hash)
+    values (bob, myconn, 'smuggled-device-token');
+    raise exception 'RLS FAIL: alice inserted a connector_devices row owned by bob — an '
+      'ingest is attributed to whatever a device row says, so a planted one writes trades '
+      'into another trader''s account';
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+
+  begin
+    insert into public.connector_devices (user_id, connection_id, token_hash)
+    values (me, myconn, 'self-device-token');
+    raise exception 'RLS FAIL: alice inserted a connector_devices row for herself — device '
+      'rows are minted by the connector Edge Function under service_role, and a client that '
+      'can write one chooses its own token_hash and then authenticates with it';
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+
+  begin
+    insert into public.connector_pairings (user_id, connection_id, code_hash, expires_at)
+    values (me, myconn, 'smuggled-code-hash', now() + interval '10 minutes');
+    raise exception 'RLS FAIL: alice inserted a connector_pairings row — whoever writes a '
+      'pairing knows the code it hashed, and that code is the entire credential a connector '
+      'pairs with';
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+
+  begin
+    update public.connector_devices set revoked_at = null, label = 'taken';
+    get diagnostics affected = row_count;
+    if affected <> 0 then
+      raise exception 'RLS FAIL: alice updated % connector_devices row(s); clearing '
+        'revoked_at re-enables a token somebody deliberately killed', affected;
+    end if;
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+
+  begin
+    delete from public.connector_pairings;
+    get diagnostics affected = row_count;
+    if affected <> 0 then
+      raise exception 'RLS FAIL: alice deleted % connector_pairings row(s); a pairing is the '
+        'audit trail of how a device came to exist', affected;
+    end if;
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+end $$;
+
+\echo '  ok  as alice: both connector tables refuse every read and every write'
 
 -- ---------------------------------------------------------------------------
 -- WRITE BOUNDARIES, STILL AS ALICE
@@ -427,10 +615,24 @@ from tally
 where visible <> 1 or foreign_rows <> 0
 having count(*) > 0;
 
-select ('RLS FAIL as bob — provider_credentials returned ' || count(*) ||
-  ' row(s); this table must be invisible to every non-service-role request')::uuid
-from public.provider_credentials
-having count(*) <> 0;
+-- The same table, the same two closed doors, as Bob. Repeated rather than assumed from
+-- Alice's pass, for the reason given below about an inverted comparison: a check that only
+-- ever runs as one tenant cannot tell "nobody sees this" from "this tenant does not".
+do $$
+declare
+  visible bigint;
+begin
+  begin
+    select count(*) into visible from public.provider_credentials;
+  exception
+    when insufficient_privilege then visible := 0;  -- 42501, as above
+  end;
+
+  if visible <> 0 then
+    raise exception 'RLS FAIL as bob — provider_credentials returned % row(s); this table '
+      'must be invisible to every non-service-role request', visible;
+  end if;
+end $$;
 
 -- Neither of the rows Alice tried to plant is visible to Bob. This is belt and braces
 -- against the refusals above being reported wrongly rather than actually happening: an
@@ -445,6 +647,45 @@ having count(*) <> 0;
 \echo '  ok  as bob: every table shows exactly his own row, and none belonging to alice'
 
 -- ---------------------------------------------------------------------------
+-- THE CONNECTOR TABLES, STILL AS BOB
+--
+-- The mirror of the connector section on Alice's side, and it earns its place for the same
+-- reason the `provider_credentials` check is repeated for both tenants: a policy comparing the
+-- wrong side of `auth.uid()` shows one tenant nothing and the other everything, and only
+-- running both halves tells that apart from a table that is simply shut.
+--
+-- This is also where the rows Alice tried to plant would surface if her refusals had been
+-- reported wrongly — except that Bob cannot read these tables at all, so the belt-and-braces
+-- check on those markers has to happen from outside RLS, at the end of the file.
+-- ---------------------------------------------------------------------------
+do $$
+declare
+  visible bigint;
+begin
+  begin
+    select count(*) into visible from public.connector_pairings;
+    if visible <> 0 then
+      raise exception 'RLS FAIL as bob — connector_pairings returned % row(s); this table '
+        'must be invisible to every non-service-role request', visible;
+    end if;
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+
+  begin
+    select count(*) into visible from public.connector_devices;
+    if visible <> 0 then
+      raise exception 'RLS FAIL as bob — connector_devices returned % row(s); this table must '
+        'be invisible to every non-service-role request', visible;
+    end if;
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+end $$;
+
+\echo '  ok  as bob: both connector tables refuse him too'
+
+-- ---------------------------------------------------------------------------
 -- AS ANON, WITH NO SESSION
 --
 -- The publishable key ships inside the browser bundle, so it is not a secret and never
@@ -455,8 +696,10 @@ having count(*) <> 0;
 -- table with RLS never enabled in the first place, which no policy audit finds because
 -- there is no policy to audit.
 --
--- `provider_credentials` is in this list too, unlike the per-tenant assertions above,
--- because for anon the expected answer is the same for every table: zero.
+-- `provider_credentials` is checked here too, and for anon the expected answer is the same as
+-- for every other table — zero — but it is checked after the union rather than inside it,
+-- because its privilege is revoked and a revoked privilege raises instead of returning
+-- nothing. See the note beneath the union.
 -- ---------------------------------------------------------------------------
 reset role;
 select set_config('request.jwt.claim.sub', '', true);
@@ -470,7 +713,6 @@ where current_user <> 'anon';
 
 with seen(t) as (
   select 'provider_connections' from public.provider_connections
-  union all select 'provider_credentials'  from public.provider_credentials
   union all select 'provider_accounts'     from public.provider_accounts
   union all select 'provider_instruments'  from public.provider_instruments
   union all select 'provider_orders'       from public.provider_orders
@@ -486,7 +728,65 @@ select ('RLS FAIL as anon — these tables answered an unauthenticated request: 
 from (select t, count(*) as n from seen group by t) leaked
 having count(*) > 0;
 
+-- `provider_credentials` is asserted here rather than inside that union, and the distinction is
+-- the same one that keeps the connector tables out of it: `0008:1298` revokes all privileges on
+-- it from `anon`, so its branch of the `union all` would raise 42501 and take the whole
+-- statement down — including the ten tables it had just proved clean. Zero is still the only
+-- acceptable answer for anon; only the shape of the check changes.
+do $$
+declare
+  visible bigint;
+begin
+  begin
+    select count(*) into visible from public.provider_credentials;
+  exception
+    when insufficient_privilege then visible := 0;
+  end;
+
+  if visible <> 0 then
+    raise exception 'RLS FAIL as anon — provider_credentials answered an unauthenticated '
+      'request with % row(s)', visible;
+  end if;
+end $$;
+
 \echo '  ok  as anon: every table answers an unauthenticated request with nothing'
+
+-- The two connector tables cannot join the union above, and the reason is worth stating: for
+-- `anon` they are revoked as well as unpolicied (0012:272-275), so one branch of that
+-- `union all` would raise 42501 and take the whole statement down with it — including the ten
+-- tables it was about to prove clean. Same assertion, in the form that survives a refusal
+-- arriving as an error instead of as an empty result.
+--
+-- Writes are not repeated for anon. It holds no privilege on either table and no policy grants
+-- it a row, which is strictly less than the `authenticated` role that was already refused
+-- every write above; there is no door open to anon that was shut to alice.
+do $$
+declare
+  visible bigint;
+begin
+  begin
+    select count(*) into visible from public.connector_pairings;
+    if visible <> 0 then
+      raise exception 'RLS FAIL as anon — connector_pairings answered an unauthenticated '
+        'request with % row(s)', visible;
+    end if;
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+
+  begin
+    select count(*) into visible from public.connector_devices;
+    if visible <> 0 then
+      raise exception 'RLS FAIL as anon — connector_devices answered an unauthenticated '
+        'request with % row(s), and the key that asked ships inside the browser bundle',
+        visible;
+    end if;
+  exception
+    when insufficient_privilege then null;  -- 42501
+  end;
+end $$;
+
+\echo '  ok  as anon: both connector tables answer an unauthenticated request with nothing'
 
 -- ---------------------------------------------------------------------------
 -- NOTHING LANDED, SEEN FROM OUTSIDE RLS
@@ -509,6 +809,31 @@ select ('RLS FAIL: provider_connections holds ' || count(*) ||
 from public.provider_connections
 having count(*) <> 2;
 
+select ('RLS FAIL: connector_devices holds ' || count(*) ||
+  ' row(s) after the write-boundary attempts, expected the 2 that were seeded')::uuid
+from public.connector_devices
+having count(*) <> 2;
+
+select ('RLS FAIL: connector_pairings holds ' || count(*) ||
+  ' row(s) after the write-boundary attempts, expected the 2 that were seeded')::uuid
+from public.connector_pairings
+having count(*) <> 2;
+
+-- By name as well as by count, because a count of 2 would also be satisfied if a delete had
+-- succeeded and an insert had landed in the same run. These are the exact markers the
+-- connector write attempts used, and none of them may exist.
+select ('RLS FAIL: a connector_devices row alice tried to plant survived: ' ||
+  string_agg(token_hash, ', '))::uuid
+from public.connector_devices
+where token_hash in ('smuggled-device-token', 'self-device-token')
+having count(*) <> 0;
+
+select ('RLS FAIL: a connector_pairings row alice tried to plant survived: ' ||
+  string_agg(code_hash, ', '))::uuid
+from public.connector_pairings
+where code_hash = 'smuggled-code-hash'
+having count(*) <> 0;
+
 \echo '  ok  no write attempt left a row behind'
 
 -- ---------------------------------------------------------------------------
@@ -519,7 +844,8 @@ having count(*) <> 2;
 rollback;
 
 \echo ''
-\echo 'RLS boundary tests passed. Both tenants, the credential table, the write boundaries'
-\echo 'and the unauthenticated path. Nothing was left behind — the transaction rolled back.'
+\echo 'RLS boundary tests passed. Both tenants, the credential table, the two connector tables,'
+\echo 'the write boundaries and the unauthenticated path. Nothing was left behind — the'
+\echo 'transaction rolled back.'
 \echo 'The other half of §11 is tests/security/tenancy.test.ts, which covers the service'
 \echo 'role, where RLS is bypassed by design and an explicit user_id filter is the only guard.'

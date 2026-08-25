@@ -11,18 +11,30 @@
  * What must NOT happen is the tempting shortcut of slicing the last three characters
  * off as the quote asset. It gets `EURUSD` right and `XAUUSD` right and then reports
  * `US30` as `US/30`, `BTCUSDT` as `BTCUS/DT` and `GER40.cash` as `GER40.c/ash`. So
- * classification is driven by MetaApi's own `MetatraderSymbolSpecification`
- * wherever one is available — `baseCurrency`, `profitCurrency` and
- * `priceCalculationMode` are the broker's own answer and need no guessing — and the
- * heuristic below is the fallback for the case that cannot avoid it: a deal or an
- * order carries only a symbol string, and fetching a specification per historical
- * symbol would cost 50 rate-limit credits each on a backfill that may name hundreds.
+ * the split is checked against closed vocabularies of assets and index names, and
+ * declines to answer when the name matches none of them.
  *
- * The two paths are deliberately separate functions so a test can prove they agree.
+ * Classification is name-based because the name is the only thing that arrives.
+ * FortaFlow's own read-only connector reads a local MT5 terminal and publishes four
+ * blocks — account, positions, orders and deals — and no symbol specifications at
+ * all: no contract size, no digits, no volume step, no trade mode, no calculation
+ * mode. Positions, orders and deals each carry `symbol` as a bare string. Nothing
+ * upstream can tell this module what the broker believes an instrument is, so
+ * nothing here claims to know.
+ *
+ * That makes every answer below a heuristic over broker-specific spellings rather
+ * than an authoritative read. `EURUSD.pro` and `XAUUSD.m` are recognised because
+ * their decoration follows a convention several brokers happen to share, not because
+ * anything confirmed it, and a broker free to invent a name is free to invent one
+ * this file reads wrongly. The failure is therefore kept quiet and small: a name
+ * nothing recognises keeps its `providerSymbol` as its `symbol` and lands in the
+ * generic `cfd` bucket, so the trade is still recorded faithfully and only its
+ * grouping and its label suffer. Precision, contract size and margin currency are
+ * left absent rather than guessed, because a fabricated figure is indistinguishable
+ * from a real one everywhere downstream of here.
  */
 
-import type { InstrumentKind, SymbolParts } from "../../core/types.ts";
-import type { MetaApiSymbolCalcMode, MetaApiSymbolSpecification } from "./payloads.ts";
+import type { InstrumentKind, SymbolParts, SymbolRef } from "../../core/types.ts";
 
 /* ------------------------------------------------------------------ */
 /* Asset vocabularies                                                  */
@@ -250,40 +262,17 @@ function splitSixLetterPair(core: string): { base: string; quote: string } | nul
 /* ------------------------------------------------------------------ */
 
 /**
- * MetaApi's `priceCalculationMode` mapped onto FortaFlow's `InstrumentKind`.
+ * Asserts the precedence between kinds once the assets are known.
  *
- * This is the broker's own declaration of what the instrument is and it beats every
- * heuristic, so it is consulted first whenever a specification is in hand. Two
- * mappings are lossy and worth naming:
- *
- *  - `SYMBOL_CALC_MODE_FOREX` covers gold and silver at most brokers, because MT
- *    prices them exactly like a currency pair. The metal check below overrides it,
- *    since a trader looking at a metals row does not consider it forex.
- *  - The four exchange modes (`EXCH_STOCKS`, `EXCH_BONDS` and their MOEX variants)
- *    describe genuine exchange-executed equities and bonds, and `InstrumentKind` has
- *    no member for either. They land on `cfd`, which is the union's generic
- *    broker-instrument bucket, and the true mode stays in `Instrument.raw`. Calling
- *    them `spot` was the alternative and was rejected: it would put a Sberbank share
- *    in the same bucket as a BTC/USDT spot pair.
+ * The rule is that a metal outranks forex and crypto outranks both, because MT
+ * prices gold and BTC exactly like a currency pair and a trader reading a metals row
+ * does not consider it forex. With `kindByName` as the only producer of a kind this
+ * step never actually changes an answer — `kindByName` applies the same order — so it
+ * is deliberately redundant rather than corrective. It is kept as the single place
+ * the precedence is written down, so that a future authoritative source of kinds
+ * (a broker declaration, an operator override) can be run through it without the
+ * ordering having to be rediscovered and reimplemented at the new call site.
  */
-const KIND_BY_CALC_MODE: Partial<Record<MetaApiSymbolCalcMode, InstrumentKind>> = {
-  SYMBOL_CALC_MODE_FOREX: "forex",
-  SYMBOL_CALC_MODE_FOREX_NO_LEVERAGE: "forex",
-  SYMBOL_CALC_MODE_CFDINDEX: "index",
-  SYMBOL_CALC_MODE_CFD: "cfd",
-  SYMBOL_CALC_MODE_CFDLEVERAGE: "cfd",
-  SYMBOL_CALC_MODE_SERV_COLLATERAL: "cfd",
-  SYMBOL_CALC_MODE_FUTURES: "future",
-  SYMBOL_CALC_MODE_EXCH_FUTURES: "future",
-  SYMBOL_CALC_MODE_EXCH_FUTURES_FORTS: "future",
-  SYMBOL_CALC_MODE_EXCH_STOCKS: "cfd",
-  SYMBOL_CALC_MODE_EXCH_STOCKS_MOEX: "cfd",
-  SYMBOL_CALC_MODE_EXCH_BONDS: "cfd",
-  SYMBOL_CALC_MODE_EXCH_BONDS_MOEX: "cfd",
-  SYMBOL_CALC_MODE_UNKNOWN: "cfd",
-};
-
-/** Refines a kind once the assets are known: metals and crypto outrank "forex". */
 function refineKind(kind: InstrumentKind, base: string, quote: string): InstrumentKind {
   if (kind !== "forex" && kind !== "cfd") return kind;
   if (METALS.has(base)) return "metal";
@@ -298,7 +287,11 @@ function refineKind(kind: InstrumentKind, base: string, quote: string): Instrume
  *
  * The dated form is `BASE/QUOTE:FUT@YYYY-MM-DD` to match what the exchange adapters
  * produce for a quarterly contract, so that a trader holding the same December Brent
- * through a broker and through an exchange sees one grouped row.
+ * through a broker and through an exchange sees one grouped row. No MetaTrader caller
+ * passes an expiry today, because the connector publishes no expiration field on any
+ * of its four blocks; the parameter stays so the grouping key this module emits is
+ * generated by the same rule the exchange adapters use rather than a MetaTrader-only
+ * variant of it.
  */
 function normalise(
   base: string,
@@ -315,54 +308,18 @@ function normalise(
 }
 
 /* ------------------------------------------------------------------ */
-/* The two entry points                                               */
+/* The entry points                                                    */
 /* ------------------------------------------------------------------ */
 
 /**
- * The authoritative path: the broker's own specification for the symbol.
+ * The only path: a symbol string and nothing else.
  *
- * `baseCurrency` and `profitCurrency` are what the broker's server says the symbol
- * is priced in, and `marginCurrency` is what margin is charged in — which on a CFD
- * is frequently the account currency and not the quote asset, hence `settle` being
- * populated from it only when the two differ.
- */
-export function symbolPartsFromSpecification(spec: MetaApiSymbolSpecification): SymbolParts {
-  const { core } = stripSymbolSuffix(spec.symbol);
-  const declaredBase = (spec.baseCurrency ?? "").toUpperCase();
-  const declaredQuote = (spec.profitCurrency ?? "").toUpperCase();
-
-  // Fall back to the name only where the broker left a field blank, which happens on
-  // index and share CFDs at several brokers.
-  const guessed = splitSixLetterPair(core);
-  const base = declaredBase || guessed?.base || core;
-  const quote = declaredQuote || guessed?.quote || "";
-
-  const declaredKind = spec.priceCalculationMode
-    ? KIND_BY_CALC_MODE[spec.priceCalculationMode]
-    : undefined;
-  const kind = refineKind(declaredKind ?? kindByName(core, base, quote), base, quote);
-
-  const settle = (spec.marginCurrency ?? "").toUpperCase();
-  const expiry = spec.expirationTime;
-
-  return {
-    base,
-    quote,
-    kind,
-    ...(settle && settle !== quote ? { settle } : {}),
-    ...(expiry ? { expiry } : {}),
-    normalised: normalise(base, quote, kind, core, expiry),
-  };
-}
-
-/**
- * The fallback path: a symbol string and nothing else.
- *
- * Used for every deal and order, because history names symbols the account may no
- * longer list and asking for a specification per historical symbol would spend the
- * rate-limit budget a backfill needs. It is a heuristic and it is documented as one:
- * where it cannot decompose a name it says so by leaving `quote` empty rather than
- * splitting the name anyway.
+ * Every position, order and deal reaches this function, because a bare `symbol`
+ * string is the entirety of what the connector says about the market a row traded.
+ * It is a heuristic and it reports itself as one: where it cannot decompose a name it
+ * leaves `quote` empty rather than splitting the name anyway, and it never invents a
+ * `settle` asset or an `expiry`, both of which stay absent because there is no field
+ * on the wire that could have carried them.
  */
 export function symbolPartsFromName(providerSymbol: string): SymbolParts {
   const { core } = stripSymbolSuffix(providerSymbol);
@@ -383,19 +340,20 @@ function kindByName(core: string, base: string, quote: string): InstrumentKind {
 }
 
 /**
- * A `SymbolRef` for a row that names a symbol, using a specification when the caller
- * has one cached and the name alone when it does not.
+ * A `SymbolRef` for a row that names a symbol.
  *
- * Every mapper takes its specifications as a `Map` rather than fetching, so that the
- * mapping layer stays pure and the fetching stays in `client.ts` where the limiter
- * is.
+ * Spread into a mapped position, order or deal so that every row carrying the same
+ * broker spelling resolves the same way. It takes nothing but the string on purpose:
+ * a mapper has no other symbol information to give it, and an optional second
+ * argument would advertise a richer path that no caller can supply.
+ *
+ * `symbol` falls back to `providerSymbol` whenever nothing could be normalised, which
+ * keeps the field non-empty for the UI while leaving the value plainly the broker's
+ * own — an unrecognised name is visibly unrecognised rather than silently reshaped
+ * into a pair that was never traded.
  */
-export function symbolRef(
-  providerSymbol: string,
-  specs?: Map<string, MetaApiSymbolSpecification>,
-): { providerSymbol: string; symbol: string; instrumentKind: InstrumentKind } {
-  const spec = specs?.get(providerSymbol);
-  const parts = spec ? symbolPartsFromSpecification(spec) : symbolPartsFromName(providerSymbol);
+export function symbolRef(providerSymbol: string): SymbolRef {
+  const parts = symbolPartsFromName(providerSymbol);
   return {
     providerSymbol,
     symbol: parts.normalised || providerSymbol,

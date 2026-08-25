@@ -28,11 +28,20 @@ import { systemClock } from "./sync/ports.ts";
 import {
   connectAction,
   connectionsAction,
+  connectorPairAction,
+  connectorRevokeAction,
   disconnectAction,
   verifyAction,
 } from "./actions/connections.ts";
 import { oauthCallbackAction, oauthUrlAction } from "./actions/oauth.ts";
-import { reconcileAction, runJobsAction, syncAction, syncStatusAction } from "./actions/sync.ts";
+import {
+  classifySchedulerCredential,
+  reconcileAction,
+  RUN_JOBS_SECRET_HEADER,
+  runJobsAction,
+  syncAction,
+  syncStatusAction,
+} from "./actions/sync.ts";
 
 /* ------------------------------------------------------------------ */
 /* CORS                                                                */
@@ -112,6 +121,105 @@ async function identify(request: Request, config: IntegrationsConfig): Promise<C
     });
   }
   return { userId: data.user.id, token };
+}
+
+/* ------------------------------------------------------------------ */
+/* The unattended scheduler's identity                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The actions an unattended scheduler may invoke.
+ *
+ * A set rather than a flag on each route, so that the answer to "what can run without a
+ * signed-in trader?" is one line a reviewer reads, and so that adding a route to `ROUTES`
+ * cannot accidentally grant it. Every other action resolves a trader's own connections,
+ * credentials or accounts and has nothing to do on nobody's behalf.
+ */
+const UNATTENDED_ACTIONS = new Set(["run-jobs"]);
+
+/**
+ * The identity of a verified scheduler.
+ *
+ * It owns no trader and the empty id is deliberate. The only handler that accepts this
+ * credential reads `unattended` and never `caller.userId` — see `runJobsAction`, which
+ * re-scopes per job row — and if some future handler did reach for it, the empty string
+ * resolves to no rows rather than to somebody else's. Failing closed beats a placeholder
+ * uuid that looks like a real trader in a log line.
+ */
+const UNATTENDED_CALLER: Caller = { userId: "", token: "" };
+
+/**
+ * The scheduler's shared secret, or `null` when this deployment has none.
+ *
+ * Read here because `index.ts` is one of the three files permitted to touch the runtime
+ * global — see `tests/architecture/testability.test.ts` — and read at the point of use
+ * rather than into `IntegrationsConfig`, so that it never travels on an object handed to
+ * adapters, providers or a response builder. The value is returned into one `const` in
+ * `identifyCaller`, compared, and dropped.
+ *
+ * Deliberately not `requireEnv`-shaped: absent is a valid state, meaning "no scheduler
+ * configured". `classifySchedulerCredential` turns absent into a rejection rather than into
+ * an open door, and the operator is told by name in the log line at the call site.
+ */
+const runJobsSecret = (): string | null => Deno.env.get("RUN_JOBS_SECRET") ?? null;
+
+/**
+ * Who is asking: a signed-in trader, or the scheduler.
+ *
+ * WHY THE SECRET IS CHECKED BEFORE `identify()` AND NOT INSIDE IT
+ * `identify()` demands a user JWT and 401s anything else, which is precisely why an
+ * unattended caller could not previously exist at all: a scheduled invocation has no end
+ * user, so it got 401 and the browser poll became the only thing advancing the queue. The
+ * scheduler credential therefore has to be able to answer the identity question outright,
+ * not merely add to an answer `identify()` has already refused to give.
+ *
+ * THE FOUR CASES, ALL OF THEM DECIDED HERE
+ * A verified secret on an action that accepts it is the scheduler. A verified secret on any
+ * other action is refused, so the credential cannot be reused as a general-purpose
+ * service-role bypass. A rejected secret is refused outright and never falls through to the
+ * user path — that fallback is the vulnerability this shape exists to make unrepresentable.
+ * No secret at all goes to `identify()`, which is what keeps the browser poll working
+ * unchanged, and which rejects a request carrying no credential either.
+ */
+async function identifyCaller(
+  request: Request,
+  config: IntegrationsConfig,
+  action: string,
+  log: LoggerLike,
+): Promise<{ caller: Caller; unattended: boolean }> {
+  const secret = runJobsSecret();
+  const verdict = await classifySchedulerCredential(
+    request.headers.get(RUN_JOBS_SECRET_HEADER),
+    secret,
+  );
+
+  if (verdict === "absent") {
+    return { caller: await identify(request, config), unattended: false };
+  }
+
+  if (verdict === "rejected") {
+    // Names the variable, never a value — the same trade-off `requireEnv` makes in
+    // `broker/shared.ts`. Logged rather than returned so that an unconfigured deployment is
+    // diagnosable while the reply stays identical to the one a wrong secret gets, which is
+    // what stops the response being an oracle for whether the secret is set.
+    if (secret === null) {
+      log.error("a request presented a scheduler credential but RUN_JOBS_SECRET is unset", {
+        action,
+      });
+    }
+    throw new IntegrationError("auth", "That credential was rejected.", { retryable: false });
+  }
+
+  if (!UNATTENDED_ACTIONS.has(action)) {
+    throw new IntegrationError(
+      "auth",
+      `"${action}" needs a signed-in user. The scheduler credential is only accepted by: ` +
+        `${[...UNATTENDED_ACTIONS].sort().join(", ")}.`,
+      { retryable: false },
+    );
+  }
+
+  return { caller: UNATTENDED_CALLER, unattended: true };
 }
 
 /* ------------------------------------------------------------------ */
@@ -217,6 +325,12 @@ export interface RouteContext {
   repo: Repo;
   body: Record<string, unknown>;
   log: LoggerLike;
+  /**
+   * True when this request authenticated as the unattended scheduler rather than as a
+   * signed-in trader. Only the actions in `UNATTENDED_ACTIONS` can ever see it set, and
+   * `run-jobs` is the only handler that reads it — see `RunJobsContext`.
+   */
+  unattended?: boolean;
   /** A transport with this deployment's timeout, retry policy and the given limiter. */
   transportFor(options: { providerId: string; limiter?: LimiterLike }): Transport;
 }
@@ -277,6 +391,24 @@ export const ROUTES: Record<string, Handler> = {
    * destructive one has to be asked for.
    */
   disconnect: disconnectAction,
+
+  /**
+   * Mint a one-time pairing code so the trader can attach a Windows connector.
+   *
+   * The response body is the only place the plaintext code exists — the table stores its
+   * SHA-256 and nothing else, and there is no action that reads a code back. Minting again
+   * expires the previous unclaimed code, so what is on screen is the only code that works.
+   */
+  "connector-pair": connectorPairAction,
+
+  /**
+   * Retire one paired machine without disconnecting the account.
+   *
+   * Sets `revoked_at`, which is what `connector/auth.ts` refuses on, so the device's token
+   * stops authenticating on its next request. Idempotent: a trader clicking twice on a
+   * machine they have already removed gets the state they asked for, not an error.
+   */
+  "connector-revoke": connectorRevokeAction,
 
   /**
    * Queue a sync for a connection, or for one account under it.
@@ -459,7 +591,7 @@ export async function handleRequest(request: Request): Promise<Response> {
       );
     }
 
-    const caller = await identify(request, config);
+    const { caller, unattended } = await identifyCaller(request, config, action, log);
     const repo = supabaseRepo(
       createClient(config.supabaseUrl, config.serviceRoleKey, {
         auth: { persistSession: false, autoRefreshToken: false },
@@ -473,6 +605,7 @@ export async function handleRequest(request: Request): Promise<Response> {
       repo,
       body,
       log,
+      unattended,
       transportFor: ({ providerId, limiter }) =>
         retryingTransport(fetchTransport(), {
           clock: systemClock,

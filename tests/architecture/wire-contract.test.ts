@@ -3,7 +3,7 @@
  *
  * WHY THIS TEST EXISTS — a real defect, not a hypothetical
  * `src/lib/services/integrationService.ts` is the only way the app talks to this function,
- * and it can send eleven action names. For a stretch of this build `ROUTES` in
+ * and it can send thirteen action names. For a stretch of this build `ROUTES` in
  * `supabase/functions/integrations/index.ts` had entries for *two* of them. The nine
  * missing ones were not broken in a way anything noticed: the handlers existed, were
  * exported, were fully tested, and `check:edge` was clean, because an unreferenced export
@@ -33,7 +33,9 @@ import { fileURLToPath } from "node:url";
 const INDEX = fileURLToPath(
   new URL("../../supabase/functions/integrations/index.ts", import.meta.url),
 );
-const CLIENT = fileURLToPath(new URL("../../src/lib/services/integrationService.ts", import.meta.url));
+const CLIENT = fileURLToPath(
+  new URL("../../src/lib/services/integrationService.ts", import.meta.url),
+);
 
 /**
  * Comments blanked out, line for line and column for column.
@@ -279,14 +281,27 @@ describe("the frozen wire contract", () => {
     expect(report).toBe("");
   });
 
-  test("the contract is the eleven actions both sides were built against", () => {
+  test("the contract is the thirteen actions both sides were built against", () => {
     // Pinned deliberately. The two tests above check the halves agree with *each other*,
     // which they would also do if a rename were applied consistently to both — and a rename
     // is a breaking change for any client already deployed in a browser. This is the third
     // party to that agreement: the count and the spelling, written down.
+    //
+    // It grew from eleven to thirteen when the MetaTrader connector arrived, and the
+    // direction of that change is the whole reason this pin is safe to edit here. Adding an
+    // action is additive: a browser running the old bundle never sends `connector-pair`, so
+    // it cannot break. Renaming or removing one is not, and the fix for a failure here is
+    // never to reach for this list first — check which half moved, and whether the deployed
+    // client can still name it.
     expect(clientActions(client)).toEqual([
       "connect",
       "connections",
+      // Both connector actions are the trader's own UI talking about the machine beside
+      // their terminal. Neither is reachable by the connector itself: it authenticates as a
+      // device against `supabase/functions/connector/`, not as a user against this function,
+      // and the two never share a route.
+      "connector-pair",
+      "connector-revoke",
       "disconnect",
       "oauth-callback",
       "oauth-url",
@@ -332,9 +347,9 @@ describe("the extractor itself", () => {
       sync: syncAction,
     };`;
     expect(routeKeys(source)).toEqual(["sync"]);
-    expect(clientActions(`// call({ action: "worker" }) was removed\ncall({action:"sync"})`)).toEqual([
-      "sync",
-    ]);
+    expect(
+      clientActions(`// call({ action: "worker" }) was removed\ncall({action:"sync"})`),
+    ).toEqual(["sync"]);
   });
 
   test("a route whose value spans lines does not swallow the next key", () => {

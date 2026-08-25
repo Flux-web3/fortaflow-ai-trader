@@ -31,7 +31,7 @@
  */
 
 import type { Capability } from "../core/capabilities.ts";
-import { badRequest, isIntegrationError } from "../core/errors.ts";
+import { authError, badRequest, isIntegrationError } from "../core/errors.ts";
 import type { ReconciliationCheck, SyncWindow } from "../core/types.ts";
 import { providers } from "../providers/index.ts";
 import type { Row } from "../repo/port.ts";
@@ -304,6 +304,106 @@ export const syncStatusAction = async (
 };
 
 /* ------------------------------------------------------------------ */
+/* run-jobs: the two credentials                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The header an unattended scheduler puts `RUN_JOBS_SECRET` in.
+ *
+ * WHY NOT `Authorization`, WHICH IS WHERE A SHARED SECRET BELONGS
+ * Two reasons, and the second is the one that decides it.
+ *
+ * This function is deployed with `verify_jwt` at its default of on — `supabase/config.toml`
+ * turns it off for `connector` and for nothing else — so the platform gateway validates
+ * `Authorization` as a JWT signed by this project *before* any of this code runs. A shared
+ * secret there is a 401 from the gateway, and the only way to change that is to disable
+ * JWT verification for every action this function answers. That is a far larger hole than
+ * the one being closed.
+ *
+ * The deciding reason is that a secret sharing a header with the user credential cannot be
+ * told apart from it. `Authorization: Bearer <blob>` that fails the constant-time compare
+ * is either a wrong secret — which must be rejected outright — or a perfectly good user
+ * JWT, which must fall through to `identify()`. Every rule for distinguishing them is a
+ * guess about the shape of a credential, and the failure mode of guessing wrong is that a
+ * wrong secret gets downgraded to user scope instead of being refused. A separate header
+ * makes the caller declare which credential they are presenting, so "invalid secret" and
+ * "not a secret at all" are different states rather than an inference.
+ *
+ * A third property falls out of it for free: this name is absent from
+ * `access-control-allow-headers` in `index.ts`, so a browser cannot send it cross-origin at
+ * all. The preflight refuses it before the request is made.
+ */
+export const RUN_JOBS_SECRET_HEADER = "x-run-jobs-secret";
+
+/**
+ * What a request offered as the scheduler credential.
+ *
+ * Three states rather than a boolean, because collapsing them is the bug. "Offered nothing"
+ * has to reach the user-JWT path and "offered something wrong" must not, and a function
+ * returning `false` for both invites a caller to treat the wrong secret as an anonymous
+ * request and hand it whatever an anonymous request gets.
+ */
+export type SchedulerCredential = "absent" | "verified" | "rejected";
+
+/** The SHA-256 digest of a string, as bytes. */
+const digestOf = async (value: string): Promise<Uint8Array> =>
+  new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+
+/**
+ * Whether two byte strings are equal, in time that does not depend on where they differ.
+ *
+ * `a === b` on a secret returns as soon as it finds a mismatched character, so the time it
+ * takes is a measurement of how many leading characters were right. That is enough to
+ * recover a secret one character at a time over enough requests, which is why a plain
+ * `===` on a shared secret is a finding rather than a style preference. Accumulating the
+ * XOR of every byte and testing the accumulator once reads the whole input regardless.
+ */
+const constantTimeEqual = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    // `noUncheckedIndexedAccess` types these as possibly undefined. `index` is bounded by
+    // `a.length` and the lengths are already known equal, so the coalesce is a type
+    // obligation rather than a reachable branch.
+    difference |= (a[index] ?? 0) ^ (b[index] ?? 0);
+  }
+  return difference === 0;
+};
+
+/**
+ * Classify the scheduler credential a request presented, without leaking either secret.
+ *
+ * Both sides are hashed before they are compared, so the comparison is over two 32-byte
+ * digests and its duration cannot depend on the length of the presented value either. The
+ * length check inside `constantTimeEqual` is therefore unreachable for real inputs — it is
+ * there so the helper is safe if it is ever reused on raw values.
+ *
+ * `expected` unset means this deployment has no scheduler, and the answer is `"rejected"`,
+ * not `"absent"`: a missing secret must never make the global path open to anyone who
+ * guesses the header name. `index.ts` logs the misconfiguration by name when this happens;
+ * the response is the same rejection a wrong secret gets, so the reply cannot be used to
+ * find out whether the variable is set.
+ *
+ * Neither the presented value nor the expected one is returned, thrown, logged or placed in
+ * a message anywhere in this function. The only thing that escapes it is one of three
+ * string literals.
+ */
+export async function classifySchedulerCredential(
+  presented: string | null | undefined,
+  expected: string | null | undefined,
+): Promise<SchedulerCredential> {
+  const offered = (presented ?? "").trim();
+  if (offered === "") return "absent";
+
+  const secret = (expected ?? "").trim();
+  if (secret === "") return "rejected";
+
+  return constantTimeEqual(await digestOf(offered), await digestOf(secret))
+    ? "verified"
+    : "rejected";
+}
+
+/* ------------------------------------------------------------------ */
 /* run-jobs                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -323,6 +423,28 @@ export const syncStatusAction = async (
  * asking for a thousand gets twenty and a working response.
  */
 export const MAX_TICK_JOBS = DEFAULT_MAX_JOBS * 4;
+
+/**
+ * What `run-jobs` needs beyond an `ActionContext`: which of the two credentials got it in.
+ *
+ * Declared here rather than on `RouteContext`'s shape for every action, because it is not
+ * every action's business — `run-jobs` is the only route that accepts a credential which
+ * belongs to no trader, and the router enforces that. `request` stays out for the reason
+ * `ActionContext` documents: the header has already been read and classified by the time a
+ * handler runs, so the handler needs the verdict, not the request.
+ */
+export interface RunJobsContext extends ActionContext {
+  /**
+   * True only when the router verified `RUN_JOBS_SECRET` against
+   * `RUN_JOBS_SECRET_HEADER`, which is the one case where this tick may drain the whole
+   * deployment's queue.
+   *
+   * Optional, and absent means user scope. That direction is deliberate: an optional
+   * boolean that has to be present-and-true to widen a privilege cannot be widened by
+   * forgetting to set it.
+   */
+  unattended?: boolean;
+}
 
 /**
  * A `RuntimeContext` for one trader, built from this invocation's ports.
@@ -371,9 +493,31 @@ const contextForUser = (ctx: ActionContext, userId: string): RuntimeContext => (
  * browser having to notice.
  */
 export const runJobsAction = async (
-  ctx: ActionContext,
+  ctx: RunJobsContext,
 ): Promise<{ ran: number; remaining: number }> => {
   const max = optionalCount(ctx.body, "max", MAX_TICK_JOBS) ?? DEFAULT_MAX_JOBS;
+
+  // WHICH SLICE OF THE QUEUE THIS TICK MAY DRAIN.
+  //
+  // This one expression is the authorization fix. It reads the *credential* the router
+  // verified and never the body: a `userId` a client could send would be the same
+  // cross-tenant hole with an extra field, and `max` above is the only thing here that a
+  // request is allowed to influence.
+  //
+  // It fails closed by construction. Global scope needs `unattended` to be exactly `true`,
+  // which only the verified-secret branch in `index.ts` produces; every other value —
+  // false, absent, a future refactor that forgets to set it — lands on the caller's own id.
+  // The opposite default would mean a bug in the router silently restores the hole.
+  const userId = ctx.unattended === true ? undefined : ctx.caller.userId;
+
+  // Belt and braces on the same expression. `identify()` only ever returns a verified uuid,
+  // so this is unreachable today; it exists so that a context arriving with neither a
+  // credential nor `unattended` is refused rather than scoped to the empty string, which
+  // Postgres would either reject as a bad uuid or — if the predicate were ever loosened —
+  // treat as "no filter".
+  if (userId !== undefined && userId.trim() === "") {
+    throw authError("You need to be signed in to do this.", { retryable: false });
+  }
 
   // One engine per trader per tick, not one per job: a trader with four accounts has four
   // jobs, and rebuilding the composition root for each would re-import the keyring four
@@ -395,6 +539,9 @@ export const runJobsAction = async (
     max,
     log: ctx.log,
     deadlineAt: systemClock.now() + ctx.config.budgetMs,
+    // Spread rather than assigned, so the key is absent instead of explicitly undefined
+    // under `exactOptionalPropertyTypes`. Same idiom as `integrationService.runJobs`.
+    ...(userId === undefined ? {} : { userId }),
   });
 
   if (failed > 0) {

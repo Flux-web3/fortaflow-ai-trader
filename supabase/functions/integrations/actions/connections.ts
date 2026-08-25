@@ -1,12 +1,21 @@
 /**
- * The four actions that own a connection's life: connect, list, re-check, remove.
+ * The actions that own a connection's life: connect, list, re-check, remove — and the two
+ * that attach a machine to one of them, `connector-pair` and `connector-revoke`.
  *
- * WHY THESE FOUR ARE ONE FILE AND THE SYNC ACTIONS ARE ANOTHER
+ * WHY THESE ARE ONE FILE AND THE SYNC ACTIONS ARE ANOTHER
  * They share one invariant, and it is the only invariant in this function that a
  * reviewer has to hold in their head all at once: *a stored connection is a verified
  * connection with a credential behind it*. `connect` establishes it, `verify` re-asserts
  * it, `disconnect` retires it, and `connections` is the read that would expose it if any
  * of the three broke. Splitting them would put the four halves of one rule in four files.
+ *
+ * The two connector actions belong here for the same reason. A pairing code is minted
+ * *for a connection* and a device syncs *into* one, so both are reached through
+ * `loadConnection` — the same tenancy boundary the four above use, and the reason neither
+ * of them needs a tenancy argument of its own. The devices themselves ride out on
+ * `connections` rather than on a `connector-devices` action of their own: the UI already
+ * renders connections, a device belongs to exactly one, and a second list to fetch and
+ * keep in step with the first is a cache-invalidation problem invented for nothing.
  *
  * NOTHING IS PERSISTED BEFORE THE PROVIDER HAS SAID YES.
  * `connect` calls `adapter.verify()` before it writes a single row, which is what lets
@@ -27,11 +36,21 @@
  * Every connection here is reached through `loadConnection`, every account list through
  * `loadAccounts`, and every write through `ctx.repo.scoped(ctx.caller.userId)`. There is
  * no call to `repo.service()` in this file and there is no legitimate reason to add one:
- * none of these four actions has any cross-user work to do.
+ * none of these six actions has any cross-user work to do. No handler below reads a
+ * `userId` out of `ctx.body`, and the two connector actions are where that rule earns its
+ * keep — a body-supplied user id there would let anyone mint a pairing code against
+ * someone else's connection, which is a device on a stranger's account.
  */
 
 import type { Row } from "../repo/port.ts";
 import { CONFLICT_KEYS, TABLES } from "../repo/tables.ts";
+import type { ConnectorDeviceRow } from "../repo/connector.ts";
+import {
+  findDevice,
+  mintPairing,
+  readConnectorDevices,
+  revokeDevice,
+} from "../repo/connector.ts";
 import type { RuntimeContext } from "../runtime.ts";
 import { loadAccounts, loadConnection, openAdapter, storeCredential } from "../runtime.ts";
 import type { ProviderDescriptor } from "../core/capabilities.ts";
@@ -68,6 +87,45 @@ export interface ActionContext extends RuntimeContext {
 /* ------------------------------------------------------------------ */
 /* Wire shapes                                                         */
 /* ------------------------------------------------------------------ */
+
+/**
+ * The connector devices attached to one connection.
+ *
+ * Optional on the connection, and absent rather than `{devices: []}` when a trader has
+ * never paired anything. The distinction is what lets the card decide between rendering a
+ * device list and rendering nothing at all, without a component having to know which
+ * providers can have a connector in the first place.
+ */
+export interface ConnectorView {
+  devices: ConnectorDeviceRow[];
+}
+
+/**
+ * A connection as the browser reads it, plus its devices.
+ *
+ * An intersection rather than a new field on `PublicConnection`, and rather than a second
+ * action. `connector` is optional, so every existing caller of `connections` still
+ * typechecks and still renders — this is additive on a frozen wire contract, which is the
+ * only kind of change to one that does not require a deployed browser to be updated first.
+ */
+export type ConnectionWithConnector = PublicConnection & { connector?: ConnectorView };
+
+/**
+ * What `connector-pair` answers with: a code, once, and when it dies.
+ *
+ * `code` is the plaintext pairing code and this is the only place it will ever appear.
+ * There is no column holding it, no log line printing it, and no action that returns it a
+ * second time — a trader who loses it mints another, which invalidates this one.
+ */
+export interface ConnectorPairResult {
+  code: string;
+  expiresAt: string;
+}
+
+/** What `connector-revoke` answers with. Always `true`, because it is idempotent. */
+export interface ConnectorRevokeResult {
+  revoked: true;
+}
 
 /**
  * What `connect` answers with.
@@ -466,21 +524,42 @@ async function writeAccounts(
 /* ------------------------------------------------------------------ */
 
 /**
- * Every connection this trader has, with accounts, balances and open positions.
+ * Every connection this trader has, with accounts, balances, open positions and devices.
  *
- * The whole body is `readConnections`, which issues five queries regardless of how many
- * connections exist and groups them in memory — the reasoning for that shape is in
+ * The bulk of the body is `readConnections`, which issues five queries regardless of how
+ * many connections exist and groups them in memory — the reasoning for that shape is in
  * `actions/public.ts` and is not repeated here. What matters at this level is that this
  * handler reaches no provider and decrypts nothing: it renders what has already been
  * stored. A connection whose key was revoked an hour ago still lists here, with the
  * `last_error` that says so, because a page that hid it would leave the trader with no
  * way to reconnect it.
+ *
+ * `connector` is added by a sixth query, on the same principle: one read for the page
+ * rather than one per connection. It is attached only where a device exists, so nothing
+ * changes for a trader who has never paired one, and the field is optional on the wire so
+ * a browser running the previous build ignores it.
+ *
+ * The `status` on each device is computed here, from `last_seen_at` against the clock, and
+ * is not a column. `repo/connector.ts`'s `deriveDeviceStatus` carries the argument for
+ * why; the short version is that the signal is a heartbeat that did *not* arrive, and a
+ * machine that has gone to sleep is not going to write a row saying so.
  */
 export async function connectionsAction(
   ctx: ActionContext,
-): Promise<{ connections: PublicConnection[] }> {
-  const connections = await readConnections(ctx.repo.scoped(ctx.caller.userId));
-  return { connections };
+): Promise<{ connections: ConnectionWithConnector[] }> {
+  const repo = ctx.repo.scoped(ctx.caller.userId);
+  const [connections, devicesByConnection] = await Promise.all([
+    readConnections(repo),
+    readConnectorDevices({ repo, clock: systemClock }),
+  ]);
+
+  return {
+    connections: connections.map((connection) => {
+      const devices = devicesByConnection.get(connection.id);
+      if (devices === undefined || devices.length === 0) return connection;
+      return { ...connection, connector: { devices } };
+    }),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -725,4 +804,85 @@ async function cancelQueuedJobs(ctx: ActionContext, connectionId: string): Promi
       error: redact(String(error)),
     });
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* connector-pair                                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Mint a one-time pairing code for one of the caller's own connections.
+ *
+ * THIS IS THE ONLY WAY A PAIRING CODE COMES INTO EXISTENCE, AND THE ONLY TIME IT IS SEEN.
+ * `connector_pairings` has no `code` column — only `code_hash` — so after this function
+ * returns, the plaintext exists in exactly one place: the response body on its way to the
+ * browser that asked for it. Nothing logs it, nothing stores it, and there is no second
+ * endpoint that reads it back. A trader who closes the panel mints a new one.
+ *
+ * TENANCY COMES FROM THE JWT AND NOTHING ELSE.
+ * The only field read from the body is `connectionId`, and it is a value an attacker
+ * chooses, so it is resolved through `loadConnection` — the same boundary `verify` and
+ * `disconnect` use. That read is scoped to `ctx.caller.userId` and RLS compares the same
+ * column to `auth.uid()` independently. A `connectionId` belonging to someone else
+ * therefore fails as "that connection does not exist", identical to a uuid that was never
+ * a connection at all: confirming the row exists would turn this into an oracle for
+ * whether a given id is a real connection somewhere in the system, and would do it on the
+ * one endpoint whose success hands out a credential. There is no `userId` field in this
+ * request, and adding one that was merely *validated* would be the start of the refactor
+ * that later trusts it.
+ */
+export async function connectorPairAction(ctx: ActionContext): Promise<ConnectorPairResult> {
+  const connectionId = requireString(ctx.body, "connectionId");
+
+  // Throws "that connection does not exist" for a connection that is not this caller's.
+  // Nothing below runs until it has passed.
+  await loadConnection(ctx, connectionId);
+
+  const { code, expiresAt } = await mintPairing({
+    repo: ctx.repo.scoped(ctx.caller.userId),
+    connectionId,
+    clock: systemClock,
+  });
+
+  // No log line here, at any level. A pairing code in a log is a pairing code in whatever
+  // ships the logs, and this one is a credential for the ten minutes it lives.
+  return { code, expiresAt };
+}
+
+/* ------------------------------------------------------------------ */
+/* connector-revoke                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Revoke one of the caller's own devices.
+ *
+ * IDEMPOTENT ON PURPOSE. Revoking a device that is already revoked returns `revoked: true`
+ * rather than an error, and skips the write. The trader is asking for a state, not for an
+ * event, and every honest way of arriving here twice — a double click, a retry after a
+ * timeout that actually succeeded, a stale card in another tab — describes a machine that
+ * is already disconnected. An error there would say the revoke had failed, which is the
+ * opposite of the truth, and would leave someone hunting for a device that is already
+ * dead.
+ *
+ * Tenancy is the scoped handle, exactly as in `connector-pair`. `findDevice` returns
+ * undefined for a device that is not this caller's *and* for one that never existed,
+ * because the handle's filter simply does not match — so both produce the same sentence,
+ * and the response cannot be used to confirm that a device id is real.
+ */
+export async function connectorRevokeAction(ctx: ActionContext): Promise<ConnectorRevokeResult> {
+  const deviceId = requireString(ctx.body, "deviceId");
+  const repo = ctx.repo.scoped(ctx.caller.userId);
+
+  const device = await findDevice({ repo, deviceId });
+  if (device === undefined) {
+    throw badRequest("That connector device does not exist.");
+  }
+
+  // Already revoked: the requested state is the current state, so there is nothing to do
+  // and no reason to overwrite the timestamp that records when it actually happened.
+  if (device.revokedAt !== null) return { revoked: true };
+
+  await revokeDevice({ repo, deviceId, clock: systemClock });
+  ctx.log.info("A connector device was revoked.", { deviceId });
+  return { revoked: true };
 }

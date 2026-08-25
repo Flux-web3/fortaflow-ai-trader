@@ -170,10 +170,28 @@ export interface ServiceRepo extends RepoHandle {
     leaseMs: number;
     /** Jobs at or above this many attempts are dead-lettered and never reclaimed. */
     maxAttempts?: number;
+    /**
+     * Claim only this trader's jobs. Absent means every trader's.
+     *
+     * THIS IS THE TENANCY SWITCH ON THE ONE UNSCOPED READ IN THE PORT.
+     * The cross-user claim is legitimate for exactly one caller — the unattended
+     * scheduler, which serves the whole deployment and has no user to be. It was
+     * previously the *only* behaviour, so a signed-in trader whose browser polled
+     * `run-jobs` drained everybody's queue and spent everybody's provider budget. The
+     * browser now passes its own id here and the scheduler leaves it off, so the
+     * privilege stops depending on who happened to open a tab.
+     */
+    userId?: string;
   }): Promise<Row[]>;
 
-  /** How many jobs are still runnable, for the `remaining` field of `run-jobs`. */
-  countRunnable(input: { now: number; maxAttempts?: number }): Promise<number>;
+  /**
+   * How many jobs are still runnable, for the `remaining` field of `run-jobs`.
+   *
+   * `userId` scopes the count the same way it scopes the claim, and the two must agree:
+   * a browser told "nine remaining" about a queue it may not touch is being shown
+   * another trader's backlog as its own.
+   */
+  countRunnable(input: { now: number; maxAttempts?: number; userId?: string }): Promise<number>;
 }
 
 /**

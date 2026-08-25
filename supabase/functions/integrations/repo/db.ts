@@ -594,27 +594,43 @@ class DbServiceRepo extends SupabaseHandle implements ServiceRepo {
    * injected clock, never `Date.now()` at a call site, and the function takes
    * `timestamptz`. `isoFromMs` is what catches a seconds-valued clock, which would date
    * every lease to 1970 and make every job permanently claimable.
+   *
+   * WHY `p_user_id` IS SENT EVEN WHEN IT IS NULL, AND WHY THE NAME IS EXACT
+   * PostgREST resolves an RPC by the *names* of the arguments in the body, not by their
+   * order or their count. `p_user_id` is spelled to match migration
+   * `0012_mt5_connector.sql` §5 character-for-character; a typo here does not fall back
+   * to the four-argument form, it returns `PGRST202` — no such function — and the queue
+   * stops for the whole deployment. Sending it explicitly as `null` rather than omitting
+   * the key keeps one code path for both scopes, so the global claim is a value a
+   * reviewer can see rather than an absence they have to infer.
    */
   async claimJobs(input: {
     max: number;
     now: number;
     leaseMs: number;
     maxAttempts?: number;
+    userId?: string;
   }): Promise<Row[]> {
     const result = (await this.client.rpc("provider_claim_sync_jobs", {
       p_max: input.max,
       p_now: isoFromMs("claimJobs.now", input.now),
       p_lease_ms: input.leaseMs,
       p_max_attempts: input.maxAttempts ?? null,
+      p_user_id: input.userId ?? null,
     })) as Result<Row[]>;
     return unwrap("claimJobs", TABLES.jobs, result) ?? [];
   }
 
   /** How many jobs are still runnable, for the `remaining` field of `run-jobs`. */
-  async countRunnable(input: { now: number; maxAttempts?: number }): Promise<number> {
+  async countRunnable(input: {
+    now: number;
+    maxAttempts?: number;
+    userId?: string;
+  }): Promise<number> {
     const result = (await this.client.rpc("provider_count_runnable_sync_jobs", {
       p_now: isoFromMs("countRunnable.now", input.now),
       p_max_attempts: input.maxAttempts ?? null,
+      p_user_id: input.userId ?? null,
     })) as Result<number | string>;
     // count(*) is a bigint, which PostgREST may serialise as a string.
     const value = unwrap("countRunnable", TABLES.jobs, result);

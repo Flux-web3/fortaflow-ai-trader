@@ -240,6 +240,38 @@ export interface RunJobsResult {
 }
 
 /**
+ * What `connector-pair` answers with, and the one moment the code exists.
+ *
+ * `code` is plaintext, `connector_pairings` stores only its SHA-256, and no action reads
+ * one back — so this response is the only place it will ever appear. Treat it the way the
+ * server does: render it, let the trader copy it, and do not put it in application state
+ * that outlives the panel, in a URL, in analytics or in a log. Minting again expires the
+ * previous unclaimed code, so the recovery path for a lost one is another call here rather
+ * than anything that retrieves this one.
+ *
+ * `expiresAt` is an ISO instant roughly ten minutes out. It is in the response because the
+ * panel has to count down against the server's clock rather than the browser's — a machine
+ * with a skewed clock would otherwise show a code as live after the server had expired it,
+ * and the trader would blame the connector.
+ */
+export interface ConnectorPairResult {
+  code: string;
+  expiresAt: string;
+}
+
+/**
+ * What `connector-revoke` answers with. Always `true`, because the action is idempotent.
+ *
+ * Revoking an already-revoked device returns this rather than an error — the trader is
+ * asking for a state, and every honest way of arriving twice (a double click, a retry after
+ * a timeout that actually succeeded, a stale card in another tab) describes a machine that
+ * is already disconnected. So the UI must not treat a second click as a failure.
+ */
+export interface ConnectorRevokeResult {
+  revoked: true;
+}
+
+/**
  * The stored data for one account, and whether there is any.
  *
  * `recorded` is the field that matters. Without it a freshly connected account and
@@ -433,6 +465,51 @@ export const integrationService = {
       connectionId,
       ...(accountId === undefined ? {} : { accountId }),
     }).then((result) => result.report);
+  },
+
+  /**
+   * Mints a one-time pairing code so a Windows connector can attach to this connection.
+   *
+   * This is how a MetaTrader connection actually starts carrying data. The connection row
+   * exists as soon as the trader picks MetaTrader 5 — there is no credential to check, so
+   * `verify` passes immediately with a warning saying so — and nothing arrives until a
+   * connector running beside their own terminal claims a code from here.
+   *
+   * THE RETURN VALUE IS A CREDENTIAL FOR TEN MINUTES. Show it, offer to copy it, and let it
+   * fall out of scope. Do not cache it in a query cache, put it in a route param, send it to
+   * analytics, or log it — the server deliberately has no log line for it either, on the
+   * grounds that a pairing code in a log is a pairing code in whatever ships the logs.
+   *
+   * Calling this again is the recovery path, not a retry: the previous unclaimed code is
+   * expired by the mint, so the code on screen is always the only one that works.
+   *
+   * @param connectionId one of the caller's own connections. Someone else's fails as "that
+   *   connection does not exist" — the same sentence as a uuid that was never a connection,
+   *   deliberately, so this endpoint cannot be used to test whether an id is real.
+   */
+  connectorPair(connectionId: string): Promise<ConnectorPairResult> {
+    return call<ConnectorPairResult>({ action: "connector-pair", connectionId });
+  },
+
+  /**
+   * Retires one paired machine without disconnecting the account.
+   *
+   * The narrower of the two removals, and the reason it exists separately from `disconnect`:
+   * a trader who reinstalls Windows, moves to a VPS or loses a laptop wants that device's
+   * token to stop working while the connection, its accounts and its imported history all
+   * stay exactly as they are. `disconnect` is the other request.
+   *
+   * Takes effect on the revoked connector's next request — it is a stored `revoked_at` that
+   * `connector/auth.ts` refuses on, not a push — so a machine mid-sync finishes the batch it
+   * is sending and then stops. There is no channel from FortaFlow to a connector to
+   * interrupt it sooner, which is the same property that makes the whole arrangement
+   * read-only.
+   *
+   * @returns `{ revoked: true }` for a device that was already revoked as well as for one
+   *   this call revoked. Do not surface a second click as an error.
+   */
+  connectorRevoke(deviceId: string): Promise<ConnectorRevokeResult> {
+    return call<ConnectorRevokeResult>({ action: "connector-revoke", deviceId });
   },
 
   /**

@@ -53,7 +53,11 @@ import { JOB_BACKOFF } from "../../supabase/functions/integrations/sync/backoff.
 // green suite and an empty production table. And `CONFLICT_KEYS` is declared `as const`,
 // so passing it straight through is the thing that proves `upsert`'s `readonly string[]`
 // signature is the one the real call sites actually need.
-import { CONFLICT_KEYS, TABLES } from "../../supabase/functions/integrations/repo/tables.ts";
+import {
+  CONFLICT_KEYS,
+  JOB_COLUMNS,
+  TABLES,
+} from "../../supabase/functions/integrations/repo/tables.ts";
 
 export type Row = Record<string, unknown>;
 
@@ -433,11 +437,12 @@ export class ServiceRepo extends RepoHandle {
     now: number;
     leaseMs: number;
     maxAttempts?: number;
+    userId?: string;
   }): Promise<Row[]> {
     const maxAttempts = input.maxAttempts ?? JOB_BACKOFF.maxAttempts;
     const claimable = this.repo
       .table(TABLES.jobs)
-      .filter((job) => isRunnable(job, input.now, maxAttempts));
+      .filter((job) => isRunnable(job, input.now, maxAttempts) && belongsTo(job, input.userId));
 
     const taken = claimable.slice(0, input.max);
     for (const job of taken) {
@@ -455,15 +460,23 @@ export class ServiceRepo extends RepoHandle {
   /**
    * How many jobs `claimJobs` would take right now, without taking any.
    *
-   * Shares `isRunnable` with `claimJobs` rather than restating the predicate, which is
-   * the only version worth having: a queue-depth number that disagrees with what the
-   * worker actually picks up is worse than no number, because it is the number an
-   * operator uses to decide whether the queue is stuck.
+   * Shares `isRunnable` and `belongsTo` with `claimJobs` rather than restating either,
+   * which is the only version worth having: a queue-depth number that disagrees with what
+   * the worker actually picks up is worse than no number, because it is the number an
+   * operator uses to decide whether the queue is stuck. That now includes the tenancy
+   * filter — a browser-triggered tick that reported the whole deployment's queue depth
+   * would leak how busy other traders are, in a field rendered straight to the caller.
    */
-  async countRunnable(input: { now: number; maxAttempts?: number }): Promise<number> {
+  async countRunnable(input: {
+    now: number;
+    maxAttempts?: number;
+    userId?: string;
+  }): Promise<number> {
     const maxAttempts = input.maxAttempts ?? JOB_BACKOFF.maxAttempts;
     this.repo.note("countRunnable");
-    return this.repo.table(TABLES.jobs).filter((job) => isRunnable(job, input.now, maxAttempts))
+    return this.repo
+      .table(TABLES.jobs)
+      .filter((job) => isRunnable(job, input.now, maxAttempts) && belongsTo(job, input.userId))
       .length;
   }
 }
@@ -554,6 +567,30 @@ function leaseExpiryMs(job: Row): number {
  * writing dead letters as `failed` at the cap, the third clause excludes them; if it
  * ever starts writing `'dead'`, that status is not claimed either.
  */
+/**
+ * Whether a job is in scope for a claim, which is a separate question from whether it is due.
+ *
+ * A second predicate rather than an extra clause inside `isRunnable`, mirroring the SQL:
+ * `provider_claim_sync_jobs` gained `p_user_id` as its own `and` condition and left the
+ * runnability test alone. Keeping them apart here means a change to the backoff rules cannot
+ * quietly widen who a tick serves, and a change to tenancy cannot quietly change what counts
+ * as due.
+ *
+ * `undefined` means every trader, and that is the unattended scheduler's scope — it serves
+ * the whole deployment and has no user to be. It is spelled as an absent argument rather than
+ * a magic value so that the privileged case is the one that has to be asked for explicitly.
+ *
+ * WHY THIS DOUBLE HAS TO IMPLEMENT IT AT ALL
+ * A double that ignored `userId` would let `tests/sync/run-jobs-authorization.test.ts` pass
+ * while the production path leaked, because those tests assert on what the double was asked
+ * to claim. The port grew a tenancy switch; a double that does not model it turns the whole
+ * file into a test of nothing.
+ */
+function belongsTo(job: Row, userId: string | undefined): boolean {
+  if (userId === undefined) return true;
+  return job[JOB_COLUMNS.userId] === userId;
+}
+
 function isRunnable(job: Row, now: number, maxAttempts: number): boolean {
   if (leaseExpiryMs(job) > now) return false;
 

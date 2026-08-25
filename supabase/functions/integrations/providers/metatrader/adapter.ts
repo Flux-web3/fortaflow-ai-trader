@@ -1,41 +1,72 @@
 /**
- * The MetaTrader adapter: two platforms, one MetaApi bridge, read-only throughout.
+ * The MetaTrader adapter: a registered provider with nothing to call.
  *
- * WHAT THIS ADAPTER DELIBERATELY CANNOT DO
- * It cannot create a MetaApi account, deploy one, undeploy one or delete one. Those are
- * writes to MetaApi's own registry — they allocate a billed account slot and start a
- * terminal — and they already exist in `supabase/functions/broker/index.ts`, which owns
- * the provisioning lifecycle. This adapter reads accounts that already exist. Keeping the
- * two apart is what makes "the integrations layer never writes" a statement about the
- * whole directory rather than a promise about individual methods.
+ * WHY THIS FILE IS ALMOST EMPTY, AND WHY THAT IS THE DESIGN
+ * Every other adapter in this directory is a client: it holds a credential, calls a venue
+ * and maps the reply. MetaTrader no longer works that way. A connector the trader installs
+ * on their own Windows machine reads their own terminal through the official `MetaTrader5`
+ * Python package and POSTs batches to `supabase/functions/connector/ingest.ts`, which writes
+ * `provider_positions`, `provider_orders` and `provider_executions` itself — plus a
+ * `provider_sync_jobs` row, so a connector push shows up in the existing sync UI as a run
+ * like any other. The data is already normalised and already stored by the time anything
+ * here could have been asked for it.
  *
- * THE FILTER THAT IS NOT AN OPTIMISATION
- * `GET /users/current/accounts` returns every MetaTrader account under FortaFlow's entire
- * MetaApi subscription — every trader's broker, server and login. There is no per-user
- * token to scope it with, because MetaApi issues exactly one. So every path that touches
- * that list filters it against the credentials of the connection being served, and a bug
- * in that filter is a data breach rather than a wrong number. It is one function,
- * `matchesConnection`, and it fails closed: an account is included only when both the
- * login and the server match.
+ * So this adapter has no vendor, no base URL, no token and no HTTP. What it has is the two
+ * things the platform genuinely needs from a provider: a descriptor, so the UI knows what
+ * MetaTrader is and what it can show, and a `verify()` that lets a connection be created.
+ * Everything else refuses.
  *
- * WHY THE CLIENT IS BUILT LAZILY
- * `AdapterFactory` is synchronous and `ProviderModule` exposes the descriptor without
- * constructing an adapter, precisely so that nothing validates credentials in a
- * constructor. `MetaApiClient`'s constructor does validate the token, so it is built on
- * first use and not before.
+ * WHY THE FETCH METHODS EXIST AT ALL IF THEY ONLY REFUSE
+ * `ProviderAdapter` marks every `fetchX` optional, which looks like permission to simply
+ * omit them. It is not, for two separate reasons that point the same way.
+ *
+ * The first is mechanical: `providers/index.ts` proves at boot that every capability a
+ * descriptor declares has a method behind it, and refuses to build the registry otherwise.
+ * `MT5_DESCRIPTOR` declares `orders`, `openOrders`, `executions`, `positions`, `balances`,
+ * `transactions`, `deposits`, `withdrawals`, `fundingPayments`, `instruments` and
+ * `serverTime`. Dropping the methods would mean dropping those declarations, and the
+ * declarations are what tell the UI that FortaFlow can show a MetaTrader trader their
+ * orders — which it can. The capabilities are true. Only the transport changed.
+ *
+ * The second is about what a wrong answer costs. The tempting alternative is to return `[]`,
+ * which would make a stray pull job succeed quietly. That is the worst option available: an
+ * empty array is indistinguishable from "this trader has no open positions", so a pull
+ * against a push provider would render a real trader an empty portfolio and call it fact.
+ * Refusing is louder and cannot be misread.
+ *
+ * A refusal here is also not expected traffic. Nothing schedules pull jobs for MetaTrader —
+ * the jobs come from `ingest.ts` already complete — so one of these throwing means something
+ * asked the wrong layer, and that is worth a visible error rather than a silent empty page.
+ *
+ * WHAT WENT AWAY WITH METAAPI, AND WHY IT MATTERS MORE THAN THE LINE COUNT
+ * The version of this file that talked to MetaApi carried a function called
+ * `matchesConnection`, and the comment above it recorded that MetaApi issues exactly one
+ * token for FortaFlow's whole subscription, so `GET /users/current/accounts` returned every
+ * trader's broker, server and login — meaning every read had to be filtered against the
+ * connection being served, and "a bug in that filter is a data breach rather than a wrong
+ * number". That filter is gone because the thing it defended against is gone. Each connector
+ * holds a credential for one device, pushes only what that device's terminal shows, and
+ * there is no global account list for a filter to get wrong. The cross-tenant risk class was
+ * removed by the architecture rather than guarded against in code.
+ *
+ * THE READ-ONLY CLAIM, STATED AT ITS REAL STRENGTH
+ * `readOnly: true` on the descriptor is typed as the literal `true`, and this adapter could
+ * not place an order even if it wanted to: it makes no outbound call of any kind. The
+ * enforcement that matters, though, is not here — it is in the connector, which calls a
+ * fixed list of read-only terminal functions with `order_send` deliberately absent, and it
+ * is in the direction of travel: the connector talks to FortaFlow and FortaFlow never talks
+ * to the connector, so there is no channel down which an instruction could be sent.
  */
 
-import {
-  type AccountRef,
-  type AdapterContext,
-  type ProviderAdapter,
-  type ProviderModule,
-  requireCredential,
-} from "../../core/adapter.ts";
-import type { ProviderDescriptor } from "../../core/capabilities.ts";
-import { dataIntegrityError } from "../../core/errors.ts";
 import type {
-  AccountSnapshot,
+  AccountRef,
+  AdapterContext,
+  ProviderAdapter,
+  ProviderModule,
+} from "../../core/adapter.ts";
+import type { Capability, ProviderDescriptor } from "../../core/capabilities.ts";
+import { IntegrationError } from "../../core/errors.ts";
+import type {
   Balance,
   Execution,
   Instrument,
@@ -47,74 +78,60 @@ import type {
   Transaction,
   VerifyResult,
 } from "../../core/types.ts";
-import { MetaApiClient, PAGE_LIMIT } from "./client.ts";
 import { MT4_DESCRIPTOR, MT5_DESCRIPTOR } from "./descriptor.ts";
-import type {
-  MetaApiAccountInformation,
-  MetaApiDeal,
-  MetaApiProvisionedAccount,
-  MetaApiSymbolSpecification,
-  MetaTraderPlatform,
-} from "./payloads.ts";
-import {
-  accountFromInformation,
-  mapAccountSnapshot,
-  mapBalances,
-  mapPermissions,
-  mapProvisionedAccount,
-  normalisePlatform,
-  permissionWarnings,
-} from "./map/accounts.ts";
-import { mapDeals } from "./map/deals.ts";
-import { mapInstruments } from "./map/instruments.ts";
-import { mapOrders } from "./map/orders.ts";
-import {
-  mapPositions,
-  positionsFromOpenOrders,
-  shouldSynthesisePositions,
-} from "./map/positions.ts";
-import { text } from "./scalars.ts";
+import { mapPermissions } from "./map/accounts.ts";
 
 /**
- * How many symbol specifications one `fetchInstruments` call will pay for.
+ * Which of the two platforms an adapter instance was built for.
  *
- * The arithmetic that sets this: enumerating names costs 500 credits, each specification
- * costs 50, and one deployed account's budget is 6,000 credits a minute. A broker listing
- * two thousand symbols would therefore cost 100,500 credits to specify fully — sixteen
- * minutes of a single account's entire quota, spent on symbols the trader has never
- * traded. Sixty is 3,000 credits: half a minute's budget, and comfortably more symbols
- * than any retail trader has open exposure in.
- *
- * The consequence is stated rather than hidden: `fetchInstruments` returns a *subset*, and
- * `instrumentsForSymbols` exists for the caller that knows exactly which symbols a history
- * page mentioned. That caller is the one that should be used.
+ * Declared here rather than in `payloads.ts`, where it used to live, and the move is the
+ * point: it was a property of MetaApi's wire format, which named the platform on every
+ * provisioned account because one vendor served both. It is now a property of nothing but
+ * this constructor — the connector reads whichever terminal it is installed beside and never
+ * says which kind it is, because the `MetaTrader5` package only speaks to one of them.
  */
-const MAX_SPEC_FETCHES = 60;
+export type MetaTraderPlatform = "mt4" | "mt5";
+
+/**
+ * The sentence a refusal carries.
+ *
+ * Built directly rather than through `notSupported`, whose wording is "does not offer X, so
+ * there is nothing to sync for it". That is false here and actively misleading: MetaTrader
+ * does offer these, the descriptor declares them, and anyone reading that message would go
+ * looking for the missing capability instead of the push that already delivered the data.
+ * The kind stays `notSupported` — it is the right kind, and it is non-retryable, which is
+ * correct because retrying a pull against a push provider will never start working.
+ */
+const refusalMessage = (providerName: string): string =>
+  `${providerName} data is pushed to FortaFlow by the connector running on the trader's own ` +
+  "machine, which writes it directly. There is nothing for this adapter to pull, so a " +
+  "request for it here means a pull was scheduled against a push provider.";
 
 export class MetaTraderAdapter implements ProviderAdapter {
   readonly descriptor: ProviderDescriptor;
 
-  private readonly platform: MetaTraderPlatform;
-  private client: MetaApiClient | null = null;
-
-  /** Per-job caches. Cheap, bounded, and gone when the adapter is discarded. */
-  private readonly info = new Map<string, MetaApiAccountInformation>();
-  private readonly specs = new Map<string, MetaApiSymbolSpecification>();
-  private accounts: MetaApiProvisionedAccount[] | null = null;
-  private dealPage: { key: string; deals: MetaApiDeal[] } | null = null;
-
+  /**
+   * `context` is kept unread on purpose, and typed rather than dropped.
+   *
+   * `AdapterFactory` supplies it to every provider and the signature is shared, so removing
+   * the parameter would make this adapter the one that cannot be built like the others. It
+   * carries a logger, a fetch and a credential bag — none of which this adapter has any use
+   * for, which is the point worth being able to see at a glance.
+   */
   constructor(
     private readonly context: AdapterContext,
     platform: MetaTraderPlatform,
   ) {
-    this.platform = platform;
     this.descriptor = platform === "mt4" ? MT4_DESCRIPTOR : MT5_DESCRIPTOR;
+    void this.context;
   }
 
-  /** Built on first use, because constructing it validates the server token. */
-  private get api(): MetaApiClient {
-    this.client ??= new MetaApiClient(this.context);
-    return this.client;
+  /** The refusal every read shares. One function so they cannot drift apart. */
+  private refuse(capability: Capability): never {
+    throw new IntegrationError("notSupported", refusalMessage(this.descriptor.name), {
+      capability,
+      providerId: this.descriptor.id,
+    });
   }
 
   /* ---------------------------------------------------------------- */
@@ -122,501 +139,157 @@ export class MetaTraderAdapter implements ProviderAdapter {
   /* ---------------------------------------------------------------- */
 
   /**
-   * Whether this connection can be read, and what it exposes.
+   * Whether this connection can be created. It always can, and that is not a shortcut.
    *
-   * Returns `ok: false` in exactly one situation: the credentials are valid but no
-   * MetaApi account matches them yet, which means the account has not been registered.
-   * That is a state the trader's own action resolves and it is not an auth failure, so it
-   * must not be reported as one. A rejected *token* throws from the client as an `auth`
-   * error and is never softened into `ok: false`, which is what `ProviderAdapter` requires
-   * and what lets the caller tell "MetaApi said no" from "there is nothing here yet".
+   * There is no credential to check. The trader supplies nothing — no login, no password, no
+   * server name — because the connector runs inside a terminal session they opened
+   * themselves. So there is no wrong input for this method to catch, and the honest answer to
+   * "does this verify" is yes, with a warning saying what still has to happen.
    *
-   * The account-information read is allowed to fail without failing the verification. A
-   * freshly registered account answers 404 until its terminal has booted, and refusing
-   * the connection for that would make a successful connect depend on timing.
+   * WHY `ok` IS TRUE AND NOT FALSE
+   * `ok: false` was the tempting answer — nothing has paired yet, so nothing can be read
+   * yet. It is the wrong one, because `ok` does not mean what it would need to mean here.
+   * Neither caller reads it: `connectAction` answers a hardcoded `verified: true` and stores
+   * the row as `pending`, and the `verify` action writes `status: "connected"` whenever this
+   * method returns without throwing. So `ok: false` would not have shown the trader anything
+   * — it would have been a field nobody consults, dressed as a state.
+   *
+   * The state it wanted to express is real, and it lives somewhere else. Whether a connector
+   * is paired, running and reporting is device liveness, it changes without anyone
+   * re-verifying anything, and it is read from `connector_devices` by `repo/connector.ts` —
+   * a layer an adapter has no access to by design. That is what drives the three states the
+   * UI shows (connected, connector offline, terminal offline). Verification is a one-shot
+   * question about a credential; this provider has no credential and needs a continuous
+   * answer instead. Conflating them would put a stale snapshot behind a live badge.
+   *
+   * WHY IT MUST NOT THROW
+   * Throwing is how an adapter reports a credential it rejects, and the `verify` action turns
+   * a throw into `status: "error"` with the message stored on the row. An unpaired connection
+   * is the normal first moment of every MetaTrader connection — it is what the pairing code
+   * on the next screen is for — so throwing would make the only path to connecting a
+   * connector an error state the trader has to clear.
    */
-  async verify(): Promise<VerifyResult> {
-    const matched = await this.matchingAccounts();
-
-    if (matched.length === 0) {
-      return {
-        ok: false,
-        accounts: [],
-        warnings: [
-          "No MetaTrader account matching that login and server has been set up yet. " +
-            "Check the account number and the server name — the server name has to match " +
-            "your terminal exactly, including any suffix.",
-        ],
-        permissions: mapPermissions(null),
-        providerName: null,
-        serverTimeSkewMs: null,
-      };
-    }
-
-    const accounts = matched.map(mapProvisionedAccount);
-    const primary = matched[0];
-    const accountId = primary?._id ?? "";
-
-    // Both reads are best-effort. Neither failing means the credential is wrong, and a
-    // verification that fails on a not-yet-deployed terminal is a verification that fails
-    // for a reason the trader cannot act on.
-    const info = await this.tryAccountInformation(accountId);
-    const skew = await this.trySkew(accountId);
-
-    const warnings = permissionWarnings(info);
-    if (info === null) {
-      warnings.push(
-        "This account is still being prepared, so its balance and history are not " +
-          "readable yet. That usually takes a minute or two and needs nothing from you.",
-      );
-    }
-
-    return {
+  verify(): Promise<VerifyResult> {
+    return Promise.resolve({
       ok: true,
-      accounts,
-      warnings,
-      permissions: mapPermissions(info),
-      providerName: info ? text(info.broker) || null : null,
-      serverTimeSkewMs: skew,
-    };
-  }
-
-  /** The accounts this connection may see, refreshed from provisioning. */
-  async listAccounts(): Promise<ProviderAccount[]> {
-    const matched = await this.matchingAccounts();
-    return matched.map(mapProvisionedAccount);
+      // Empty, and explicitly a supported case: `writeAccounts` in `actions/connections.ts`
+      // returns early on an empty list, with a comment saying a credential that verified and
+      // listed nothing is stored rather than refused. Accounts appear when the connector
+      // pushes one, created by `connector/ingest.ts` rather than by this path.
+      accounts: [],
+      warnings: [
+        `${this.descriptor.name} is connected, but no data will arrive until you install ` +
+          "the FortaFlow connector on the computer your terminal runs on and pair it with " +
+          "the code on the next screen.",
+      ],
+      // `null` because there is no account to read permissions from yet. `mapPermissions`
+      // takes a nullable argument for exactly this case and answers a read-only shape with
+      // `introspected: false`, which is the truth: nothing has been observed yet. It is not
+      // a claim that trading is disabled — see the descriptor's read-only limitation.
+      permissions: mapPermissions(null),
+      // The broker's name is the terminal's to report, and no terminal has reported.
+      providerName: null,
+      // No clock was consulted, so there is no skew. Zero would be a measurement.
+      serverTimeSkewMs: null,
+    });
   }
 
   /**
-   * The broker's clock, in epoch milliseconds.
+   * The accounts this connection exposes: none, until a connector pushes one.
    *
-   * MetaTrader has no account-independent clock: server time is a property of the broker's
-   * server and is read through an account. So this resolves the connection's first matching
-   * account and asks about that one, which is also the only account whose clock could
-   * matter to this connection.
+   * Not a refusal, because "there are no accounts yet" is a true and useful answer, and
+   * because the engine calls this to decide what to sync — where an empty list correctly
+   * means "nothing to do" rather than "something is broken". This is the one place an empty
+   * array is right, and it is right because the alternative reading ("this account has no
+   * data") does not exist for a list of accounts the way it does for a list of positions.
    */
-  async serverTime(): Promise<number> {
-    const matched = await this.matchingAccounts();
-    const accountId = matched[0]?._id;
-    if (!accountId) {
-      throw dataIntegrityError(
-        "No MetaTrader account is available to read the broker's clock from.",
-        { retryable: false },
-      );
-    }
-    const time = await this.api.serverTime(accountId);
-    const parsed = time.time ? Date.parse(time.time) : Number.NaN;
-    if (!Number.isFinite(parsed)) {
-      throw dataIntegrityError("MetaApi returned a server time that could not be read.");
-    }
-    return parsed;
+  listAccounts(): Promise<ProviderAccount[]> {
+    return Promise.resolve([]);
   }
 
   /* ---------------------------------------------------------------- */
-  /* Current state                                                    */
-  /* ---------------------------------------------------------------- */
-
-  async fetchBalances(account: AccountRef): Promise<Balance[]> {
-    return mapBalances(await this.accountInformation(account.externalId));
-  }
-
-  async fetchAccountSnapshot(account: AccountRef): Promise<AccountSnapshot> {
-    const info = await this.accountInformation(account.externalId);
-    return mapAccountSnapshot(info, this.context.clock.iso());
-  }
-
-  /**
-   * Open positions, with the MT4 fallback the platform requires.
-   *
-   * On MT5 this is one read and a map. On MT4 it is one read, and then — only if the
-   * positions collection came back empty — a second read of the open orders, because in
-   * MT4 an open market order *is* the position and MetaApi's uniform schema does not
-   * promise that its MT4 bridge populates a positions collection at all.
-   *
-   * The fallback costs 50 extra credits on a flat MT4 account, which is the price of not
-   * telling a trader they have no open exposure when they have three lots of gold on.
-   * `shouldSynthesisePositions` is where that decision lives so it can be tested without
-   * a transport.
-   */
-  async fetchPositions(account: AccountRef): Promise<Position[]> {
-    const id = account.externalId;
-    const raw = await this.api.positions(id);
-    const marginMode = (await this.tryAccountInformation(id))?.marginMode;
-    const mapContext = {
-      platform: this.platform,
-      ...(marginMode ? { marginMode } : {}),
-      specs: this.specs,
-    };
-
-    if (!shouldSynthesisePositions(this.platform, raw)) {
-      return mapPositions(raw, mapContext);
-    }
-
-    const orders = await this.api.openOrders(id);
-    return positionsFromOpenOrders(orders, mapContext);
-  }
-
-  async fetchOpenOrders(account: AccountRef): Promise<Order[]> {
-    const orders = await this.api.openOrders(account.externalId);
-    return mapOrders(orders, { platform: this.platform, specs: this.specs });
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Instruments                                                      */
+  /* Reads — all of them refuse, all for the same reason              */
   /* ---------------------------------------------------------------- */
 
   /**
-   * A bounded set of instruments: what the account has exposure in, plus what a history
-   * read in this job has already asked about.
+   * The terminal's clock, which only the connector can see.
    *
-   * Not the whole symbol list, and the reason is in `MAX_SPEC_FETCHES`. The name list is
-   * still fetched, because it is what proves a symbol exists on this account and it costs
-   * one call — but 500 credits of it, so the count of names skipped is logged rather than
-   * silently discarded.
+   * `serverTime` is declared as a capability because the connector does read the terminal's
+   * time and sends it, so FortaFlow does know it. It cannot be asked for from here: the
+   * clock belongs to a machine on the other side of a one-way push.
    */
-  async fetchInstruments(account: AccountRef): Promise<Instrument[]> {
-    const id = account.externalId;
-    const names = await this.api.symbolNames(id);
-    const wanted = await this.exposureSymbols(id);
-    for (const cached of this.specs.keys()) wanted.add(cached);
+  serverTime(): Promise<number> {
+    return this.refuse("serverTime");
+  }
 
-    const available = new Set(names);
-    const target = [...wanted].filter((symbol) => available.has(symbol)).slice(0, MAX_SPEC_FETCHES);
+  fetchInstruments(_account: AccountRef): Promise<Instrument[]> {
+    return this.refuse("instruments");
+  }
 
-    const specs = await this.loadSpecifications(id, target);
-    if (names.length > specs.length) {
-      this.context.log.info("metatrader.instruments.partial", {
-        symbolsListed: names.length,
-        specificationsFetched: specs.length,
-      });
-    }
-    return mapInstruments(specs);
+  fetchBalances(_account: AccountRef): Promise<Balance[]> {
+    return this.refuse("balances");
+  }
+
+  fetchPositions(_account: AccountRef): Promise<Position[]> {
+    return this.refuse("positions");
+  }
+
+  fetchOpenOrders(_account: AccountRef): Promise<Order[]> {
+    return this.refuse("openOrders");
+  }
+
+  fetchOrders(_account: AccountRef, _window: SyncWindow): Promise<Page<Order>> {
+    return this.refuse("orders");
+  }
+
+  fetchExecutions(_account: AccountRef, _window: SyncWindow): Promise<Page<Execution>> {
+    return this.refuse("executions");
   }
 
   /**
-   * Specifications for exactly the symbols the caller names, which is the cheap path.
+   * Deposits, withdrawals, swap and commission — one method for the whole union.
    *
-   * 50 credits per symbol and no 500-credit enumeration. A history page mentioning four
-   * symbols costs 200 credits to specify; enumerating the broker's whole list to learn the
-   * same four costs 500 before the first specification is fetched.
+   * Reported as `transactions` rather than picking one of the four capabilities that oblige
+   * this method, because the caller asked for a slice of one union and naming a narrower
+   * kind would imply the others were available.
    */
-  async instrumentsForSymbols(
-    account: AccountRef,
-    symbols: readonly string[],
-  ): Promise<Instrument[]> {
-    const specs = await this.loadSpecifications(account.externalId, symbols);
-    return mapInstruments(specs);
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* History                                                          */
-  /* ---------------------------------------------------------------- */
-
-  /**
-   * Finished orders over a window, paged by offset.
-   *
-   * `done` is set from a short page rather than from an absent cursor, because MetaApi's
-   * offset pagination has no cursor to be absent — it will happily answer an offset past
-   * the end with an empty array forever. A short page is the only signal that means the
-   * end, and treating anything else as one turns a backfill into a loop that runs until
-   * the function is killed.
-   */
-  async fetchOrders(account: AccountRef, window: SyncWindow): Promise<Page<Order>> {
-    const { offset, limit } = paging(window);
-    const raw = await this.api.historyOrders(
-      account.externalId,
-      window.from,
-      window.to,
-      offset,
-      limit,
-    );
-    return {
-      items: mapOrders(raw, { platform: this.platform, specs: this.specs }),
-      ...nextCursor(offset, limit, raw.length),
-    };
-  }
-
-  /**
-   * Fills over a window.
-   *
-   * Reads the same endpoint as `fetchTransactions`, which is why both go through
-   * `deals()`: the deals endpoint is the most expensive read in the adapter at
-   * `75 + rows * 0.65` credits, and a sync that asked for executions and transactions
-   * separately would pay 1,450 credits for a page it could have paid 725 for. The cache
-   * holds one page, keyed on the exact request, so the saving lands when the engine
-   * interleaves the two and nothing is retained when it does not.
-   */
-  async fetchExecutions(account: AccountRef, window: SyncWindow): Promise<Page<Execution>> {
-    const { offset, limit } = paging(window);
-    const raw = await this.deals(account, window, offset, limit);
-    const mapped = mapDeals(raw, await this.dealContext(account));
-    return { items: mapped.executions, ...nextCursor(offset, limit, raw.length) };
-  }
-
-  /**
-   * Deposits, withdrawals, commission sweeps, swaps, dividends, taxes and corrections.
-   *
-   * One endpoint for all of them, because MetaTrader keeps them in the same history as the
-   * fills — the single largest structural difference from every exchange in this codebase,
-   * where each of those is a separate endpoint with separate limits.
-   *
-   * `done` is computed from the number of *deals* read, not from the number of transactions
-   * produced. A page of a thousand pure fills produces zero transactions, and pagination
-   * that stopped on an empty result would end the backfill at the first such page.
-   */
-  async fetchTransactions(account: AccountRef, window: SyncWindow): Promise<Page<Transaction>> {
-    const { offset, limit } = paging(window);
-    const raw = await this.deals(account, window, offset, limit);
-    const mapped = mapDeals(raw, await this.dealContext(account));
-    return { items: mapped.transactions, ...nextCursor(offset, limit, raw.length) };
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Internals                                                        */
-  /* ---------------------------------------------------------------- */
-
-  /** One page of deals, served from the single-entry cache when it is the same page. */
-  private async deals(
-    account: AccountRef,
-    window: SyncWindow,
-    offset: number,
-    limit: number,
-  ): Promise<MetaApiDeal[]> {
-    const key = [account.externalId, window.from, window.to, offset, limit].join("|");
-    if (this.dealPage?.key === key) return this.dealPage.deals;
-
-    const deals = await this.api.historyDeals(
-      account.externalId,
-      window.from,
-      window.to,
-      offset,
-      limit,
-    );
-    this.dealPage = { key, deals };
-    return deals;
-  }
-
-  /**
-   * What deals need to be mapped: the platform, and the account's deposit currency.
-   *
-   * The currency is what makes a fee a quantity of money rather than a bare number, and no
-   * deal payload carries it. `AccountRef.currency` is preferred when the caller already
-   * knows it, because it saves a 50-credit read on every page of a backfill.
-   */
-  private async dealContext(account: AccountRef) {
-    const known = text(account.currency).toUpperCase();
-    if (known) {
-      return { platform: this.platform, accountCurrency: known, specs: this.specs };
-    }
-    const info = await this.accountInformation(account.externalId);
-    return {
-      platform: this.platform,
-      accountCurrency: text(info.currency).toUpperCase(),
-      specs: this.specs,
-    };
-  }
-
-  /** Account information, cached per account for the life of this adapter. */
-  private async accountInformation(accountId: string): Promise<MetaApiAccountInformation> {
-    const cached = this.info.get(accountId);
-    if (cached) return cached;
-    const info = await this.api.accountInformation(accountId);
-    this.info.set(accountId, info);
-    return info;
-  }
-
-  /**
-   * The same, but null instead of throwing.
-   *
-   * For the callers where the information is an enrichment rather than the answer:
-   * `verify()` still succeeds without it, and `fetchPositions` still maps positions
-   * without knowing the margin mode. Only the swallowable failures are swallowed — an
-   * `auth` error means the token is wrong and there is nothing to enrich.
-   */
-  private async tryAccountInformation(
-    accountId: string,
-  ): Promise<MetaApiAccountInformation | null> {
-    if (!accountId) return null;
-    try {
-      return await this.accountInformation(accountId);
-    } catch (cause) {
-      if (isAuthFailure(cause)) throw cause;
-      this.context.log.debug("metatrader.accountInformation.unavailable", {
-        accountId,
-        reason: describeError(cause),
-      });
-      return null;
-    }
-  }
-
-  /** Clock skew, or null where the account is not answering yet. */
-  private async trySkew(accountId: string): Promise<number | null> {
-    if (!accountId) return null;
-    try {
-      const time = await this.api.serverTime(accountId);
-      const at = time.time ? Date.parse(time.time) : Number.NaN;
-      if (!Number.isFinite(at)) return null;
-      return this.context.clock.now() - at;
-    } catch (cause) {
-      if (isAuthFailure(cause)) throw cause;
-      return null;
-    }
-  }
-
-  /**
-   * The provisioned accounts this connection is allowed to see.
-   *
-   * The security boundary of this adapter. MetaApi's one token exposes every account under
-   * the subscription, so the list is filtered to the login and server the trader gave, and
-   * to this descriptor's platform. Cached for the job because it is the same answer every
-   * time and it is asked by four methods.
-   */
-  private async matchingAccounts(): Promise<MetaApiProvisionedAccount[]> {
-    this.accounts ??= await this.api.provisionedAccounts();
-
-    // Required, not optional. A connection with no login or server cannot be matched to an
-    // account, and the alternative to failing here is matching *everything* — which would
-    // hand one trader another's accounts. `requireCredential` names the missing field and
-    // marks the connection as needing the trader's attention rather than retrying forever.
-    const login = requireCredential(this.context, "login");
-    const server = requireCredential(this.context, "server");
-
-    return this.accounts.filter(
-      (account) =>
-        normalisePlatform(account) === this.platform && matchesConnection(account, login, server),
-    );
-  }
-
-  /** The symbols this account currently has money in: open positions and working orders. */
-  private async exposureSymbols(accountId: string): Promise<Set<string>> {
-    const symbols = new Set<string>();
-    const [positions, orders] = await Promise.all([
-      this.api.positions(accountId),
-      this.api.openOrders(accountId),
-    ]);
-    for (const position of positions) if (position.symbol) symbols.add(position.symbol);
-    for (const order of orders) if (order.symbol) symbols.add(order.symbol);
-    return symbols;
-  }
-
-  /**
-   * Specifications for a list of symbols, cached and de-duplicated.
-   *
-   * Sequential rather than parallel on purpose. Each call is 50 credits and the limiter is
-   * what paces them; firing sixty at once would queue sixty acquisitions against a budget
-   * measured per second, which is a slower way to arrive at the same place with a burst of
-   * 429s in the middle. A symbol that cannot be specified is skipped with a log line rather
-   * than failing the whole read: one delisted symbol should not cost a trader their
-   * instrument list.
-   */
-  private async loadSpecifications(
-    accountId: string,
-    symbols: readonly string[],
-  ): Promise<MetaApiSymbolSpecification[]> {
-    const out: MetaApiSymbolSpecification[] = [];
-
-    for (const symbol of new Set(symbols)) {
-      const cached = this.specs.get(symbol);
-      if (cached) {
-        out.push(cached);
-        continue;
-      }
-      try {
-        const spec = await this.api.symbolSpecification(accountId, symbol);
-        this.specs.set(symbol, spec);
-        out.push(spec);
-      } catch (cause) {
-        if (isAuthFailure(cause)) throw cause;
-        this.context.log.debug("metatrader.specification.skipped", {
-          symbol,
-          reason: describeError(cause),
-        });
-      }
-    }
-
-    return out;
+  fetchTransactions(_account: AccountRef, _window: SyncWindow): Promise<Page<Transaction>> {
+    return this.refuse("transactions");
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* Module helpers                                                      */
-/* ------------------------------------------------------------------ */
-
-/**
- * Whether a provisioning row belongs to the connection being served.
- *
- * Fails closed, and the comparison is deliberately strict on the server name and lenient
- * on nothing else. Login is compared as a string because provisioning reports it as one and
- * account information reports it as a number; server is compared case-insensitively after
- * trimming, because brokers publish "ICMarketsSC-Live04" and traders type
- * "icmarketssc-live04", and no broker runs two servers differing only in case.
- *
- * A row missing either field never matches. MetaApi has no reason to omit them and an
- * account that cannot be attributed to a trader must not be handed to one.
- */
-export function matchesConnection(
-  account: MetaApiProvisionedAccount,
-  login: string,
-  server: string,
-): boolean {
-  const rowLogin = text(account.login) || String(account.login ?? "");
-  const rowServer = text(account.server);
-  if (!rowLogin || !rowServer) return false;
-  return rowLogin === login.trim() && rowServer.toLowerCase() === server.trim().toLowerCase();
-}
-
-/** The offset and page size for a window, defaulting to MetaApi's documented maximum. */
-function paging(window: SyncWindow): { offset: number; limit: number } {
-  const parsed = window.cursor === undefined ? 0 : Number(window.cursor);
-  const offset = Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0;
-  const requested = window.pageLimit ?? PAGE_LIMIT;
-  const limit = Math.min(Math.max(1, Math.trunc(requested)), PAGE_LIMIT);
-  return { offset, limit };
-}
-
-/**
- * The next cursor, or `done`.
- *
- * A short page means the end. This is the whole of MetaApi's pagination contract and it is
- * one function so that the three history methods cannot disagree about it.
- */
-function nextCursor(
-  offset: number,
-  limit: number,
-  received: number,
-): { cursor?: string; done: boolean } {
-  if (received < limit) return { done: true };
-  return { cursor: String(offset + received), done: false };
-}
-
-/** An `auth` failure must never be swallowed by a best-effort read. */
-const isAuthFailure = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  (cause as { kind?: unknown }).kind === "auth";
-
-/** A log-safe description. Never the error object, which may carry a request. */
-const describeError = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
 
 /* ------------------------------------------------------------------ */
 /* Modules                                                             */
 /* ------------------------------------------------------------------ */
 
 /**
- * Two modules, one class.
+ * MT5, the one that is registered.
  *
- * The platform is the only thing that differs and it is a constructor argument, so there is
- * no MT4 subclass and no branching registry — just two registrations of the same adapter
- * with different descriptors. Both factories are synchronous and neither touches the
- * network or reads a credential, which is what `validateModule` relies on when it builds
- * one with an inert context to check the descriptor against the methods.
+ * The factory is synchronous and touches neither the network nor a credential, which is what
+ * `validateModule` relies on when it constructs one against an inert context to check the
+ * descriptor's capabilities against the methods. That was already true when this adapter had
+ * a client to build lazily; it is now true because there is nothing to build.
  */
 export const mt5Module: ProviderModule = {
   descriptor: MT5_DESCRIPTOR,
   create: (context: AdapterContext) => new MetaTraderAdapter(context, "mt5"),
 };
 
+/**
+ * MT4 — constructible, and deliberately not in `MODULES`.
+ *
+ * The `MetaTrader5` Python package the connector is built on does not speak to an MT4
+ * terminal, so there is no connector behind this and registering it would offer a trader a
+ * connection that can never receive data. It is left exported for one narrow reason: it is
+ * what keeps `MT4_DESCRIPTOR` reachable and honest, and that descriptor is the written
+ * specification MT4 support will be rebuilt from — MT4 has no position objects, an open
+ * order *is* the position, and those differences are recorded there rather than rediscovered.
+ *
+ * Registering it is a one-line change, which is the risk worth naming: the line to add is in
+ * `providers/index.ts`, and adding it without first building an MT4 path would produce a
+ * provider that verifies, connects, and then never reports anything. The plan's order is
+ * MT5 connector, then the provider abstraction, then a read-only MQL4 EA for MT4.
+ */
 export const mt4Module: ProviderModule = {
   descriptor: MT4_DESCRIPTOR,
   create: (context: AdapterContext) => new MetaTraderAdapter(context, "mt4"),
