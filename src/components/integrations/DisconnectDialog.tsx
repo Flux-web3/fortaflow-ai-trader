@@ -87,10 +87,20 @@ export function DisconnectDialog({
           />
         </div>
 
+        {/*
+          Armed state is a surface step plus a solid destructive border, not a wash.
+          `bg-destructive/5` over --surface-dialog is roughly a 1.02:1 lift — invisible,
+          so the most dangerous control in the product looked identical whether or not it
+          was armed. The checkbox itself and the changed footer verb carry the state
+          without colour (SC 1.4.1), and the full-strength border clears the 3:1 that
+          SC 1.4.11 asks of a component boundary.
+        */}
         <label
           className={cn(
             "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3",
-            purge ? "border-destructive/50 bg-destructive/5" : "border-outline-variant",
+            purge
+              ? "border-destructive bg-surface-container-highest"
+              : "border-outline-variant hover:border-outline",
             busy && "cursor-not-allowed opacity-60",
           )}
         >

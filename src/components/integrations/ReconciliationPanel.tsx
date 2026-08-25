@@ -29,8 +29,8 @@ const severityStyle: Record<
   { icon: typeof Info; iconClass: string; border: string }
 > = {
   info: { icon: Info, iconClass: "text-on-surface-variant", border: "border-outline-variant" },
-  warning: { icon: TriangleAlert, iconClass: "text-warning", border: "border-warning/40" },
-  problem: { icon: CircleAlert, iconClass: "text-destructive", border: "border-destructive/40" },
+  warning: { icon: TriangleAlert, iconClass: "text-warning", border: "border-warning" },
+  problem: { icon: CircleAlert, iconClass: "text-destructive", border: "border-destructive" },
 };
 
 export function ReconciliationPanel({
@@ -45,20 +45,27 @@ export function ReconciliationPanel({
 
   return (
     <div className={cn("flex flex-col gap-3", className)}>
+      {/*
+        Verdict banner: one surface step up, hue in the border and the glyph. The two `/5`
+        washes were invisible against the panel behind them, so a reconciliation that
+        found problems looked the same as a clean one and the summary sentence was doing
+        the whole job unaided. `report.summary` plus the counts state the verdict in
+        words, so the border colour is reinforcement only (SC 1.4.1).
+      */}
       <div
         className={cn(
-          "flex items-start gap-2.5 rounded-lg border p-3.5",
-          report.ok ? "border-secondary/30 bg-secondary/5" : "border-warning/40 bg-warning/5",
+          "flex items-start gap-2.5 rounded-lg border bg-surface-container-high p-3.5",
+          report.ok ? "border-secondary" : "border-warning",
         )}
       >
         {report.ok ? (
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-secondary" />
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden />
         ) : (
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
         )}
         <div className="min-w-0">
-          <p className="text-[13px] font-semibold text-on-surface">{report.summary}</p>
-          <p className="mt-0.5 text-[11px] text-on-surface-variant">
+          <p className="type-value font-semibold text-on-surface">{report.summary}</p>
+          <p className="mt-0.5 type-meta text-on-surface-variant">
             Compared {shortDate(report.window.from)} to {shortDate(report.window.to)}
             {problems > 0 || warnings > 0
               ? ` · ${[
@@ -82,7 +89,7 @@ export function ReconciliationPanel({
           </ul>
         </div>
       ) : (
-        <p className="text-[12px] text-on-surface-variant">
+        <p className="type-meta text-on-surface-variant">
           Nothing to report on this account for that period.
         </p>
       )}
@@ -97,20 +104,23 @@ function FindingRow({ finding }: { finding: ReconciliationFinding }) {
   const gap = countable ? (finding.actual as number) - (finding.expected as number) : null;
 
   return (
-    <li className={cn("flex items-start gap-2.5 rounded-lg border p-3", style.border)}>
-      <Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", style.iconClass)} />
+    <li
+      className={cn(
+        "flex items-start gap-2.5 rounded-lg border bg-surface-container-high p-3",
+        style.border,
+      )}
+    >
+      <Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", style.iconClass)} aria-hidden />
       <div className="min-w-0 flex-1">
-        <p className="text-[12px] font-medium text-on-surface">
+        <p className="type-meta font-medium text-on-surface">
           {finding.area}
           {finding.asset ? (
             <span className="text-on-surface-variant"> · {finding.asset}</span>
           ) : null}
         </p>
-        <p className="mt-0.5 text-[11px] leading-relaxed text-on-surface-variant">
-          {finding.detail}
-        </p>
+        <p className="mt-0.5 type-meta text-on-surface-variant">{finding.detail}</p>
         {countable ? (
-          <p className="data-mono mt-1 text-[11px] text-on-surface-variant">
+          <p className="data-mono mt-1 type-meta text-on-surface-variant">
             Provider says {finding.expected?.toLocaleString()} · FortaFlow holds{" "}
             {finding.actual?.toLocaleString()}
             {gap !== null && gap !== 0

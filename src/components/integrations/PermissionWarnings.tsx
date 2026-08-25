@@ -26,25 +26,33 @@ export function PermissionWarnings({
 
   return (
     <div
-      className={cn("rounded-lg border border-warning/40 bg-warning/10 p-4", className)}
+      /*
+        The one loud block in this flow, so it has to actually be visible: a full-strength
+        amber border over a real surface step. `bg-warning/10` on the near-black canvas is
+        about a 1.09:1 lift — under the 3:1 SC 1.4.11 asks of a boundary and, in practice,
+        indistinguishable from the page, which left the "this key can withdraw your funds"
+        warning with no visual weight at all. The heading states the problem in words and
+        the remedy line states the fix, so none of it rests on amber (SC 1.4.1).
+      */
+      className={cn("rounded-lg border-2 border-warning bg-surface-container-high p-4", className)}
       role="alert"
     >
       <div className="flex items-start gap-2.5">
-        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
         <div className="min-w-0">
-          <p className="text-[13px] font-semibold text-on-surface">
+          <p className="type-value font-semibold text-on-surface">
             {warnings.length === 1
               ? "This key can do more than FortaFlow needs"
               : `This key can do ${warnings.length} things FortaFlow does not need`}
           </p>
           <ul className="mt-2 flex flex-col gap-1.5">
             {warnings.map((warning) => (
-              <li key={warning} className="text-[12px] leading-relaxed text-on-surface-variant">
+              <li key={warning} className="type-meta text-on-surface-variant">
                 {warning}
               </li>
             ))}
           </ul>
-          <p className="mt-2.5 text-[11px] leading-relaxed text-on-surface-variant">
+          <p className="mt-2.5 type-meta text-on-surface-variant">
             FortaFlow will not use any of it — it only ever reads. But a key is only as safe as the
             permissions on it. The fix is to create a fresh read-only key at your provider, connect
             that one, and delete this key on their side.
@@ -64,7 +72,7 @@ export function PermissionWarnings({
  */
 export function PermissionAllClear({ className }: { className?: string }) {
   return (
-    <p className={cn("text-[12px] text-secondary", className)}>
+    <p className={cn("type-meta text-secondary", className)}>
       Checked — this key can read and nothing else.
     </p>
   );
