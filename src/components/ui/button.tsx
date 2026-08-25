@@ -9,13 +9,19 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground shadow hover:bg-primary/90",
-        destructive: "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
-        outline:
-          "border border-input bg-background shadow-sm hover:bg-accent hover:text-accent-foreground",
-        secondary: "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",
+        // No stock Tailwind shadows anywhere. On a 0.13 canvas a black-based
+        // shadow composites to nothing, and in light mode it reads as generic
+        // SaaS softness. Elevation, where a thing genuinely floats, is spelled
+        // with the `--shadow-elevation-*` tokens instead.
+        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        outline: "border border-input bg-transparent hover:bg-accent hover:text-accent-foreground",
+        secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost: "hover:bg-accent hover:text-accent-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
+        // `--primary` is a fill, a stroke and a ring — never text. As link text it
+        // is also a light-mode failure (0.82 violet on a 0.98 card). The underline
+        // is always on, so the link is not identified by colour alone (SC 1.4.1).
+        link: "text-on-surface underline underline-offset-4 hover:decoration-2",
       },
       size: {
         default: "h-9 px-4 py-2",

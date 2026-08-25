@@ -34,8 +34,14 @@ NavigationMenuList.displayName = NavigationMenuPrimitive.List.displayName;
 
 const NavigationMenuItem = NavigationMenuPrimitive.Item;
 
+// Open state is a full `bg-accent` step, not `bg-accent/50`. `--accent` aliases
+// `--surface-container-high` = oklch(0.235 0 0); at 50% over an unknown host it
+// composites back toward that host and lands within ~1.1:1 of the rest state, so
+// "which menu is open" stops being visible. The base is `bg-transparent` rather
+// than `bg-background`, because painting the canvas colour punches a hole through
+// any non-canvas host (a toolbar on `--surface-container`, say).
 const navigationMenuTriggerStyle = cva(
-  "group inline-flex h-9 w-max items-center justify-center rounded-md bg-background px-4 py-2 text-sm font-medium cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus:outline-none disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed data-[state=open]:text-accent-foreground data-[state=open]:bg-accent/50 data-[state=open]:hover:bg-accent data-[state=open]:focus:bg-accent",
+  "group inline-flex h-9 w-max items-center justify-center rounded-md bg-transparent px-4 py-2 text-sm font-medium cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed data-[state=open]:bg-accent data-[state=open]:text-accent-foreground",
 );
 
 const NavigationMenuTrigger = React.forwardRef<
@@ -102,7 +108,9 @@ const NavigationMenuIndicator = React.forwardRef<
     )}
     {...props}
   >
-    <div className="relative top-[60%] h-2 w-2 rotate-45 rounded-tl-sm bg-border shadow-md" />
+    {/* The arrow is the viewport's corner, so it wears the viewport's own surface
+        and hairline rather than a solid `bg-border` block with a soft drop shadow. */}
+    <div className="relative top-[60%] h-2 w-2 rotate-45 rounded-tl-sm border-l border-t border-border bg-popover" />
   </NavigationMenuPrimitive.Indicator>
 ));
 NavigationMenuIndicator.displayName = NavigationMenuPrimitive.Indicator.displayName;
