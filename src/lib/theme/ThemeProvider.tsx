@@ -96,7 +96,7 @@ function paint(resolved: ResolvedTheme) {
  * `--background` on `:root` in styles.css, and it is dark rather than light for the
  * same reason `SSR_RESOLVED` is: markup with no theme class paints dark.
  */
-export const DARK_THEME_COLOR = "#000000";
+export const DARK_THEME_COLOR = "#08070a";
 
 /**
  * Convert any colour the browser can parse into `#rrggbb`.
