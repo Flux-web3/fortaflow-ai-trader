@@ -4,13 +4,22 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const alertVariants = cva(
-  "relative w-full rounded-lg border px-4 py-3 text-sm [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-foreground [&>svg~*]:pl-7",
+  // Icon colour deliberately does NOT live here. When the base sets
+  // `[&>svg]:text-foreground` and a variant sets `[&>svg]:text-destructive`, the two
+  // have identical specificity and the outcome rests on twMerge stripping the base
+  // and on Tailwind's utility ordering. Severity is half of a destructive alert's
+  // non-colour signal (SC 1.4.1), so it should not depend on that. Each variant
+  // states its own icon colour.
+  "relative w-full rounded-lg border px-4 py-3 text-sm [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg~*]:pl-7",
   {
     variants: {
       variant: {
-        default: "bg-background text-foreground",
+        // `bg-transparent`, not `bg-background`: an alert is placed inside a card or
+        // a panel far more often than on the canvas, and painting the canvas colour
+        // punches a dark hole through its host. The border defines the alert.
+        default: "bg-transparent text-foreground [&>svg]:text-on-surface-variant",
         destructive:
-          "border-destructive/50 text-destructive dark:border-destructive [&>svg]:text-destructive",
+          "border-destructive bg-transparent text-destructive [&>svg]:text-destructive",
       },
     },
     defaultVariants: {

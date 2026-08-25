@@ -43,8 +43,12 @@ const TableRow = React.forwardRef<HTMLTableRowElement, React.HTMLAttributes<HTML
   ({ className, ...props }, ref) => (
     <tr
       ref={ref}
+      // Selected was `bg-muted` and hover `bg-muted/50` — half a rung apart, so a
+      // selected row under the pointer became ambiguous. Selection now takes a
+      // distinctly higher surface AND medium weight, so it survives greyscale and
+      // is not carried by colour alone (SC 1.4.1).
       className={cn(
-        "border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted",
+        "border-b border-border transition-colors hover:bg-surface-container-high data-[state=selected]:bg-surface-container-highest data-[state=selected]:font-medium",
         className,
       )}
       {...props}
