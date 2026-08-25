@@ -77,21 +77,27 @@ export const ratio = (value: number, opts: { digits?: number } = {}) => {
  * `digits` exists because expectancy does not live there. Expectancy in R is an average,
  * so it sits in the 0.0x–0.5x band where one decimal prints +0.16R and +0.24R as the same
  * string — collapsing the difference the figure is read for. Three separate route files
- * had each grown a private two-decimal copy of this function for exactly that reason, and
- * a fourth (`chart.ts`'s `formatR`) is byte-equivalent to `{ digits: 2 }`. A local copy is
- * how a formatter drifts: the same expectancy currently reads +0.16R on a backtest page
- * and +0.2R on the strategy page that owns it, because those two call sites disagree
+ * had each grown a private two-decimal copy of this function for exactly that reason. A
+ * local copy is how a formatter drifts: the same expectancy read +0.16R on a backtest page
+ * and +0.2R on the strategy page that owns it, because those two call sites disagreed
  * about digits rather than about the number.
+ *
+ * A fourth copy, `chart.ts`'s `formatR`, agrees with `{ digits: 2 }` on every finite input
+ * and so looks redundant — but it signs by hand around `Math.abs(v).toFixed(2)`, which
+ * renders an unbounded R as `+InfinityR`. That is precisely the case this helper exists to
+ * get right, so the two are not interchangeable. It is left alone only because that file
+ * is untracked and belongs to another author.
  *
  * Digits and non-finite handling both delegate to `ratio`, so an unbounded input prints
  * `∞R` instead of the `+InfinityR` a bare `toFixed` produced — and a negative non-finite
  * prints a bare em dash, because `—R` is not a quantity. Only the leading `+` and the `R`
  * are added here.
  *
- * Still to align, and deliberately not touched in this commit: `strategies.$strategyId`
- * and `coachService` render `stats.expectancyR` at the one-decimal default. Both files
- * carry unstaged work by other authors, so switching them to `{ digits: 2 }` belongs with
- * whoever lands those.
+ * `coachService` is now aligned: its four averages — expectancy, average R per trade,
+ * average R cost, and expectancy by volatility — pass `{ digits: 2 }`, while net R and
+ * total R cost stay at one decimal because an accumulated total lives in whole-R territory.
+ * `strategies.$strategyId` is the last one-decimal expectancy left, and it carries in-flight
+ * work by another author, so switching it belongs with whoever lands that.
  */
 export const rMultiple = (value: number, opts: { digits?: number } = {}) => {
   const body = ratio(value, { digits: opts.digits ?? 1 });
