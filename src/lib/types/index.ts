@@ -493,6 +493,36 @@ export interface AnalyticsSnapshot {
   monthlyReturns: { month: string; returnPct: number }[];
 }
 
+/**
+ * A DashboardSnapshot plus the one thing the maths cannot know about itself.
+ *
+ * `buildDashboard` is a pure function over trades and a starting balance, so it
+ * has no way to tell a balance the trader typed from the placeholder substituted
+ * when they never did. `analyticsService` does know, because it made the read —
+ * so the flag is attached at that boundary and the snapshot type stays honest
+ * about what it can derive.
+ *
+ * When `startingEquitySet` is false, `accountEquity` and `equityChangePct` are
+ * measured against a number nobody chose and must NOT be rendered as figures. A
+ * new account that skipped the broker connection used to show "Account equity
+ * $10,000" for exactly this reason.
+ */
+export interface DashboardView extends DashboardSnapshot {
+  startingEquitySet: boolean;
+}
+
+/**
+ * An AnalyticsSnapshot plus the same caveat, for the same reason.
+ *
+ * Only `monthlyReturns` divides by the starting balance, and it is empty until
+ * there are trades — so an untouched account sees nothing misleading here. The
+ * flag covers the case that remains: journalled trades, balance never set, which
+ * would express every monthly return as a percentage of a placeholder.
+ */
+export interface AnalyticsView extends AnalyticsSnapshot {
+  startingEquitySet: boolean;
+}
+
 export interface AuthUser {
   id: string;
   email: string;

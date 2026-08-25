@@ -9,14 +9,36 @@ import { getSupabase, requireUserId } from "@/lib/supabase/client";
  */
 
 /**
- * The balance every percentage on the dashboard is measured against.
+ * The balance a percentage is measured against when the trader has not given one.
  *
- * The default in the database is 10000 (migration 0004). It is a legible round
- * number and not a guess at anyone's real balance — Settings asks for the real
- * one, and until it is set, account equity and drawdown percentages are relative
- * to a placeholder. That is why the Settings field says so.
+ * NO LONGER A DATABASE DEFAULT. Migration 0004 set `starting_equity not null
+ * default 10000` and called it a legible placeholder, but the Command Center
+ * renders account equity as `starting_equity + sum(pnl)`, so every account that
+ * skipped the broker connection and journalled nothing was shown "Account equity
+ * $10,000" — an invented balance, presented as real, on the one screen where a
+ * number has to be trustworthy. Migration 0013 makes the column nullable so that
+ * "never set" is representable.
+ *
+ * This constant survives only as the denominator of last resort for callers that
+ * genuinely cannot render an absent value, and it must never be used to populate
+ * something the trader will read as their balance. Prefer `startingEquityState`,
+ * which reports whether the number came from a person.
  */
 export const DEFAULT_STARTING_EQUITY = 10000;
+
+/**
+ * A starting balance, plus whether it came from the trader or from us.
+ *
+ * The flag is the point. A bare number cannot distinguish "this trader runs a
+ * 10,000 account" from "nobody has told us anything", and every equity figure on
+ * the dashboard depends on that difference being visible.
+ */
+export interface StartingEquityState {
+  /** Always positive and safe to divide by, whether or not it was set. */
+  value: number;
+  /** False when the column is NULL — the trader has never set a balance. */
+  isSet: boolean;
+}
 
 /**
  * What onboarding asks for, and what Settings can change afterwards.
@@ -60,25 +82,62 @@ function normalizeList(values: readonly string[]): string[] {
   return out;
 }
 
+/**
+ * Shared by both starting-balance reads so they cannot drift apart.
+ *
+ * A module function rather than a method, so neither entry point depends on
+ * `this` — `const { startingEquity } = profileService` stays callable.
+ */
+async function readStartingEquity(): Promise<StartingEquityState> {
+  const { data, error } = await getSupabase()
+    .from("profiles")
+    .select("starting_equity")
+    .maybeSingle();
+
+  if (error || !data) return { value: DEFAULT_STARTING_EQUITY, isSet: false };
+
+  const raw = (data as { starting_equity: number | string | null }).starting_equity;
+  if (raw === null) return { value: DEFAULT_STARTING_EQUITY, isSet: false };
+
+  // numeric columns can arrive as strings, and a zero balance would make every
+  // percentage a division by zero. Migration 0013's CHECK rules out a non-positive
+  // stored value, so this guards the wire format rather than the data.
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0
+    ? { value, isSet: true }
+    : { value: DEFAULT_STARTING_EQUITY, isSet: false };
+}
+
 export const profileService = {
   /**
-   * The caller's starting balance.
+   * The caller's starting balance, and whether they ever set one.
    *
-   * Falls back to the default rather than throwing when the profile row is
-   * missing: a failed signup trigger should cost the user a wrong denominator on
-   * one card, not a dashboard that will not render at all.
+   * Since migration 0013 the column is nullable, and NULL is a real answer rather
+   * than a failure: a trader who signed up and skipped the broker connection has
+   * not told us their balance. Callers that render equity must branch on `isSet`
+   * instead of showing `value`, which is only a safe divisor.
+   *
+   * Degrades to `{ value: DEFAULT, isSet: false }` rather than throwing when the
+   * profile row is missing, for the same reason the reads below degrade: a failed
+   * signup trigger should cost the trader one unavailable card, not a dashboard
+   * that will not render. `isSet: false` is also the honest answer there — a row
+   * that does not exist has certainly not had a balance set on it.
+   */
+  startingEquityState(): Promise<StartingEquityState> {
+    return readStartingEquity();
+  },
+
+  /**
+   * The caller's starting balance as a bare number, substituting the placeholder
+   * when unset.
+   *
+   * Only for callers that need a divisor and have no way to render an absent
+   * value. Anything that shows the result to the trader wants
+   * `startingEquityState` instead, so it can say "not set" rather than claim a
+   * balance nobody entered.
    */
   async startingEquity(): Promise<number> {
-    const { data, error } = await getSupabase()
-      .from("profiles")
-      .select("starting_equity")
-      .maybeSingle();
-
-    if (error || !data) return DEFAULT_STARTING_EQUITY;
-    const value = Number((data as { starting_equity: number | string }).starting_equity);
-    // numeric columns can arrive as strings, and a zero balance would make every
-    // percentage a division by zero.
-    return Number.isFinite(value) && value > 0 ? value : DEFAULT_STARTING_EQUITY;
+    return (await readStartingEquity()).value;
   },
 
   /**
