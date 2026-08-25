@@ -212,6 +212,39 @@ const SERIES_OPERATORS: readonly ConditionOperator[] = [
 
 const WITHIN_ONLY: readonly ConditionOperator[] = ["within"];
 
+/**
+ * Operators that need a level with a side, so they are offered only where one exists.
+ *
+ * Both read `Operand.levelSide` in the engine, and handing either an unsided right-hand
+ * side is not a near miss. `sweeps` declines outright — the condition lands in `skipped`
+ * and the backtest silently runs without it. `breaks` degrades to a two-way cross that
+ * casts no vote on direction, which is `crosses_above` with less information. So neither
+ * belongs on a moving average or a bare number, and because operators are declared per
+ * *value* rather than per indicator, saying so here is all that is needed: `valuesFor`
+ * then narrows the right-hand select to exactly the levels, with no new machinery.
+ *
+ * `crosses_above`/`crosses_below` are left off: on a sided level `breaks` is the same
+ * event plus a direction the engine can bias on, so offering both would be two entries
+ * for one rule with the weaker one listed first.
+ */
+const LEVEL_OPERATORS: readonly ConditionOperator[] = ["above", "below", "breaks", "sweeps"];
+
+/**
+ * An outer Bollinger band keeps the crossing operators *and* gains the level ones.
+ *
+ * The asymmetry with `LEVEL_OPERATORS` above is deliberate rather than an oversight. The
+ * bands already offered crossings before the level operators existed, and dropping one
+ * now would not merely change a select: `parseSelection` recovers a saved condition by
+ * looking up its exact spelling in the enumerated catalog, so a strategy already stored
+ * with "Price crosses above BB(20,2) upper" would stop resolving and its row would go
+ * un-editable in the builder. Adding is safe; removing is not.
+ */
+const SIDED_BAND_OPERATORS: readonly ConditionOperator[] = [
+  ...SERIES_OPERATORS,
+  "breaks",
+  "sweeps",
+];
+
 /* -------------------------------------------------------------------------- */
 /* Fields                                                                      */
 /* -------------------------------------------------------------------------- */
@@ -220,6 +253,7 @@ const MA_PERIODS = [9, 20, 21, 50, 100, 200];
 const RSI_PERIODS = [2, 7, 9, 14, 21];
 const BB_PERIODS = [10, 20, 50];
 const BB_DEVIATIONS = [1, 1.5, 2, 2.5, 3];
+const SWING_LOOKBACKS = [10, 20, 50];
 
 /** A period the trader chooses from a list — any integer resolves, but 37 is a typo. */
 const periodField = (
@@ -303,21 +337,66 @@ const maValue = (kind: "SMA" | "EMA", defaultPeriod: number): BuilderValue => ({
  * One band. The middle band takes no deviation, and that is not an oversight: it is the
  * basis SMA, and `resolveOperand` computes it from the period alone. A deviation select
  * sitting next to it would be a control that changes the label and nothing else.
+ *
+ * Only the outer two are levels. The basis is a mean and price sits on both sides of it
+ * by construction, so "sweeps the basis" names no event — the engine declines it rather
+ * than picking a side, so the catalog does not offer it in the first place.
  */
 const bandValue = (side: "upper" | "middle" | "lower"): BuilderValue => ({
   id: `bb-${side}`,
   label:
     side === "middle" ? "Middle band (basis)" : `${side[0]!.toUpperCase()}${side.slice(1)} band`,
-  shape: "operand",
+  shape: side === "middle" ? "operand" : "level",
   fields:
     side === "middle"
       ? [periodField(20, BB_PERIODS)]
       : [periodField(20, BB_PERIODS), deviationField()],
-  operators: SERIES_OPERATORS,
+  operators: side === "middle" ? SERIES_OPERATORS : SIDED_BAND_OPERATORS,
   spell: (own) =>
     side === "middle"
       ? `BB(${read(own, "period", 20)}) middle`
       : `BB(${read(own, "period", 20)},${read(own, "deviation", 2)}) ${side}`,
+});
+
+/**
+ * Yesterday's extremes — the levels traders most often mean when they say "sweep".
+ *
+ * A calendar lookup in the engine rather than a bar offset, so it does not move with the
+ * chart's timeframe: the previous day's high is the same price on the 5-minute as on the
+ * 1-hour. No fields, because there is nothing to configure about yesterday.
+ *
+ * The spelling matches the one `src/lib/templates/strategies.ts` already ships in its
+ * London and breakout templates, which is what lets `parseSelection` recover those rows
+ * into editable selections instead of returning null and leaving them read-only.
+ */
+const previousDayValue = (side: "high" | "low"): BuilderValue => ({
+  id: `prev-day-${side}`,
+  label: `Previous day's ${side}`,
+  shape: "level",
+  fields: [],
+  operators: LEVEL_OPERATORS,
+  spell: () => `Previous day ${side}`,
+});
+
+/**
+ * The highest high or lowest low of the last n bars.
+ *
+ * The lookback is spelled out rather than left to the engine's 20-bar default, because
+ * that default is a choice and a rule that hides it reads as a definition. The field key
+ * is "lookback" and not "period" on purpose: `alignParams` deliberately carries a shared
+ * key across a value switch, so reusing "period" would turn a trader's 200-period EMA
+ * into a 200-bar swing high — a level almost nobody means — the moment they switched the
+ * right-hand side.
+ */
+const swingValue = (side: "high" | "low"): BuilderValue => ({
+  id: `swing-${side}`,
+  label: `Swing ${side}`,
+  shape: "level",
+  fields: [periodField(20, SWING_LOOKBACKS, "lookback", "Lookback")],
+  operators: LEVEL_OPERATORS,
+  // "20-bar high". A bare "high" would resolve to the CURRENT bar's high, which the
+  // engine's cascade checks before the swing branch — so the number is load-bearing.
+  spell: (own) => `${read(own, "lookback", 20)}-bar ${side}`,
 });
 
 /**
@@ -426,6 +505,23 @@ export const BUILDER_INDICATORS: readonly BuilderIndicator[] = [
       maValue("SMA", 50),
       nearMaValue("EMA", 200),
       nearMaValue("SMA", 50),
+    ],
+  },
+  {
+    id: "levels",
+    label: "Price vs a level",
+    group: "Price",
+    category: "indicator",
+    fields: [],
+    // "The bar" rather than "the bar's close", because `sweeps` reads the bar's high and
+    // low as well as its close — a rejection is an intrabar event, not a closing one.
+    hint: "The bar, against a level it can break through or be rejected from.",
+    spell: () => "Price",
+    values: [
+      previousDayValue("high"),
+      previousDayValue("low"),
+      swingValue("high"),
+      swingValue("low"),
     ],
   },
   {

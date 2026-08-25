@@ -41,6 +41,7 @@ import {
   valuesFor,
   type BuilderSelection,
 } from "../../../src/lib/strategy/builderVocabulary.ts";
+import { starterStrategies } from "../../../src/lib/templates/strategies.ts";
 import type { StrategyCondition } from "../../../src/lib/types/index.ts";
 
 const cache = () => new SeriesCache(probeBars());
@@ -431,15 +432,26 @@ describe("numbers that were never offered", () => {
   });
 });
 
-describe("operators the catalog withholds", () => {
-  // Recorded here rather than left as an unexplained absence. Each one is an operator a
-  // trader would reasonably expect to pick, and each test states what the engine actually
-  // does with it — so when the gap closes, the test fails and points at the catalog entry
-  // to add. `is_true` is still an engine gap. `breaks` and `sweeps` no longer are: the
-  // engine reads a level's side correctly now, and what is left is a value field that can
-  // only offer levels.
+describe("level operators, and the one still withheld", () => {
+  // Recorded here rather than left as an unexplained absence. `is_true` is the only one
+  // left, and the test states what the engine actually does with it — so when that gap
+  // closes, the test fails and points at the catalog entry to add.
+  //
+  // `breaks` and `sweeps` used to be listed here too. They are offered now, so what these
+  // tests guard has inverted: not that the catalog withholds them, but that it only ever
+  // hands them a right-hand side with a side to read. The unsided spellings below are the
+  // ones a trader could reach if that restriction were ever dropped, and they are checked
+  // against what the engine does with them so the reason stays legible.
 
   const offered = new Set(BUILDER_INDICATORS.flatMap((indicator) => operatorsFor(indicator)));
+
+  /** Every value in the catalog that offers `operator`, paired with its indicator. */
+  const valuesOffering = (operator: "breaks" | "sweeps") =>
+    BUILDER_INDICATORS.flatMap((indicator) =>
+      indicator.values
+        .filter((value) => value.operators.includes(operator))
+        .map((value) => ({ indicator, value })),
+    );
 
   test("`is_true` is offered by nothing, because no indicator can satisfy it", () => {
     expect(offered.has("is_true")).toBe(false);
@@ -458,8 +470,23 @@ describe("operators the catalog withholds", () => {
     }
   });
 
-  test("`sweeps` is withheld because the catalog cannot name a level", () => {
-    expect(offered.has("sweeps")).toBe(false);
+  test("`sweeps` is offered, and only ever on a level", () => {
+    expect(offered.has("sweeps")).toBe(true);
+
+    // The whole safety argument in one assertion. `sweeps` needs a right-hand side that
+    // carries a side, the "level" shape is what records that, and operators are declared
+    // per value — so this is the invariant that keeps an unsided sweep out of the builder
+    // without any downstream branch having to check for one.
+    const sources = valuesOffering("sweeps");
+    expect(sources.length).toBeGreaterThan(0);
+    for (const { indicator, value } of sources) {
+      expect(value.shape).toBe("level");
+      // And on the price side, because the engine's sweep reads the bar's own high and low
+      // and ignores the left operand entirely. Offering it on an RSI subject would compile
+      // and then answer a question nobody asked.
+      expect(indicator.spell(defaultFieldValues(indicator.fields))).toBe("Price");
+    }
+
     const compiled = (value: string) =>
       compileOne({
         id: "s",
@@ -470,27 +497,38 @@ describe("operators the catalog withholds", () => {
         join: "IF",
       });
 
-    // The engine half is done: it takes the side from the operand that produced the
-    // series, so the two bands are now opposite votes rather than the same one. A swept
-    // high traps buyers and resolves down; a swept low resolves up.
+    // The engine takes the side from the operand that produced the series, so the two
+    // bands are opposite votes rather than the same one. A swept high traps buyers and
+    // resolves down; a swept low resolves up.
     expect(compiled("BB(20,2) upper").groups[0]![0]!.bias).toBe(-1);
     expect(compiled("BB(20,2) lower").groups[0]![0]!.bias).toBe(1);
+    expect(compiled("Previous day high").groups[0]![0]!.bias).toBe(-1);
+    expect(compiled("20-bar low").groups[0]![0]!.bias).toBe(1);
 
-    // What is still missing is a catalog that can offer it safely. A sweep is only
-    // defined against a level with a side, and most of what the builder's value fields
-    // produce — a number, a moving average, the Bollinger basis — has none. The engine
-    // declines those rather than picking a side, which is correct but means offering the
-    // operator would put rows in the builder that cannot run. So it stays withheld until
-    // the catalog can restrict its value field to levels.
-    for (const value of ["70", "EMA(20)", "BB(20,2) middle"]) {
+    // What the restriction above buys. A number, a moving average and the Bollinger basis
+    // have no side, and the engine declines them rather than guessing — correct, but a
+    // skipped condition means the backtest silently runs without the rule. So none of
+    // these is reachable from the catalog, and this is the failure it avoids.
+    const unsided = ["70", "EMA(20)", "BB(20,2) middle"];
+    for (const value of unsided) {
       const result = compiled(value);
       expect(result.groups).toEqual([]);
       expect(result.skipped[0]!.reason).toContain("not a level with a side");
     }
+    const spellings = new Set(
+      sources.map(({ indicator, value }) =>
+        value.spell(defaultFieldValues(value.fields), defaultFieldValues(indicator.fields)),
+      ),
+    );
+    for (const value of unsided) expect(spellings.has(value)).toBe(false);
   });
 
-  test("`breaks` is withheld for the same catalog reason, not an engine one", () => {
-    expect(offered.has("breaks")).toBe(false);
+  test("`breaks` is offered on the same values, for the direction it gains there", () => {
+    expect(offered.has("breaks")).toBe(true);
+    expect(valuesOffering("breaks").map(({ value }) => value.id)).toEqual(
+      valuesOffering("sweeps").map(({ value }) => value.id),
+    );
+
     const bias = (value: string) =>
       compileOne({
         id: "b",
@@ -501,22 +539,25 @@ describe("operators the catalog withholds", () => {
         join: "IF",
       }).groups[0]![0]!.bias;
 
-    // Symmetric now, and in the direction each band implies: up through the upper band,
-    // down through the lower one.
+    // Symmetric, and in the direction each level implies: up through a high, down through
+    // a low.
     expect(bias("BB(20,2) upper")).toBe(1);
     expect(bias("BB(20,2) lower")).toBe(-1);
+    expect(bias("Previous day high")).toBe(1);
+    expect(bias("20-bar low")).toBe(-1);
 
     // Unlike `sweeps`, a break of something with no side is still a meaningful cross, so
-    // the engine runs it — it just casts no directional vote. That makes `breaks` safe to
-    // offer on any value; it is withheld only so the two level operators arrive together
-    // with one shared value field rather than one now and one later.
+    // the engine runs it — it just casts no directional vote, which makes it a weaker
+    // `crosses_above`. That is why the catalog restricts it to levels anyway: not to avoid
+    // a skip, but because the unsided form is a worse spelling of a rule already offered.
     expect(bias("70")).toBe(0);
     expect(bias("EMA(20)")).toBe(0);
   });
 
   test("withheld operators still have labels, for rows the AI produced", () => {
-    // The builder will not create them, but LogicTree and the read-only row have to name
-    // them, so the label map covers the whole union rather than only what is offered.
+    // `is_true` is the only one the builder cannot create, but LogicTree and the read-only
+    // row still have to name it, so the label map covers the whole union rather than only
+    // what is offered.
     for (const operator of ["is_true", "sweeps", "breaks"] as const) {
       expect(OPERATOR_LABELS[operator].length).toBeGreaterThan(0);
     }
@@ -596,6 +637,56 @@ describe("reading a condition back into the builder", () => {
       expect(rebuilt.value).toBe(condition.value);
       expect(rebuilt.operator).toBe(condition.operator);
     }
+  });
+
+  test("the shipped templates' level rows are editable, not read-only", () => {
+    // The point of offering the level operators at all. Three starter strategies already
+    // ship rules spelled "Price sweeps Previous day high" and "Price breaks 20-bar high";
+    // before the catalog could name a level, `parseSelection` returned null for them and
+    // the builder showed those rows greyed out — a template a trader could run but not
+    // adjust. This asserts the spellings still agree, because the catalog and the templates
+    // hold them independently and a rename on either side re-breaks it silently.
+    const levelRows = starterStrategies.flatMap((template) =>
+      [...template.entryConditions, ...template.exitConditions].filter(
+        (condition) => condition.operator === "sweeps" || condition.operator === "breaks",
+      ),
+    );
+    expect(levelRows.length).toBeGreaterThan(0);
+
+    for (const condition of levelRows) {
+      const parsed = parseSelection(condition);
+      expect(
+        parsed,
+        `${condition.subject} ${condition.operator} ${condition.value}`,
+      ).not.toBeNull();
+      const rebuilt = buildCondition(parsed!, condition.id)!;
+      expect(rebuilt.subject).toBe(condition.subject);
+      expect(rebuilt.operator).toBe(condition.operator);
+      expect(rebuilt.value).toBe(condition.value);
+      // And it still runs, with a directional vote — the sided read is what makes these
+      // rules mean what the template's description says they mean.
+      const compiled = compileOne(condition);
+      expect(compiled.skipped).toEqual([]);
+      expect(compiled.groups[0]![0]!.bias).not.toBe(0);
+    }
+  });
+
+  test("a round trip rewrites the category, and that is inert", () => {
+    // `parseSelection` reconstructs the category from the catalog entry rather than
+    // preserving the stored one, so the London template's "liquidity" row comes back as
+    // "indicator". Recorded rather than fixed: `compileCondition` diverts on `instrument`,
+    // `session`, `structure`, `confirmation` and `is_true` only, so neither value changes
+    // how the rule compiles. If a future category ever becomes load-bearing, this test is
+    // where the assumption is written down.
+    const liquidity = starterStrategies
+      .flatMap((template) => template.entryConditions)
+      .find((condition) => condition.category === "liquidity" && condition.operator === "sweeps");
+    expect(liquidity).toBeDefined();
+    const rebuilt = buildCondition(parseSelection(liquidity!)!, liquidity!.id)!;
+    expect(rebuilt.category).toBe("indicator");
+    expect(compileOne(rebuilt).groups[0]![0]!.bias).toBe(
+      compileOne(liquidity!).groups[0]![0]!.bias,
+    );
   });
 
   test("the join survives the round trip", () => {

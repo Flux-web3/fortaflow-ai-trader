@@ -30,7 +30,12 @@
  * and the descriptions say what they actually do rather than what the name implies.
  */
 
-import type { Strategy } from "@/lib/types";
+// Relative rather than the `@/lib/types` alias the rest of the seeder layer uses, because
+// this module is now reachable from `tests/`. `tsconfig.tests.json` declares no `paths`
+// deliberately — Bun resolves aliases from the root config rather than the one tsc was
+// pointed at — so an aliased import here typechecks nowhere and the templates would be the
+// one shipped artefact no test could assert against.
+import type { Strategy } from "../types";
 
 /**
  * A starter strategy, minus everything that belongs to the account rather than the
