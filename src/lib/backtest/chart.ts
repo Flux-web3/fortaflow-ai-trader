@@ -36,6 +36,8 @@
 import type { BacktestBar, BacktestTrade, Direction } from "../types";
 import type { Candle, CandlesResponse } from "../marketData/types";
 import { CLOSE, HIGH, LOW, OPEN, OPEN_TIME } from "../marketData/types";
+// Aliased because `formatR` below names its parameter `rMultiple`, which would shadow it.
+import { rMultiple as rMultipleLabel } from "../format";
 
 /**
  * A chart timestamp: epoch SECONDS.
@@ -508,11 +510,15 @@ export function tradeOutcome(trade: BacktestTrade): TradeOutcome {
   return "scratch";
 }
 
-/** `+1.80R` / `-1.00R`, with an explicit sign so a losing exit reads as one at a glance. */
-function formatR(rMultiple: number): string {
-  const sign = rMultiple > 0 ? "+" : rMultiple < 0 ? "-" : "";
-  return `${sign}${Math.abs(rMultiple).toFixed(2)}R`;
-}
+/**
+ * `+1.80R` / `-1.00R`, with an explicit sign so a losing exit reads as one at a glance.
+ *
+ * Delegates rather than signing by hand. The hand-rolled version this replaces was
+ * `sign + Math.abs(v).toFixed(2) + "R"`, which matches for every finite input and prints
+ * `+InfinityR` for an unbounded R — a trade whose recorded risk rounded to zero. That is a
+ * chart label on a real edge case, so it goes through the shared helper and gets `∞R`.
+ */
+const formatR = (rMultiple: number): string => rMultipleLabel(rMultiple, { digits: 2 });
 
 /**
  * Markers for placed trades: an entry for every one, an exit for every one that has a

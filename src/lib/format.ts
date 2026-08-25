@@ -82,22 +82,21 @@ export const ratio = (value: number, opts: { digits?: number } = {}) => {
  * and +0.2R on the strategy page that owns it, because those two call sites disagreed
  * about digits rather than about the number.
  *
- * A fourth copy, `chart.ts`'s `formatR`, agrees with `{ digits: 2 }` on every finite input
- * and so looks redundant — but it signs by hand around `Math.abs(v).toFixed(2)`, which
- * renders an unbounded R as `+InfinityR`. That is precisely the case this helper exists to
- * get right, so the two are not interchangeable. It is left alone only because that file
- * is untracked and belongs to another author.
+ * A fourth copy, `chart.ts`'s `formatR`, has now been folded in too. It agreed with
+ * `{ digits: 2 }` on every finite input and so looked redundant, but it signed by hand
+ * around `Math.abs(v).toFixed(2)`, which renders an unbounded R as `+InfinityR` — precisely
+ * the case this helper exists to get right. It now delegates here and keeps its name, because
+ * a chart label wants a bare function at the call site.
  *
  * Digits and non-finite handling both delegate to `ratio`, so an unbounded input prints
  * `∞R` instead of the `+InfinityR` a bare `toFixed` produced — and a negative non-finite
  * prints a bare em dash, because `—R` is not a quantity. Only the leading `+` and the `R`
  * are added here.
  *
- * `coachService` is now aligned: its four averages — expectancy, average R per trade,
- * average R cost, and expectancy by volatility — pass `{ digits: 2 }`, while net R and
- * total R cost stay at one decimal because an accumulated total lives in whole-R territory.
- * `strategies.$strategyId` is the last one-decimal expectancy left, and it carries in-flight
- * work by another author, so switching it belongs with whoever lands that.
+ * Every call site is now aligned, and the split is by meaning rather than by file: an
+ * average passes `{ digits: 2 }` because expectancy lives in the 0.0x–0.5x band, while an
+ * accumulated total — `coachService`'s net R and total R cost — stays at one decimal
+ * because a total lives in whole-R territory where a second decimal is noise.
  */
 export const rMultiple = (value: number, opts: { digits?: number } = {}) => {
   const body = ratio(value, { digits: opts.digits ?? 1 });
