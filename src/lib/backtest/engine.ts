@@ -95,8 +95,15 @@ export type { BacktestBar, BacktestDiagnostics } from "../types";
  * It is not derived from package.json. The app version moves for reasons that have
  * nothing to do with the arithmetic — a button colour would invalidate every stored
  * run's provenance — and this has to move only when the numbers can.
+ *
+ * 1.2.0 — `rules.ts` now takes a level's side from the operand that produced it instead
+ * of matching /high|low/ against the rule's text. `sweeps` on an outer Bollinger band or
+ * a previous-day level was previously running the opposite test, and `breaks` crossed in
+ * either direction under a guessed bias, so a run from 1.1.0 that used either operator
+ * can legitimately disagree with one from 1.2.0. Nothing reconstructs those runs — the
+ * stamp is what lets a trader see why the numbers moved.
  */
-export const ENGINE_VERSION = "1.1.0";
+export const ENGINE_VERSION = "1.2.0";
 
 /** A run that cannot produce a meaningful answer, with a reason a trader can act on. */
 export class BacktestError extends Error {

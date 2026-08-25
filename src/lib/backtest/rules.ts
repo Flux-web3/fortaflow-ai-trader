@@ -301,6 +301,17 @@ interface Operand {
   label: string;
   /** True when this is a fixed number, which changes how `within` is read. */
   constant: boolean;
+  /**
+   * Set only on operands that are a level with a side price sits under or over: a
+   * swing high, the previous day's low, the upper Bollinger band. `sweeps` cannot be
+   * defined without it and `breaks` needs it to know which way a break points.
+   *
+   * Resolved here, where the series is chosen, instead of by matching /high|low/
+   * against the raw text at the comparison. The text is the wrong place to ask:
+   * "BB upper" and "PDL" name a side without either word in them, and "20-bar high"
+   * only looks readable until the same rule arrives as "resistance".
+   */
+  levelSide?: "high" | "low";
 }
 
 const constant = (value: number, label: string): Operand => ({
@@ -313,6 +324,14 @@ const series = (values: number[], label: string): Operand => ({
   at: (i) => values[i] ?? NaN,
   label,
   constant: false,
+});
+
+/** A series that is also a level — the same as `series` plus the side price is on. */
+const levelSeries = (values: number[], label: string, side: "high" | "low"): Operand => ({
+  at: (i) => values[i] ?? NaN,
+  label,
+  constant: false,
+  levelSide: side,
 });
 
 const DEFAULT_SWING_LOOKBACK = 20;
@@ -384,8 +403,13 @@ function resolveOperand(raw: string, cache: SeriesCache): Operand | null {
     const side = bbMatch?.[3] ?? bbAlt?.[1] ?? "middle";
     const b = cache.bollinger(period, mult);
     const suffix = `(${period}, ${mult}σ)`;
-    if (/^(upper|top)$/.test(side)) return series(b.upper, `Bollinger upper ${suffix}`);
-    if (/^(lower|bottom)$/.test(side)) return series(b.lower, `Bollinger lower ${suffix}`);
+    if (/^(upper|top)$/.test(side))
+      return levelSeries(b.upper, `Bollinger upper ${suffix}`, "high");
+    if (/^(lower|bottom)$/.test(side))
+      return levelSeries(b.lower, `Bollinger lower ${suffix}`, "low");
+    // The basis is deliberately unsided. It is a mean, not a boundary, and price sits
+    // on both sides of it by construction — so "sweeps the bollinger" has no meaning
+    // to guess at and is reported as unrunnable rather than resolved to one band.
     return series(b.middle, `Bollinger middle ${suffix}`);
   }
 
@@ -428,18 +452,22 @@ function resolveOperand(raw: string, cache: SeriesCache): Operand | null {
   // "the previous candle" means the one before on this chart, gaps included.
   const prevBar = /^(?:previous|prior|last)\s*(?:candle|bar)\s*(high|low|close|open)$/.exec(key);
   if (prevBar) {
-    const source = { high: bars.high, low: bars.low, close: bars.close, open: bars.open }[
-      prevBar[1] as "high" | "low" | "close" | "open"
-    ];
-    return { at: (i) => (i > 0 ? source[i - 1]! : NaN), label: text, constant: false };
+    const which = prevBar[1] as "high" | "low" | "close" | "open";
+    const source = { high: bars.high, low: bars.low, close: bars.close, open: bars.open }[which];
+    const at = (i: number) => (i > 0 ? source[i - 1]! : NaN);
+    // A previous high or low is a level with a side; a previous close or open is just
+    // a price to compare against, so it gets no side and level operators skip it.
+    return which === "high" || which === "low"
+      ? { at, label: text, constant: false, levelSide: which }
+      : { at, label: text, constant: false };
   }
 
   // Previous day's range, which is a calendar lookup rather than an offset.
   if (/^(?:previous|prior|prev)\s*day(?:'?s)?\s*high$|^pdh$|^yesterday'?s?\s*high$/.test(key)) {
-    return series(cache.previousDay().prevHigh, "Previous day high");
+    return levelSeries(cache.previousDay().prevHigh, "Previous day high", "high");
   }
   if (/^(?:previous|prior|prev)\s*day(?:'?s)?\s*low$|^pdl$|^yesterday'?s?\s*low$/.test(key)) {
-    return series(cache.previousDay().prevLow, "Previous day low");
+    return levelSeries(cache.previousDay().prevLow, "Previous day low", "low");
   }
 
   // Swing and range levels. A bare "recent high" or "swing high" gets a 20-bar
@@ -452,9 +480,10 @@ function resolveOperand(raw: string, cache: SeriesCache): Operand | null {
   if (level) {
     const period = Number(level[1] ?? DEFAULT_SWING_LOOKBACK);
     const wantsHigh = level[2] === "high" || level[2] === "resistance";
-    return series(
+    return levelSeries(
       wantsHigh ? cache.rollingHigh(period) : cache.rollingLow(period),
       `${period}-bar ${wantsHigh ? "high" : "low"}`,
+      wantsHigh ? "high" : "low",
     );
   }
 
@@ -665,15 +694,34 @@ function compileCondition(
       };
 
     case "breaks": {
-      // A break is a cross in whichever direction the level implies, decided by
-      // which side price was on beforehand rather than by reading the level's name.
-      // "Price breaks the previous day high" and "price breaks support" then both
-      // work without this file having to know which is which.
-      const bias = /high|resistance/i.test(value) ? 1 : /low|support/i.test(value) ? -1 : 0;
+      // A break points the way the level does: through a high is up, through a low is
+      // down. The side comes from the operand that produced the series — see
+      // `Operand.levelSide` for why it is not read off the text here.
+      const side = right.levelSide;
+      if (side !== undefined) {
+        const up = side === "high";
+        return {
+          id: condition.id,
+          label,
+          bias: up ? 1 : -1,
+          test: (i) => {
+            if (i < 1) return false;
+            const prev = left.at(i - 1);
+            const now = left.at(i);
+            const level = right.at(i);
+            const prevLevel = right.at(i - 1);
+            return up ? prev <= prevLevel && now > level : prev >= prevLevel && now < level;
+          },
+        };
+      }
+      // No side: a number the trader typed, a moving average, the Bollinger basis.
+      // Direction genuinely is undecidable from the level, so the test stays a cross
+      // in either direction and the bias stays neutral rather than being invented.
+      // Neutral means the rule filters but does not vote on long or short.
       return {
         id: condition.id,
         label,
-        bias,
+        bias: 0,
         test: (i) => {
           if (i < 1) return false;
           const prev = left.at(i - 1);
@@ -690,7 +738,20 @@ function compileCondition(
       // and closes back on the side it came from. That is what makes a sweep a
       // failed break rather than a break, and it needs the wick, so it reads the
       // bar's own high and low rather than the subject series.
-      const overHigh = /high|resistance/i.test(value);
+      //
+      // Which side is not a default this code may pick. Testing an upper band for a
+      // low sweep fires on a clean break and hold above it — the opposite event — and
+      // reports a strategy that was never run. So an unsided level is declined.
+      const side = right.levelSide;
+      if (side === undefined) {
+        return {
+          reason:
+            `"${stated}" cannot be tested: ${right.label} is not a level with a side, and a ` +
+            `sweep is defined by closing back under a high or back over a low. Name the side ` +
+            `— a swing high or low, the previous day's high or low, or an outer Bollinger band.`,
+        };
+      }
+      const overHigh = side === "high";
       return {
         id: condition.id,
         label,

@@ -432,10 +432,12 @@ describe("numbers that were never offered", () => {
 });
 
 describe("operators the catalog withholds", () => {
-  // These are engine gaps, recorded here rather than left as an unexplained absence. Each
-  // one is an operator a trader would reasonably expect to pick, and each is withheld
-  // because of what the engine does with it — so if the engine is fixed, the test fails
-  // and points at the catalog entry to add.
+  // Recorded here rather than left as an unexplained absence. Each one is an operator a
+  // trader would reasonably expect to pick, and each test states what the engine actually
+  // does with it — so when the gap closes, the test fails and points at the catalog entry
+  // to add. `is_true` is still an engine gap. `breaks` and `sweeps` no longer are: the
+  // engine reads a level's side correctly now, and what is left is a value field that can
+  // only offer levels.
 
   const offered = new Set(BUILDER_INDICATORS.flatMap((indicator) => operatorsFor(indicator)));
 
@@ -456,9 +458,9 @@ describe("operators the catalog withholds", () => {
     }
   });
 
-  test("`sweeps` is withheld because it reads both Bollinger bands as bullish", () => {
+  test("`sweeps` is withheld because the catalog cannot name a level", () => {
     expect(offered.has("sweeps")).toBe(false);
-    const bias = (value: string) =>
+    const compiled = (value: string) =>
       compileOne({
         id: "s",
         category: "indicator",
@@ -466,16 +468,28 @@ describe("operators the catalog withholds", () => {
         operator: "sweeps",
         value,
         join: "IF",
-      }).groups[0]![0]!.bias;
-    // Both +1: the engine decides direction by looking for "high"/"resistance" in the
-    // value, and no Bollinger spelling contains either word. Sweeping the upper band is a
-    // bearish setup, so offering this would feed `inferDirection` a vote for the wrong
-    // side of the market — worse than a skip, because nothing is reported at all.
-    expect(bias("BB(20,2) upper")).toBe(1);
-    expect(bias("BB(20,2) lower")).toBe(1);
+      });
+
+    // The engine half is done: it takes the side from the operand that produced the
+    // series, so the two bands are now opposite votes rather than the same one. A swept
+    // high traps buyers and resolves down; a swept low resolves up.
+    expect(compiled("BB(20,2) upper").groups[0]![0]!.bias).toBe(-1);
+    expect(compiled("BB(20,2) lower").groups[0]![0]!.bias).toBe(1);
+
+    // What is still missing is a catalog that can offer it safely. A sweep is only
+    // defined against a level with a side, and most of what the builder's value fields
+    // produce — a number, a moving average, the Bollinger basis — has none. The engine
+    // declines those rather than picking a side, which is correct but means offering the
+    // operator would put rows in the builder that cannot run. So it stays withheld until
+    // the catalog can restrict its value field to levels.
+    for (const value of ["70", "EMA(20)", "BB(20,2) middle"]) {
+      const result = compiled(value);
+      expect(result.groups).toEqual([]);
+      expect(result.skipped[0]!.reason).toContain("not a level with a side");
+    }
   });
 
-  test("`breaks` is withheld because its direction is asymmetric", () => {
+  test("`breaks` is withheld for the same catalog reason, not an engine one", () => {
     expect(offered.has("breaks")).toBe(false);
     const bias = (value: string) =>
       compileOne({
@@ -486,10 +500,18 @@ describe("operators the catalog withholds", () => {
         value,
         join: "IF",
       }).groups[0]![0]!.bias;
-    // "lower" matches the engine's /low|support/ test and "upper" matches nothing, so a
-    // break of the lower band is bearish and a break of the upper band has no opinion.
+
+    // Symmetric now, and in the direction each band implies: up through the upper band,
+    // down through the lower one.
+    expect(bias("BB(20,2) upper")).toBe(1);
     expect(bias("BB(20,2) lower")).toBe(-1);
-    expect(bias("BB(20,2) upper")).toBe(0);
+
+    // Unlike `sweeps`, a break of something with no side is still a meaningful cross, so
+    // the engine runs it — it just casts no directional vote. That makes `breaks` safe to
+    // offer on any value; it is withheld only so the two level operators arrive together
+    // with one shared value field rather than one now and one later.
+    expect(bias("70")).toBe(0);
+    expect(bias("EMA(20)")).toBe(0);
   });
 
   test("withheld operators still have labels, for rows the AI produced", () => {
