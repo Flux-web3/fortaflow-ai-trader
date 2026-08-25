@@ -1,9 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   ArrowDownRight,
   ArrowLeft,
   ArrowUpRight,
+  Crosshair,
   Dices,
   RotateCcw,
   ScrollText,
@@ -16,6 +18,7 @@ import { MetricCard, StatRow } from "@/components/ui/metric-card";
 import { Button } from "@/components/ui/button";
 import { DrawdownChart, EquityCurveChart, RDistributionChart } from "@/components/charts";
 import { ProvenanceUnavailable, RunProvenance } from "@/components/backtest/RunProvenance";
+import { TradeChartPanel } from "@/components/backtest/TradeChartPanel";
 import { backtestService } from "@/lib/services";
 import { count, currency, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -59,6 +62,11 @@ function BacktestDetail() {
     queryKey: ["backtest", backtestId],
     queryFn: () => backtestService.get(backtestId),
   });
+
+  // Declared before the early returns so the hook order is the same on every render —
+  // a loading page and a loaded page must call the same hooks in the same sequence.
+  // The chart and the trade log share this: picking a row draws that trade's levels.
+  const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
 
   if (isLoading) {
     return (
@@ -218,6 +226,18 @@ function BacktestDetail() {
 
         {provenanceFirst ? provenance : null}
 
+        {/*
+          The price chart sits above the equity curve deliberately. The equity curve says
+          what happened; the candles say where, and a trader checking whether the rules did
+          something sane looks at the entries first. It is also the order the build spec's
+          walkthrough uses.
+        */}
+        <TradeChartPanel
+          backtest={data}
+          selectedTradeId={selectedTradeId}
+          onClearSelection={() => setSelectedTradeId(null)}
+        />
+
         <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="flex flex-col gap-6">
             <Panel>
@@ -363,7 +383,7 @@ function BacktestDetail() {
               </div>
             ) : (
               <div className="max-h-[420px] overflow-auto">
-                <table className="w-full min-w-[620px] text-left">
+                <table className="w-full min-w-[680px] text-left">
                   <thead className="sticky top-0 bg-surface-raised">
                     <tr className="border-y border-outline-variant">
                       {["Date", "Instrument", "Side", "Entry", "Exit", "R", "P&L"].map((h) => (
@@ -374,59 +394,121 @@ function BacktestDetail() {
                           {h}
                         </th>
                       ))}
+                      {/*
+                        The chart column is headed for screen readers but not visually: the
+                        per-row button already says what it does, and a "CHART" label above a
+                        column of identical icons is noise a sighted trader has to read past.
+                      */}
+                      <th scope="col" className="px-5 py-3">
+                        <span className="sr-only">Show on chart</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.trades.map((trade) => (
-                      <tr
-                        key={trade.id}
-                        /* Row hover has to clear both the panel it sits on (container) and the
-                           sticky thead above it (surface-raised, which is byte-identical to
-                           container-high), so the step goes to container-highest. */
-                        className="border-b border-outline-variant transition-colors last:border-0 hover:bg-surface-container-highest"
-                      >
-                        <td className="whitespace-nowrap px-5 py-2.5 type-meta text-on-surface-variant">
-                          {shortDate(trade.date)}
-                        </td>
-                        <td className="data-mono px-5 py-2.5 type-value text-on-surface">
-                          {trade.instrument}
-                        </td>
-                        {/*
-                          Side is a direction, not an outcome. This cell used to paint every
-                          short red and every long green, which tells a trader their profitable
-                          shorts lost money — the one colour pair on this page that has to mean
-                          P&L and nothing else. The arrow carries the direction, so it does not
-                          rest on colour either (WCAG 1.4.1).
-                        */}
-                        <td className="px-5 py-2.5 type-meta font-semibold uppercase text-on-surface-variant">
-                          <span className="inline-flex items-center gap-1.5">
-                            {trade.direction === "long" ? (
-                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            ) : (
-                              <ArrowDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            )}
-                            {trade.direction}
-                          </span>
-                        </td>
-                        <td className="data-mono px-5 py-2.5 type-value text-on-surface-variant">
-                          {trade.entry}
-                        </td>
-                        <td className="data-mono px-5 py-2.5 type-value text-on-surface-variant">
-                          {trade.exit}
-                        </td>
-                        <td
+                    {data.trades.map((trade) => {
+                      const selected = trade.id === selectedTradeId;
+                      const toggle = () => setSelectedTradeId(selected ? null : trade.id);
+                      return (
+                        <tr
+                          key={trade.id}
+                          /* Row hover has to clear both the panel it sits on (container) and the
+                             sticky thead above it (surface-raised, which is byte-identical to
+                             container-high), so the step goes to container-highest.
+
+                             The row click is a convenience for the mouse. The real control is
+                             the button in the last cell — a <tr> cannot be focused or activated
+                             from the keyboard, and faking it with tabIndex would put a row in
+                             the tab order announcing none of what it does. */
+                          onClick={toggle}
                           className={cn(
-                            "data-mono px-5 py-2.5 type-value",
-                            toneFor(trade.rMultiple),
+                            "cursor-pointer border-b border-outline-variant transition-colors last:border-0 hover:bg-surface-container-highest",
+                            selected && "bg-surface-container-highest",
                           )}
                         >
-                          {rMultiple(trade.rMultiple)}
-                        </td>
-                        <td className={cn("data-mono px-5 py-2.5 type-value", toneFor(trade.pnl))}>
-                          {currency(trade.pnl, { sign: true })}
-                        </td>
-                      </tr>
-                    ))}
+                          <td
+                            className={cn(
+                              "whitespace-nowrap py-2.5 pr-5 type-meta text-on-surface-variant",
+                              /* The selected row carries a solid accent bar in the gutter. It
+                                 sits inside the existing 20px padding so nothing shifts when the
+                                 selection moves, and it is a second, non-colour cue on top of the
+                                 surface step and the button's changed label (WCAG 1.4.1). */
+                              selected ? "border-l-[3px] border-l-primary pl-[17px]" : "pl-5",
+                            )}
+                          >
+                            {shortDate(trade.date)}
+                          </td>
+                          <td className="data-mono px-5 py-2.5 type-value text-on-surface">
+                            {trade.instrument}
+                          </td>
+                          {/*
+                            Side is a direction, not an outcome. This cell used to paint every
+                            short red and every long green, which tells a trader their profitable
+                            shorts lost money — the one colour pair on this page that has to mean
+                            P&L and nothing else. The arrow carries the direction, so it does not
+                            rest on colour either (WCAG 1.4.1).
+                          */}
+                          <td className="px-5 py-2.5 type-meta font-semibold uppercase text-on-surface-variant">
+                            <span className="inline-flex items-center gap-1.5">
+                              {trade.direction === "long" ? (
+                                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <ArrowDownRight
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {trade.direction}
+                            </span>
+                          </td>
+                          <td className="data-mono px-5 py-2.5 type-value text-on-surface-variant">
+                            {trade.entry}
+                          </td>
+                          <td className="data-mono px-5 py-2.5 type-value text-on-surface-variant">
+                            {trade.exit}
+                          </td>
+                          <td
+                            className={cn(
+                              "data-mono px-5 py-2.5 type-value",
+                              toneFor(trade.rMultiple),
+                            )}
+                          >
+                            {rMultiple(trade.rMultiple)}
+                          </td>
+                          <td
+                            className={cn("data-mono px-5 py-2.5 type-value", toneFor(trade.pnl))}
+                          >
+                            {currency(trade.pnl, { sign: true })}
+                          </td>
+                          <td className="px-5 py-2.5 text-right">
+                            <button
+                              type="button"
+                              aria-pressed={selected}
+                              /* Names the trade, not the row number — "Show trade on chart"
+                                 forty times over is unusable in a screen reader's element list. */
+                              aria-label={
+                                selected
+                                  ? `Hide ${trade.direction} ${trade.instrument} on ${shortDate(trade.date)} on the chart`
+                                  : `Show ${trade.direction} ${trade.instrument} on ${shortDate(trade.date)} on the chart`
+                              }
+                              onClick={(event) => {
+                                // Without this the row handler fires too and toggles back.
+                                event.stopPropagation();
+                                toggle();
+                              }}
+                              className={cn(
+                                "inline-flex items-center gap-1.5 rounded-md px-2 py-1 type-meta transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container",
+                                selected
+                                  ? "bg-primary/15 text-primary"
+                                  : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface",
+                              )}
+                            >
+                              <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span aria-hidden="true">{selected ? "Shown" : "Chart"}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
