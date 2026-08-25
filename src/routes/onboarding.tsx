@@ -347,8 +347,14 @@ function Onboarding() {
                   aria-pressed={active}
                   className={cn(
                     "flex items-center justify-between gap-2 rounded-lg border px-4 py-3 text-sm transition-colors",
+                    /* Same selection pattern as the compare and Monte Carlo toggles: a raised
+                       surface, heavier weight and the solid primary border. `bg-primary/10`
+                       inverted the signal here — it replaced the surface rather than tinting
+                       it, so the chosen option composited to roughly the canvas (0.13) while
+                       every option left alone kept bg-surface-container at 0.195. The picked
+                       answer was the darkest tile in the grid. The tick already names it. */
                     active
-                      ? "border-primary bg-primary/10 font-semibold text-primary"
+                      ? "border-primary bg-surface-raised font-semibold text-on-surface"
                       : "border-outline-variant bg-surface-container text-on-surface hover:border-outline",
                   )}
                 >
@@ -369,7 +375,13 @@ function Onboarding() {
         )}
 
         {step?.key === "markets" && otherActive ? (
-          <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-4">
+          /* This route paints straight onto bg-background (0.13 dark, 0.945 light), so the
+             follow-up panel needs a surface of its own rather than a violet wash. It gets
+             bg-surface-container — the same rung as the option tiles it belongs to, one below
+             the raised tile that revealed it — and a solid primary border for the link back to
+             that choice. The old bg-primary/5 spent the accent budget on a step nobody could
+             see; the brief asks for the accent to be deliberate, not applied to every panel. */
+          <div className="mt-4 rounded-lg border border-primary bg-surface-container p-4">
             <Label htmlFor="other-markets">Which other markets?</Label>
             <p className="mt-1 text-[12px] text-on-surface-variant">
               One per line — press Enter or type a comma to add each.
@@ -416,7 +428,9 @@ function Onboarding() {
         ) : null}
 
         {step?.key === "risk" && otherActive ? (
-          <div className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-4">
+          /* Matches the "other markets" panel above — solid primary border over a real
+             surface rung, no bg-primary/5. */
+          <div className="mt-4 rounded-lg border border-primary bg-surface-container p-4">
             <Label htmlFor="other-risk">Your risk per trade</Label>
             <div className="mt-3 flex items-center gap-2">
               <Input
@@ -516,7 +530,7 @@ function ConnectStep({
           Loading the exchanges and brokers this deployment can read from…
         </p>
       ) : error ? (
-        <div className="rounded-lg border border-destructive/40 bg-surface-container p-4">
+        <div className="rounded-lg border border-destructive bg-surface-container p-4">
           <p className="text-[13px] text-destructive">
             {error instanceof Error ? error.message : "Could not load the list of providers."}
           </p>

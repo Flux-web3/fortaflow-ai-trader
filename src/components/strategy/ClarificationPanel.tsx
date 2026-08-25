@@ -82,8 +82,22 @@ export function ClarificationPanel({
 
   if (report.findings.length === 0) {
     return (
-      <div className={cn("rounded-lg border border-success/30 bg-success/5 px-4 py-3", className)}>
-        <p className="flex items-center gap-2 text-[13px] text-success">
+      /*
+        Verdict panels carry their state on a surface step plus a solid border, not on a
+        `bg-success/5` wash. This sits inside a Panel (--surface-container, 0.195), so
+        --surface-container-high at 0.235 is a step a reader can actually see; a 5% success
+        tint over a 0.13-family canvas composited to within noise of the panel it sat on, so
+        "everything parsed" and "one rule is unusable" rendered as the same rectangle. The
+        border is solid for the same reason — at /30 it was carrying the entire signal at
+        three tenths strength.
+      */
+      <div
+        className={cn(
+          "rounded-lg border border-success bg-surface-container-high px-4 py-3",
+          className,
+        )}
+      >
+        <p className="flex items-center gap-2 type-value text-success">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           Every rule you wrote can be tested — all {report.statedRules} of them.
         </p>
@@ -94,8 +108,12 @@ export function ClarificationPanel({
   return (
     <div
       className={cn(
-        "rounded-lg border px-4 py-4",
-        blocking > 0 ? "border-destructive/40 bg-destructive/5" : "border-warning/30 bg-warning/5",
+        // Same reasoning as the all-clear panel above: the severity is a solid border over a
+        // real surface step, because the blocking and non-blocking cases previously differed
+        // only by a destructive-vs-warning hue at 5% alpha — a distinction that survives in
+        // the icon and the heading colour but never survived in the fill.
+        "rounded-lg border bg-surface-container-high px-4 py-4",
+        blocking > 0 ? "border-destructive" : "border-warning",
         className,
       )}
     >

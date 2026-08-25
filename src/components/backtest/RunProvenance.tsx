@@ -63,7 +63,17 @@ export function RunProvenance({
       />
 
       {skipped.length > 0 ? (
-        <div className="mt-4 rounded-lg border border-destructive/40 bg-destructive/5 p-4">
+        /*
+          "Rules could not be tested" is the most consequential sentence on the page — every
+          figure above it describes a different strategy than the one written — so it gets a
+          real surface step and a solid destructive border rather than a `bg-destructive/5`
+          wash. Nested inside a Panel (--surface-container, 0.195), --surface-container-high
+          at 0.235 reads as a distinct block; a 5% red over the near-black canvas composited
+          to roughly the panel's own luminance, which made a hard failure look like a caption.
+          Written as a nested div, not on the Panel, because Panel runs className through
+          twMerge and a bg-* there deletes its own bg-surface-container.
+        */
+        <div className="mt-4 rounded-lg border border-destructive bg-surface-container-high p-4">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
             <span className="label-caps text-destructive">
@@ -78,7 +88,7 @@ export function RunProvenance({
           </p>
           <ul className="mt-3 flex flex-col gap-3">
             {skipped.map((condition) => (
-              <li key={condition.id} className="border-l-2 border-destructive/40 pl-3">
+              <li key={condition.id} className="border-l-2 border-destructive pl-3">
                 <p className="text-[13px] font-medium text-on-surface">{condition.label}</p>
                 <p className="mt-0.5 text-[12px] leading-relaxed text-on-surface-variant">
                   {condition.reason}
