@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { LogicTree } from "@/components/strategy/LogicTree";
+import { ConditionBuilder } from "@/components/strategy/ConditionBuilder";
 import { ClarificationPanel } from "@/components/strategy/ClarificationPanel";
 import { detectAmbiguity } from "@/lib/strategy";
 import { aiService, strategyService, type ParsedStrategyDraft } from "@/lib/services";
@@ -46,6 +46,16 @@ function StrategyBuilder() {
   const [parsing, setParsing] = useState(false);
   const [saving, setSaving] = useState(false);
   const describeRef = useRef<HTMLTextAreaElement>(null);
+  /**
+   * Whether a rule has been changed by hand since the last parse.
+   *
+   * Used only to label the re-parse button. Re-parsing replaces the entire draft, which was
+   * harmless while the tree was read-only and is not harmless now that the rows are
+   * editable: a trader who corrects a 50 that should have been a 200, then adds a sentence
+   * to the description, loses the correction. This follows what the Save button below
+   * already does — the action stays available and says what it will cost.
+   */
+  const [edited, setEdited] = useState(false);
 
   /**
    * What the parse could not test, recomputed whenever the draft changes.
@@ -70,6 +80,38 @@ function StrategyBuilder() {
     [draft],
   );
 
+  /**
+   * What the entry rules lead to.
+   *
+   * `instruments[0]` is `string | undefined` under `noUncheckedIndexedAccess`, and the THEN
+   * row this replaces interpolated it straight into a template string — so a parse that
+   * named no instrument rendered "Enter undefined position" as the conclusion of the whole
+   * strategy. A description can legitimately omit the instrument, so the fallback says what
+   * is actually known rather than asserting a name that was never given.
+   */
+  const entryAction = draft?.instruments[0]
+    ? `Enter ${draft.instruments[0]} position`
+    : "Enter a position — no instrument named yet";
+
+  /**
+   * Write an edited rule list back into the draft.
+   *
+   * The draft stays the single source of truth rather than the conditions being lifted into
+   * state of their own, which is what keeps `report` honest: it is a `useMemo` over the
+   * draft, so a rule edited here re-runs the ambiguity check and the findings below the
+   * rules describe the rules currently on screen rather than the ones the model first
+   * produced. `save` already sends `draft.entryConditions`, so an edit needs nothing further
+   * to persist.
+   *
+   * A mapper rather than a `[key]: next` computed write, because a computed key over a union
+   * of field names widens the spread and loses `ParsedStrategyDraft`'s exact optional
+   * fields.
+   */
+  function editDraft(update: (current: ParsedStrategyDraft) => ParsedStrategyDraft) {
+    setDraft((current) => (current ? update(current) : current));
+    setEdited(true);
+  }
+
   function refine() {
     const field = describeRef.current;
     if (!field) return;
@@ -90,6 +132,7 @@ function StrategyBuilder() {
       const parsed = await aiService.parseStrategy(input);
       setDraft(parsed);
       setName(parsed.name);
+      setEdited(false);
     } finally {
       setParsing(false);
     }
@@ -157,9 +200,11 @@ function StrategyBuilder() {
                 <Wand2 className="h-4 w-4" />
                 {parsing
                   ? "Structuring your logic…"
-                  : draft
-                    ? "Convert again"
-                    : "Convert to strategy logic"}
+                  : edited
+                    ? "Convert again — replaces your edited rules"
+                    : draft
+                      ? "Convert again"
+                      : "Convert to strategy logic"}
               </Button>
             </div>
           </Panel>
@@ -188,18 +233,43 @@ function StrategyBuilder() {
                 </div>
 
                 <div>
-                  <span className="label-caps text-on-surface-variant">Entry conditions</span>
-                  <LogicTree
-                    className="mt-3"
+                  <ConditionBuilder
+                    label="Entry conditions"
                     conditions={draft.entryConditions}
-                    outcome={{ label: "Action", value: `Enter ${draft.instruments[0]} position` }}
+                    onChange={(next) =>
+                      editDraft((current) => ({ ...current, entryConditions: next }))
+                    }
                   />
+                  {/*
+                    `LogicTree` closed the entry list with a THEN row. The builder is a list
+                    of rules with no outcome of its own, so the action is stated here or the
+                    panel reads as conditions with no consequence.
+
+                    Colours follow the row this replaces: container-high, two rungs above the
+                    rule cards, with the brand edge kept to the chip rather than outlining a
+                    whole block in violet — and deliberately not `surface-raised`, which is
+                    an alias of container-high in dark but collapses to near-white in light.
+                    The chip is 72px rather than LogicTree's 40 so it lines up under the
+                    builder's join column.
+                  */}
+                  <div className="mt-3 flex gap-2">
+                    <span className="label-caps flex h-9 w-[72px] shrink-0 items-center justify-center rounded-md border border-primary bg-surface-container-high text-on-surface">
+                      Then
+                    </span>
+                    <div className="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-high px-4 py-2">
+                      <div className="label-caps text-on-surface-variant">Action</div>
+                      <p className="mt-1 type-value text-on-surface">{entryAction}</p>
+                    </div>
+                  </div>
                 </div>
 
-                <div>
-                  <span className="label-caps text-on-surface-variant">Exit conditions</span>
-                  <LogicTree className="mt-3" conditions={draft.exitConditions} />
-                </div>
+                <ConditionBuilder
+                  label="Exit conditions"
+                  conditions={draft.exitConditions}
+                  onChange={(next) =>
+                    editDraft((current) => ({ ...current, exitConditions: next }))
+                  }
+                />
 
                 <div>
                   <span className="label-caps text-on-surface-variant">Risk notes</span>
