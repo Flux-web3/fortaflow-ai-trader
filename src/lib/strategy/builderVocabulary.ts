@@ -213,37 +213,33 @@ const SERIES_OPERATORS: readonly ConditionOperator[] = [
 const WITHIN_ONLY: readonly ConditionOperator[] = ["within"];
 
 /**
- * Operators that need a level with a side, so they are offered only where one exists.
+ * Operators offered on a right-hand side that is a level rather than a plain series.
  *
- * Both read `Operand.levelSide` in the engine, and handing either an unsided right-hand
- * side is not a near miss. `sweeps` declines outright — the condition lands in `skipped`
- * and the backtest silently runs without it. `breaks` degrades to a two-way cross that
- * casts no vote on direction, which is `crosses_above` with less information. So neither
- * belongs on a moving average or a bare number, and because operators are declared per
- * *value* rather than per indicator, saying so here is all that is needed: `valuesFor`
- * then narrows the right-hand select to exactly the levels, with no new machinery.
+ * `breaks` and `sweeps` both read `Operand.levelSide` in the engine, and handing either an
+ * unsided right-hand side is not a near miss. `sweeps` declines outright — the condition
+ * lands in `skipped` and the backtest silently runs without it. `breaks` degrades to a
+ * two-way cross that casts no vote on direction, which is `crosses_above` with less
+ * information. So neither belongs on a moving average or a bare number, and because
+ * operators are declared per *value* rather than per indicator, saying so here is all that
+ * is needed: `valuesFor` then narrows the right-hand select to exactly the levels, with no
+ * new machinery.
  *
- * `crosses_above`/`crosses_below` are left off: on a sided level `breaks` is the same
- * event plus a direction the engine can bias on, so offering both would be two entries
- * for one rule with the weaker one listed first.
+ * The crossing operators stay, which is worth stating because leaving them off looks
+ * tidier. `breaks` reads like `crosses_above` with a bias attached, so the two seem to be
+ * one rule listed twice — but they take their direction from different places. A crossing
+ * takes it from the operator word and always votes the same way; `breaks` takes it from the
+ * level's side. On a high the two agree. On a low they are opposites: `crosses_above
+ * Previous day low` votes long, `breaks Previous day low` votes short. Dropping the
+ * crossings would remove rules, not duplicates.
+ *
+ * The two directions are not symmetric either. Adding an operator only lengthens a select;
+ * removing one changes what the builder can read back, because `parseSelection` recovers a
+ * saved condition by looking up its exact spelling in this catalog. The London template's
+ * exit is `Price crosses above Previous day high`, noted "a close back above the swept
+ * level means the sweep failed" — so dropping a crossing would leave a strategy we ship
+ * with a row a trader cannot edit.
  */
-const LEVEL_OPERATORS: readonly ConditionOperator[] = ["above", "below", "breaks", "sweeps"];
-
-/**
- * An outer Bollinger band keeps the crossing operators *and* gains the level ones.
- *
- * The asymmetry with `LEVEL_OPERATORS` above is deliberate rather than an oversight. The
- * bands already offered crossings before the level operators existed, and dropping one
- * now would not merely change a select: `parseSelection` recovers a saved condition by
- * looking up its exact spelling in the enumerated catalog, so a strategy already stored
- * with "Price crosses above BB(20,2) upper" would stop resolving and its row would go
- * un-editable in the builder. Adding is safe; removing is not.
- */
-const SIDED_BAND_OPERATORS: readonly ConditionOperator[] = [
-  ...SERIES_OPERATORS,
-  "breaks",
-  "sweeps",
-];
+const LEVEL_OPERATORS: readonly ConditionOperator[] = [...SERIES_OPERATORS, "breaks", "sweeps"];
 
 /* -------------------------------------------------------------------------- */
 /* Fields                                                                      */
@@ -351,7 +347,7 @@ const bandValue = (side: "upper" | "middle" | "lower"): BuilderValue => ({
     side === "middle"
       ? [periodField(20, BB_PERIODS)]
       : [periodField(20, BB_PERIODS), deviationField()],
-  operators: side === "middle" ? SERIES_OPERATORS : SIDED_BAND_OPERATORS,
+  operators: side === "middle" ? SERIES_OPERATORS : LEVEL_OPERATORS,
   spell: (own) =>
     side === "middle"
       ? `BB(${read(own, "period", 20)}) middle`
@@ -513,9 +509,10 @@ export const BUILDER_INDICATORS: readonly BuilderIndicator[] = [
     group: "Price",
     category: "indicator",
     fields: [],
-    // "The bar" rather than "the bar's close", because `sweeps` reads the bar's high and
-    // low as well as its close — a rejection is an intrabar event, not a closing one.
-    hint: "The bar, against a level it can break through or be rejected from.",
+    // The whole bar rather than its close, because `sweeps` reads the high and low too — a
+    // rejection is an intrabar event. The level itself is described by the value's own hint,
+    // which `ConditionBuilder` shows joined onto this one, so this half does not repeat it.
+    hint: "The whole bar, high and low included, not only where it closed.",
     spell: () => "Price",
     values: [
       previousDayValue("high"),

@@ -529,12 +529,12 @@ describe("level operators, and the one still withheld", () => {
       valuesOffering("sweeps").map(({ value }) => value.id),
     );
 
-    const bias = (value: string) =>
+    const bias = (value: string, operator: "breaks" | "crosses_above" = "breaks") =>
       compileOne({
         id: "b",
         category: "indicator",
         subject: "Price",
-        operator: "breaks",
+        operator,
         value,
         join: "IF",
       }).groups[0]![0]!.bias;
@@ -546,10 +546,18 @@ describe("level operators, and the one still withheld", () => {
     expect(bias("Previous day high")).toBe(1);
     expect(bias("20-bar low")).toBe(-1);
 
-    // Unlike `sweeps`, a break of something with no side is still a meaningful cross, so
-    // the engine runs it — it just casts no directional vote, which makes it a weaker
-    // `crosses_above`. That is why the catalog restricts it to levels anyway: not to avoid
-    // a skip, but because the unsided form is a worse spelling of a rule already offered.
+    // Why the crossings are offered alongside it rather than treated as duplicates. Both
+    // fire on the same tick, but a crossing takes its direction from the operator word and
+    // `breaks` takes it from the level, so on a *low* they are opposite votes. Agreeing on
+    // a high is what makes them look interchangeable; this is the case that proves they are
+    // not, and the reason `LEVEL_OPERATORS` keeps both.
+    expect(bias("Previous day low", "crosses_above")).toBe(1);
+    expect(bias("Previous day low")).toBe(-1);
+
+    // On something with no side a break is still a meaningful cross, so the engine runs it
+    // — it just casts no directional vote, which makes it a weaker `crosses_above`. That is
+    // why the catalog restricts it to levels anyway: not to avoid a skip, but because the
+    // unsided form is a worse spelling of a rule already offered.
     expect(bias("70")).toBe(0);
     expect(bias("EMA(20)")).toBe(0);
   });
@@ -646,12 +654,32 @@ describe("reading a condition back into the builder", () => {
     // the builder showed those rows greyed out — a template a trader could run but not
     // adjust. This asserts the spellings still agree, because the catalog and the templates
     // hold them independently and a rename on either side re-breaks it silently.
-    const levelRows = starterStrategies.flatMap((template) =>
-      [...template.entryConditions, ...template.exitConditions].filter(
-        (condition) => condition.operator === "sweeps" || condition.operator === "breaks",
+    //
+    // Selected by value rather than by operator, deliberately. Filtering to `sweeps` and
+    // `breaks` was the first version of this test and it missed the row that mattered: the
+    // London template's exit is `Price crosses above Previous day high`, which names a
+    // level the catalog now knows and so has to be editable too. Anything whose value the
+    // catalog can spell is in scope; the operator it was written with is not the test's
+    // business.
+    const spellable = new Set(
+      BUILDER_INDICATORS.flatMap((indicator) =>
+        indicator.values.map((value) =>
+          value.spell(defaultFieldValues(value.fields), defaultFieldValues(indicator.fields)),
+        ),
       ),
     );
-    expect(levelRows.length).toBeGreaterThan(0);
+    const levelRows = starterStrategies.flatMap((template) =>
+      [...template.entryConditions, ...template.exitConditions].filter(
+        (condition) => condition.subject === "Price" && spellable.has(condition.value),
+      ),
+    );
+    // Note this only reaches values spelled at their default numbers — a template written
+    // against "BB(50,3) upper" would fall out of the filter rather than fail. Widening it
+    // means enumerating every preset combination, which the exhaustive test above already
+    // does from the catalog side; this one exists to catch the templates drifting.
+    expect(levelRows.length).toBeGreaterThan(3);
+    expect(levelRows.map((row) => row.operator)).toContain("sweeps");
+    expect(levelRows.map((row) => row.operator)).toContain("crosses_above");
 
     for (const condition of levelRows) {
       const parsed = parseSelection(condition);
@@ -663,11 +691,17 @@ describe("reading a condition back into the builder", () => {
       expect(rebuilt.subject).toBe(condition.subject);
       expect(rebuilt.operator).toBe(condition.operator);
       expect(rebuilt.value).toBe(condition.value);
-      // And it still runs, with a directional vote — the sided read is what makes these
-      // rules mean what the template's description says they mean.
-      const compiled = compileOne(condition);
-      expect(compiled.skipped).toEqual([]);
-      expect(compiled.groups[0]![0]!.bias).not.toBe(0);
+      expect(compileOne(condition).skipped).toEqual([]);
+    }
+
+    // The sided read is what makes the two level operators mean what the templates' notes
+    // say they mean, so those rows specifically must cast a directional vote.
+    for (const condition of levelRows) {
+      if (condition.operator !== "sweeps" && condition.operator !== "breaks") continue;
+      expect(
+        compileOne(condition).groups[0]![0]!.bias,
+        `${condition.operator} ${condition.value}`,
+      ).not.toBe(0);
     }
   });
 
