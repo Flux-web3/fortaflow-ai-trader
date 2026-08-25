@@ -25,7 +25,7 @@ import { analyticsService } from "@/lib/services/analyticsService";
 import { adherenceService } from "@/lib/services/adherenceService";
 import { backtestService } from "@/lib/services/backtestService";
 import { strategyService } from "@/lib/services/strategyService";
-import { currency, percent, rMultiple, shortDate } from "@/lib/format";
+import { currency, percent, ratio, rMultiple, shortDate } from "@/lib/format";
 import type { Backtest, Strategy, StrategyCondition } from "@/lib/types";
 
 export interface StatBlock {
@@ -93,8 +93,8 @@ function strategyBlock(strategies: Strategy[]): StatBlock {
           `${strategy.status} · ${strategy.market} · ${strategy.instruments.join(", ")} · ` +
           `${strategy.timeframe} · sessions ${strategy.sessions.join(", ") || "any"} · ` +
           `live record ${strategy.stats.trades} trades, ${percent(strategy.stats.winRate)} win rate, ` +
-          `${strategy.stats.profitFactor.toFixed(2)} profit factor, ` +
-          `${rMultiple(strategy.stats.expectancyR)} expectancy`,
+          `${ratio(strategy.stats.profitFactor)} profit factor, ` +
+          `${rMultiple(strategy.stats.expectancyR, { digits: 2 })} expectancy`,
       },
       {
         label: `${strategy.name} entry rules`,
@@ -190,8 +190,8 @@ export const coachService = {
           },
           { label: "Total trades logged", value: String(p.totalTrades) },
           { label: "Win rate", value: percent(dashboard.winRate) },
-          { label: "Profit factor", value: dashboard.profitFactor.toFixed(2) },
-          { label: "Average R per trade", value: rMultiple(dashboard.avgR) },
+          { label: "Profit factor", value: ratio(dashboard.profitFactor) },
+          { label: "Average R per trade", value: rMultiple(dashboard.avgR, { digits: 2 }) },
           { label: "Average win", value: currency(p.avgWin) },
           { label: "Average loss", value: currency(p.avgLoss) },
           { label: "Max drawdown", value: percent(dashboard.maxDrawdownPct) },
@@ -280,8 +280,8 @@ export const coachService = {
           columns: ["Regime", "Volatility", "Expectancy"],
           data: analytics.volatilityExpectancy.map((row) => [
             row.label,
-            row.volatility.toFixed(2),
-            rMultiple(row.expectancy),
+            ratio(row.volatility),
+            rMultiple(row.expectancy, { digits: 2 }),
           ]),
         },
       });
@@ -297,7 +297,7 @@ export const coachService = {
             row.type,
             row.category,
             String(row.count),
-            rMultiple(row.avgRCost),
+            rMultiple(row.avgRCost, { digits: 2 }),
             rMultiple(row.totalRCost),
           ]),
         },
