@@ -18,8 +18,7 @@ const alertVariants = cva(
         // a panel far more often than on the canvas, and painting the canvas colour
         // punches a dark hole through its host. The border defines the alert.
         default: "bg-transparent text-foreground [&>svg]:text-on-surface-variant",
-        destructive:
-          "border-destructive bg-transparent text-destructive [&>svg]:text-destructive",
+        destructive: "border-destructive bg-transparent text-destructive [&>svg]:text-destructive",
       },
     },
     defaultVariants: {

@@ -26,8 +26,14 @@ const TabsTrigger = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <TabsPrimitive.Trigger
     ref={ref}
+    // Active tab was `bg-background` + `shadow`: canvas colour plus a stock shadow.
+    // On dark that made the selected tab DARKER than its own `bg-muted` track (0.13
+    // against 0.235), an inverted pressed-in reading. `--surface-bright` is lighter
+    // than the track in BOTH schemes (0.3 vs 0.235 dark, 1.0 vs 0.915 light), so the
+    // active tab reads as raised either way without a shadow.
+    // Ring is `ring-1` to match the house pattern, and `ring-offset-*` goes with it.
     className={cn(
-      "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium ring-offset-background cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow",
+      "inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed data-[state=active]:bg-surface-bright data-[state=active]:text-foreground",
       className,
     )}
     {...props}
@@ -42,7 +48,7 @@ const TabsContent = React.forwardRef<
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      "mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+      "mt-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
       className,
     )}
     {...props}
