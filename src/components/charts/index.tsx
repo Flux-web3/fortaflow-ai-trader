@@ -3,7 +3,6 @@ import {
   AreaChart,
   Bar,
   BarChart,
-  CartesianGrid,
   Cell,
   Line,
   LineChart,
@@ -16,21 +15,7 @@ import {
 } from "recharts";
 import type { AdherenceTrendPoint, EquityPoint, RBucket } from "@/lib/types";
 import { compactCurrency, shortDate } from "@/lib/format";
-
-const axisStyle = {
-  fontSize: 11,
-  fontFamily: "JetBrains Mono, monospace",
-  fill: "var(--color-on-surface-variant)",
-};
-
-const tooltipStyle = {
-  backgroundColor: "var(--color-surface-container-high)",
-  border: "1px solid var(--color-outline-variant)",
-  borderRadius: 8,
-  fontSize: 12,
-  fontFamily: "JetBrains Mono, monospace",
-  color: "var(--color-on-surface)",
-};
+import { axisStyle, ChartGrid, tooltipStyle } from "./chrome";
 
 export function EquityCurveChart({ data, height = 300 }: { data: EquityPoint[]; height?: number }) {
   return (
@@ -42,7 +27,7 @@ export function EquityCurveChart({ data, height = 300 }: { data: EquityPoint[]; 
             <stop offset="100%" stopColor="var(--color-primary)" stopOpacity={0} />
           </linearGradient>
         </defs>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis dataKey="date" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={48} />
         <YAxis
           tick={axisStyle}
@@ -78,7 +63,7 @@ export function DrawdownChart({ data, height = 180 }: { data: EquityPoint[]; hei
             <stop offset="100%" stopColor="var(--color-destructive)" stopOpacity={0.3} />
           </linearGradient>
         </defs>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis dataKey="date" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={60} />
         <YAxis
           tick={axisStyle}
@@ -107,7 +92,7 @@ export function RDistributionChart({ data, height = 200 }: { data: RBucket[]; he
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis dataKey="bucket" tick={axisStyle} tickLine={false} axisLine={false} />
         <YAxis tick={axisStyle} tickLine={false} axisLine={false} width={32} />
         <Tooltip
@@ -159,7 +144,7 @@ export function MonthlyReturnsChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis dataKey="month" tick={axisStyle} tickLine={false} axisLine={false} />
         <YAxis
           tick={axisStyle}
@@ -195,7 +180,7 @@ export function VolatilityScatter({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <ScatterChart margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} />
+        <ChartGrid vertical />
         <XAxis
           type="number"
           dataKey="volatility"
@@ -249,7 +234,7 @@ export function ComparisonEquityChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis dataKey="index" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={48} />
         <YAxis
           tick={axisStyle}
@@ -297,7 +282,7 @@ export function NetRBarChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis
           dataKey="label"
           tick={axisStyle}
@@ -343,7 +328,7 @@ export function AdherenceTrendChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis
           dataKey="date"
           tick={axisStyle}
@@ -388,7 +373,7 @@ export function AdherenceDistributionChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis dataKey="bucket" tick={axisStyle} tickLine={false} axisLine={false} />
         <YAxis
           tick={axisStyle}

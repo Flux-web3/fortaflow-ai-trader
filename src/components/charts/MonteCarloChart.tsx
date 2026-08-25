@@ -2,7 +2,6 @@ import {
   Area,
   Bar,
   BarChart,
-  CartesianGrid,
   Cell,
   ComposedChart,
   Line,
@@ -14,24 +13,7 @@ import {
 } from "recharts";
 import type { MonteCarloBand, MonteCarloBucket } from "@/lib/types";
 import { compactCurrency, percent } from "@/lib/format";
-
-/* The chart barrel owns these two constants, but a component outside it cannot import them
- * without editing the barrel and colliding with the other agents working in this tree, so
- * they are re-declared verbatim here. Any change to the barrel's version belongs here too. */
-const axisStyle = {
-  fontSize: 11,
-  fontFamily: "JetBrains Mono, monospace",
-  fill: "var(--color-on-surface-variant)",
-};
-
-const tooltipStyle = {
-  backgroundColor: "var(--color-surface-container-high)",
-  border: "1px solid var(--color-outline-variant)",
-  borderRadius: 8,
-  fontSize: 12,
-  fontFamily: "JetBrains Mono, monospace",
-  color: "var(--color-on-surface)",
-};
+import { axisStyle, ChartGrid, tooltipStyle } from "./chrome";
 
 /**
  * Recharts hands a ranged <Area> its raw [low, high] tuple rather than a scalar, so a plain
@@ -90,7 +72,7 @@ export function MonteCarloFanChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <ComposedChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis dataKey="trade" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={32} />
         <YAxis
           tick={axisStyle}
@@ -186,7 +168,7 @@ export function MonteCarloDistributionChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis dataKey="label" tick={axisStyle} tickLine={false} axisLine={false} />
         <YAxis
           tick={axisStyle}
@@ -227,7 +209,7 @@ export function WorstStreakChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <CartesianGrid stroke="var(--color-outline-variant)" strokeOpacity={0.4} vertical={false} />
+        <ChartGrid />
         <XAxis
           dataKey="length"
           tick={axisStyle}
