@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fortaflow-connector"
+version = "0.1.0"
+description = "Read-only MetaTrader sync for FortaFlow. Cannot place, modify or close trades."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+
+# MetaTrader5 is the only runtime dependency, and everything else in the
+# connector is standard library on purpose: a trader installs this by pasting
+# `pip install .` into a Command Prompt, and every extra wheel is another way for
+# that one command to fail on a machine with no compiler. `client.py` uses
+# `urllib.request` rather than `requests` for exactly this reason.
+#
+# The package is Windows-only and ships no source distribution for other
+# platforms, so the marker keeps `pip install .` working on a developer's macOS
+# or Linux machine -- where the tests run against injected fakes and never touch
+# a terminal.
+dependencies = ["MetaTrader5>=5.0.45; sys_platform == 'win32'"]
+
+[project.optional-dependencies]
+# Nothing here needs pytest: `connector/tests/` is `unittest`, runnable with
+# `python -m unittest discover -s connector/tests` and no install at all.
+dev = []
+
+[project.scripts]
+fortaflow-connector = "fortaflow_connector.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["fortaflow_connector*"]
+
+[tool.setuptools.package-data]
+fortaflow_connector = ["py.typed"]

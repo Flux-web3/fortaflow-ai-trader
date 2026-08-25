@@ -1,0 +1,17 @@
+# Python bytecode. Scoped to this directory rather than added to the repo root
+# .gitignore, because several development sessions share this working tree and a
+# scoped file cannot collide with an edit to the shared one.
+__pycache__/
+*.py[cod]
+
+# Local editable-install and build artefacts from `pip install .` / `pip install -e .`.
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# The paired device token lives in %LOCALAPPDATA%, never here -- but a trader
+# following a support instruction could plausibly end up with a copy in the
+# working directory, and it must not be committable.
+device.json
