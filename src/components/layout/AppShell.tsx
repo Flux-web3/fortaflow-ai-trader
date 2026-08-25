@@ -185,7 +185,9 @@ export function AppShell({
           `md:hidden`, and was a latent bug before, when the bar was visible at md
           with only 24px of clearance behind it.
         */}
-        <main className={cn("flex-1 p-4 pb-24 md:p-6", className)}>{children}</main>
+        <main id="main-content" className={cn("flex-1 p-4 pb-24 md:p-6", className)}>
+          {children}
+        </main>
       </div>
       <MobileTabBar />
     </div>

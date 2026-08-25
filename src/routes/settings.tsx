@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Plug } from "lucide-react";
+import { AlertTriangle, Loader2, Plug, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import { ThemeChoiceChips } from "@/components/theme/ThemeToggle";
@@ -38,26 +38,77 @@ export const Route = createFileRoute("/settings")({
  * placeholder that could not be corrected from the UI.
  */
 function StartingBalancePanel() {
-  const queryClient = useQueryClient();
-  const { data: saved, isLoading } = useQuery({
+  const {
+    data: saved,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["starting-equity"],
     queryFn: () => profileService.startingEquity(),
   });
-  const [value, setValue] = useState("");
 
-  // Seeded from the server value once it arrives, and re-seeded after a save so
-  // the field shows what was actually stored (rounded to the cent) rather than
-  // whatever was typed.
-  useEffect(() => {
-    if (saved !== undefined) setValue(String(saved));
-  }, [saved]);
+  return (
+    <Panel>
+      <PanelHeader
+        title="Starting balance"
+        subtitle="The account size your percentages are measured against"
+      />
+      {isLoading ? (
+        <div className="mt-5" role="status" aria-live="polite">
+          <span className="sr-only">Loading your starting balance…</span>
+          <Skeleton className="h-10 rounded-md" />
+        </div>
+      ) : isError || saved === undefined ? (
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <p className="type-value text-on-surface-variant">
+            {error instanceof Error ? error.message : "Could not load your starting balance."}
+          </p>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+            Try again
+          </Button>
+        </div>
+      ) : (
+        /*
+         * Keyed on the stored value, which is the whole fix.
+         *
+         * This form used to hold the server's number in its own useState, seeded
+         * by an effect. A React initialiser runs once, so the field kept showing
+         * whatever arrived first and an effect that re-seeds it is a second copy
+         * of the cache racing the first — the failure mode being that a trader
+         * looks at a stale figure and presses Save, writing it back over a newer
+         * one they were never shown.
+         *
+         * `key` makes the identity of this form *be* the value it is editing:
+         * when the stored number changes, this is a different form, so React
+         * mounts a new one already holding the truth. The draft state is then
+         * genuinely local and needs no syncing at all.
+         *
+         * The trade is that a change landing mid-edit discards what was typed.
+         * That is the right way round: it can only happen when the number under
+         * the field actually moved, and losing an unsaved keystroke is cheaper
+         * than silently overwriting a value the user never saw.
+         */
+        <BalanceForm key={saved} saved={saved} />
+      )}
+    </Panel>
+  );
+}
+
+function BalanceForm({ saved }: { saved: number }) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState(() => String(saved));
 
   const save = useMutation({
     mutationFn: (equity: number) => profileService.setStartingEquity(equity),
     onSuccess: async (stored) => {
       toast.success(`Starting balance set to ${currency(stored)}.`);
       // Every derived percentage on these two pages uses this as its denominator,
-      // so they are stale the moment it changes.
+      // so they are stale the moment it changes. Invalidating "starting-equity"
+      // also re-keys this form, so the field ends up showing what was actually
+      // stored — rounded to the cent — rather than whatever was typed.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["starting-equity"] }),
         queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
@@ -70,59 +121,104 @@ function StartingBalancePanel() {
 
   const parsed = Number(value);
   const valid = Number.isFinite(parsed) && parsed > 0;
-  const unchanged = saved !== undefined && parsed === saved;
+  const unchanged = parsed === saved;
+
+  /*
+   * The message is derived, not stored in state, and it is deliberately not shown
+   * while the field is empty-but-untouched — `value` is seeded from the saved
+   * number, so the only way to reach an invalid state here is to have edited it.
+   *
+   * Two distinct causes get two distinct messages because the fix differs: a
+   * non-number is a typo, whereas zero or a negative is a number the app cannot
+   * divide by. "Invalid input" would tell the user neither.
+   */
+  const problem = valid
+    ? null
+    : value.trim() === ""
+      ? "Enter your starting balance."
+      : Number.isFinite(parsed)
+        ? "Starting balance must be greater than zero."
+        : "Enter a number, without currency symbols or letters.";
 
   return (
-    <Panel>
-      <PanelHeader
-        title="Starting balance"
-        subtitle="The account size your percentages are measured against"
-      />
-      {isLoading ? (
-        <Skeleton className="mt-5 h-10 rounded-md" />
-      ) : (
-        <form
-          className="mt-5 flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (valid) save.mutate(parsed);
-          }}
-        >
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="starting-equity">Balance when you started journalling</Label>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                id="starting-equity"
-                type="number"
-                inputMode="decimal"
-                min="1"
-                step="any"
-                className="h-10 w-48"
-                value={value}
-                onChange={(event) => setValue(event.target.value)}
-                disabled={save.isPending}
-                required
-              />
-              <Button type="submit" disabled={save.isPending || !valid || unchanged}>
-                {save.isPending ? (
-                  <>
-                    <Loader2 className="animate-spin" />
-                    Saving…
-                  </>
-                ) : (
-                  "Save"
-                )}
-              </Button>
-            </div>
-          </div>
-          <p className="text-[12px] leading-relaxed text-on-surface-variant">
-            Account equity is this figure plus the P&L of every trade in your journal. Drawdown and
-            monthly return are percentages of it, so an inaccurate number here makes all three wrong
-            — it does not affect your trades themselves.
+    <form
+      className="mt-5 flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) save.mutate(parsed);
+      }}
+    >
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="starting-equity">Balance when you started journalling</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="starting-equity"
+            type="number"
+            inputMode="decimal"
+            min="1"
+            step="any"
+            /*
+             * h-11 is 44px — SC 2.5.8's target minimum — and it relaxes to the
+             * app's standard 40px control from sm up, where a pointer is likely.
+             * Full width on a phone rather than a fixed 12rem: at 375px the field
+             * and the Save button cannot sit side by side without wrapping
+             * awkwardly, so they stack and each fill the column.
+             */
+            className="h-11 w-full sm:h-10 sm:w-48"
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            disabled={save.isPending}
+            required
+            /*
+             * SC 1.4.1 and 3.3.1: `border-input` turning red is not available to
+             * anyone who cannot see it or cannot distinguish it, so the state is
+             * carried by aria-invalid and by the text below. `aria-describedby`
+             * names both the error and the always-present explanation, so a screen
+             * reader gets the problem *and* the context in one pass.
+             */
+            aria-invalid={problem !== null}
+            aria-describedby={
+              problem ? "starting-equity-error starting-equity-hint" : "starting-equity-hint"
+            }
+          />
+          <Button
+            type="submit"
+            className="min-h-11 w-full sm:min-h-0 sm:w-auto"
+            disabled={save.isPending || !valid || unchanged}
+          >
+            {save.isPending ? (
+              <>
+                <Loader2 className="animate-spin" />
+                Saving…
+              </>
+            ) : (
+              "Save"
+            )}
+          </Button>
+        </div>
+        {/*
+         * `role="alert"` rather than a bare paragraph: this appears in response to
+         * typing, after the initial render, so it has to be announced rather than
+         * merely present. Rendered conditionally and not hidden with CSS, so the
+         * live region is empty until there is genuinely something to say.
+         */}
+        {problem ? (
+          <p
+            id="starting-equity-error"
+            role="alert"
+            className="flex items-center gap-1.5 type-meta text-destructive"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {problem}
           </p>
-        </form>
-      )}
-    </Panel>
+        ) : null}
+      </div>
+      <p id="starting-equity-hint" className="type-meta text-on-surface-variant">
+        Account equity is this figure plus the P&L of every trade in your journal. Drawdown and
+        monthly return are percentages of it, so an inaccurate number here makes all three wrong —
+        it does not affect your trades themselves.
+      </p>
+    </form>
   );
 }
 
@@ -146,7 +242,7 @@ function SettingsPage() {
           <PanelHeader title="Appearance" subtitle="How FortaFlow looks on this device" />
           <div className="mt-5">
             <ThemeChoiceChips />
-            <p className="mt-3 text-[12px] leading-relaxed text-on-surface-variant">
+            <p className="mt-3 type-meta text-on-surface-variant">
               System follows your operating system's light or dark setting and changes with it. This
               is stored per browser rather than on your account, so each device you sign in from
               keeps its own choice.
@@ -156,8 +252,11 @@ function SettingsPage() {
 
         <StartingBalancePanel />
 
-        {/* The only way to /accounts on a phone: the mobile tab bar has five slots
-            and they are reserved for the pages used daily. */}
+        {/* /accounts stays out of the mobile tab bar — five slots, all of them
+            owed to a surface used daily. It is no longer the *only* way in on a
+            phone, though: the header's account menu links to it at every width.
+            This panel remains because Settings is where someone looks for a
+            connection they set up once and have not thought about since. */}
         <Panel>
           <PanelHeader
             title="Connected trading accounts"

@@ -6,6 +6,7 @@ import {
   useRouter,
   HeadContent,
   Scripts,
+  type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 
@@ -16,19 +17,68 @@ import { AuthProvider } from "@/lib/auth/AuthProvider";
 import { DARK_THEME_COLOR, ThemeProvider, themeInitScript } from "@/lib/theme/ThemeProvider";
 import { Toaster } from "@/components/ui/sonner";
 
-function NotFoundComponent() {
+/**
+ * WCAG 2.4.1. Every signed-in route renders behind a sidebar rail and a header, so
+ * without this a keyboard or switch user tabs the whole of both before reaching the
+ * content on every single navigation.
+ *
+ * Visually hidden until focused rather than always on screen: the brief rules out
+ * unnecessary floating UI, and a permanently visible bar above the terminal chrome
+ * is exactly that. `sr-only` plus `focus:not-sr-only` is the standard pairing —
+ * hidden to sighted users, always present in the accessibility tree and in tab
+ * order, and it paints itself into the top-left corner the moment it takes focus.
+ *
+ * The `onClick` is not redundant with the href. Browsers move the *scroll* position
+ * to a fragment target reliably but historically do not all move focus there, and
+ * `<main>` is not natively focusable, so the following Tab could otherwise resume
+ * from the link and land back in the header. Setting `tabIndex = -1` imperatively
+ * and focusing makes the jump real without leaving a permanent tab stop on the
+ * region. The `?? querySelector("main")` fallback is there because the id lives in
+ * AppShell and LandingPage; a future route that renders its own <main> still gets a
+ * working skip link instead of a silently dead one.
+ */
+function SkipToContent() {
+  return (
+    <a
+      href="#main-content"
+      onClick={() => {
+        const target =
+          document.getElementById("main-content") ?? document.querySelector("main");
+        if (!(target instanceof HTMLElement)) return;
+        target.tabIndex = -1;
+        target.focus();
+      }}
+      className="sr-only type-value focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:border focus:border-outline-variant focus:bg-surface-container-high focus:px-4 focus:py-2 focus:font-medium focus:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      Skip to main content
+    </a>
+  );
+}
+
+/**
+ * Exported so router.tsx can install it as `defaultNotFoundComponent` too.
+ *
+ * A root route's own `notFoundComponent` only catches a notFound that reaches the
+ * root; a child route without one of its own otherwise falls through to the
+ * library's built-in, which is unstyled black-on-white and would flash a bare
+ * white page in the middle of a dark terminal.
+ */
+export function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
-        <h1 className="text-7xl font-bold text-foreground">404</h1>
-        <h2 className="mt-4 text-xl font-semibold text-foreground">Page not found</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
+        {/* The status code is the one piece of type on this screen allowed to be
+            loud, but `type-metric-hero` and not the 7xl it replaces: 72px was
+            decorative, and a 404 is information, not an illustration. */}
+        <p className="type-metric-hero text-on-surface-variant">404</p>
+        <h1 className="mt-4 type-page-title text-on-surface">Page not found</h1>
+        <p className="mt-2 type-value text-on-surface-variant">
           The page you're looking for doesn't exist or has been moved.
         </p>
         <div className="mt-6">
           <Link
             to="/"
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 py-2 type-value font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
             Go home
           </Link>
@@ -38,7 +88,13 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+/**
+ * Exported for the same reason as NotFoundComponent, and it matters more here: the
+ * library's default error component renders the raw message and stack on a white
+ * background. Typed as ErrorComponentProps rather than a hand-written shape so it
+ * satisfies `defaultErrorComponent` (which also passes `info`).
+ */
+export function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
   useEffect(() => {
@@ -48,25 +104,30 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          This page didn't load
-        </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
+        <h1 className="type-page-title text-on-surface">This page didn't load</h1>
+        <p className="mt-2 type-value text-on-surface-variant">
           Something went wrong on our end. You can try refreshing or head back home.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
+            type="button"
             onClick={() => {
               router.invalidate();
               reset();
             }}
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 py-2 type-value font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
             Try again
           </button>
+          {/* border-outline-variant / bg-surface-container-high rather than
+              border-input / bg-accent: these two boundary screens render before the
+              app shell, and they were the only place still dressing a secondary
+              button in the shadcn aliases. --input is far brighter than the outline
+              this product draws everywhere else, and --accent is barely a hover step at
+              all. */}
           <a
             href="/"
-            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+            className="inline-flex min-h-11 items-center justify-center rounded-md border border-outline-variant bg-background px-4 py-2 type-value font-medium text-on-surface transition-colors hover:bg-surface-container-high focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
             Go home
           </a>
@@ -80,7 +141,15 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      /*
+       * `viewport-fit=cover` is load-bearing, not boilerplate. Without it a
+       * notched browser letterboxes the page inside the safe area and reports
+       * every `env(safe-area-inset-*)` as 0 — so MobileTabBar's
+       * `pb-[env(safe-area-inset-bottom)]` silently resolved to nothing and the
+       * bottom row of tabs sat under the home indicator. The padding was already
+       * there; this is the half that made it real.
+       */
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: "FortaFlow — Trading Strategy Intelligence" },
       {
         name: "description",
@@ -194,11 +263,24 @@ function RootComponent() {
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <AuthGate>
+            {/* First focusable thing in the document, which is the only position that
+                makes a skip link do its job. */}
+            <SkipToContent />
             {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
             <Outlet />
           </AuthGate>
         </AuthProvider>
-        <Toaster />
+        {/*
+         * `mobileOffset.bottom` clears MobileTabBar, which is `fixed bottom-0` below
+         * md — without it a toast lands on top of the tab bar and covers the primary
+         * navigation while it is up. 5rem is the bar plus a gap; the safe-area inset
+         * is added on top because the bar itself is padded by it.
+         *
+         * This is the one genuinely floating element in the tree and it stays: a
+         * toast is transient feedback for an action the user just took, not
+         * decoration. Nothing else here floats.
+         */}
+        <Toaster mobileOffset={{ bottom: "calc(5rem + env(safe-area-inset-bottom))" }} />
       </QueryClientProvider>
     </ThemeProvider>
   );
