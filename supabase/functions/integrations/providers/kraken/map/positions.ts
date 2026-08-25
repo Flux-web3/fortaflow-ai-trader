@@ -167,7 +167,12 @@ function groupPositions(positions: Record<string, KrakenPosition>): PositionGrou
     if (entry.posstatus === "closed") continue;
     const pair = str(entry.pair) ?? "";
     const side = sideOf(entry.type, txid);
-    const key = `${pair} ${side}`;
+    // U+0000 as the separator, written as an escape rather than embedded raw: a
+    // raw NUL makes this file binary to git and to ripgrep, which then report
+    // "Binary file matches" and skip its contents during a search. The delimiter
+    // itself has to be something a Kraken pair name cannot contain, which rules
+    // out `/` and `.`; the runtime value is unchanged by the spelling.
+    const key = `${pair}\u0000${side}`;
     let group = groups.get(key);
     if (group === undefined) {
       group = {
