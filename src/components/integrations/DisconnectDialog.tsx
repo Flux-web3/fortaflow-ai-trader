@@ -145,29 +145,27 @@ function Consequences({
   const removed = tone === "removed";
   return (
     <div
+      /*
+        One shared surface step for both columns, with the hue only in the border, the
+        caps label and the per-item glyph. The two `/5` washes this replaced were
+        indistinguishable from the dialog behind them and from each other, so the deleted
+        column and the kept column — the entire point of the dialog — read as one
+        undivided block of small grey text. Meaning rides on the ✕ / ✓ glyph and the
+        wording, so it survives without colour vision (SC 1.4.1).
+      */
       className={cn(
-        "rounded-lg border p-3",
-        removed ? "border-destructive/30 bg-destructive/5" : "border-secondary/30 bg-secondary/5",
+        "rounded-lg border bg-surface-container-highest p-3",
+        removed ? "border-destructive" : "border-secondary",
       )}
     >
-      <p
-        className={cn(
-          "text-[11px] font-semibold uppercase tracking-wide",
-          removed ? "text-destructive" : "text-secondary",
-        )}
-      >
-        {title}
-      </p>
+      <p className={cn("label-caps", removed ? "text-destructive" : "text-secondary")}>{title}</p>
       <ul className="mt-2 flex flex-col gap-1.5">
         {items.map((item) => (
-          <li
-            key={item}
-            className="flex items-start gap-1.5 text-[11px] leading-relaxed text-on-surface-variant"
-          >
+          <li key={item} className="flex items-start gap-1.5 type-meta text-on-surface-variant">
             {removed ? (
-              <X className="mt-0.5 h-3 w-3 shrink-0 text-destructive" />
+              <X className="mt-0.5 h-3 w-3 shrink-0 text-destructive" aria-hidden />
             ) : (
-              <Check className="mt-0.5 h-3 w-3 shrink-0 text-secondary" />
+              <Check className="mt-0.5 h-3 w-3 shrink-0 text-secondary" aria-hidden />
             )}
             {item}
           </li>

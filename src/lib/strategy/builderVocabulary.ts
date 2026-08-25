@@ -27,6 +27,11 @@
  *   BB(20) middle              same branch, deviation omitted because the middle band is
  *                              the basis SMA and does not use one — and "middle", which
  *                              the branch matches, rather than "basis" or "centre"
+ *   Previous day high          the calendar branch, not a bar offset — so it is the same
+ *   Previous day low           price on the 5-minute chart as on the 1-hour
+ *   20-bar high                the swing branch. The number is required, not decoration:
+ *   20-bar low                 a bare "high" is caught earlier in the cascade as the
+ *                              CURRENT bar's high, a different series entirely
  *   Price                      the price-reference branch, which the engine labels Close
  *   70  0                      the bare-number branch
  *   40-60                      not `resolveOperand` at all: the `within` operator parses
@@ -38,12 +43,15 @@
  *
  * WHAT IS DELIBERATELY NOT OFFERED
  * `is_true` resolves its subject through `resolveShape`, not `resolveOperand`, so no
- * indicator can satisfy it and offering it would guarantee a skipped rule. `sweeps`
- * takes its direction from the words in the value (`/high|resistance/`), so "sweeps
- * BB upper" compiles and then tests the lower side — a wrong answer is worse than a
- * missing operator. `breaks` fails the same way more quietly: "BB lower" matches its
- * `/low/` test and biases bearish, while "BB upper" matches neither test and biases
- * neutral, so the two bands would vote differently on direction for the same rule.
+ * indicator can satisfy it and offering it would guarantee a skipped rule. That is now
+ * the only operator withheld over what the engine does with it.
+ *
+ * `breaks` and `sweeps` were withheld for the same kind of reason and no longer are. Both
+ * used to take their direction from the words in the value (`/high|resistance/`), so
+ * "sweeps BB upper" compiled and then tested the lower side — a wrong answer, reported as
+ * a completed run. The engine now reads a level's side from the operand that produced the
+ * series, so both are offered here, but only on a value whose `shape` is "level", because
+ * that is the only kind of right-hand side with a side to read. See `LEVEL_OPERATORS`.
  */
 
 // Relative rather than `@/`, for the reason given at the top of `ambiguity.ts`:
@@ -92,8 +100,13 @@ export interface BuilderField {
  * "distance"  a tolerance around a series, spelled "10 pips of EMA(200)". Also only
  *             `within`, and note the pips are scaled by the instrument's pip size while
  *             a bare number is taken as raw price — so the unit word is load-bearing.
+ * "level"     a series that is also a boundary price sits under or over — a swing high,
+ *             the previous day's low, an outer Bollinger band. Distinct from "operand"
+ *             because of what the engine can do with it rather than for the phrasing:
+ *             only a level carries a side, and `breaks` and `sweeps` need one. An EMA is
+ *             a series price crosses; it is not a level price gets rejected from.
  */
-export type BuilderValueShape = "operand" | "threshold" | "range" | "distance";
+export type BuilderValueShape = "operand" | "threshold" | "range" | "distance" | "level";
 
 /**
  * How to explain a right-hand side to the trader, per shape rather than per value.
@@ -108,6 +121,7 @@ export const SHAPE_HINTS: Record<BuilderValueShape, string> = {
   threshold: "Compared against a fixed number.",
   range: "True while the value sits between the two ends, inclusive.",
   distance: "True while the two are closer together than this, measured in pips.",
+  level: "A price level with a side, so it can be broken through or swept and rejected.",
 };
 
 export interface BuilderValue {

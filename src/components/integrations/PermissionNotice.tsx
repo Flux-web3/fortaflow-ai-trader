@@ -28,14 +28,23 @@ export function PermissionNotice({
   const isExchange = provider?.kind !== "broker";
 
   return (
-    <div className={cn("rounded-lg border border-secondary/30 bg-secondary/5 p-4", className)}>
+    /*
+      A real surface step plus a solid mint border. `bg-secondary/5` was about a 1.03:1
+      lift on the near-black canvas, so the one block on the connect flow that tells a
+      trader we cannot trade or withdraw their funds had no visible boundary at all and
+      dissolved into the page. The heading, the glyph and the shield-x rows carry the
+      meaning; the surface just has to exist.
+    */
+    <div
+      className={cn("rounded-lg border border-secondary bg-surface-container-high p-4", className)}
+    >
       <div className="flex items-start gap-2.5">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" />
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden />
         <div className="min-w-0">
-          <p className="text-[13px] font-semibold text-on-surface">
+          <p className="type-value font-semibold text-on-surface">
             FortaFlow reads. It never trades and never withdraws.
           </p>
-          <p className="mt-1 text-[12px] leading-relaxed text-on-surface-variant">
+          <p className="mt-1 type-meta text-on-surface-variant">
             {provider
               ? `Everything below is what ${provider.name} will let us see. Nothing in FortaFlow can place an order or move funds — there is no code path for it.`
               : "Nothing in FortaFlow can place an order or move funds — there is no code path for it."}
