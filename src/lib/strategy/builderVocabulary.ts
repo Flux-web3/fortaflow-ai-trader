@@ -40,6 +40,31 @@
  *   10 pips of EMA(200)        `within` again, its tolerance form — only the text after
  *                              "of" goes through the cascade
  *   10 pips of BB(20) middle   same
+ *   ADX(14)                    the directional-movement branch. +DI and -DI are written
+ *   +DI(14)                    with the sign in front and never reversed: "20-DI" reads to
+ *   -DI(14)                    the engine as "period 20 of DI" with the sign eaten as
+ *                              punctuation, so it declines it rather than guess a side
+ *   Stochastic(14,3,3) %K      the stochastic branch, with all three periods stated. The
+ *   Stochastic(14,3,3) %D      middle number is %K's smoothing, so 1 there is the "fast"
+ *                              stochastic and 3 the slow one — spelled as the number
+ *                              rather than the adjective, because the branch prefers
+ *                              explicit periods over the word and the label then names
+ *                              which of the two actually ran
+ *   Session VWAP               the VWAP branch. No parameters: the series resets at UTC
+ *                              midnight, so there is no period to configure
+ *   BB(20,2) bandwidth         the derived-Bollinger branch, which sits immediately before
+ *   BB(20,2) %B                the band branch in the cascade. Both keep the deviation,
+ *                              unlike "BB(20) middle" — it scales both readings
+ *   10 pips of Session VWAP    `within` again
+ *
+ * UNITS, WHICH ARE THE OTHER WAY TO GET THIS WRONG
+ * A spelling that resolves is only half of a rule. The engine will compare Bollinger %B,
+ * which lives on 0 to 1, against the 80 a trader means for a stochastic: the condition
+ * compiles, the run completes, and it is false on every bar. Nothing reports that, and
+ * the exhaustive test below cannot catch it either, because such a rule is perfectly
+ * testable — it just never fires. So thresholds are declared per scale rather than shared,
+ * which is what `thresholdValue` is for: it takes the scale as an argument so that adding
+ * an oscillator cannot quietly inherit RSI's 0-100 quick picks.
  *
  * WHAT IS DELIBERATELY NOT OFFERED
  * `is_true` resolves its subject through `resolveShape`, not `resolveOperand`, so no
@@ -251,6 +276,29 @@ const BB_PERIODS = [10, 20, 50];
 const BB_DEVIATIONS = [1, 1.5, 2, 2.5, 3];
 const SWING_LOOKBACKS = [10, 20, 50];
 
+/**
+ * Wilder's 14 and the halves and doubles of it traders actually reach for.
+ *
+ * Capped at 28 rather than opened up to the moving-average list, because ADX is written
+ * from bar `2 * period - 1` — the smoothing runs twice — so a 200-period ADX is blank for
+ * the first 399 bars. On a backtest window of a few months of daily candles that is the
+ * whole window: the rule resolves, is never true, and the run reports a strategy that took
+ * no trades rather than one that could not be measured. 28 needs 55 bars, which any usable
+ * window has.
+ */
+const ADX_PERIODS = [7, 14, 21, 28];
+
+/**
+ * The stochastic's three numbers, kept short on purpose.
+ *
+ * Smoothing is [1, 3] and nothing else because those two are the whole choice: 1 is the
+ * fast stochastic (the raw %K) and 3 is the slow one, and every charting package offers
+ * exactly that pair under those two names. A 2 or a 4 is a number with no reading.
+ */
+const STOCH_PERIODS = [5, 9, 14, 21];
+const STOCH_SMOOTHING = [1, 3];
+const STOCH_D_PERIODS = [3, 5];
+
 /** A period the trader chooses from a list — any integer resolves, but 37 is a typo. */
 const periodField = (
   defaultValue: number,
@@ -449,26 +497,300 @@ const zeroValue: BuilderValue = {
   spell: () => "0",
 };
 
-const rsiLevelValue: BuilderValue = {
+/**
+ * One number on the subject's own scale — RSI's 70, ADX's 25, %B's 1.
+ *
+ * A factory taking the scale, rather than one shared 0-100 value, because the scale is
+ * precisely the thing that goes wrong silently. Handing %B the RSI presets would offer 80
+ * as a quick pick for a series whose whole range is roughly -0.3 to 1.3: it resolves, the
+ * backtest completes, and the condition is false on every bar of every window. That is
+ * invisible to the exhaustive compile test, because a rule that never fires is still a
+ * rule the engine can measure. Making the scale an argument is what makes it impossible to
+ * add an oscillator and forget.
+ *
+ * The id is "level" on every scale, deliberately. `alignParams` keeps a value selection
+ * alive across an indicator switch, so a trader on "RSI above 70" who switches the subject
+ * to the stochastic stays on the threshold row rather than being dropped back to whatever
+ * value happens to be listed first — and the number itself is clamped into the new scale on
+ * the way through, so the carry cannot smuggle a 70 onto a 0-1 series.
+ */
+const thresholdValue = (scale: {
+  defaultValue: number;
+  presets: readonly number[];
+  min: number;
+  max: number;
+  step: number;
+}): BuilderValue => ({
   id: "level",
   label: "A level",
   shape: "threshold",
-  fields: [numberField("level", "Level", 70, [20, 30, 50, 70, 80], 0, 100)],
+  fields: [
+    numberField(
+      "level",
+      "Level",
+      scale.defaultValue,
+      scale.presets,
+      scale.min,
+      scale.max,
+      scale.step,
+    ),
+  ],
   operators: SERIES_OPERATORS,
-  spell: (own) => `${read(own, "level", 70)}`,
-};
+  spell: (own) => `${read(own, "level", scale.defaultValue)}`,
+});
 
-const rsiBandValue: BuilderValue = {
+/**
+ * Two ends of a band, for the same reason and with the same scale argument.
+ *
+ * Both ends share one min/max, because a range whose ends live on different scales is not
+ * a range. The engine sorts them itself, so an inverted pair is a harmless spelling rather
+ * than a broken rule — which is why neither end constrains the other here.
+ */
+const rangeValue = (scale: {
+  low: { defaultValue: number; presets: readonly number[] };
+  high: { defaultValue: number; presets: readonly number[] };
+  min: number;
+  max: number;
+  step: number;
+}): BuilderValue => ({
   id: "band",
   label: "A band",
   shape: "range",
   fields: [
-    numberField("low", "From", 40, [30, 40, 45], 0, 100),
-    numberField("high", "To", 60, [55, 60, 70], 0, 100),
+    numberField(
+      "low",
+      "From",
+      scale.low.defaultValue,
+      scale.low.presets,
+      scale.min,
+      scale.max,
+      scale.step,
+    ),
+    numberField(
+      "high",
+      "To",
+      scale.high.defaultValue,
+      scale.high.presets,
+      scale.min,
+      scale.max,
+      scale.step,
+    ),
   ],
   operators: WITHIN_ONLY,
-  spell: (own) => `${read(own, "low", 40)}-${read(own, "high", 60)}`,
+  spell: (own) =>
+    `${read(own, "low", scale.low.defaultValue)}-${read(own, "high", scale.high.defaultValue)}`,
+});
+
+const rsiLevelValue = thresholdValue({
+  defaultValue: 70,
+  presets: [20, 30, 50, 70, 80],
+  min: 0,
+  max: 100,
+  step: 1,
+});
+
+const rsiBandValue = rangeValue({
+  low: { defaultValue: 40, presets: [30, 40, 45] },
+  high: { defaultValue: 60, presets: [55, 60, 70] },
+  min: 0,
+  max: 100,
+  step: 1,
+});
+
+/**
+ * A threshold on the directional-movement scale, shared by ADX, +DI and -DI.
+ *
+ * One value for all three because they genuinely are one scale — all three are Wilder's
+ * normalised 0-100 readings, not three coincidentally similar ranges — so a second copy
+ * would be a place for them to drift apart. 25 is the default because "ADX above 25" is the
+ * trend-strength filter the indicator is mostly used for; 20 is offered next to it because
+ * the 20-versus-25 argument is the one real disagreement about this indicator and picking a
+ * side for the trader would be pretending it is settled.
+ *
+ * Above 40 is offered as the far end rather than the field's max, which is 100: an ADX of
+ * 100 is arithmetically reachable and never happens, and a quick pick that cannot fire is
+ * worse than no quick pick.
+ */
+const dmiLevelValue = thresholdValue({
+  defaultValue: 25,
+  presets: [15, 20, 25, 30, 40],
+  min: 0,
+  max: 100,
+  step: 1,
+});
+
+/**
+ * The opposite directional line, carrying the subject's own period.
+ *
+ * Handed the subject's params for the reason MACD's signal line is: a +DI(14) compared
+ * against a -DI smoothed over a different lookback is two indicators on one row, and it
+ * would read as a crossover while measuring nothing of the kind. There is no period control
+ * on the right-hand side at all, so the two cannot be set apart in the first place.
+ *
+ * A DI crossover is the directional half of the ADX system — ADX says a trend exists, the
+ * cross says which way — so this is the one value on these entries that carries a signal
+ * rather than a filter.
+ */
+const diValue = (side: "+" | "-"): BuilderValue => ({
+  id: side === "+" ? "di-plus" : "di-minus",
+  label: `${side}DI`,
+  shape: "operand",
+  fields: [],
+  operators: SERIES_OPERATORS,
+  spell: (_own, subject) => `${side}DI(${read(subject, "period", 14)})`,
+});
+
+/**
+ * All three stochastic periods, stated rather than defaulted.
+ *
+ * The middle number is %K's smoothing, and it carries the fast/slow distinction the engine
+ * would otherwise take from an adjective: 1 is the fast stochastic, 3 the slow. Spelled as
+ * the number because the engine's stochastic branch prefers explicit periods over the word
+ * "fast", so the number is the reading that survives either way — and because the restated
+ * rule on the results screen then says which of the two ran instead of an unqualified
+ * "Stochastic" that reads as whatever the reader assumes the default is.
+ */
+const spellStochastic = (params: ParamValues): string =>
+  `Stochastic(${read(params, "period", 14)},${read(params, "smoothing", 3)},${read(params, "dperiod", 3)})`;
+
+const stochasticDValue: BuilderValue = {
+  id: "stoch-d",
+  label: "%D (signal line)",
+  shape: "operand",
+  fields: [],
+  operators: SERIES_OPERATORS,
+  spell: (_own, subject) => `${spellStochastic(subject)} %D`,
 };
+
+/**
+ * The stochastic's landmarks. 80 and 20 rather than RSI's 70 and 30: the two oscillators
+ * are both on 0-100 but their conventional lines are not the same, and offering RSI's would
+ * be a shared constant standing in for a convention it does not describe.
+ */
+const stochasticLevelValue = thresholdValue({
+  defaultValue: 80,
+  presets: [10, 20, 50, 80, 90],
+  min: 0,
+  max: 100,
+  step: 1,
+});
+
+const stochasticBandValue = rangeValue({
+  low: { defaultValue: 20, presets: [10, 20, 30] },
+  high: { defaultValue: 80, presets: [70, 80, 90] },
+  min: 0,
+  max: 100,
+  step: 1,
+});
+
+/**
+ * The day's volume-weighted average price, as a right-hand side for price.
+ *
+ * No fields, because there is nothing to configure: the engine's series is cumulative from
+ * UTC midnight and resets each day, so it has no period. "Session" is in the spelling even
+ * though a bare "VWAP" resolves to the same series, because a reader of the restated rule
+ * needs to know they are looking at a day's running mean rather than a rolling one.
+ *
+ * `operand` and not `level`, which is the one judgement here worth writing down: VWAP is a
+ * price, and every other price in this catalog is a level. But a level is a boundary with a
+ * side, and VWAP is a mean that price sits on both sides of by construction — "low < vwap
+ * && close > vwap" is satisfied by ordinary trade around the average, not by a failed
+ * break. So `sweeps` has no side to read and the engine declines it outright, which would
+ * put the condition in `skipped` and run the backtest without it. The same argument the
+ * Bollinger basis already makes, and `rules.ts` makes it again on the VWAP branch itself.
+ */
+const sessionVwapValue: BuilderValue = {
+  id: "session-vwap",
+  label: "Session VWAP",
+  shape: "operand",
+  fields: [],
+  operators: SERIES_OPERATORS,
+  spell: () => "Session VWAP",
+};
+
+const nearVwapValue: BuilderValue = {
+  id: "near-vwap",
+  label: "Session VWAP",
+  shape: "distance",
+  fields: [pipsField()],
+  operators: WITHIN_ONLY,
+  spell: (own) => `${read(own, "pips", 10)} pips of Session VWAP`,
+};
+
+/**
+ * The two readings derived from the envelope rather than taken from inside it.
+ *
+ * Both keep the deviation, unlike "BB(20) middle" which drops it. That is not a stylistic
+ * choice: bandwidth is `(upper - lower) / middle * 100` and %B is where price sits between
+ * the two outer bands, so both are scaled by the deviation directly — a 3σ bandwidth is one
+ * and a half times a 2σ one on the same bars. Dropping it would label two different series
+ * identically.
+ */
+const spellBollingerDerived = (part: "bandwidth" | "%B", params: ParamValues): string =>
+  `BB(${read(params, "period", 20)},${read(params, "deviation", 2)}) ${part}`;
+
+/**
+ * A squeeze threshold, in percent of the basis.
+ *
+ * The series is already `(upper - lower) / middle * 100`, so "bandwidth below 2" means two
+ * percent and no scaling happens anywhere. The presets are single digits because that is
+ * where FX lives: on the probe bars a 20/2 bandwidth runs between 0.03 and 0.63, and hourly
+ * majors are of that order, while a daily major sits nearer 1-3. 5 is the top preset so an
+ * index or a crypto pair has something to reach for.
+ *
+ * The max is 25 rather than 100. 100 is reachable in principle — it only needs the bands
+ * four sigma apart to be as wide as the price itself — but nobody writes a squeeze or an
+ * expansion threshold up there, and `fieldSamples` feeds the max to the guard test as a real
+ * spelling, so a max nobody means is a preset nobody means.
+ *
+ * No band value here. "Bandwidth within 0-2" is the same rule as "bandwidth below 2",
+ * because the series cannot be negative — the two ends would be a control with one live
+ * half.
+ */
+const bandwidthLevelValue = thresholdValue({
+  defaultValue: 2,
+  presets: [0.5, 1, 2, 3, 5],
+  min: 0,
+  max: 25,
+  step: 0.1,
+});
+
+/**
+ * %B, which is on 0 TO 1 and not 0 to 100. This is the units trap in this file.
+ *
+ * 0 is the lower band, 0.5 the basis, 1 the upper. So "%B above 1" is the idiomatic "closed
+ * outside the upper band" and "%B below 0" the same on the other side, which is why 1 is the
+ * default. The stochastic's 80 and 20 are deliberately absent: they resolve, they compile,
+ * and on a series that tops out near 1.3 they are false on every bar of every window — a
+ * strategy reported as having taken no trades rather than as having been mis-stated.
+ *
+ * The bounds run past both ends of the band, to -0.5 and 1.5, because that is where the
+ * interesting closes are: a %B of -0.2 is a bar that closed well below the lower band, and
+ * a trader filtering for a deep excursion needs to be able to say so.
+ */
+const percentBLevelValue = thresholdValue({
+  defaultValue: 1,
+  presets: [0, 0.5, 0.8, 1],
+  min: -0.5,
+  max: 1.5,
+  step: 0.1,
+});
+
+/**
+ * "Inside the bands", which is the one %B rule a single threshold cannot state.
+ *
+ * Its ends stop at 0 rather than following the threshold down to -0.5, and the reason is
+ * legibility rather than arithmetic. The range is spelled with a hyphen, so a negative end
+ * comes out as "0.5--0.2"; the engine's range regex reads that correctly, but nobody else
+ * does, and a band with both ends below zero names no state price is ever in for long.
+ */
+const percentBBandValue = rangeValue({
+  low: { defaultValue: 0, presets: [0, 0.2, 0.5] },
+  high: { defaultValue: 1, presets: [0.5, 0.8, 1] },
+  min: 0,
+  max: 1.5,
+  step: 0.1,
+});
 
 /* -------------------------------------------------------------------------- */
 /* The catalog                                                                 */
@@ -485,7 +807,19 @@ const rsiBandValue: BuilderValue = {
  *
  * The MACD histogram is its own entry rather than a mode of the MACD one, because the
  * only thing that varies about a subject here is its numbers, and "line vs histogram"
- * is not a number.
+ * is not a number. The two derived Bollinger readings are separate entries for a second
+ * reason on top of that one: bandwidth and %B go on the left, and "Bollinger Bands" puts
+ * Price there.
+ *
+ * WHAT IS NOT HERE, AND WHY IT IS NOT AN OVERSIGHT
+ * There is no %D subject entry beside "Stochastic %K", and no VWAP subject entry beside
+ * "Price vs session VWAP". Both are cases where the missing entry would only restate a rule
+ * the catalog already has: "%D crosses above %K" is the same event as "%K crosses below %D",
+ * and "Session VWAP below Price" is "Price above Session VWAP". The one thing a %D entry
+ * would genuinely add is "%D below 20", and %D is a three-bar mean of %K — so that rule
+ * fires later on the same move as "%K below 20", which is already offered. The MACD
+ * histogram earns its entry because "histogram above zero" cannot be said from the MACD-line
+ * entry at all; these two can, so they would be length in a select rather than reach.
  */
 export const BUILDER_INDICATORS: readonly BuilderIndicator[] = [
   {
@@ -522,6 +856,22 @@ export const BUILDER_INDICATORS: readonly BuilderIndicator[] = [
     ],
   },
   {
+    id: "vwap",
+    label: "Price vs session VWAP",
+    group: "Price",
+    category: "indicator",
+    fields: [],
+    // Its own entry rather than a fifth value on "Price vs moving average", whose label and
+    // hint both promise a moving average. VWAP is an average of price weighted by volume and
+    // reset every day, which is a different thing to explain and a different thing to trust:
+    // it is the only series in this catalog that needs the feed to carry volume, and it comes
+    // back as NaN when the feed does not. A trader deserves to be told that where they pick
+    // it, not to find a silent third of their rules missing.
+    hint: "The bar's close against the day's volume-weighted average, which resets at UTC midnight. Needs a feed with volume.",
+    spell: () => "Price",
+    values: [sessionVwapValue, nearVwapValue],
+  },
+  {
     id: "ema",
     label: "EMA",
     group: "Moving averages",
@@ -552,6 +902,29 @@ export const BUILDER_INDICATORS: readonly BuilderIndicator[] = [
     values: [rsiLevelValue, rsiBandValue],
   },
   {
+    id: "stochastic",
+    label: "Stochastic %K",
+    group: "Oscillators",
+    category: "indicator",
+    // "period" is shared with the other oscillators on purpose, the way SMA and EMA share
+    // it: a trader who set 21 means a 21-bar lookback whichever of them they switch to.
+    //
+    // "dperiod" deliberately is NOT called "signal", which it is tempting to call it — %D is
+    // the stochastic's signal line. `alignParams` carries a shared key across an indicator
+    // switch, so naming it "signal" would hand MACD's signal periods (5 and 9) to %D, whose
+    // own vocabulary is 3 and 5. It would be clamped rather than accepted, so the trader's
+    // number silently becomes a different one; a key of its own means the switch leaves %D at
+    // its own default and says nothing it did not mean.
+    fields: [
+      periodField(14, STOCH_PERIODS, "period", "%K period"),
+      periodField(3, STOCH_SMOOTHING, "smoothing", "%K smoothing"),
+      periodField(3, STOCH_D_PERIODS, "dperiod", "%D period"),
+    ],
+    hint: "Where the close sits in the recent range, 0 to 100. Smoothing 1 is the fast stochastic, 3 the slow one.",
+    spell: (params) => `${spellStochastic(params)} %K`,
+    values: [stochasticDValue, stochasticLevelValue, stochasticBandValue],
+  },
+  {
     id: "macd",
     label: "MACD line",
     group: "Oscillators",
@@ -580,6 +953,46 @@ export const BUILDER_INDICATORS: readonly BuilderIndicator[] = [
     values: [zeroValue],
   },
   {
+    id: "adx",
+    label: "ADX",
+    group: "Trend strength",
+    category: "indicator",
+    fields: [periodField(14, ADX_PERIODS)],
+    hint: "How strongly price is trending, 0 to 100, without saying which way. Above 25 is the usual filter.",
+    spell: (params) => `ADX(${read(params, "period", 14)})`,
+    // A threshold and nothing else. ADX has no line to cross and no band worth bounding: it
+    // is a filter, and the whole of what a filter needs is a number to be over or under. The
+    // two directional lines are not offered here either, because "ADX above +DI" compares a
+    // trend's strength against one side of its direction and answers nothing.
+    values: [dmiLevelValue],
+  },
+  {
+    id: "di-plus",
+    label: "+DI",
+    group: "Trend strength",
+    category: "indicator",
+    fields: [periodField(14, ADX_PERIODS)],
+    hint: "Upward directional movement. Crossing above -DI is the ADX system's long signal.",
+    spell: (params) => `+DI(${read(params, "period", 14)})`,
+    values: [diValue("-"), dmiLevelValue],
+  },
+  {
+    id: "di-minus",
+    label: "-DI",
+    group: "Trend strength",
+    category: "indicator",
+    fields: [periodField(14, ADX_PERIODS)],
+    hint: "Downward directional movement. Crossing above +DI is the ADX system's short signal.",
+    spell: (params) => `-DI(${read(params, "period", 14)})`,
+    // Both directions of the cross are reachable from either entry — "+DI crosses below -DI"
+    // is the same event as "-DI crosses above +DI" — so this entry looks like the first one
+    // written backwards. It is kept because a rule is read, not only built: a trader writing a
+    // short setup writes "-DI crosses above +DI", and a builder that only offers the long
+    // phrasing makes them invert the operator in their head to say the ordinary thing. The
+    // same argument as EMA and SMA each listing the other.
+    values: [diValue("+"), dmiLevelValue],
+  },
+  {
     id: "bollinger",
     label: "Bollinger Bands",
     group: "Bollinger Bands",
@@ -588,6 +1001,29 @@ export const BUILDER_INDICATORS: readonly BuilderIndicator[] = [
     hint: "Price against a band. The band's own period and deviation are set on the right.",
     spell: () => "Price",
     values: [bandValue("upper"), bandValue("middle"), bandValue("lower"), nearBasisValue],
+  },
+  {
+    id: "bb-bandwidth",
+    label: "Bollinger bandwidth",
+    group: "Bollinger Bands",
+    category: "indicator",
+    // Its own entry rather than a value on the one above, because it goes on the LEFT. The
+    // rule traders write is "bandwidth below 2" — the squeeze — and the entry above puts Price
+    // on the left, where a bandwidth on the right would be a price compared against a percent.
+    fields: [periodField(20, BB_PERIODS), deviationField()],
+    hint: "How far apart the bands are, as a percent of the basis. Below 2 is the usual squeeze.",
+    spell: (params) => spellBollingerDerived("bandwidth", params),
+    values: [bandwidthLevelValue],
+  },
+  {
+    id: "bb-percent-b",
+    label: "Bollinger %B",
+    group: "Bollinger Bands",
+    category: "indicator",
+    fields: [periodField(20, BB_PERIODS), deviationField()],
+    hint: "Where the close sits between the bands: 0 is the lower band, 0.5 the basis, 1 the upper. Above 1 is a close outside the upper band.",
+    spell: (params) => spellBollingerDerived("%B", params),
+    values: [percentBLevelValue, percentBBandValue],
   },
 ];
 

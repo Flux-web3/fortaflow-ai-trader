@@ -51,6 +51,21 @@ function compileOne(condition: StrategyCondition) {
   return compileRules([condition], cache());
 }
 
+/**
+ * A condition built the way the builder builds it, with `join` filled in.
+ *
+ * Non-null asserted because every call site names an indicator and a value the catalog has —
+ * `buildCondition` returns null only when it does not, which is its own test below.
+ */
+function catalogCondition(selection: Omit<BuilderSelection, "join">, id: string) {
+  return buildCondition({ ...selection, join: "IF" }, id)!;
+}
+
+/** How many of the probe bars a compiled rule is true on. */
+function hitCount(rule: { test: (i: number) => boolean }) {
+  return Array.from({ length: 600 }, (_, i) => i).filter((i) => rule.test(i)).length;
+}
+
 describe("every condition the catalog can build", () => {
   const selections = enumerateSelections();
   const conditions = selections.map((selection, index) =>
@@ -203,6 +218,237 @@ describe("every condition the catalog can build", () => {
     const hits = Array.from({ length: 600 }, (_, i) => i).filter((i) => rule.test(i));
     expect(hits.length).toBeGreaterThan(0);
   });
+
+  test("the newer series carry their own parameters into the spelling", () => {
+    // The same job as the Bollinger and MACD checks above, for the indicators added after
+    // them. Each has a way to resolve and still be the wrong series: a stochastic whose %D is
+    // smoothed over different periods than its %K, a DI cross between two different lookbacks,
+    // a bandwidth spelled without the deviation that scales it.
+    const stochastic = catalogCondition(
+      {
+        indicatorId: "stochastic",
+        params: { period: 21, smoothing: 1, dperiod: 5 },
+        operator: "crosses_above",
+        valueId: "stoch-d",
+        valueParams: {},
+      },
+      "stoch-check",
+    );
+    // All three numbers on both sides. The middle one is the fast/slow distinction — 1 here
+    // is the unsmoothed %K — and it has to reach the engine as a number, because a spelling
+    // that omitted it would be read as the slow default and tested a different line.
+    expect(stochastic.subject).toBe("Stochastic(21,1,5) %K");
+    expect(stochastic.value).toBe("Stochastic(21,1,5) %D");
+    expect(compileOne(stochastic).groups[0]![0]!.label).toBe(
+      "Stochastic %K(21,1,5) crosses above Stochastic %D(21,1,5)",
+    );
+
+    const di = catalogCondition(
+      {
+        indicatorId: "di-plus",
+        params: { period: 28 },
+        operator: "crosses_above",
+        valueId: "di-minus",
+        valueParams: {},
+      },
+      "di-check",
+    );
+    expect(di.subject).toBe("+DI(28)");
+    expect(di.value).toBe("-DI(28)");
+    expect(compileOne(di).groups[0]![0]!.label).toBe("+DI(28) crosses above -DI(28)");
+
+    // Signed, and never reversed. "28-DI" reads to the engine as period 28 of DI with the
+    // hyphen eaten as punctuation, which is indistinguishable from -DI at period 28 — so it
+    // declines it, and a catalog that spelled it that way would produce a skipped rule.
+    expect(compileOne({ ...di, value: "28-DI" }).skipped).toHaveLength(1);
+
+    const vwap = catalogCondition(
+      {
+        indicatorId: "vwap",
+        params: {},
+        operator: "crosses_above",
+        valueId: "session-vwap",
+        valueParams: {},
+      },
+      "vwap-check",
+    );
+    expect(vwap.value).toBe("Session VWAP");
+    expect(compileOne(vwap).groups[0]![0]!.label).toBe("Close crosses above Session VWAP");
+
+    const bandwidth = catalogCondition(
+      {
+        indicatorId: "bb-bandwidth",
+        params: { period: 50, deviation: 1.5 },
+        operator: "below",
+        valueId: "level",
+        valueParams: { level: 0.5 },
+      },
+      "bandwidth-check",
+    );
+    // The deviation is kept, unlike the basis's "BB(50) middle": it scales the reading, so a
+    // 3σ bandwidth is half again a 2σ one on the same bars and dropping it would label two
+    // different series identically.
+    expect(bandwidth.subject).toBe("BB(50,1.5) bandwidth");
+    expect(compileOne(bandwidth).groups[0]![0]!.label).toBe(
+      "Bollinger bandwidth (50, 1.5σ) below 0.5",
+    );
+
+    const percentB = catalogCondition(
+      {
+        indicatorId: "bb-percent-b",
+        params: {},
+        operator: "above",
+        valueId: "level",
+        valueParams: { level: 1 },
+      },
+      "percent-b-check",
+    );
+    expect(percentB.subject).toBe("BB(20,2) %B");
+    expect(compileOne(percentB).groups[0]![0]!.label).toBe("Bollinger %B (20, 2σ) above 1");
+  });
+
+  test("the rules these indicators were added for fire on the probe bars", () => {
+    // The one failure nothing else in this file can see. A threshold on the wrong scale
+    // resolves, compiles, produces a label and is perfectly testable — it is just false on
+    // every bar, so the backtest completes and reports a strategy that took no trades rather
+    // than one that was mis-stated. %B is the live example: it runs from about -0.24 to 1.26
+    // on these bars, so an RSI-shaped preset list offering 80 and 20 would pass every other
+    // assertion here and never once be true.
+    //
+    // So each row is a rule its indicator exists for, built through the catalog rather than
+    // written out as a string — which makes this a check on the presets and the units, not on
+    // the spellings the tests above already cover.
+    const rules: [string, Omit<BuilderSelection, "join">][] = [
+      [
+        "ADX above 25",
+        {
+          indicatorId: "adx",
+          params: {},
+          operator: "above",
+          valueId: "level",
+          valueParams: { level: 25 },
+        },
+      ],
+      [
+        "+DI crosses above -DI",
+        {
+          indicatorId: "di-plus",
+          params: {},
+          operator: "crosses_above",
+          valueId: "di-minus",
+          valueParams: {},
+        },
+      ],
+      [
+        "-DI crosses above +DI",
+        {
+          indicatorId: "di-minus",
+          params: {},
+          operator: "crosses_above",
+          valueId: "di-plus",
+          valueParams: {},
+        },
+      ],
+      [
+        "%K crosses above %D",
+        {
+          indicatorId: "stochastic",
+          params: {},
+          operator: "crosses_above",
+          valueId: "stoch-d",
+          valueParams: {},
+        },
+      ],
+      [
+        "%K below 20",
+        {
+          indicatorId: "stochastic",
+          params: {},
+          operator: "below",
+          valueId: "level",
+          valueParams: { level: 20 },
+        },
+      ],
+      [
+        "%K above 80",
+        {
+          indicatorId: "stochastic",
+          params: {},
+          operator: "above",
+          valueId: "level",
+          valueParams: { level: 80 },
+        },
+      ],
+      [
+        "Price crosses above Session VWAP",
+        {
+          indicatorId: "vwap",
+          params: {},
+          operator: "crosses_above",
+          valueId: "session-vwap",
+          valueParams: {},
+        },
+      ],
+      [
+        "Price below Session VWAP",
+        {
+          indicatorId: "vwap",
+          params: {},
+          operator: "below",
+          valueId: "session-vwap",
+          valueParams: {},
+        },
+      ],
+      [
+        "bandwidth below 2",
+        {
+          indicatorId: "bb-bandwidth",
+          params: {},
+          operator: "below",
+          valueId: "level",
+          valueParams: { level: 2 },
+        },
+      ],
+      [
+        "%B above 1",
+        {
+          indicatorId: "bb-percent-b",
+          params: {},
+          operator: "above",
+          valueId: "level",
+          valueParams: { level: 1 },
+        },
+      ],
+      [
+        "%B below 0",
+        {
+          indicatorId: "bb-percent-b",
+          params: {},
+          operator: "below",
+          valueId: "level",
+          valueParams: { level: 0 },
+        },
+      ],
+    ];
+
+    for (const [name, selection] of rules) {
+      // Every number these rules need has to be one of the field's own quick picks, not just
+      // a legal value in its range. That is what ties this test to the presets: swap %B's
+      // list for the stochastic's 80 and 20 and this fails here, on the missing pick, rather
+      // than quietly leaving a trader to type 1 by hand on a select that suggests 80.
+      const indicator = findIndicator(selection.indicatorId)!;
+      const value = indicator.values.find((entry) => entry.id === selection.valueId)!;
+      for (const [key, number] of Object.entries(selection.valueParams)) {
+        const field = value.fields.find((entry) => entry.key === key)!;
+        expect([...field.presets], `${name} — ${key}`).toContain(number);
+      }
+
+      const compiled = compileOne(catalogCondition(selection, name));
+      expect(compiled.skipped, name).toEqual([]);
+      const rule = compiled.groups[0]![0]!;
+      expect(hitCount(rule), `${name} — ${rule.label}`).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe("catalog integrity", () => {
@@ -226,14 +472,37 @@ describe("catalog integrity", () => {
     }
   });
 
-  test("the five spec'd indicators are all reachable", () => {
-    // §18 names these by name. A refactor that dropped one would otherwise leave every
-    // other test green.
+  test("every indicator the engine can read is reachable from the catalog", () => {
+    // §18 names the first five by name. A refactor that dropped one would otherwise leave
+    // every other test green.
+    //
+    // The second list is the newer half, and it exists for a different failure. Those series
+    // were added to `indicators.ts` and wired into `resolveOperand` before the catalog knew
+    // about them, so they resolved from free text and from the AI parser while the builder's
+    // select could not offer them — reachable by typing, unreachable by picking. Nothing
+    // failed; the indicators were simply invisible to the one surface most traders use. So
+    // each new spelling is pinned here, on the exact token the engine's regex keys on.
     const spelled = enumerateSelections()
       .map((selection) => buildCondition(selection, "x"))
       .flatMap((condition) => (condition ? [condition.subject, condition.value] : []));
     for (const token of ["SMA(", "EMA(", "RSI(", "MACD(", "BB("]) {
       expect(spelled.some((text) => text.includes(token))).toBe(true);
+    }
+    for (const token of [
+      "ADX(",
+      "+DI(",
+      "-DI(",
+      "Stochastic(",
+      "%K",
+      "%D",
+      "Session VWAP",
+      "bandwidth",
+      "%B",
+    ]) {
+      expect(
+        spelled.some((text) => text.includes(token)),
+        token,
+      ).toBe(true);
     }
   });
 
@@ -257,6 +526,15 @@ describe("catalog integrity", () => {
         expect(field.min).toBeLessThanOrEqual(field.max);
         expect(field.defaultValue).toBeGreaterThanOrEqual(field.min);
         expect(field.defaultValue).toBeLessThanOrEqual(field.max);
+        // And every quick pick is inside those bounds. A preset outside them is the quietest
+        // possible bug in this file: `sanitiseField` clamps it, so the select offers 80 and
+        // the rule is spelled with 1.5 — a control that shows one number and sends another,
+        // with nothing anywhere reporting the substitution. It is also exactly the mistake a
+        // copied preset list makes, which is how %B would end up carrying RSI's 0-100 picks.
+        for (const preset of field.presets) {
+          expect(preset, `${indicator.id}/${field.key}`).toBeGreaterThanOrEqual(field.min);
+          expect(preset, `${indicator.id}/${field.key}`).toBeLessThanOrEqual(field.max);
+        }
       }
     }
   });
