@@ -1,6 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, PlayCircle, Bell, Network, Sparkles, TriangleAlert } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import {
+  ArrowLeft,
+  PlayCircle,
+  Bell,
+  Network,
+  Pencil,
+  Sparkles,
+  TriangleAlert,
+} from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard, StatRow } from "@/components/ui/metric-card";
@@ -8,12 +17,17 @@ import type { MetricTone } from "@/components/ui/metric-card";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { LogicTree } from "@/components/strategy/LogicTree";
+import { ConditionBuilder } from "@/components/strategy/ConditionBuilder";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { strategyService, backtestService, dnaService } from "@/lib/services";
 import { count, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
 import { phraseActionKind } from "@/lib/strategy";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { StrategyCondition } from "@/lib/types";
+import { toast } from "sonner";
 
 /*
  * `actionKindLabel` used to live here. It is now `phraseActionKind` in
@@ -40,6 +54,36 @@ const MEANINGFUL_SAMPLE = 30;
  */
 const metricTone = (value: number): MetricTone =>
   value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
+
+/** Rules being edited on this page, before the save that turns them into a version. */
+type RuleDraft = {
+  entry: StrategyCondition[];
+  exit: StrategyCondition[];
+  summary: string;
+};
+
+/**
+ * A change summary for a save that did not name one.
+ *
+ * The history row is the only human-readable record of why a version exists, so an empty
+ * one makes the list below useless. Requiring the field would be the obvious fix and the
+ * wrong one — it puts a text box between a trader and work they have already done. This
+ * says less than they would have, and it is still true.
+ *
+ * The final branch covers "only the entry rules changed". It also catches "neither
+ * changed", which cannot arrive here: Save is disabled while the draft matches the saved
+ * rules, precisely so a version that changed nothing never reaches the history.
+ */
+function describeRuleEdit(
+  before: { entryConditions: StrategyCondition[]; exitConditions: StrategyCondition[] },
+  after: RuleDraft,
+): string {
+  const entryChanged = JSON.stringify(before.entryConditions) !== JSON.stringify(after.entry);
+  const exitChanged = JSON.stringify(before.exitConditions) !== JSON.stringify(after.exit);
+  if (entryChanged && exitChanged) return "Edited the entry and exit rules";
+  if (exitChanged) return "Edited the exit rules";
+  return "Edited the entry rules";
+}
 
 export const Route = createFileRoute("/strategies/$strategyId")({
   head: () => ({
@@ -72,6 +116,50 @@ function StrategyDetail() {
     queryFn: () => backtestService.list(strategyId),
   });
 
+  const queryClient = useQueryClient();
+  /** The rules being edited, or null while the Logic tab is read-only. */
+  const [editing, setEditing] = useState<RuleDraft | null>(null);
+  /**
+   * The version just written, kept so the page can offer the run that makes it comparable.
+   *
+   * Held in state rather than read back off `strategy.version`, because the point of the
+   * banner is the *pair*: the version just saved and the one before it, which is what makes
+   * two backtests worth putting side by side. Both are taken from the row the save returned,
+   * so they are a matched pair even while the refetch is still in flight.
+   */
+  const [saved, setSaved] = useState<{ version: string; previous?: string } | null>(null);
+
+  const save = useMutation({
+    mutationFn: (draft: RuleDraft) =>
+      strategyService.saveVersion(
+        strategyId,
+        { entryConditions: draft.entry, exitConditions: draft.exit },
+        draft.summary,
+      ),
+    onSuccess: async (updated) => {
+      setEditing(null);
+      const previous = updated.versions[updated.versions.length - 2]?.version;
+      setSaved({ version: updated.version, ...(previous ? { previous } : {}) });
+      toast.success(`Saved as v${updated.version}`);
+      /*
+       * Two keys, and deliberately not four. The detail key carries the version history
+       * with it — `strategyService.get` embeds `strategy_versions`, so there is no
+       * separate history query to refresh. The library list is keyed by its search text
+       * and status filter, so only the prefix matches every cached variant of it.
+       *
+       * `["backtests", strategyId]` is left alone on purpose: a new version does not
+       * change a single past result, which is the whole reason this saves a version
+       * instead of overwriting one. Invalidating it would imply otherwise.
+       */
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["strategy", strategyId] }),
+        queryClient.invalidateQueries({ queryKey: ["strategies"] }),
+      ]);
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "Could not save the new version"),
+  });
+
   if (isLoading) {
     return (
       <AppShell title="Strategy">
@@ -99,6 +187,20 @@ function StrategyDetail() {
    * what is true is that it has not been run. An em dash says that and nothing more.
    */
   const hasTrades = strategy.stats.trades > 0;
+
+  /*
+   * Whether the draft differs from the rules on file.
+   *
+   * `JSON.stringify` is sound *here* for a specific reason: the draft is seeded from these
+   * same arrays, so a row nobody touched is still the identical object with the identical
+   * key order, and any difference therefore came from an edit. It would not be sound as a
+   * general way to compare two conditions built independently, where equal rules can
+   * serialise differently.
+   */
+  const dirty = editing
+    ? JSON.stringify([editing.entry, editing.exit]) !==
+      JSON.stringify([strategy.entryConditions, strategy.exitConditions])
+    : false;
 
   return (
     <AppShell
@@ -211,29 +313,157 @@ function StrategyDetail() {
           </TabsList>
 
           <TabsContent value="logic" className="mt-4">
-            <div className="grid gap-6 xl:grid-cols-2">
-              <Panel>
-                <PanelHeader
-                  title="Entry conditions"
-                  subtitle="Every condition has to hold at the same time"
-                />
-                <LogicTree
-                  className="pt-5"
-                  conditions={strategy.entryConditions}
-                  outcome={{
-                    label: "Action",
-                    value:
-                      strategy.actions.find((a) => a.kind === "entry")?.detail ?? "Enter position",
-                  }}
-                />
-              </Panel>
-              <Panel>
-                <PanelHeader
-                  title="Exit conditions"
-                  subtitle="First condition met closes the position"
-                />
-                <LogicTree className="pt-5" conditions={strategy.exitConditions} />
-              </Panel>
+            <div className="flex flex-col gap-4">
+              {/*
+                The versioning promise, stated where the editing happens rather than only on
+                the history tab. Someone about to change a rule is the one person who needs to
+                know the change cannot reach a backtest that has already run — and the one
+                most likely to assume that it can.
+              */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="type-meta text-on-surface-variant">
+                  {editing
+                    ? "Saving records a new version. Backtests already run keep the rules they ran on."
+                    : `On v${strategy.version}. Editing a rule saves a new version rather than changing this one.`}
+                </p>
+                {editing ? null : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSaved(null);
+                      setEditing({
+                        entry: strategy.entryConditions,
+                        exit: strategy.exitConditions,
+                        summary: "",
+                      });
+                    }}
+                  >
+                    <Pencil className="h-4 w-4" /> Edit rules
+                  </Button>
+                )}
+              </div>
+
+              {/*
+                Saving is where the loop usually stops, and a new version nobody runs is a
+                strategy nobody learned anything from. So the confirmation carries the next
+                step rather than just an acknowledgement — and it names the earlier version,
+                because a run is only informative next to the one it is being compared with.
+              */}
+              {saved && !editing ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary bg-surface-container-high p-4">
+                  <p className="type-value text-on-surface">
+                    <span className="font-semibold">Saved as v{saved.version}.</span>{" "}
+                    {saved.previous
+                      ? `Run it over the same period you tested v${saved.previous} on to see what the change did.`
+                      : "Run a backtest to see what the change did."}
+                  </p>
+                  <Button asChild size="sm">
+                    <Link to="/backtests/new" search={{ strategyId: strategy.id }}>
+                      <PlayCircle className="h-4 w-4" /> Backtest v{saved.version}
+                    </Link>
+                  </Button>
+                </div>
+              ) : null}
+
+              <div className="grid gap-6 xl:grid-cols-2">
+                <Panel>
+                  <PanelHeader
+                    title="Entry conditions"
+                    subtitle="Every condition has to hold at the same time"
+                  />
+                  {editing ? (
+                    <ConditionBuilder
+                      className="pt-5"
+                      conditions={editing.entry}
+                      onChange={(entry) =>
+                        setEditing((current) => (current ? { ...current, entry } : current))
+                      }
+                    />
+                  ) : (
+                    <LogicTree
+                      className="pt-5"
+                      conditions={strategy.entryConditions}
+                      outcome={{
+                        label: "Action",
+                        value:
+                          strategy.actions.find((a) => a.kind === "entry")?.detail ??
+                          "Enter position",
+                      }}
+                    />
+                  )}
+                </Panel>
+                <Panel>
+                  <PanelHeader
+                    title="Exit conditions"
+                    subtitle="First condition met closes the position"
+                  />
+                  {editing ? (
+                    <ConditionBuilder
+                      className="pt-5"
+                      conditions={editing.exit}
+                      onChange={(exit) =>
+                        setEditing((current) => (current ? { ...current, exit } : current))
+                      }
+                    />
+                  ) : (
+                    <LogicTree className="pt-5" conditions={strategy.exitConditions} />
+                  )}
+                </Panel>
+              </div>
+
+              {editing ? (
+                <Panel>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="change-summary">What changed?</Label>
+                    <Input
+                      id="change-summary"
+                      value={editing.summary}
+                      onChange={(e) =>
+                        setEditing((current) =>
+                          current ? { ...current, summary: e.target.value } : current,
+                        )
+                      }
+                      placeholder="e.g. Raised the RSI threshold from 60 to 70"
+                    />
+                    <p className="type-meta text-on-surface-variant">
+                      Shown in the version history. Left blank, FortaFlow records which side of the
+                      logic you edited.
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button
+                        onClick={() =>
+                          save.mutate({
+                            entry: editing.entry,
+                            exit: editing.exit,
+                            summary: editing.summary.trim() || describeRuleEdit(strategy, editing),
+                          })
+                        }
+                        disabled={save.isPending || !dirty}
+                      >
+                        {save.isPending ? "Saving…" : "Save as a new version"}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        onClick={() => setEditing(null)}
+                        disabled={save.isPending}
+                      >
+                        Discard changes
+                      </Button>
+                    </div>
+                    {/*
+                      Why Save is inert, said rather than left to be worked out. A version
+                      identical to the one before it is noise in a history the compare screen
+                      reads as a list of things that differ.
+                    */}
+                    {dirty ? null : (
+                      <p className="type-meta text-on-surface-variant">
+                        Change a rule to save a new version.
+                      </p>
+                    )}
+                  </div>
+                </Panel>
+              ) : null}
             </div>
           </TabsContent>
 
@@ -409,6 +639,24 @@ function StrategyDetail() {
                       <p className="type-meta text-on-surface-variant">
                         {shortDate(version.createdAt)}
                       </p>
+                      {/*
+                        The one caveat this list must not swallow. A `reconstructed`
+                        definition is the strategy as it stood when version history began,
+                        not a record of what this version contained — the original was
+                        overwritten before migration 0009 and is not recoverable. Presented
+                        as a snapshot it would be worse than an absence, because there would
+                        be no reason to doubt it. Warning-coloured and spelled out rather
+                        than a badge, since the distinction is the sentence, not the label.
+                      */}
+                      {version.definitionSource === "reconstructed" ? (
+                        <p className="mt-1 flex items-start gap-1.5 type-meta text-warning">
+                          <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+                          <span>
+                            Rules reconstructed — these are the strategy&rsquo;s rules from when
+                            version history began, not a record of what v{version.version} held.
+                          </span>
+                        </p>
+                      ) : null}
                     </div>
                     {version.winRateSnapshot ? (
                       <span className="data-mono type-value shrink-0 tabular-nums text-on-surface-variant">

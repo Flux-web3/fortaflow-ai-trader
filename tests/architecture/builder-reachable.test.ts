@@ -75,3 +75,41 @@ describe("the visual condition builder is wired to a route", () => {
     ).toBe("");
   });
 });
+
+/**
+ * Editing an existing strategy is reachable, and it appends rather than overwrites.
+ *
+ * The tests above are satisfied by the *create* screen alone, which is where the builder
+ * first got a caller. That leaves the case the product actually turns on: a strategy that
+ * already exists, already has backtests, and needs one rule changed. Before the commit that
+ * added this block, `git grep -l saveVersion HEAD -- src/routes/` returned nothing — the
+ * versioning RPC had no caller anywhere in the UI, so "modify, re-run, compare" could not be
+ * done at all, and the immutability guarantee it protects was untested by construction.
+ *
+ * The second assertion is the one that matters for correctness rather than reach. A strategy
+ * may not be edited in place: a backtest is only interpretable next to the rules it ran on,
+ * so changing those rules under a stored result silently falsifies it. `saveVersion` is the
+ * only write that appends a version instead of replacing the definition, and this asserts
+ * the edit screen goes through it. Note the service exposes no in-place `update` today, so
+ * this guards a future regression rather than a present one — which is the point, since the
+ * absence of a dangerous method is not something the type system will keep true for you.
+ */
+describe("the strategy detail route can edit rules without overwriting history", () => {
+  const detail = routeSources.find((route) => route.name === "strategies.$strategyId.tsx");
+
+  test("the detail route file was found", () => {
+    // Guards the guard again: TanStack's `$param` filenames are the ones most likely to be
+    // renamed by a routing change, and a `find` that misses returns undefined rather than
+    // failing, which would make both tests below vacuous.
+    expect(detail?.name).toBe("strategies.$strategyId.tsx");
+  });
+
+  test("it wires the visual builder for both rule lists", () => {
+    const rendered = (detail?.text ?? "").split("<ConditionBuilder").length - 1;
+    expect(rendered).toBeGreaterThanOrEqual(2);
+  });
+
+  test("it saves through saveVersion, so an existing backtest keeps the rules it ran on", () => {
+    expect(detail?.text).toContain("saveVersion");
+  });
+});
