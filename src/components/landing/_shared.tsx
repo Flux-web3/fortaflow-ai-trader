@@ -262,15 +262,22 @@ export function AnchorLink({
   children,
   className,
   onNavigate,
+  current = false,
 }: {
   to: string;
   children: ReactNode;
   className?: string;
   onNavigate?: () => void;
+  /** Marks this as the section currently under the reading position. */
+  current?: boolean;
 }) {
   return (
     <a
       href={`#${to}`}
+      // "location" rather than "page": the target is a region of the document already
+      // open, not a different page. Screen readers announce it as the current position,
+      // which is the information the visual underline carries.
+      {...(current ? { "aria-current": "location" as const } : {})}
       className={cn(
         "rounded-sm transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
         className,
@@ -300,10 +307,27 @@ export const SOCIALS = [
   { name: "Discord", href: "https://discord.gg/Kqc5kXHkGa" },
 ] as const;
 
-/** In-page nav targets, shared by the top bar and the footer so they cannot drift. */
+/**
+ * In-page nav targets for the top bar, in the order the sections appear.
+ *
+ * That ordering is the point. These four used to read Product · How it works ·
+ * Features · Community, which walked the visitor 9th → 3rd → 4th → 10th down a
+ * ten-section page: a bar whose left-to-right order contradicts the page's
+ * top-to-bottom order gives the reader no model of where anything is.
+ *
+ * "Community" is gone. It pointed at the closing band, whose heading is "Stop
+ * guessing. Start testing." — a signup CTA the bar's own Get Started button already
+ * covers, so the link announced a region it did not describe. `markets` takes the
+ * fourth slot instead; the anchor already existed and nothing but the footer reached
+ * it.
+ *
+ * The footer keeps its own hand-written columns rather than mapping this list. It
+ * groups links under headings and would otherwise render a "Product" link inside a
+ * column already headed Product, so the two are related by convention, not by code.
+ */
 export const NAV_SECTIONS = [
-  { id: "product", label: "Product" },
   { id: "how", label: "How it works" },
   { id: "features", label: "Features" },
-  { id: "about", label: "Community" },
+  { id: "markets", label: "Markets" },
+  { id: "product", label: "Product" },
 ] as const;

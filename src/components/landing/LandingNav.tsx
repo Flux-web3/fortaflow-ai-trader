@@ -1,10 +1,60 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Menu, X } from "lucide-react";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth/AuthProvider";
+import { cn } from "@/lib/utils";
 import { AnchorLink, NAV_SECTIONS } from "./_shared";
+
+/** Distance below the sticky bar that counts as the reading position. */
+const READING_LINE = 96;
+
+/**
+ * Which nav section the reader is currently in, or null above the first one.
+ *
+ * An IntersectionObserver here is a cheap change-trigger, not the measurement: the
+ * callback re-reads every target's rect and picks the last one that has passed the
+ * reading line. Deriving it from rects rather than from `entry.isIntersecting` matters
+ * because only four of the ten sections are nav targets — the six in between are
+ * invisible to the observer, so intersection alone would blank the indicator every
+ * time the reader passed through Trust or FutureVision. Rects make it hold the last
+ * heading it actually passed, which is what a reader expects.
+ *
+ * Returning null before the first target is deliberate: nothing is highlighted while
+ * the hero is on screen, because the reader has not reached a section yet. It also
+ * keeps the server and first client render identical — the effect cannot run during
+ * SSR, so any non-null initial value would be a hydration mismatch.
+ */
+function useActiveSection(): string | null {
+  const [active, setActive] = useState<string | null>(null);
+
+  useEffect(() => {
+    const targets = NAV_SECTIONS.map((section) => document.getElementById(section.id)).filter(
+      (element): element is HTMLElement => element !== null,
+    );
+    if (targets.length === 0) return;
+
+    const recompute = () => {
+      let current: string | null = null;
+      for (const target of targets) {
+        if (target.getBoundingClientRect().top <= READING_LINE) current = target.id;
+      }
+      setActive(current);
+    };
+
+    // A thin band at the reading line. Every target crossing it fires the callback,
+    // which is the only moment the answer can change.
+    const observer = new IntersectionObserver(recompute, {
+      rootMargin: `-${READING_LINE}px 0px -${READING_LINE}px 0px`,
+    });
+    targets.forEach((target) => observer.observe(target));
+    recompute(); // deep links and restored scroll positions start mid-page
+    return () => observer.disconnect();
+  }, []);
+
+  return active;
+}
 
 /**
  * The marketing top bar.
@@ -13,6 +63,11 @@ import { AnchorLink, NAV_SECTIONS } from "./_shared";
  * visitor to sign up, and let anyone jump down the page. The auth-aware right-hand side
  * is what stops the bar from asking a logged-in user to "Get Started" on a product they
  * already have an account for.
+ *
+ * The current section is marked with an underline as well as a colour change. Colour
+ * alone would be the only signal for anyone who cannot separate the two greys, and the
+ * underline is also what makes the row read as a set of tabs rather than four links of
+ * varying importance.
  *
  * The mobile disclosure is a plain button plus a panel rather than a modal sheet: the
  * panel is always in the DOM so `aria-controls` always resolves to a real element, and
@@ -24,6 +79,7 @@ export function LandingNav() {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
+  const active = useActiveSection();
 
   return (
     // Opaque, not `bg-background/80 backdrop-blur`. A translucent blurred bar smears
@@ -49,7 +105,13 @@ export function LandingNav() {
             <AnchorLink
               key={section.id}
               to={section.id}
-              className="px-3 py-2 text-sm text-on-surface-variant hover:text-on-surface"
+              current={active === section.id}
+              className={cn(
+                "relative px-3 py-2 text-sm",
+                active === section.id
+                  ? "text-on-surface after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-primary"
+                  : "text-on-surface-variant hover:text-on-surface",
+              )}
             >
               {section.label}
             </AnchorLink>
@@ -105,7 +167,16 @@ export function LandingNav() {
               key={section.id}
               to={section.id}
               onNavigate={close}
-              className="border-b border-outline-variant/60 px-1 py-3 text-sm text-on-surface-variant last:border-b-0 hover:text-on-surface"
+              current={active === section.id}
+              className={cn(
+                "border-b border-outline-variant/60 px-1 py-3 text-sm last:border-b-0",
+                // A left rule rather than the desktop underline: these rows already
+                // carry bottom borders as separators, so a second horizontal line
+                // would read as one of them rather than as a marker.
+                active === section.id
+                  ? "relative text-on-surface before:absolute before:inset-y-2 before:-left-2 before:w-px before:bg-primary"
+                  : "text-on-surface-variant hover:text-on-surface",
+              )}
             >
               {section.label}
             </AnchorLink>

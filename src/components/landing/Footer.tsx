@@ -8,10 +8,12 @@ import { AnchorLink, SOCIALS } from "./_shared";
 /**
  * The page footer.
  *
- * Every link here resolves: the in-page columns point only at anchors that exist on
- * the finished page, and the legal column points at real routes. Company and
- * Resources are one link each, which is honest — there are no About or Blog pages
- * yet, and inventing them to balance the grid would produce dead links.
+ * Every link here resolves: the in-page column points only at anchors that exist on
+ * the finished page, and the legal column points at real routes. There is no Company
+ * or Resources column — there are no About or Blog pages yet, and inventing them to
+ * balance the grid would produce dead links. A "Company → Community" column did exist
+ * and pointed at the signup band, which is not a community page; it is gone, and the
+ * social row at the bottom of this footer is the only place those accounts are listed.
  */
 
 /**
@@ -47,9 +49,9 @@ export function Footer() {
   return (
     <footer className="border-t border-outline-variant bg-surface-container-low px-5 py-14 md:px-8">
       <div className="mx-auto w-full max-w-6xl">
-        {/* Five tracks, not six: the brand block spans two and there are three link
-            columns, so 2+1+1+1 fills the row exactly. Six left a dead track. */}
-        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-5">
+        {/* Four tracks, not five: the brand block spans two and there are two link
+            columns, so 2+1+1 fills the row exactly. */}
+        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
           <div className="lg:col-span-2">
             <FortaFlowLockup markClassName="h-8 w-8" wordmarkClassName="text-xl" />
             {/* Written out here rather than via the lockup's `tagline` prop, which
@@ -57,6 +59,15 @@ export function Footer() {
             <p className="label-caps mt-4 text-on-surface-variant">Analyze. Test. Evolve.</p>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-on-surface-variant">
               A research, backtesting and trade-journaling platform for crypto and forex strategies.
+            </p>
+            {/* Moved down from the closing CTA band, where it introduced a second copy
+                of the social row a hundred pixels above this one. It belongs next to the
+                links it is describing. No follower or member counts anywhere: the
+                community is early, and the honest framing is that the build is happening
+                in the open, not that a crowd has already arrived. */}
+            <p className="mt-3 max-w-sm text-sm leading-relaxed text-on-surface-variant">
+              FortaFlow is being built in the open. Follow along, or bring an idea to the early
+              group.
             </p>
           </div>
 
@@ -74,18 +85,6 @@ export function Footer() {
             <li>
               <AnchorLink to="markets" className={LINK_CLASS}>
                 Markets
-              </AnchorLink>
-            </li>
-          </FooterNav>
-
-          {/* One column, not two. "Company → About" and "Resources → Community" were
-              two labelled nav landmarks pointing at the same `#about` target, which a
-              screen-reader user hears as two separate navigations offering one link
-              each. */}
-          <FooterNav label="Company">
-            <li>
-              <AnchorLink to="about" className={LINK_CLASS}>
-                Community
               </AnchorLink>
             </li>
           </FooterNav>
