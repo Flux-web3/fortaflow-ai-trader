@@ -27,7 +27,32 @@ import type { BacktestMetrics, BacktestTrade, EquityPoint, RBucket, Session } fr
  */
 const MAX_RATIO = 100;
 
-const TRADING_DAYS_PER_YEAR = 252;
+/**
+ * Observations per year, used to annualise Sharpe and Sortino.
+ *
+ * 365, not the 252 that finance textbooks quote — because `dailyReturns` below builds a
+ * CALENDAR-day series, padding days with no exit as a flat 0%. The series and the constant
+ * have to agree about what "a period" is, and they did not: annualising a 365-per-year series
+ * by sqrt(252) scaled both ratios by sqrt(252/365) = 0.83, so every Sharpe and Sortino the app
+ * has ever shown read about 17% low. A trader screening on "Sharpe above 1" was discarding
+ * strategies at 1.19.
+ *
+ * WHY 365 IS ALSO RIGHT FOR A FIVE-DAY MARKET, WHICH IS THE UNINTUITIVE PART
+ * Padding weekends with zeros scales the daily mean by 252/365 and the daily standard deviation
+ * by sqrt(252/365), so the daily ratio falls by sqrt(252/365) — and multiplying that by
+ * sqrt(365) recovers exactly (mean / sd) * sqrt(252), which is the trading-day answer.
+ * Zero-padded-calendar with sqrt(365) and weekdays-only with sqrt(252) are the same number.
+ * So one constant is correct for crypto, which really does trade 365 days a year, AND for
+ * forex — which matters because `computeMetrics` is handed trades, capital and a window, and
+ * never learns which asset class it is measuring.
+ *
+ * It also puts these two ratios on the same footing as `cagr` below, which already measures
+ * elapsed time in calendar years (365.25).
+ *
+ * If anyone later changes `dailyReturns` to skip non-trading days, this must become 252 in the
+ * same commit. It is one decision recorded in two places.
+ */
+const PERIODS_PER_YEAR = 365;
 
 /** Coerce anything non-finite to a stated fallback, and round to `dp` places. */
 function finite(value: number, dp = 2, fallback = 0): number {
@@ -183,13 +208,28 @@ export function buildSessionBreakdown(
  * So P&L is bucketed by UTC exit date, and days between the first and last trade with
  * no exits count as a flat 0% rather than being skipped. Skipping them would inflate
  * the ratio for any strategy that trades rarely, which is precisely backwards.
+ *
+ * BUCKETED BY EXIT, WHICH IS NOT WHAT `trade.date` HOLDS
+ * This paragraph described the intent correctly and the code did something else. `date` is the
+ * ENTRY bar's open time — the type says so at `types/index.ts:216` — so bucketing by it credited
+ * a position's entire result to the day it opened. A swing trade held for nine days booked its
+ * profit nine days before that profit existed, and the nine days it was actually open were
+ * padded as flat zeros. That both misplaces the return and understates the volatility it should
+ * have contributed to, so it moved Sharpe in an unpredictable direction rather than a knowable
+ * one. `exitTime` is the field that means what this needs, and is what it now reads.
+ *
+ * `exitTime` is optional because it only became a column in migration 0011, so a run stored
+ * before that has none and falls back to the entry date. That leaves old stored rows on the old
+ * slightly-wrong footing, which is the better of the two available wrongs: dropping those trades
+ * would silently shorten the series and change the ratio far more. A fresh run is never affected
+ * — the engine always sets it.
  */
 function dailyReturns(trades: BacktestTrade[], initialCapital: number): number[] {
   if (trades.length < 2 || initialCapital <= 0) return [];
 
   const byDay = new Map<number, number>();
   for (const trade of trades) {
-    const day = Math.floor(new Date(trade.date).getTime() / 86_400_000);
+    const day = Math.floor(new Date(trade.exitTime ?? trade.date).getTime() / 86_400_000);
     if (!Number.isFinite(day)) continue;
     byDay.set(day, (byDay.get(day) ?? 0) + trade.pnl);
   }
@@ -261,6 +301,16 @@ export function computeMetrics(
 
   const { wins: winStreak, losses: lossStreak } = streaks(trades);
   const rTotal = trades.reduce((sum, trade) => sum + trade.rMultiple, 0);
+  /*
+   * Mean R per trade, which `avgR` and `expectancy` both report.
+   *
+   * Not a duplicated field by accident: expectancy expressed in R IS the average R, because
+   * (win% x avgWin - loss% x avgLoss) / risk reduces to it. Both names are in `BacktestMetrics`
+   * and both are on screens, so neither can be dropped without a stored-metric migration.
+   * Computed once here so an edit to one of them cannot silently leave the other behind —
+   * previously they were two byte-identical expressions sixteen lines apart.
+   */
+  const avgR = trades.length ? rTotal / trades.length : 0;
   const winRate = trades.length ? (wins.length / trades.length) * 100 : 0;
 
   const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? MAX_RATIO : 0;
@@ -293,7 +343,7 @@ export function computeMetrics(
       )
     : 0;
 
-  const annualise = Math.sqrt(TRADING_DAYS_PER_YEAR);
+  const annualise = Math.sqrt(PERIODS_PER_YEAR);
   const sharpe = volatility > 0 ? (avgDaily / volatility) * annualise : 0;
   const sortino = downside > 0 ? (avgDaily / downside) * annualise : 0;
   const calmar = maxDrawdownPct > 0 ? cagr / maxDrawdownPct : 0;
@@ -303,15 +353,16 @@ export function computeMetrics(
     winRate: finite(winRate, 1),
     profitFactor: finite(profitFactor),
     netReturnPct: finite(initialCapital > 0 ? (netProfit / initialCapital) * 100 : 0, 1),
-    avgR: finite(trades.length ? rTotal / trades.length : 0),
+    avgR: finite(avgR),
     avgWin: finite(avgWin),
     avgLoss: finite(avgLoss),
     maxDrawdownPct: finite(maxDrawdownPct, 1),
     maxLosingStreak: lossStreak,
     maxWinningStreak: winStreak,
     // Expectancy in R, which is the unit that stays comparable across instruments
-    // and account sizes — the same number as (win% x avgWin - loss% x avgLoss) / risk.
-    expectancy: finite(trades.length ? rTotal / trades.length : 0),
+    // and account sizes — the same number as (win% x avgWin - loss% x avgLoss) / risk,
+    // and therefore the same number as `avgR` above. See where `avgR` is computed.
+    expectancy: finite(avgR),
     riskReward: finite(avgLoss > 0 ? avgWin / avgLoss : avgWin > 0 ? MAX_RATIO : 0),
     sharpe: finite(sharpe),
     sortino: finite(sortino),
