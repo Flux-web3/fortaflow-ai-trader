@@ -82,11 +82,59 @@ const asKind = (value: unknown): IntegrationErrorKind =>
     ? (value as IntegrationErrorKind)
     : "unknown";
 
-/** The `{ error, kind, retryable }` body the contract puts on every failure. */
+/** The flat `{ error, kind, retryable }` body the wire contract documents. */
 interface WireFailure {
   error?: unknown;
   kind?: unknown;
   retryable?: unknown;
+}
+
+/**
+ * Read a failure out of a parsed response body, in either shape the function has used.
+ *
+ * TWO SHAPES, AND WHY BOTH ARE ACCEPTED
+ * The contract documents a flat body whose `error` is the sentence itself. What the
+ * function emits is nested — `{ error: { kind, message, retryable } }`, on every error path
+ * in its `index.ts` — so a parser that understood only the flat form matched nothing,
+ * discarded every message the function sent, and left the status-derived guess below to
+ * answer for all of them. That is why a trader whose session had expired was told "the
+ * connection service refused that request" rather than "sign in again": the real sentence
+ * arrived and was thrown away. The nested form is read first because it is the one actually
+ * on the wire; the flat form is kept because it is the one written down, and honouring it
+ * costs four lines rather than another silent mismatch if either side is corrected.
+ *
+ * WHY NULL RATHER THAN A FALLBACK ERROR
+ * `call` asks this same question of successful responses, where "this body is a failure" and
+ * "this body is a payload" have to stay distinguishable — a fallback here would turn every
+ * 200 into a thrown error. So the nested branch insists on a string `message` and the flat
+ * branch on a string `error`, and anything else is not a failure that this can see.
+ */
+function wireFailure(body: unknown): IntegrationError | null {
+  if (body === null || typeof body !== "object") return null;
+  const raw = (body as { error?: unknown }).error;
+
+  if (raw !== null && typeof raw === "object") {
+    // `kind` and `retryable` are read from inside the object rather than off the
+    // envelope, because in this shape that is where the function puts them.
+    const nested = raw as { message?: unknown; kind?: unknown; retryable?: unknown };
+    if (typeof nested.message !== "string" || !nested.message) return null;
+    return new IntegrationError(
+      nested.message,
+      asKind(nested.kind),
+      typeof nested.retryable === "boolean" ? nested.retryable : false,
+    );
+  }
+
+  if (typeof raw === "string" && raw) {
+    const flat = body as WireFailure;
+    return new IntegrationError(
+      raw,
+      asKind(flat.kind),
+      typeof flat.retryable === "boolean" ? flat.retryable : false,
+    );
+  }
+
+  return null;
 }
 
 /**
@@ -106,14 +154,8 @@ async function failureFrom(error: unknown): Promise<IntegrationError> {
   const context = (error as { context?: unknown } | null)?.context;
   if (context instanceof Response) {
     try {
-      const body = (await context.clone().json()) as WireFailure;
-      if (typeof body.error === "string" && body.error) {
-        return new IntegrationError(
-          body.error,
-          asKind(body.kind),
-          typeof body.retryable === "boolean" ? body.retryable : false,
-        );
-      }
+      const failure = wireFailure(await context.clone().json());
+      if (failure !== null) return failure;
     } catch {
       // Not JSON. A gateway or a proxy answered rather than our function, so fall
       // through: the status-derived guess below is more use than an empty message.
@@ -165,16 +207,8 @@ async function call<T>(body: Record<string, unknown>): Promise<T> {
   const { data, error } = await getSupabase().functions.invoke("integrations", { body });
   if (error) throw await failureFrom(error);
 
-  if (data && typeof data === "object") {
-    const failure = data as WireFailure;
-    if (typeof failure.error === "string" && failure.error) {
-      throw new IntegrationError(
-        failure.error,
-        asKind(failure.kind),
-        typeof failure.retryable === "boolean" ? failure.retryable : false,
-      );
-    }
-  }
+  const inBand = wireFailure(data);
+  if (inBand !== null) throw inBand;
   return data as T;
 }
 
