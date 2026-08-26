@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeft, CheckCircle2, FileUp, Upload } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -36,6 +36,7 @@ import {
   type ImportPreview,
 } from "@/lib/import";
 import { journalService, strategyService } from "@/lib/services";
+import { invalidateAfterJournalChange } from "@/lib/queryInvalidation";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/journal/import")({
@@ -98,6 +99,7 @@ async function readUploadedText(file: File): Promise<string> {
 
 function ImportTrades() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const { data: strategies } = useQuery({
     queryKey: ["strategies"],
@@ -180,6 +182,9 @@ function ImportTrades() {
       toast.success(
         `Imported ${toImport.length} ${toImport.length === 1 ? "trade" : "trades"} from ${fileName}`,
       );
+      // An import is the largest journal write there is - hundreds of rows at once -
+      // so it is the one place where a stale dashboard is most visible.
+      await invalidateAfterJournalChange(queryClient);
       navigate({ to: "/journal" });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not import those trades");

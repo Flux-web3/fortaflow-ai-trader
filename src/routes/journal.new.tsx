@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowLeft, Save } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { journalService, strategyService } from "@/lib/services";
+import { invalidateAfterJournalChange } from "@/lib/queryInvalidation";
 import type { Direction, Session, TradeOutcome } from "@/lib/types";
 import { toast } from "sonner";
 
@@ -44,6 +45,7 @@ const instruments = ["EUR/USD", "GBP/USD", "USD/JPY", "XAU/USD", "BTC/USD", "ETH
 
 function NewJournalEntry() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data: strategies } = useQuery({
     queryKey: ["strategies"],
     queryFn: () => strategyService.list(),
@@ -113,6 +115,10 @@ function NewJournalEntry() {
         marketConditions,
       });
       toast.success("Trade logged");
+      // The journal is the only table any of this comes from: the list we are about to
+      // navigate to, its own stats panel, the dashboard, the analytics view and all
+      // three adherence views are each derived from it on read.
+      await invalidateAfterJournalChange(queryClient);
       navigate({ to: "/journal" });
     } finally {
       setSaving(false);

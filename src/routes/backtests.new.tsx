@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { AlertCircle, AlertTriangle, ArrowLeft, PlayCircle, RefreshCw } from "lucide-react";
 import { z } from "zod";
@@ -19,6 +19,7 @@ import { CostPreview } from "@/components/backtest/CostPreview";
 import { RunStages, type RunStage } from "@/components/backtest/RunStages";
 import { backtestService, strategyService } from "@/lib/services";
 import { marketDataService } from "@/lib/services/marketDataService";
+import { invalidateAfterBacktestRun } from "@/lib/queryInvalidation";
 import { count, shortDate } from "@/lib/format";
 import type { Timeframe } from "@/lib/types";
 import { toast } from "sonner";
@@ -247,6 +248,7 @@ const invalidStyles =
 function NewBacktest() {
   const search = Route.useSearch();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const {
     data: strategies,
     isLoading: strategiesLoading,
@@ -388,6 +390,10 @@ function NewBacktest() {
       });
 
       toast.success("Backtest complete");
+      // Before navigating, so the result screen and everything that lists runs mount
+      // against a cache that knows this run exists. The DNA pages are in the list
+      // because they are computed from the strategy's runs, not stored.
+      await invalidateAfterBacktestRun(queryClient, config.strategyId);
       navigate({ to: "/backtests/$backtestId", params: { backtestId: backtest.id } });
     } catch (error) {
       // The services below already write for a trader — they name the instrument, the

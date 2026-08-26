@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { ArrowLeft, Sparkles, Wand2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -11,6 +12,7 @@ import { ConditionBuilder } from "@/components/strategy/ConditionBuilder";
 import { ClarificationPanel } from "@/components/strategy/ClarificationPanel";
 import { detectAmbiguity } from "@/lib/strategy";
 import { aiService, strategyService, type ParsedStrategyDraft } from "@/lib/services";
+import { invalidateAfterStrategyChange } from "@/lib/queryInvalidation";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/strategies/new")({
@@ -40,6 +42,7 @@ const examples = [
 
 function StrategyBuilder() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [input, setInput] = useState("");
   const [draft, setDraft] = useState<ParsedStrategyDraft | null>(null);
   const [name, setName] = useState("");
@@ -152,6 +155,9 @@ function StrategyBuilder() {
         exitConditions: draft.exitConditions,
       });
       toast.success("Strategy saved as draft v1.0");
+      // The strategy list, the run form's picker and the journal's strategy select all
+      // read ["strategies"], and the dashboard counts strategies of its own.
+      await invalidateAfterStrategyChange(queryClient);
       navigate({ to: "/strategies/$strategyId", params: { strategyId: strategy.id } });
     } finally {
       setSaving(false);
