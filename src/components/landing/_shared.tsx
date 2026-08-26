@@ -1,14 +1,44 @@
 import type { ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useReveal } from "./useReveal";
 
 /**
  * Shared furniture for the landing sections.
  *
- * These exist so thirteen sections agree on vertical rhythm, heading scale and the
+ * These exist so the sections agree on vertical rhythm, heading scale and the
  * "this is not real data" marker without each one re-deciding. Anything visual that
  * appears in more than one section belongs here; anything specific to one section
  * stays in that section's file.
+ *
+ * ── THE LANDING TYPE LADDER ────────────────────────────────────────────────────
+ *
+ * The landing pages are the one deliberate exception to the app's named type roles
+ * (`type-page-title`, `type-section-title`, `type-value`, `type-meta`). Those roles
+ * are 20px, 16px and 13px — sized for a dense research terminal where a screen holds
+ * forty labelled figures. A marketing page has one argument per screen, so it needs a
+ * wider ladder, and forcing `type-page-title` onto a hero headline would shrink it by
+ * more than half. Six rungs, and nothing between them:
+ *
+ *   PAGE TITLE   text-4xl md:text-5xl   the single <h1>, Hero only
+ *   SECTION      text-3xl md:text-4xl   every <h2>, via `SectionHeading`
+ *   LEAD         text-base md:text-lg   the paragraph under a section <h2>
+ *                                       (Hero's lead is one rung up: text-lg md:text-xl)
+ *   BLOCK        text-lg md:text-xl     a pull quote holding half a contrast row
+ *   CARD         text-base              every card <h3>
+ *   BODY         text-sm                card prose, list rows, footnotes
+ *   FINE PRINT   text-xs                disclaimers and legal microcopy
+ *   MICRO-LABEL  label-caps             the 11px caps label above a figure
+ *
+ * `type-value` and `type-meta` are still correct *inside* a recreated product surface
+ * — a `DemoCard` is imitating the app, so it should use the app's scale. They are
+ * wrong for the page's own prose. `LegalLayout` is app-adjacent and uses the named
+ * roles throughout, not this ladder.
+ *
+ * Off-scale literals (`text-[11px]`, `text-[12px]`, `text-[13px]`) are not a seventh
+ * rung. Note that `cn()` is `twMerge`, which cannot tell that a custom `@utility`
+ * name is a font size — so replacing one of those literals means deleting it, not
+ * appending the token beside it.
  */
 
 /**
@@ -59,6 +89,38 @@ export function Eyebrow({ children }: { children: ReactNode }) {
   // way now, and purple is reserved for fills, strokes and the mark — so the
   // eyebrow stops competing with the heading it is introducing.
   return <p className="label-caps mb-3 text-on-surface-variant">{children}</p>;
+}
+
+/**
+ * The icon tile that sits above a card title.
+ *
+ * Three sections were each improvising this at three sizes, and one of them filled it
+ * with `bg-primary/10` — a wash that composites to 1.21:1 against the card in dark and
+ * 1.17:1 in light, so it read as neither a fill nor an edge in either scheme while
+ * still spending the page's accent budget.
+ *
+ * What actually separates the tile is a real surface step: `check-palette.mjs` measures
+ * container -> container-high at OKLab dL 0.040, which is comfortably perceptible, with
+ * the hairline border as reinforcement rather than as the whole boundary. Hence
+ * `surface-container-high` and not `surface-container` — landing cards are filled at
+ * `surface-container` so they survive both section tones, and a tile painted level with
+ * its own card is just a border.
+ *
+ * The accent stays on the glyph, where it is a non-text graphic at full strength
+ * (primary vs container measures 10.13:1) instead of a tint nobody can see.
+ */
+export function IconTile({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-high text-primary",
+        className,
+      )}
+    >
+      <Icon className="h-5 w-5" strokeWidth={1.75} />
+    </span>
+  );
 }
 
 /** The standard section heading block: eyebrow, h2, and an optional lead paragraph. */

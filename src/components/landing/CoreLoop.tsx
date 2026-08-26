@@ -10,12 +10,19 @@ import {
   Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Section, SectionHeading } from "./_shared";
+import { Section, SectionHeading, IconTile } from "./_shared";
 import { useReveal } from "./useReveal";
 
 /**
  * The working cycle the product is built around: Analyze, Build, Test,
- * Understand, Evolve.
+ * Understand, Evolve. Also the target of the nav's "How it works" link — hence
+ * `id="how"` on the section.
+ *
+ * There used to be a second, "plainer" four-step section further down the page
+ * carrying that anchor. Its steps were these steps with "Analyze" renamed to
+ * "Research", so a reader met the same sequence twice and had to work out whether
+ * the two were describing different things. One statement of the cycle, at the
+ * position where the argument needs it, is the honest version.
  *
  * Two details are load-bearing. The steps are an ordered list, because the order
  * *is* the content — a reader using a screen reader should hear "3 of 5", not five
@@ -28,8 +35,6 @@ type LoopStepData = {
   name: string;
   icon: LucideIcon;
   body: string;
-  /** Test is the brand's emphasis, so exactly one step carries the accent. */
-  accent?: boolean;
 };
 
 const LOOP_STEPS: ReadonlyArray<LoopStepData> = [
@@ -47,7 +52,6 @@ const LOOP_STEPS: ReadonlyArray<LoopStepData> = [
     name: "Test",
     icon: FlaskConical,
     body: "Run it over historical data and see every occurrence, not the memorable ones.",
-    accent: true,
   },
   {
     name: "Understand",
@@ -70,39 +74,31 @@ const LOOP_STEPS: ReadonlyArray<LoopStepData> = [
  */
 function LoopStep({ step, index }: { step: LoopStepData; index: number }) {
   const { ref, shown } = useReveal<HTMLLIElement>();
-  const Icon = step.icon;
 
   return (
     <li
       ref={ref}
       style={{ transitionDelay: shown ? `${index * 70}ms` : "0ms" }}
       className={cn(
-        "rounded-xl border bg-surface-container-low p-4 lg:min-w-0 lg:flex-1 lg:basis-0",
+        // bg-surface-container, not -low: -low is exactly the `alt` section fill, so a
+        // card painted there goes flat the moment the composer re-tones this section.
+        "rounded-xl border border-outline-variant bg-surface-container p-4 lg:min-w-0 lg:flex-1 lg:basis-0",
         "transition-all duration-500 ease-out",
-        step.accent ? "border-primary/40" : "border-outline-variant",
         shown ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
       )}
     >
+      {/* No step is singled out by colour any more. "Test" used to carry a purple
+          border and a purple title, which read as a selected state on a list where
+          all five steps are equal — and `border-primary/40` measured 2.64:1 against
+          the card in dark and 2.02:1 in light, under the 3:1 that a meaningful
+          boundary needs (1.4.11). The emphasis had no textual equivalent either. */}
       <div className="flex items-center justify-between gap-2">
-        <span
-          aria-hidden
-          className={cn(
-            "inline-flex rounded-lg bg-surface-container p-1.5",
-            step.accent ? "text-primary" : "text-on-surface-variant",
-          )}
-        >
-          <Icon className="h-4 w-4" strokeWidth={1.75} />
-        </span>
+        <IconTile icon={step.icon} />
         <span aria-hidden className="data-mono text-xs text-on-surface-variant">
           {`0${index + 1}`}
         </span>
       </div>
-      <h3
-        className={cn(
-          "mt-3 font-display text-sm font-semibold",
-          step.accent ? "text-primary" : "text-on-surface",
-        )}
-      >
+      <h3 className="mt-3 font-display text-sm font-semibold text-on-surface">
         {/* The visible numeral is decorative, and Tailwind's `list-style: none`
             makes some screen readers drop list semantics entirely — so the step
             number is restated for assistive tech, where the order is the content. */}
@@ -116,7 +112,7 @@ function LoopStep({ step, index }: { step: LoopStepData; index: number }) {
 
 export function CoreLoop({ tone }: { tone?: "base" | "alt" | undefined }) {
   return (
-    <Section labelledBy="loop-title" {...(tone ? { tone } : {})}>
+    <Section id="how" labelledBy="loop-title" {...(tone ? { tone } : {})}>
       <SectionHeading
         id="loop-title"
         eyebrow="Analyze. Test. Evolve."

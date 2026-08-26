@@ -57,7 +57,7 @@ export function FutureVision({ tone }: { tone?: "base" | "alt" | undefined }) {
         lead="The four directions below are what we are building toward. None of them is available today, and none of them is included in the product as it stands — they are here so you can see the direction, not so you can plan around them."
       />
 
-      <ul className="mt-12 grid gap-5 md:grid-cols-2">
+      <ul className="mt-12 grid gap-6 md:grid-cols-2">
         {DIRECTIONS.map(({ icon: Icon, title, body }) => (
           <li
             key={title}

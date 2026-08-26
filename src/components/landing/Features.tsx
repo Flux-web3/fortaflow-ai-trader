@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { BarChart3, Blocks, FlaskConical, Library, LineChart } from "lucide-react";
-import { Section, SectionHeading } from "./_shared";
+import { IconTile, Section, SectionHeading } from "./_shared";
 import { cn } from "@/lib/utils";
 
 /**
@@ -68,20 +68,21 @@ export function Features({ tone }: { tone?: "base" | "alt" | undefined }) {
 
       {/* A list, not a stack of divs: five sibling capabilities are enumerable
           content, so a screen reader should be told how many there are. */}
-      <ul className="mt-12 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+      <ul className="mt-12 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {FEATURES.map(({ icon: Icon, title, body, wide }) => (
           <li
             key={title}
             className={cn(
               // bg-surface-container rather than -low so the card still reads as a
               // card whichever tone the page composer hands this section.
-              "rounded-xl border border-outline-variant bg-surface-container p-5",
-              wide ? "lg:col-span-2" : undefined,
+              "rounded-xl border border-outline-variant bg-surface-container p-5 md:p-6",
+              // Five cards divide badly into both two and three columns, so the last
+              // one spans the remainder at each breakpoint rather than sitting alone
+              // in a half- or third-width cell with dead space beside it.
+              wide ? "md:col-span-2 lg:col-span-2" : undefined,
             )}
           >
-            <span className="mb-4 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Icon aria-hidden className="h-5 w-5" strokeWidth={1.75} />
-            </span>
+            <IconTile icon={Icon} className="mb-4" />
             <h3 className="font-display text-base font-semibold text-on-surface">{title}</h3>
             <p className="mt-2 text-sm leading-relaxed text-pretty text-on-surface-variant">
               {body}

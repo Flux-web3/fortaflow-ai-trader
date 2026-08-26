@@ -77,12 +77,15 @@ export function Markets({ tone }: { tone?: "base" | "alt" | undefined }) {
         {GROUPS.map(({ id, heading, blurb, instruments }) => (
           <div
             key={id}
-            className="rounded-2xl border border-outline-variant bg-surface-container p-5"
+            className="rounded-xl border border-outline-variant bg-surface-container p-5 md:p-6"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="label-caps text-on-surface">{heading}</h3>
-                <p className="mt-2 text-xs leading-relaxed text-on-surface-variant">{blurb}</p>
+                {/* A card title, so it is set as one: `label-caps` is 11px, bold, all
+                    caps and letter-spaced — a micro-label for the line above a figure,
+                    not a heading for a panel of ten instruments. */}
+                <h3 className="font-display text-base font-semibold text-on-surface">{heading}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-on-surface-variant">{blurb}</p>
               </div>
               {/* Mandatory: the series below are shaped samples, not prices. */}
               <IllustrativeChip className="shrink-0" />
@@ -107,7 +110,7 @@ export function Markets({ tone }: { tone?: "base" | "alt" | undefined }) {
         ))}
       </div>
 
-      <p className="mt-6 text-xs leading-relaxed text-on-surface-variant">
+      <p className="mt-8 max-w-2xl text-sm leading-relaxed text-on-surface-variant">
         Sparklines above are illustrative sample series, not live market data. FortaFlow is a
         research and testing platform — it is not a broker and places no trades.
       </p>

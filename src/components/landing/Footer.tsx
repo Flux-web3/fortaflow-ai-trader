@@ -47,9 +47,9 @@ export function Footer() {
   return (
     <footer className="border-t border-outline-variant bg-surface-container-low px-5 py-14 md:px-8">
       <div className="mx-auto w-full max-w-6xl">
-        {/* Six tracks, not five: the brand block spans two and there are four link
-            columns, so a five-track grid would wrap Legal onto its own row. */}
-        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-6">
+        {/* Five tracks, not six: the brand block spans two and there are three link
+            columns, so 2+1+1+1 fills the row exactly. Six left a dead track. */}
+        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-5">
           <div className="lg:col-span-2">
             <FortaFlowLockup markClassName="h-8 w-8" wordmarkClassName="text-xl" />
             {/* Written out here rather than via the lockup's `tagline` prop, which
@@ -78,15 +78,11 @@ export function Footer() {
             </li>
           </FooterNav>
 
+          {/* One column, not two. "Company → About" and "Resources → Community" were
+              two labelled nav landmarks pointing at the same `#about` target, which a
+              screen-reader user hears as two separate navigations offering one link
+              each. */}
           <FooterNav label="Company">
-            <li>
-              <AnchorLink to="about" className={LINK_CLASS}>
-                About
-              </AnchorLink>
-            </li>
-          </FooterNav>
-
-          <FooterNav label="Resources">
             <li>
               <AnchorLink to="about" className={LINK_CLASS}>
                 Community
@@ -134,7 +130,7 @@ export function Footer() {
                       <Icon aria-hidden className="h-4 w-4" />
                     ) : (
                       // Unmapped platform: keep a usable target, name it visibly.
-                      <span aria-hidden className="text-[11px] font-semibold">
+                      <span aria-hidden className="type-meta font-semibold">
                         {social.name.slice(0, 1)}
                       </span>
                     )}

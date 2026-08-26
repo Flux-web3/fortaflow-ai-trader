@@ -4,7 +4,7 @@ import { EquityCurveChart } from "@/components/charts";
 import { Button } from "@/components/ui/button";
 import { MetricCard } from "@/components/ui/metric-card";
 import { cn } from "@/lib/utils";
-import { AnchorLink, DemoCard } from "./_shared";
+import { AnchorLink, DemoCard, Eyebrow } from "./_shared";
 import { HERO_CONDITIONS, HERO_EQUITY, HERO_METRICS } from "./demo-data";
 import { useReveal } from "./useReveal";
 
@@ -33,15 +33,30 @@ export function Hero() {
       <div className="mx-auto w-full max-w-6xl">
         <div className="grid gap-12 lg:grid-cols-2 lg:items-center lg:gap-16">
           {/* Copy first in the DOM so it stacks above the visual on narrow screens and
-              reads first to a screen reader, regardless of the two-column layout. */}
-          <div>
-            <p className="label-caps mb-4 text-primary">Research · Backtest · Journal</p>
+              reads first to a screen reader, regardless of the two-column layout.
+              `max-w-2xl` caps the measure while this column is full-width; it is lifted
+              at lg, where the two-column grid is already doing the capping. */}
+          <div className="max-w-2xl lg:max-w-none">
+            <Eyebrow>Research · Backtest · Journal</Eyebrow>
 
+            {/* Top rung of the landing type ladder documented in `_shared.tsx`:
+                text-4xl / md:text-5xl. Not md:text-6xl — 60px is a poster, and at that
+                size a three-word tagline stops being read and starts being looked at. */}
             <h1
               id="hero-title"
-              className="font-display text-4xl font-bold tracking-tight text-balance text-on-surface md:text-6xl"
+              className="font-display text-4xl font-bold tracking-tight text-balance text-on-surface md:text-5xl"
             >
-              Analyze. <span className="text-primary">Test.</span> Evolve.
+              {/* Solid `text-on-surface`, no accented word. The tagline with "Test." in
+                  brand purple is the *mark*, and it stays the mark in the logo and the
+                  banners — but on the page it was the one coloured phrase in a design
+                  whose whole premise is that colour is reserved and not decorative, so
+                  it read as an inconsistency rather than a signature. The word order
+                  carries the meaning without it.
+
+                  It was never a clipped gradient either: `--brand-gradient-from`
+                  (#5b008f) against the near-black canvas measures 1.76:1, which no
+                  amount of tuning makes legible. */}
+              Analyze. Test. Evolve.
             </h1>
 
             <p className="mt-6 text-lg text-pretty text-on-surface-variant md:text-xl">
@@ -50,13 +65,14 @@ export function Hero() {
             </p>
 
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <Button asChild size="lg">
+              {/* h-11: `size="lg"` is 40px, and these are the page's primary targets. */}
+              <Button asChild size="lg" className="h-11">
                 <Link to="/signup">
                   Get Started
                   <ArrowRight aria-hidden />
                 </Link>
               </Button>
-              <Button asChild variant="outline" size="lg">
+              <Button asChild variant="outline" size="lg" className="h-11">
                 <AnchorLink to="product">Explore the product</AnchorLink>
               </Button>
             </div>
@@ -73,7 +89,18 @@ export function Hero() {
               shown ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0",
             )}
           >
-            <DemoCard eyebrow="Backtest result" title="EMA pullback · BTC/USDT · 4H">
+            <DemoCard
+              eyebrow="Backtest result"
+              title="EMA pullback · BTC/USDT · 4H"
+              // The long form, and only here. This is the first product visual a visitor
+              // meets, it sits in the opening viewport beside the headline, and it shows
+              // the most persuasive numbers on the page with the least context around
+              // them — so this is the one chip that should spell out "demo data" rather
+              // than rely on the reader unpacking "Illustrative". Every other DemoCard
+              // keeps the default: one card earning the extra two words is the point,
+              // and all of them doing it would just be noise.
+              chipLabel="Illustrative demo data"
+            >
               <EquityCurveChart data={HERO_EQUITY} height={220} />
 
               {/* Two columns at every width: the card is half the grid on large screens,
@@ -96,7 +123,12 @@ export function Hero() {
                   {HERO_CONDITIONS.map((condition) => (
                     <span
                       key={condition}
-                      className="data-mono rounded-md border border-outline-variant bg-surface-container px-2.5 py-1 text-[11px] text-on-surface-variant"
+                      // -high, not -container: these sit *inside* a DemoCard, which is
+                      // itself painted surface-container in both schemes, so a matching
+                      // fill left the chip as a bare outline. text-xs rather than an
+                      // off-scale text-[11px] — the ladder's smallest prose rung is
+                      // 12px, and one pixel below it bought nothing but a new step.
+                      className="data-mono rounded-md border border-outline-variant bg-surface-container-high px-2.5 py-1 text-xs text-on-surface-variant"
                     >
                       {condition}
                     </span>

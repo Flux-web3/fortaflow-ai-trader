@@ -68,8 +68,13 @@ export function WhyFortaFlow({ tone }: { tone?: "base" | "alt" | undefined }) {
         {CONTRASTS.map(({ icon: Icon, before, title, after }) => (
           <li
             key={title}
-            className="grid gap-3 border-b border-outline-variant py-7 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.35fr)] md:items-center md:gap-6 lg:gap-10"
+            className="grid gap-3 border-b border-outline-variant py-8 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.35fr)] md:items-center md:gap-6 lg:gap-10"
           >
+            {/* Deliberately at the ladder's BLOCK rung (text-lg / md:text-xl) even
+                though it is not a heading: it is a pull quote, and it has to hold the
+                left half of the contrast against a right half made of a heading plus a
+                paragraph. Muted foreground, so the mechanism on the right stays the
+                thing you actually read — the quote is the premise, not the answer. */}
             <p className="font-display text-lg leading-snug text-pretty text-on-surface-variant md:text-xl">
               {before}
             </p>

@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { Brain, ClipboardList, Eye } from "lucide-react";
-import { Section, SectionHeading } from "./_shared";
+import { IconTile, Section, SectionHeading } from "./_shared";
 
 /**
  * The problem framing — deliberately the quietest section on the page.
@@ -50,15 +50,10 @@ export function Problem({ tone }: { tone?: "base" | "alt" | undefined }) {
         {GAPS.map(({ icon: Icon, title, body }) => (
           <li
             key={title}
-            className="rounded-xl border border-outline-variant bg-surface-container-low p-5 md:p-6"
+            className="rounded-xl border border-outline-variant bg-surface-container p-5 md:p-6"
           >
-            <span
-              aria-hidden
-              className="inline-flex rounded-lg bg-surface-container p-2 text-primary"
-            >
-              <Icon className="h-5 w-5" strokeWidth={1.75} />
-            </span>
-            <h3 className="mt-4 font-display text-base font-semibold text-on-surface">{title}</h3>
+            <IconTile icon={Icon} className="mb-4" />
+            <h3 className="font-display text-base font-semibold text-on-surface">{title}</h3>
             <p className="mt-2 text-sm leading-relaxed text-on-surface-variant">{body}</p>
           </li>
         ))}

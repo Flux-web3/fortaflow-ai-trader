@@ -5,11 +5,9 @@ import { CoreLoop } from "./CoreLoop";
 import { Features } from "./Features";
 import { Markets } from "./Markets";
 import { WhyFortaFlow } from "./WhyFortaFlow";
-import { HowItWorks } from "./HowItWorks";
 import { FutureVision } from "./FutureVision";
 import { Trust } from "./Trust";
 import { Showcase } from "./Showcase";
-import { CommunityCTA } from "./CommunityCTA";
 import { FinalCTA } from "./FinalCTA";
 import { Footer } from "./Footer";
 
@@ -20,12 +18,18 @@ import { Footer } from "./Footer";
  * easy to break by moving one section: the page opens with the promise (Hero), names
  * the problem it is answering (Problem), shows the working cycle that answers it
  * (CoreLoop), then lists what exists today (Features, Markets) before saying why that
- * matters (WhyFortaFlow) and how you'd start (HowItWorks). Only *after* the present
- * tense is fully established does FutureVision talk about the roadmap — putting it
- * earlier would blur the line between what ships and what is planned, which is the one
- * distinction the page most needs to keep sharp. Trust then states the limits of a
- * backtest before Showcase displays any large result, so the caveats are read first
- * rather than as a footnote. Community and FinalCTA close.
+ * matters (WhyFortaFlow). Only *after* the present tense is fully established does
+ * FutureVision talk about the roadmap — putting it earlier would blur the line between
+ * what ships and what is planned, which is the one distinction the page most needs to
+ * keep sharp. Trust then states the limits of a backtest before Showcase displays any
+ * large result, so the caveats are read first rather than as a footnote. FinalCTA
+ * closes, and carries the community links as a footnote to its signup CTA.
+ *
+ * Two sections were removed rather than restyled. A separate "How it works" restated
+ * CoreLoop's five steps as four, with "Analyze" renamed "Research", so the reader met
+ * the same sequence twice; CoreLoop now owns the `how` anchor. A separate community
+ * section was a second closing band directly above FinalCTA, competing with it for the
+ * same click; its links now sit under FinalCTA's CTA, which owns the `about` anchor.
  *
  * `tone` alternates the section background to give the page a rhythm. It is passed
  * from here rather than baked into each section so the order can change without every
@@ -45,11 +49,9 @@ export function LandingPage() {
         <Features tone="alt" />
         <Markets tone="base" />
         <WhyFortaFlow tone="alt" />
-        <HowItWorks tone="base" />
-        <FutureVision tone="alt" />
-        <Trust tone="base" />
-        <Showcase tone="alt" />
-        <CommunityCTA tone="base" />
+        <FutureVision tone="base" />
+        <Trust tone="alt" />
+        <Showcase tone="base" />
         <FinalCTA tone="base" />
       </main>
       <Footer />

@@ -15,10 +15,14 @@ import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
  *
  * There is no `@tailwindcss/typography` in this project and this is not the place to
  * add one — a `prose` class would bring its own type scale and colour decisions and
- * override the token set everywhere else in the app agrees on. So the vertical
- * rhythm here is explicit: `space-y-*` on the section, `leading-relaxed` on the
- * paragraphs, and `text-on-surface-variant` for body against `text-on-surface` for
- * headings.
+ * override the token set everywhere else in the app agrees on. Instead these pages use
+ * the app's own named type roles — `type-page-title`, `type-section-title`,
+ * `type-value` — which is the whole point of having them: a legal page reached from
+ * inside the product should be set at the product's scale, not at the landing page's
+ * wider marketing ladder. Each role already carries family, size, line-height,
+ * tracking and weight, so nothing here restates those; the remaining rhythm is
+ * `space-y-*` on the section and `text-on-surface-variant` for body against
+ * `text-on-surface` for headings.
  *
  * `max-w-3xl` on the article and not the page: 65-75 characters is the measure prose
  * is comfortable at, and these are documents someone may actually have to read a
@@ -28,7 +32,11 @@ import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 
 /** A bulleted list at the same measure and colour as the paragraphs around it. */
 export function LegalList({ children }: { children: ReactNode }) {
-  return <ul className="ml-5 list-disc space-y-2 marker:text-on-surface-variant/50">{children}</ul>;
+  // Markers at full `on-surface-variant`, not `/50`. At half opacity they composite to
+  // 2.33:1 against the light-scheme canvas, under the 3:1 that a non-text graphic
+  // carrying structure needs (1.4.11) — and the marker is the only thing telling a
+  // sighted reader where one clause ends and the next begins.
+  return <ul className="ml-5 list-disc space-y-2 marker:text-on-surface-variant">{children}</ul>;
 }
 
 /**
@@ -37,9 +45,13 @@ export function LegalList({ children }: { children: ReactNode }) {
  * with an underline that is always painted and only brightens on hover. Weight and
  * colour alone do not mark a link sitting in a grey sentence, and a legal page is the
  * last place to make someone hunt for the one they need.
+ *
+ * Both consumers are the footer nav, hence `min-h-11`: as bare inline text these were
+ * ~20px tall, half the 44px comfortable target, and they are the only navigation on
+ * the page.
  */
 const legalLink =
-  "font-semibold text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+  "inline-flex min-h-11 items-center rounded-sm font-semibold text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 export function LegalLayout({
   title,
@@ -64,7 +76,7 @@ export function LegalLayout({
               lockup is the only thing on the page that says whose policy this is. */}
           <Link
             to="/"
-            className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex min-h-11 items-center rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
             <FortaFlowLockup markClassName="h-8 w-8" wordmarkClassName="text-lg" />
           </Link>
@@ -72,9 +84,13 @@ export function LegalLayout({
       </header>
 
       <main className="mx-auto max-w-3xl px-6 pb-24 pt-12">
-        <h1 className="font-display text-[2.1rem] font-bold leading-tight tracking-tight text-on-surface">
-          {title}
-        </h1>
+        {/* The app's named type roles, not the landing ladder. These pages are read
+            from inside the product as often as from the marketing footer, so they use
+            `type-page-title` / `type-section-title` / `type-value` — each of which
+            already carries family, size, line-height, tracking and weight, so nothing
+            else here sets those. A 34px marketing headline on a document that has to
+            match the app's own scale was the wrong loudness. */}
+        <h1 className="type-page-title text-on-surface">{title}</h1>
         <p className="label-caps mt-3 text-on-surface-variant">Last updated {lastUpdated}</p>
 
         {/* Said once, at the top, before anything that sounds like a legal
@@ -85,7 +101,7 @@ export function LegalLayout({
             can do. */}
         <div className="mt-8 flex items-start gap-3.5 rounded-xl border border-outline-variant bg-surface-container p-4">
           <Info className="mt-0.5 h-[18px] w-[18px] shrink-0 text-secondary" aria-hidden="true" />
-          <div className="space-y-2 text-[13.5px] leading-relaxed text-on-surface-variant">
+          <div className="type-value space-y-2 text-on-surface-variant">
             <p>
               <span className="font-semibold text-on-surface">
                 This document has not been reviewed by a lawyer.
@@ -107,10 +123,10 @@ export function LegalLayout({
 
       <footer className="border-t border-outline-variant bg-surface-container-low">
         <div className="mx-auto flex max-w-3xl flex-col gap-3 px-6 py-8 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-[13px] text-on-surface-variant">
+          <p className="type-value text-on-surface-variant">
             Research and journaling tool. Not financial advice.
           </p>
-          <nav className="flex items-center gap-5 text-[13px]">
+          <nav className="flex items-center gap-5 type-value" aria-label="Legal pages">
             {/* The sibling document, because someone who has just read one of these
                 is the most likely person in the app to want the other. */}
             {isPrivacy ? (
@@ -124,7 +140,7 @@ export function LegalLayout({
             )}
             <Link
               to="/"
-              className="text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="inline-flex min-h-11 items-center rounded-sm text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               Home
             </Link>
@@ -139,10 +155,8 @@ export function LegalLayout({
 export function Section({ heading, children }: { heading: string; children: ReactNode }) {
   return (
     <section className="mt-10 first:mt-0">
-      <h2 className="font-display text-lg font-bold tracking-tight text-on-surface">{heading}</h2>
-      <div className="mt-3 space-y-3 text-[14.5px] leading-relaxed text-on-surface-variant">
-        {children}
-      </div>
+      <h2 className="type-section-title text-on-surface">{heading}</h2>
+      <div className="type-value mt-3 space-y-3 text-on-surface-variant">{children}</div>
     </section>
   );
 }

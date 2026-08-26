@@ -26,7 +26,12 @@ export function LandingNav() {
   const close = () => setOpen(false);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-outline-variant bg-background/80 backdrop-blur">
+    // Opaque, not `bg-background/80 backdrop-blur`. A translucent blurred bar smears
+    // whatever section is passing under it into the nav, which is the opposite of a
+    // fixed reference frame — and on a near-black canvas the blur buys no depth, only
+    // a compositing layer that has to repaint on every scroll frame. The 1px bottom
+    // border is what separates the bar from the page.
+    <header className="sticky top-0 z-50 border-b border-outline-variant bg-background">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-5 md:px-8">
         {/* The lockup renders the wordmark as text, so the link is labelled for its
             destination only — `label={null}` inside the lockup already prevents the
@@ -75,7 +80,7 @@ export function LandingNav() {
             aria-label={open ? "Close menu" : "Open menu"}
             aria-expanded={open}
             aria-controls="landing-nav-menu"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-outline-variant text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
           >
             {open ? (
               <X className="h-5 w-5" aria-hidden />

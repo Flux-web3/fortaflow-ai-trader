@@ -69,7 +69,7 @@ function Panel({
 }) {
   return (
     <div
-      className={cn("rounded-xl border border-outline-variant bg-surface-container p-4", className)}
+      className={cn("rounded-lg border border-outline-variant bg-surface-container p-4", className)}
     >
       <p className="label-caps mb-2 text-on-surface-variant">{label}</p>
       {children}
@@ -95,7 +95,7 @@ function ChartFrame({
     <div className="w-full min-w-0">
       <p className="label-caps mb-2 text-on-surface-variant">{label}</p>
       <div className="w-full min-w-0">{children}</div>
-      {note ? <p className="mt-2 text-[12px] text-on-surface-variant">{note}</p> : null}
+      {note ? <p className="mt-2 type-meta text-on-surface-variant">{note}</p> : null}
     </div>
   );
 }
@@ -112,10 +112,15 @@ function BuilderCard() {
         Build the rule, not a note to yourself.
       </CardHeading>
 
-      <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
+      {/* Same ratio as the results card below, deliberately: the two cards stack
+          directly on top of one another, and two different splits made the right
+          panel's edge step inward between them for no reason a reader could name. */}
+      <div className="grid gap-6 lg:grid-cols-[1.4fr_0.6fr]">
         <div className="min-w-0">
           <p className="label-caps mb-2 text-on-surface-variant">Rule set</p>
-          <div className="divide-y divide-outline-variant overflow-hidden rounded-xl border border-outline-variant bg-surface-container">
+          {/* rounded-lg, not -xl: this sits inside a rounded-lg DemoCard, and a 12px
+              inner corner bulges past the 8px curve containing it. */}
+          <div className="divide-y divide-outline-variant overflow-hidden rounded-lg border border-outline-variant bg-surface-container">
             {BUILDER_RULES.map((rule) => (
               <div
                 key={`${rule.kind}-${rule.text}`}
@@ -123,21 +128,32 @@ function BuilderCard() {
               >
                 <span
                   className={cn(
-                    "data-mono mt-px w-11 shrink-0 rounded-md px-1.5 py-0.5 text-center text-[10px] font-semibold tracking-wide",
+                    "data-mono mt-px w-11 shrink-0 rounded-md border px-1.5 py-0.5 text-center text-xs font-semibold tracking-wide",
+                    // Both keywords are neutral chips one surface step apart, with THEN
+                    // — the consequence, and the only keyword that changes the meaning
+                    // of the line — carrying the brighter type and the brighter border.
+                    //
+                    // The old pair differed ONLY by a `bg-primary/10` wash on IF/AND,
+                    // which measures 1.21:1 against the card in dark mode and 1.17:1 in
+                    // light: the distinction was invisible in both schemes, so this read
+                    // as one undifferentiated column. It also made a syntax token look
+                    // like a status. The words themselves are what actually distinguish
+                    // these, so the styling can afford to be quiet — but it has to be
+                    // *visible*, hence a real border on each rather than a fill on one.
                     rule.kind === "THEN"
-                      ? "bg-surface-container-high text-on-surface-variant"
-                      : "bg-primary/10 text-primary",
+                      ? "border-outline bg-surface-container-highest text-on-surface"
+                      : "border-outline-variant bg-surface-container-high text-on-surface-variant",
                   )}
                 >
                   {rule.kind}
                 </span>
-                <span className="data-mono min-w-0 text-[12px] leading-relaxed text-on-surface md:text-[13px]">
+                <span className="data-mono min-w-0 text-xs leading-relaxed text-on-surface md:text-sm">
                   {rule.text}
                 </span>
               </div>
             ))}
           </div>
-          <p className="mt-2 text-[12px] text-on-surface-variant">
+          <p className="mt-2 type-meta text-on-surface-variant">
             Conditions are stored as data, so a change is a new version of the rule rather than a
             different memory of it.
           </p>
@@ -186,15 +202,25 @@ function ResearchCard() {
           </p>
         </div>
 
-        <Panel label="Run assumptions" className="min-w-0 self-start">
+        <Panel label="This run's settings" className="min-w-0 self-start">
           <div className="divide-y divide-outline-variant">
             {RUN_ASSUMPTIONS.map((item) => (
               <StatRow key={item.label} label={item.label} value={item.value} />
             ))}
           </div>
-          <p className="mt-3 text-[12px] leading-relaxed text-on-surface-variant">
-            Every run records its costs and fill model. A result without its assumptions isn&apos;t
-            reproducible, and isn&apos;t evidence.
+          {/* The panel label says "this run's" and this note says it again in a
+              sentence, because this panel is the one place on the page whose *form* is
+              misleading on its own: a fees / slippage / fill-model readout is exactly
+              how a real product states its cost model, so a reader can absorb these
+              four figures as FortaFlow's defaults — or as market rates — without ever
+              deciding to. They are inputs a user picks per run, and the values here were
+              chosen to make one sample legible. Naming them as inputs is also what makes
+              the "records its assumptions" claim beside them true rather than
+              decorative. */}
+          <p className="mt-3 text-xs leading-relaxed text-on-surface-variant">
+            These are inputs chosen for this one illustrative run — not FortaFlow defaults, and not
+            a market rate. Every run records the figures it used, because a result without its
+            assumptions isn&apos;t reproducible, and isn&apos;t evidence.
           </p>
         </Panel>
       </div>
@@ -250,19 +276,21 @@ function SessionTable() {
               <tr key={row.session} className="border-b border-outline-variant last:border-0">
                 <th
                   scope="row"
-                  className="py-2.5 pr-3 text-[13px] font-medium whitespace-nowrap text-on-surface"
+                  className="type-value py-2.5 pr-3 font-medium whitespace-nowrap text-on-surface"
                 >
                   {row.session}
                 </th>
-                <td className="data-mono py-2.5 pr-3 text-right text-[13px] text-on-surface">
+                <td className="data-mono type-value py-2.5 pr-3 text-right text-on-surface">
                   {row.trades}
                 </td>
-                <td className="data-mono py-2.5 pr-3 text-right text-[13px] text-on-surface">
+                <td className="data-mono type-value py-2.5 pr-3 text-right text-on-surface">
                   {row.winRate}
                 </td>
                 <td
                   className={cn(
-                    "data-mono py-2.5 text-right text-[13px]",
+                    "data-mono type-value py-2.5 text-right",
+                    // Colour is a second cue only: every figure in this column carries an
+                    // explicit "+" or "-" in the string itself (1.4.1).
                     negative ? "text-destructive" : "text-secondary",
                   )}
                 >
@@ -322,7 +350,10 @@ function ResultsCard() {
       <div className="mt-6">
         <Panel label="Breakdown by session">
           <SessionTable />
-          <p className="mt-3 text-[12px] leading-relaxed text-on-surface-variant">
+          {/* No `leading-relaxed`: `type-meta` carries its own line-height, and twMerge
+              cannot tell that a custom @utility is a font-size/leading pair, so the two
+              would both survive and resolve by stylesheet order rather than intent. */}
+          <p className="mt-3 type-meta text-on-surface-variant">
             The Asia session is net negative in this sample. Segments like that are shown as
             measured, because knowing where a rule performs worst is the part that changes what you
             do next.
