@@ -12,8 +12,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IntegrationsSection } from "@/components/integrations/IntegrationsSection";
-import { brokerService, platformLabels } from "@/lib/services";
-import { currency, dateTime } from "@/lib/format";
+import {
+  brokerService,
+  connectablePlatforms,
+  isConnectablePlatform,
+  platformLabels,
+} from "@/lib/services";
+import { currency, dateTime, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { BrokerConnection, BrokerConnectionStatus, BrokerPlatform } from "@/lib/types";
 
@@ -53,6 +58,21 @@ const statusPill: Record<BrokerConnectionStatus, { tone: StatusTone; label: stri
 };
 
 const platforms: BrokerPlatform[] = ["mt5", "mt4", "ctrader"];
+
+/**
+ * Ties a greyed-out chip to the sentence that explains it. A dimmed control with no stated
+ * reason is a dead end, and dimming is invisible to anyone not reading the pixels.
+ */
+const unsupportedNoteId = "platform-unsupported-note";
+
+/**
+ * Both lists are derived from `connectablePlatforms` rather than written out, so the sentence
+ * on screen cannot drift from what `brokerService.connectMt` will actually accept.
+ */
+const unsupportedLabels = platforms
+  .filter((option) => !isConnectablePlatform(option))
+  .map((option) => platformLabels[option]);
+const supportedLabels = connectablePlatforms.map((option) => platformLabels[option]);
 
 /** Where cTrader sends the user back to. Must match the app's registered redirect URI. */
 const ctraderRedirect = () => `${window.location.origin}/accounts/callback`;
@@ -188,22 +208,46 @@ function AccountsPage() {
 
           <div className="mt-4 flex gap-2 overflow-x-auto">
             {platforms.map((option) => {
-              const available =
+              // Two independent questions, and a chip is offered only when both answer yes.
+              // `providers` reports what this *deployment* holds secrets for, and its single
+              // `mt` flag cannot separate MT4 from MT5. `isConnectablePlatform` is the product
+              // answer and does not vary by environment — which is what makes MT4 unavailable
+              // even on a deployment that does hold the MetaTrader secrets.
+              const provisioned =
                 option === "ctrader"
                   ? providers.data?.ctrader !== false
                   : providers.data?.mt !== false;
+              const supported = isConnectablePlatform(option);
+              const available = provisioned && supported;
               return (
                 <button
                   key={option}
                   type="button"
                   onClick={() => setPlatform(option)}
+                  // `opacity-50` alone left the chip fully clickable, so MT4 could be selected
+                  // and the form filled in before `connectMt` refused it at submit. Disabling
+                  // it is still only a courtesy — the service refuses independently.
+                  disabled={!available}
+                  // A disabled button leaves the tab order but stays in the accessibility
+                  // tree, so this is what carries the reason to a screen reader. Only the
+                  // product-level refusal gets a description: a missing deployment secret is
+                  // an ops condition, not something to explain to a trader.
+                  aria-describedby={supported ? undefined : unsupportedNoteId}
                   aria-pressed={platform === option}
                   className={cn(
-                    "shrink-0 rounded-full border px-3.5 py-1.5 text-[12px] font-medium transition-colors",
+                    "inline-flex min-h-11 shrink-0 items-center rounded-full border px-4 type-meta transition-colors",
+                    "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                    // Base surface unconditional and one rung above the Panel, so the
+                    // selected branch can only override it, never delete it via twMerge.
+                    "bg-surface-container-high",
                     platform === option
-                      ? "border-primary bg-primary/15 text-primary"
-                      : "border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface",
-                    !available && "opacity-50",
+                      ? // Solid stroke, a further rung, and semibold — three carriers, so the
+                        // chosen platform survives without colour vision (SC 1.4.1).
+                        // `bg-primary/15` was a ~1.1:1 lift on this canvas: invisible.
+                        "border-primary bg-surface-container-highest font-semibold text-on-surface"
+                      : "border-outline-variant font-medium text-on-surface-variant hover:border-outline hover:text-on-surface",
+                    // No hover promise on something that cannot be chosen.
+                    !available && "cursor-not-allowed opacity-50 hover:border-outline-variant",
                   )}
                 >
                   {platformLabels[option]}
@@ -212,11 +256,19 @@ function AccountsPage() {
             })}
           </div>
 
+          {unsupportedLabels.length > 0 ? (
+            <p id={unsupportedNoteId} className="mt-2 type-meta text-on-surface-variant">
+              {unsupportedLabels.join(" and ")} cannot be connected yet —{" "}
+              {supportedLabels.join(" and ")} {supportedLabels.length === 1 ? "is" : "are"}{" "}
+              supported today.
+            </p>
+          ) : null}
+
           {isMt ? (
             <div className="mt-5 flex flex-col gap-4">
-              <div className="flex items-start gap-2.5 rounded-lg border border-secondary/30 bg-secondary/5 p-3.5">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" />
-                <p className="text-[12px] leading-relaxed text-on-surface-variant">
+              <div className="flex items-start gap-2.5 rounded-lg border border-secondary bg-surface-container-high p-3.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden />
+                <p className="type-meta text-on-surface-variant">
                   Use your <strong className="text-on-surface">investor password</strong> — the
                   read-only one. In MetaTrader it is under Tools → Options → Server, or your
                   broker's client area. It can read the account and cannot trade it.
@@ -255,7 +307,7 @@ function AccountsPage() {
                     placeholder="ICMarketsSC-Live12"
                     autoComplete="off"
                   />
-                  <p className="text-[11px] text-on-surface-variant">
+                  <p className="type-meta text-on-surface-variant">
                     Exactly as MetaTrader shows it, including the part after the dash.
                   </p>
                 </div>
@@ -280,10 +332,15 @@ function AccountsPage() {
                       onClick={() => setIsLive(live)}
                       aria-pressed={isLive === live}
                       className={cn(
-                        "rounded-full border px-3 py-1 text-[12px] font-medium transition-colors",
+                        // min-h-9 rather than min-h-11: this pair sits on one row with the
+                        // submit Button, whose default is h-9, and a 44px pill beside a 36px
+                        // button reads as a mistake. 36px still clears SC 2.5.8's 24px floor.
+                        "inline-flex min-h-9 items-center rounded-full border px-3.5 type-meta transition-colors",
+                        "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                        "bg-surface-container-high",
                         isLive === live
-                          ? "border-primary bg-primary/15 text-primary"
-                          : "border-outline-variant bg-surface-container text-on-surface-variant",
+                          ? "border-primary bg-surface-container-highest font-semibold text-on-surface"
+                          : "border-outline-variant font-medium text-on-surface-variant hover:border-outline hover:text-on-surface",
                       )}
                     >
                       {live ? "Live" : "Demo"}
@@ -298,9 +355,9 @@ function AccountsPage() {
             </div>
           ) : (
             <div className="mt-5 flex flex-col gap-4">
-              <div className="flex items-start gap-2.5 rounded-lg border border-secondary/30 bg-secondary/5 p-3.5">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" />
-                <p className="text-[12px] leading-relaxed text-on-surface-variant">
+              <div className="flex items-start gap-2.5 rounded-lg border border-secondary bg-surface-container-high p-3.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden />
+                <p className="type-meta text-on-surface-variant">
                   cTrader asks you to sign in on its own site — no password is typed here. FortaFlow
                   requests view-only access, so it can read your history and cannot place a trade.
                   If you open another cTrader account later, authorise again to add it — a grant
@@ -340,11 +397,11 @@ function AccountsPage() {
                 <Panel key={connection.id} className="flex flex-col">
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                     <div className="min-w-0">
-                      <h3 className="truncate font-display text-base font-semibold text-on-surface">
+                      <h3 className="type-section-title truncate text-on-surface">
                         {connection.label ||
                           `${platformLabels[connection.platform]} ${connection.accountLogin}`}
                       </h3>
-                      <p className="data-mono mt-1 truncate text-[12px] text-on-surface-variant">
+                      <p className="data-mono type-meta mt-1 truncate text-on-surface-variant">
                         {platformLabels[connection.platform]} · {connection.accountLogin}
                         {connection.server ? ` · ${connection.server}` : ""} ·{" "}
                         {connection.isLive ? "Live" : "Demo"}
@@ -376,17 +433,18 @@ function AccountsPage() {
                   </div>
 
                   {connection.lastError ? (
-                    <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/5 p-3">
-                      <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                      <p className="text-[12px] leading-relaxed text-on-surface-variant">
-                        {connection.lastError}
-                      </p>
+                    <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-warning bg-surface-container-high p-3">
+                      <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+                      <p className="type-meta text-on-surface-variant">{connection.lastError}</p>
                     </div>
                   ) : null}
 
                   {confirming === connection.id ? (
-                    <div className="mt-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3.5">
-                      <p className="text-[12px] leading-relaxed text-on-surface">
+                    <div
+                      className="mt-4 rounded-lg border border-destructive bg-surface-container-high p-3.5"
+                      role="alert"
+                    >
+                      <p className="type-value text-on-surface">
                         Disconnecting deletes the <strong>{connection.syncedTrades} trades</strong>{" "}
                         pulled from this account, along with FortaFlow's access to it. Your journal
                         entries are not touched. This cannot be undone.
@@ -438,10 +496,8 @@ function AccountsPage() {
           </div>
         ) : (
           <Panel className="py-16 text-center">
-            <h3 className="font-display text-lg font-semibold text-on-surface">
-              No accounts connected yet
-            </h3>
-            <p className="mx-auto mt-2 max-w-md text-balance text-[13px] text-on-surface-variant">
+            <h3 className="type-section-title text-on-surface">No accounts connected yet</h3>
+            <p className="type-value mx-auto mt-2 max-w-md text-balance text-on-surface-variant">
               Connect MetaTrader or cTrader above and your closed trades appear here automatically —
               no more copying a statement into a spreadsheet.
             </p>
@@ -457,7 +513,7 @@ function AccountsPage() {
               />
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[620px] text-[13px]">
+              <table className="type-value w-full min-w-[620px]">
                 <thead>
                   <tr className="border-b border-outline-variant text-left">
                     {["Closed", "Symbol", "Side", "Volume", "Gross", "Costs", "Net"].map((head) => (
@@ -490,10 +546,13 @@ function AccountsPage() {
                       </td>
                       <td
                         className={cn(
+                          // One rule for sign colour, in `format`, rather than three
+                          // inline comparisons per table. `--success` and `--secondary`
+                          // are the same mint in both themes, so this is a no-op visually.
+                          // `currency(..., { sign: true })` keeps the +/- glyph, so the
+                          // sign is never carried by colour alone (SC 1.4.1).
                           "data-mono px-5 py-2.5",
-                          trade.netPnl > 0 && "text-secondary",
-                          trade.netPnl < 0 && "text-destructive",
-                          trade.netPnl === 0 && "text-on-surface-variant",
+                          toneFor(trade.netPnl),
                         )}
                       >
                         {currency(trade.netPnl, { sign: true })}
