@@ -29,6 +29,7 @@
 
 import type { Session, SkippedCondition, StrategyCondition } from "../types";
 import {
+  adx,
   atr,
   bollinger,
   ema,
@@ -38,8 +39,12 @@ import {
   rollingLow,
   rsi,
   sma,
+  stochastic,
+  vwap,
+  type AdxSeries,
   type BollingerBands,
   type MacdSeries,
+  type StochasticSeries,
 } from "./indicators";
 
 /** The bars a run is evaluated against, in the column layout the engine uses. */
@@ -64,6 +69,8 @@ export class SeriesCache {
   private readonly cache = new Map<string, number[]>();
   private readonly macdCache = new Map<string, MacdSeries>();
   private readonly bollingerCache = new Map<string, BollingerBands>();
+  private readonly adxCache = new Map<string, AdxSeries>();
+  private readonly stochasticCache = new Map<string, StochasticSeries>();
   private prevDay: { prevHigh: number[]; prevLow: number[] } | null = null;
 
   /**
@@ -114,6 +121,48 @@ export class SeriesCache {
     const built = bollinger(this.bars.close, period, multiplier);
     this.bollingerCache.set(key, built);
     return built;
+  }
+  /**
+   * ADX and the stochastic each return a struct of lines rather than one series, so
+   * they get their own Map instead of going through `memo` — `memo` is typed to
+   * `number[]` and caching `.adx` alone would recompute +DI and -DI for a rule that
+   * mentions both, which is the exact per-reference recompute this class exists to
+   * stop. Keyed on the full parameter tuple for the same reason `macd` is: "ADX(14)"
+   * and "ADX(20)" are different series and a period-blind key would hand back the
+   * first one asked for.
+   */
+  adx(period = 14) {
+    const key = `adx:${period}`;
+    const hit = this.adxCache.get(key);
+    if (hit) return hit;
+    const built = adx(this.bars.high, this.bars.low, this.bars.close, period);
+    this.adxCache.set(key, built);
+    return built;
+  }
+  stochastic(kPeriod = 14, kSmoothing = 3, dPeriod = 3) {
+    const key = `stoch:${kPeriod}:${kSmoothing}:${dPeriod}`;
+    const hit = this.stochasticCache.get(key);
+    if (hit) return hit;
+    const built = stochastic(
+      this.bars.high,
+      this.bars.low,
+      this.bars.close,
+      kPeriod,
+      kSmoothing,
+      dPeriod,
+    );
+    this.stochasticCache.set(key, built);
+    return built;
+  }
+  /**
+   * VWAP takes no parameters — it is anchored to the session, not to a lookback — so
+   * the memo key is the bare name. There is deliberately nothing to key on: adding a
+   * period here would imply a rolling window this series does not have.
+   */
+  vwap() {
+    return this.memo("vwap", () =>
+      vwap(this.bars.time, this.bars.high, this.bars.low, this.bars.close, this.bars.volume),
+    );
   }
   rollingHigh(period: number) {
     return this.memo(`rh:${period}`, () => rollingHigh(this.bars.high, period));
@@ -387,6 +436,56 @@ function resolveOperand(raw: string, cache: SeriesCache): Operand | null {
   // this app draws, and the right-hand side "MACD crosses above signal" needs.
   if (/^signal(?:\s*line)?$/.test(key)) return series(cache.macd().signal, "MACD signal");
 
+  // The two derived Bollinger readings: bandwidth and %B. Both are numbers about the
+  // envelope rather than a price inside it, which is why they are read here and not as
+  // a fourth "side" of the block below.
+  //
+  // PLACED IMMEDIATELY BEFORE `bbMatch` ON PURPOSE. That regex is fully anchored, so
+  // "bollinger bandwidth" does not in fact reach its side group and would fall through
+  // — but that is a property of a regex someone may widen later, not a guarantee. A
+  // side group grown to include `width` would silently capture these strings and route
+  // them to the middle band: a rule reading "bandwidth below 2" would then be tested
+  // as "basis below 2", compare a price against an oscillator threshold, never fire,
+  // and report a strategy that took no trades rather than one that was mis-tested.
+  // Precedence by position cannot be widened out from under this branch.
+  //
+  // UNITS ARE THE THING TO GET RIGHT HERE, and they differ between the two:
+  //   bandwidth is (upper - lower) / middle * 100 — a PERCENT of the basis, so a
+  //     squeeze threshold a trader types as "bandwidth below 2" means 2%, and the
+  //     series is already on that scale. No scaling is applied.
+  //   percentB is on 0-1, where 0 is the lower band, 0.5 the basis and 1 the upper.
+  //     NOT 0-100. "%B above 1" is the idiomatic "closed outside the upper band" and
+  //     works as typed; "%B above 80" is a trader thinking in stochastic units and
+  //     will never fire. Rescaling to 0-100 to rescue that spelling would break the
+  //     first, far more common one, so the convention follows the indicator's own
+  //     definition and the label names the series plainly so the mismatch is visible
+  //     in the restated rule rather than hidden in a run that never traded.
+  //
+  // Both are unsided: neither is a price level, so `sweeps`/`breaks` decline them for
+  // the same reason they decline the basis.
+  //
+  // The bare spellings are restricted to the unambiguous ones. "bandwidth", "band
+  // width", "%b", "percent b" and "percent-b" name this indicator on their own; a bare
+  // "width" does not — it could as easily be a spread or a range — so it is only
+  // accepted with a "bb"/"bollinger" prefix in front of it. Resolving a word that
+  // vague would be inventing a rule, which is the one thing this file will not do.
+  const bbDerived =
+    /^(?:(?:bb|bollinger(?:\s*bands?)?)\s*(?:\(?\s*(\d+)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)?\s*)?(band\s*width|width|%\s*b|percent[- ]?b)|(band\s*width|%\s*b|percent[- ]?b))$/.exec(
+      key,
+    );
+  if (bbDerived) {
+    const period = Number(bbDerived[1] ?? 20);
+    const mult = Number(bbDerived[2] ?? 2);
+    // Group 3 is the prefixed form, group 4 the bare one; exactly one of them matched.
+    const part = bbDerived[3] ?? bbDerived[4] ?? "";
+    const b = cache.bollinger(period, mult);
+    const suffix = `(${period}, ${mult}σ)`;
+    if (/^(?:band\s*width|width)$/.test(part)) {
+      return series(b.bandwidth, `Bollinger bandwidth ${suffix}`);
+    }
+    return series(b.percentB, `Bollinger %B ${suffix}`);
+  }
+
   // Bollinger Bands: upper, middle (basis) or lower. "BB upper", "bollinger lower",
   // "upper band", "bollinger(20,2) upper". A bare "bollinger" is the middle band,
   // which is what "price crosses the bollinger" conventionally means.
@@ -411,6 +510,93 @@ function resolveOperand(raw: string, cache: SeriesCache): Operand | null {
     // on both sides of it by construction — so "sweeps the bollinger" has no meaning
     // to guess at and is reported as unrunnable rather than resolved to one band.
     return series(b.middle, `Bollinger middle ${suffix}`);
+  }
+
+  // ADX and the two directional indicators it is built from.
+  //
+  // WHY THIS IS ITS OWN BRANCH RATHER THAN `adx` ADDED TO THE SHARED
+  // `forward`/`reversed` REGEX BELOW. That regex earns its keep by ending in one
+  // shared tail: every name it matches is a single `number[]` identified by one period,
+  // so the block can dispatch on the name and hand back `series(...)`. ADX is not that
+  // shape. `cache.adx()` returns an AdxSeries of three lines, so it would need a
+  // special case inside the shared block picking `.adx` off the struct — and +DI/-DI
+  // need a sign or a word ("+", "-", "plus", "minus") that the shared regex has no
+  // group for, so they would need a second branch regardless. Folding ADX in would
+  // split one indicator's handling across two places to save nothing.
+  //
+  // The reversed "14 adx" spelling is supported for parity with "20 EMA"; the reversed
+  // DI spellings deliberately are not. The separator in `reversed` is `[- ]?`, so
+  // "20-DI" reads as "period 20 of DI" with the hyphen eaten as punctuation and no side
+  // left in the string — indistinguishable from "-DI at period 20", which is the
+  // opposite line half the time. A subject that could mean either is left unresolved
+  // and reported rather than guessed; "-DI(20)" and "minus DI 20" both say it without
+  // the ambiguity.
+  const adxMatch =
+    /^(adx|\+\s*di|di\s*\+|plus\s*di|-\s*di|di\s*-|minus\s*di)\s*\(?\s*(\d+)?\s*\)?$/.exec(key);
+  const adxReversed = adxMatch ? null : /^(\d+)\s*[- ]?\s*adx$/.exec(key);
+  if (adxMatch || adxReversed) {
+    const name = adxMatch?.[1] ?? "adx";
+    const period = Number(adxMatch?.[2] ?? adxReversed?.[1] ?? 14);
+    const d = cache.adx(period);
+    // None of the three is a price level — they live on a 0-100 scale of their own — so
+    // all three are unsided and the level operators decline them, as with the basis.
+    if (/\+|plus/.test(name)) return series(d.plusDi, `+DI(${period})`);
+    if (/-|minus/.test(name)) return series(d.minusDi, `-DI(${period})`);
+    return series(d.adx, `ADX(${period})`);
+  }
+
+  // The stochastic oscillator, %K and %D.
+  //
+  // A BARE "STOCHASTIC" IS %K, NOT A DEFAULT PICKED FOR CONVENIENCE. "Stochastic above
+  // 80" is a statement about where the close sits in the recent range, which is %K;
+  // resolving it to %D would test a 3-bar average of that instead, firing later and
+  // less often than the rule the trader wrote — a plausible-looking equity curve for a
+  // strategy that was never run. %D is only used when the text asks for it.
+  //
+  // "fast stochastic" means kSmoothing = 1: the raw %K with no smoothing pass, which is
+  // what "fast" names in every charting package. It is handled rather than ignored
+  // because the fast and slow lines cross their thresholds on different bars, and the
+  // label carries the periods actually used — `Stochastic %K(14,1,3)` — so the restated
+  // rule on the results screen says which of the two was tested instead of printing an
+  // unqualified "Stochastic" that reads as the default.
+  //
+  // Explicit parameters win over the speed word: "fast stoch(14,3,3)" is a trader
+  // typing the numbers, and the numbers are less likely to be a habit than the adjective.
+  const stochMatch =
+    /^(?:(slow|fast)\s*)?stoch(?:astic)?(?:\s*oscillator)?(?:\s*\(?\s*(\d+)(?:\s*,\s*(\d+))?(?:\s*,\s*(\d+))?\s*\)?)?(?:\s*%?\s*(k|d))?$/.exec(
+      key,
+    );
+  // "%K" and "%D" on their own, which is how they are labelled on a chart. Safe to read
+  // as a subject: the bare-number branch at the top of this cascade requires a leading
+  // digit, so a string starting with "%" cannot have been taken as the constant 0.
+  const stochLine = stochMatch ? null : /^%\s*(k|d)$/.exec(key);
+  if (stochMatch || stochLine) {
+    const kPeriod = Number(stochMatch?.[2] ?? 14);
+    const kSmoothing = Number(stochMatch?.[3] ?? (stochMatch?.[1] === "fast" ? 1 : 3));
+    const dPeriod = Number(stochMatch?.[4] ?? 3);
+    const line = stochMatch?.[5] ?? stochLine?.[1] ?? "k";
+    const s = cache.stochastic(kPeriod, kSmoothing, dPeriod);
+    const suffix = `(${kPeriod},${kSmoothing},${dPeriod})`;
+    if (line === "d") return series(s.d, `Stochastic %D${suffix}`);
+    return series(s.k, `Stochastic %K${suffix}`);
+  }
+
+  // Session VWAP. The label says "session" even where the rule did not, because the
+  // series resets at UTC midnight: a reader of the restated rule needs to know they are
+  // looking at a day's running mean and not a rolling one, and "daily VWAP" and "VWAP"
+  // are the same series here whichever way it was typed.
+  //
+  // `series`, not `levelSeries`, following the Bollinger basis above for the same
+  // reason: VWAP is a mean, not a boundary. Price sits on both sides of it by
+  // construction, so a sweep of it has no side to define — `low < vwap && close > vwap`
+  // is satisfied by ordinary trade around the average, not by a failed break — and
+  // `breaks` has no direction to point. Left unsided, those two operators decline it
+  // and say so, instead of resolving it to a side this code chose.
+  if (
+    /^(?:(?:session|daily|intraday|today'?s)\s*)?vwap$/.test(key) ||
+    /^(?:(?:session|daily|intraday)\s*)?volume[- ]?weighted\s*average\s*price$/.test(key)
+  ) {
+    return series(cache.vwap(), "Session VWAP");
   }
 
   // Indicators, in either order: "RSI(14)", "EMA 200", "20 EMA", "50 SMA".
