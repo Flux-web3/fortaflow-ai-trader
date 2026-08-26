@@ -54,6 +54,7 @@ import type {
 } from "../types";
 import type { Candle } from "../marketData/types";
 import { CLOSE, HIGH, LOW, OPEN, OPEN_TIME, VOLUME } from "../marketData/types";
+import { describeFatalFindings, inspectCandles } from "./dataQuality";
 import { buildExitPlan, describeExitPlan, type ExitPlan } from "./exits";
 import { describeCosts, instrumentSpec, type InstrumentSpec } from "./instrument";
 import {
@@ -292,6 +293,20 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     throw new BacktestError("Risk per trade has to be greater than zero.");
   }
 
+  /*
+   * The price data is checked before a single indicator reads it, and nothing about it is
+   * repaired — see `dataQuality.ts` for why repairing is the one option that is off the table.
+   *
+   * Deliberately after the three checks above rather than before them. A 12-bar series is
+   * both too short and, quite often, malformed; "too few bars, try a longer range" is the
+   * message that gets the trader to a working run, and it would be buried under a report
+   * about bar 4 if the order were reversed.
+   */
+  const quality = inspectCandles(candles);
+  if (quality.fatal.length) {
+    throw new BacktestError(describeFatalFindings(quality.fatal));
+  }
+
   const bars = toBars(candles);
   const n = bars.time.length;
 
@@ -302,7 +317,13 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   const entryRules = compileRules(strategy.entryConditions, cache, { instrument });
   const exitRules = compileRules(strategy.exitConditions, cache, { instrument });
   const plan = buildExitPlan(strategy.risk);
-  const notes = [...plan.notes];
+  /*
+   * Data caveats lead, ahead of the strategy notes, because they change how everything below
+   * them should be read. A note saying a rule was untestable means the strategy needs an edit;
+   * a note saying 40% of the bars were carried forward means the whole result is soft, and a
+   * trader who reads that second has already formed a view.
+   */
+  const notes = [...quality.advisory.map((finding) => finding.message), ...plan.notes];
 
   if (!entryRules.groups.length) {
     throw new BacktestError(
