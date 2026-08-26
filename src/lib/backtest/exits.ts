@@ -39,7 +39,25 @@ export interface ExitPlan {
   target: TargetPlan;
   /** Move the stop to entry once this many R of profit is reached. Null when not asked for. */
   breakEvenAtR: number | null;
-  /** Trail the stop by this ATR multiple once in profit. Null when not asked for. */
+  /**
+   * Ratchet the stop to this many ATR(14) from each bar's close. Null when not asked for.
+   *
+   * There is no profit gate, and that is a decision rather than an omission — this line
+   * used to claim one, which was the only thing about it that was wrong. What the engine
+   * runs is the ATR trailing stop of the Chandelier family: on every bar the trade is open
+   * the stop becomes `close - direction x multiple x ATR`, kept only when that is tighter
+   * than the stop already standing, starting from the first bar. So a trail narrower than
+   * the initial stop tightens risk while the trade is still under water, which is what a
+   * trader putting "trail 1x ATR" behind a 2x ATR stop is asking for.
+   *
+   * The alternative is the retail platform convention: MT4 and cTrader arm the trail only
+   * once open profit reaches the trail distance, which is algebraically the same condition
+   * as the first trailed stop landing at break-even or better. That is a different product.
+   * It can never cut the risk the position was sized for and never moves the stop on a
+   * losing trade, and if it is ever offered it belongs beside this as a second plan rather
+   * than as a change to this one — switching the rule underneath a saved trailing-stop
+   * backtest would move its numbers with nothing on the screen to explain why.
+   */
   trailAtr: number | null;
   /** Force an exit after this many bars, whatever price is doing. Null when not asked for. */
   maxBars: number | null;

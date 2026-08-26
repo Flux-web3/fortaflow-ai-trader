@@ -265,6 +265,33 @@ function NewBacktest() {
   const [initialCapital, setInitialCapital] = useState("100000");
   const [riskPerTradePct, setRiskPerTradePct] = useState("1");
 
+  const selectedStrategy = strategies?.find((entry) => entry.id === strategyId);
+
+  /**
+   * The risk field follows the chosen strategy, until the trader edits it.
+   *
+   * It used to open at a hardcoded 1% whatever the strategy said, so every template shipped
+   * with its own risk setting — 0.5% on one, 0.75% on another — was tested at twice or
+   * one-and-a-third times it by default, and the number on the strategy page was not the
+   * number that produced the result. Size is risk divided by stop distance, so that is not a
+   * cosmetic gap: it moves every P&L and drawdown figure the run reports. The engine now
+   * notes the override when one survives to a run, and this stops it happening by accident.
+   *
+   * Seeded during render against the id it was last seeded from rather than in an effect.
+   * The strategies arrive from a query, so an effect would paint 1% first and correct it
+   * afterwards; comparing here re-renders before anything commits. Editing the field does not
+   * change that id, so a trader's own number is never overwritten — only picking a different
+   * strategy re-seeds. A declared 0 is ignored because the form requires a positive number
+   * and seeding an invalid value would open the screen already in error.
+   */
+  const [riskSeededFrom, setRiskSeededFrom] = useState<string | null>(null);
+  if (selectedStrategy && riskSeededFrom !== selectedStrategy.id) {
+    setRiskSeededFrom(selectedStrategy.id);
+    if (selectedStrategy.risk.riskPerTradePct > 0) {
+      setRiskPerTradePct(String(selectedStrategy.risk.riskPerTradePct));
+    }
+  }
+
   const [errors, setErrors] = useState<FieldErrors>({});
   const [running, setRunning] = useState(false);
   const [stageIndex, setStageIndex] = useState(0);

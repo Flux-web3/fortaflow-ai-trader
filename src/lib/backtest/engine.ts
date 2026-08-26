@@ -358,6 +358,30 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
         `than added to it.`,
     );
   }
+  /*
+   * The run's risk-per-trade and the strategy's own can disagree, and until this note they
+   * disagreed silently. `input.riskPerTradePct` is what sizes every position; the strategy's
+   * `risk.riskPerTradePct` is what the strategy page and the AI coach quote back as its
+   * risk. A strategy that says 0.5% tested at 1% is not the strategy the trader is reading
+   * about, so the difference is stated rather than resolved — the run form's number is the
+   * one the trader picked for this run and overriding it here would be the worse surprise.
+   */
+  if (
+    strategy.risk.riskPerTradePct > 0 &&
+    Math.abs(strategy.risk.riskPerTradePct - riskPerTradePct) > 1e-9
+  ) {
+    const ratio = riskPerTradePct / strategy.risk.riskPerTradePct;
+    notes.push(
+      `This run sized every position from ${riskPerTradePct}% of equity, not the ` +
+        `${strategy.risk.riskPerTradePct}% this strategy declares. Size is risk divided by stop ` +
+        `distance, so each trade was ${ratio.toFixed(2)}x the size the strategy's own setting ` +
+        `would have given. Equity compounds between trades, so the P&L and the drawdown below ` +
+        `do not simply scale by that ratio — comparing the two needs a second run. R multiples ` +
+        `and the win rate are unaffected, unless the strategy caps its daily loss: that cap is ` +
+        `measured against the day's starting equity, so a different position size can block a ` +
+        `different set of days and change which trades exist at all.`,
+    );
+  }
   if (!inferred.classified) {
     notes.push(
       `"${instrument}" was not recognised as forex, an index, a metal, crypto or an equity, so ` +

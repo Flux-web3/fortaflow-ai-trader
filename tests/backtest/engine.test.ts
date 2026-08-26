@@ -799,6 +799,110 @@ describe("runBacktest — the levels and the size behind each trade", () => {
   });
 });
 
+/**
+ * Two risk-per-trade numbers exist and only one of them sizes anything.
+ *
+ * `input.riskPerTradePct` is what the run form sent and what `units` is computed from.
+ * `strategy.risk.riskPerTradePct` is what the strategy page and the AI coach quote back as
+ * the strategy's risk. They can differ, and when they do every P&L figure in the result
+ * belongs to the first number while every description of the strategy belongs to the second.
+ * The engine does not resolve that — the trader picked the run's number for this run — so it
+ * says so, and these tests pin both the note and the claims the note makes.
+ */
+describe("declared risk versus the run's risk", () => {
+  /** One long that stops out, so P&L is exactly the risk amount and R is exactly -1. */
+  const stopOut: BarSpec = {
+    open: TRIGGER + 1,
+    high: TRIGGER + 1.5,
+    low: BASE,
+    close: TRIGGER - 5,
+  };
+  const candles = build([crossBar(), stopOut], TRIGGER - 5);
+
+  const notesFrom = (declared: number, run: number): string =>
+    runBacktest(
+      runInput(longStrategy([crossUp()], { riskPerTradePct: declared }), candles, {
+        riskPerTradePct: run,
+      }),
+    ).diagnostics.notes.join(" ");
+
+  test("an override is named, with the size ratio it works out to", () => {
+    const notes = notesFrom(0.5, 1);
+
+    expect(notes).toContain("1% of equity, not the 0.5% this strategy declares");
+    expect(notes).toContain("2.00x the size");
+  });
+
+  test("control: strategy and run agreeing produces no such note", () => {
+    // The same assertion the test above depends on, so a note that started firing
+    // unconditionally could not pass both.
+    expect(notesFrom(1, 1)).not.toContain("this strategy declares");
+  });
+
+  test("a strategy declaring no risk at all is not reported as an override", () => {
+    // 0 is the shape a strategy saved before the field meant anything arrives in. There is
+    // nothing to disagree with, so the note would be noise on every one of those runs.
+    expect(notesFrom(0, 1)).not.toContain("this strategy declares");
+  });
+
+  test("the note's arithmetic holds: size scales with risk, R does not move", () => {
+    const at = (pct: number) =>
+      onlyTrade(
+        runBacktest(
+          runInput(longStrategy([crossUp()], { riskPerTradePct: pct }), candles, {
+            riskPerTradePct: pct,
+          }),
+        ),
+      );
+
+    const half = at(0.5);
+    const whole = at(1);
+
+    // Stopped out at the entry stop both times, so P&L is the risk amount exactly.
+    expect(half.pnl).toBeCloseTo(-INITIAL_CAPITAL * 0.005, 6);
+    expect(whole.pnl).toBeCloseTo(-INITIAL_CAPITAL * 0.01, 6);
+    expect(whole.pnl / half.pnl).toBeCloseTo(2, 6);
+
+    // The claim the note makes about what does not change. Exits are decided by price
+    // alone, so doubling the size cannot move the R multiple or which trade happened.
+    expect(half.rMultiple).toBe(whole.rMultiple);
+    expect(half.rMultiple).toBeCloseTo(-1, 2);
+    expect(half.entry).toBe(whole.entry);
+    expect(half.exit).toBe(whole.exit);
+    expect(chartFields(whole).units / chartFields(half).units).toBeCloseTo(2, 6);
+  });
+
+  test("the ATR trail arms with no profit gate, which is a decision and not an omission", () => {
+    // exits.ts documents this: the trail is the Chandelier form, tightening from the first
+    // bar rather than the MT4 form that waits for open profit to reach the trail distance.
+    // A future change to the retail convention has to fail here and read the reason.
+    const fill: BarSpec = {
+      open: TRIGGER + 1,
+      high: TRIGGER + 1.5,
+      low: TRIGGER + 0.5,
+      close: TRIGGER + 1,
+    };
+    const dip: BarSpec = { open: TRIGGER + 1, high: TRIGGER + 1.5, low: TRIGGER - 2, close: 1999 };
+    const series = build([crossBar(), fill, dip], BASE);
+    const strategy = longStrategy([crossUp()], { stopLoss: "2 x ATR(14), then trail 1 x ATR" });
+
+    const result = runBacktest(runInput(strategy, series));
+    expect(result.diagnostics.exitSummary).toContain("trailing 1x ATR");
+    const trade = onlyTrade(result);
+
+    // The precondition that makes this a statement about the gate rather than about the
+    // fixture: on the close the trail armed on, the trade was not in profit. Entry is the
+    // fill bar's open, because `runInput` runs with NO_COSTS.
+    expect(closeAt(series, FILL_INDEX)).toBeLessThanOrEqual(openAt(series, FILL_INDEX));
+
+    // And the stop moved anyway — the exit is inside the entry stop, so it was the trailed
+    // level that got hit. A profit-gated trail leaves the entry stop standing and returns
+    // exactly -1R on these bars.
+    expect(trade.rMultiple).toBeGreaterThan(-1);
+    expect(trade.rMultiple).toBeLessThan(0);
+  });
+});
+
 describe("runBacktest — engine version", () => {
   test("stamps the engine version into the run's provenance", () => {
     const candles = build([crossBar()], TRIGGER + 1);
