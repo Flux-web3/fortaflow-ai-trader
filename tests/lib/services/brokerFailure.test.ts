@@ -1,0 +1,310 @@
+/**
+ * `describeBrokerFailure` — what a trader is told when a broker refuses a connection.
+ *
+ * WHY THIS NEEDS TESTS
+ * A trader connecting a RoboForex MT5 account was shown this, in a toast, verbatim:
+ *
+ *   ".dat file for server RoboForex-DemoPro not found, please check the server name or
+ *    use a provisioning profile instead. Suggested server names: RoboForex-Pro,
+ *    RoboForex-ECN."
+ *
+ * That string is the fixture most of this file is built on, character for character,
+ * because a classifier tested only against invented messages proves nothing about the
+ * one failure that actually happened.
+ *
+ * Two of the assertions below matter more than the rest, and both are assertions of an
+ * *absence* — the fragile direction, where a well-meaning future change breaks nothing
+ * that is phrased as "this works".
+ *
+ *  - `RoboForex-DemoPro` must survive as the trader's server. It is a MetaTrader 4
+ *    server; RoboForex publishes exactly two MT5 servers, and MT4 credentials cannot be
+ *    authorised against either. The suggestions are near-miss strings from a fuzzy
+ *    search, so treating them as substitutes would point a trader's credentials at a
+ *    different trading server. Anything that starts "helpfully" rewriting the server
+ *    should fail here.
+ *
+ *  - The provider's own vocabulary must not reach a trader. `.dat`, "provisioning
+ *    profile" and internal ids describe our plumbing, not anything the trader owns.
+ *
+ * The rest guards the classes apart from each other: telling someone to re-check a
+ * server name when the server was fine and the password was wrong sends them to fix the
+ * one thing that was not broken.
+ */
+import { describe, expect, test } from "bun:test";
+
+import {
+  asBrokerConnectError,
+  BrokerConnectError,
+  describeBrokerFailure,
+} from "../../../src/lib/services/brokerFailure.ts";
+
+/** The exact message production returned. Do not tidy it up. */
+const ROBOFOREX_PRODUCTION_ERROR =
+  ".dat file for server RoboForex-DemoPro not found, please check the server name or use a provisioning profile instead. Suggested server names: RoboForex-Pro, RoboForex-ECN.";
+
+const mt5 = { platform: "mt5" as const };
+
+describe("the RoboForex-DemoPro failure, as it actually happened", () => {
+  const failure = describeBrokerFailure(ROBOFOREX_PRODUCTION_ERROR, {
+    ...mt5,
+    server: "RoboForex-DemoPro",
+  });
+
+  test("is recognised as a server the provider holds no profile for", () => {
+    expect(failure.kind).toBe("provisioningProfileMissing");
+    expect(failure.retryable).toBe(false);
+  });
+
+  test("keeps the trader's server name as the source value", () => {
+    // The whole point. Not RoboForex-Pro, not RoboForex-ECN.
+    expect(failure.server).toBe("RoboForex-DemoPro");
+  });
+
+  test("reads the suggestions the provider sent, and only those", () => {
+    expect(failure.suggestedServers).toEqual(["RoboForex-Pro", "RoboForex-ECN"]);
+  });
+
+  test("offers the suggestions without substituting one", () => {
+    expect(failure.message).toContain("RoboForex-DemoPro");
+    expect(failure.message).toContain("• RoboForex-Pro");
+    expect(failure.message).toContain("• RoboForex-ECN");
+    // The MT4/MT5 warning is what makes the list safe to show at all.
+    expect(failure.message).toContain("MetaTrader 4 account cannot connect");
+  });
+
+  test("says nothing about our plumbing", () => {
+    const shown = failure.message.toLowerCase();
+    expect(shown).not.toContain(".dat");
+    expect(shown).not.toContain("provisioning profile instead");
+    expect(shown).not.toContain("metaapi");
+  });
+
+  test("tells the trader where to read the real name", () => {
+    expect(failure.message).toContain("File → Login to Trade Account");
+  });
+});
+
+describe("telling the failure classes apart", () => {
+  test("an unknown server with no near misses is reported as unsupported", () => {
+    const failure = describeBrokerFailure(
+      ".dat file for server Nonexistent-Server99 not found, please check the server name or use a provisioning profile instead.",
+      { ...mt5, server: "Nonexistent-Server99" },
+    );
+
+    expect(failure.kind).toBe("serverUnsupported");
+    expect(failure.suggestedServers).toEqual([]);
+    expect(failure.message).toContain("not supported yet");
+    expect(failure.message).not.toContain("•");
+  });
+
+  test("a rejected login does not blame the server name", () => {
+    const failure = describeBrokerFailure("E_AUTH: the broker rejected that login and password.", {
+      ...mt5,
+      server: "ICMarketsSC-Live12",
+    });
+
+    expect(failure.kind).toBe("authRejected");
+    // A supported server, correctly typed, must not be cast as the problem.
+    expect(failure.message).toContain("The server name itself was accepted");
+    expect(failure.message).not.toContain("not supported yet");
+  });
+
+  test("a malformed server name is its own class", () => {
+    const failure = describeBrokerFailure("E_SRV_NOT_FOUND: that server name was not recognised.", {
+      ...mt5,
+      server: "??",
+    });
+
+    // No suggestions came back, so this is the unsupported branch rather than a
+    // provisioning miss — the distinction the trader acts on is the same either way.
+    expect(failure.kind).toBe("serverUnsupported");
+    expect(failure.message).toContain("Server: ??");
+  });
+
+  test("an account the broker will not admit keeps the provider's reason", () => {
+    const failure = describeBrokerFailure(
+      "ERR_OTP_REQUIRED: this account has two-factor authentication switched on.",
+      { ...mt5, server: "RoboForex-Pro" },
+    );
+
+    expect(failure.kind).toBe("accountConnectionFailed");
+    // Suppressing this would hide the one thing the trader has to go and change.
+    expect(failure.message).toContain("two-factor authentication");
+  });
+
+  test("our own service being unreachable is not presented as the trader's fault", () => {
+    const failure = describeBrokerFailure(
+      "Connecting a trading account needs Supabase configured.",
+      {
+        ...mt5,
+        server: "RoboForex-Pro",
+      },
+    );
+
+    expect(failure.kind).toBe("connectorUnavailable");
+    expect(failure.retryable).toBe(true);
+    expect(failure.message).toContain("on our side");
+    expect(failure.message).not.toContain("Server:");
+  });
+});
+
+describe("the RoboForex-ECN failure, the second one production hit", () => {
+  // A server the provider *does* hold, on a demo account. Server resolution succeeded;
+  // the provider then refused on its own billing and quoted our account id back.
+  const raw =
+    "To allow high reliability please top up your account. (e0b37b7d97074c0bb682363fc169a842)";
+  const failure = describeBrokerFailure(raw, { ...mt5, server: "RoboForex-ECN" });
+
+  test("is recognised as a limit on our account, not the trader's", () => {
+    expect(failure.kind).toBe("providerLimitReached");
+    expect(failure.retryable).toBe(false);
+  });
+
+  test("never tells the trader to top anything up", () => {
+    // The whole reason this class exists. Acting on the provider's sentence would cost
+    // a trader money and fix nothing.
+    expect(failure.message).not.toContain("please top up");
+    expect(failure.message).not.toContain("high reliability");
+    expect(failure.message).toContain("nothing for you to pay");
+  });
+
+  test("does not implicate the account, password or server", () => {
+    expect(failure.message).toContain("are all fine");
+    expect(failure.message).not.toContain("Server:");
+  });
+
+  test("keeps the provider's sentence for telemetry, id stripped", () => {
+    expect(failure.providerMessage).toBe("To allow high reliability please top up your account.");
+    expect(failure.message).not.toContain("e0b37b7d");
+  });
+
+  test("does not swallow a broker complaining about the trader's own balance", () => {
+    const brokerSide = describeBrokerFailure("Your trading account has insufficient funds.", mt5);
+    expect(brokerSide.kind).not.toBe("providerLimitReached");
+  });
+});
+
+describe("behaviour that already worked and must keep working", () => {
+  test("a brand new MT5 account still reads as still-starting, and still retryable", () => {
+    const existing =
+      "Your broker's settings are still being detected. This takes about a minute the first time anyone connects to this server — press Connect again shortly.";
+    const failure = describeBrokerFailure(existing, { ...mt5, server: "RoboForex-Pro" });
+
+    expect(failure.kind).toBe("stillStarting");
+    expect(failure.retryable).toBe(true);
+    // Verbatim. This message is already correct and is the normal first outcome.
+    expect(failure.message).toBe(existing);
+  });
+
+  test("the MT4 refusal is passed through unchanged", () => {
+    const existing =
+      "MetaTrader 4 accounts cannot be connected yet. MetaTrader 5 is supported today.";
+    const failure = describeBrokerFailure(existing, {
+      platform: "mt4",
+      server: "RoboForex-DemoPro",
+    });
+
+    expect(failure.kind).toBe("platformUnsupported");
+    expect(failure.retryable).toBe(false);
+    expect(failure.message).toBe(existing);
+  });
+});
+
+describe("what never reaches a trader", () => {
+  test("account uuids are scrubbed", () => {
+    const failure = describeBrokerFailure(
+      "Account 3b89e0f2-1c4d-4a7b-9e21-8f5a6c3d2b10 is disabled by the broker.",
+      mt5,
+    );
+
+    expect(failure.message).not.toContain("3b89e0f2");
+    expect(failure.providerMessage).not.toContain("3b89e0f2");
+    expect(failure.providerMessage).toBe("Account is disabled by the broker.");
+  });
+
+  test("truncated ids in parentheses are scrubbed", () => {
+    const failure = describeBrokerFailure("Could not read account (3b89e...).", mt5);
+    expect(failure.message).not.toContain("3b89e");
+  });
+
+  test("transaction ids are scrubbed", () => {
+    const failure = describeBrokerFailure(
+      "Request 0123456789abcdef0123456789abcdef failed at the provider.",
+      mt5,
+    );
+    expect(failure.message).not.toContain("0123456789abcdef");
+  });
+});
+
+describe("parsing the provider's suggestion list", () => {
+  test("prose is not offered as a server name", () => {
+    const failure = describeBrokerFailure(
+      ".dat file for server Foo-Bar not found. Suggested server names: none available at this time.",
+      mt5,
+    );
+
+    expect(failure.suggestedServers).toEqual([]);
+    expect(failure.kind).toBe("serverUnsupported");
+  });
+
+  test("server names containing dots survive", () => {
+    const failure = describeBrokerFailure(
+      ".dat file for server Foo-Bar not found. Suggested server names: Broker.Live.01, Broker.Demo.01.",
+      mt5,
+    );
+
+    expect(failure.suggestedServers).toEqual(["Broker.Live.01", "Broker.Demo.01"]);
+  });
+
+  test("duplicates are collapsed", () => {
+    const failure = describeBrokerFailure(
+      ".dat file for server Foo-Bar not found. Suggested server names: A-One, A-One, B-Two.",
+      mt5,
+    );
+
+    expect(failure.suggestedServers).toEqual(["A-One", "B-Two"]);
+  });
+
+  test("the failed server is read out of the message when the form did not supply it", () => {
+    const failure = describeBrokerFailure(ROBOFOREX_PRODUCTION_ERROR, mt5);
+    expect(failure.server).toBe("RoboForex-DemoPro");
+  });
+
+  test("no server anywhere means no server line", () => {
+    const failure = describeBrokerFailure("Something unexpected happened.", mt5);
+    expect(failure.server).toBeNull();
+    expect(failure.message).not.toContain("Server:");
+  });
+});
+
+describe("BrokerConnectError", () => {
+  test("carries the classification alongside the sentence to show", () => {
+    const error = asBrokerConnectError(new Error(ROBOFOREX_PRODUCTION_ERROR), {
+      ...mt5,
+      server: "RoboForex-DemoPro",
+    });
+
+    expect(error).toBeInstanceOf(BrokerConnectError);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe("BrokerConnectError");
+    expect(error.kind).toBe("provisioningProfileMissing");
+    expect(error.server).toBe("RoboForex-DemoPro");
+    expect(error.suggestedServers).toEqual(["RoboForex-Pro", "RoboForex-ECN"]);
+    // `toast.error(error.message)` alone has to be enough.
+    expect(error.message).toContain("• RoboForex-Pro");
+  });
+
+  test("does not reclassify something already classified", () => {
+    const first = asBrokerConnectError(new Error(ROBOFOREX_PRODUCTION_ERROR), {
+      ...mt5,
+      server: "RoboForex-DemoPro",
+    });
+    expect(asBrokerConnectError(first)).toBe(first);
+  });
+
+  test("survives a thrown non-Error", () => {
+    const error = asBrokerConnectError("something fell over", mt5);
+    expect(error.kind).toBe("unknown");
+    expect(error.message).toContain("something fell over");
+  });
+});

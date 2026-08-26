@@ -1,3 +1,8 @@
+import {
+  asBrokerConnectError,
+  BrokerConnectError,
+  describeBrokerFailure,
+} from "@/lib/services/brokerFailure";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
 import {
   BROKER_CONNECTION_COLUMNS,
@@ -154,15 +159,27 @@ export const brokerService = {
    *   is the normal outcome for a brand new account and takes about a minute. Not
    *   an error: the connection exists and Sync will work shortly.
    */
-  connectMt(input: ConnectMtInput): Promise<SyncOutcome> {
+  async connectMt(input: ConnectMtInput): Promise<SyncOutcome> {
+    const context = { platform: input.platform, server: input.server };
+
     if (!isConnectablePlatform(input.platform)) {
-      return Promise.reject(
-        new Error(
+      throw new BrokerConnectError(
+        describeBrokerFailure(
           `${platformLabels[input.platform]} accounts cannot be connected yet. MetaTrader 5 is supported today.`,
+          context,
         ),
       );
     }
-    return call<SyncOutcome>({ action: "connect-mt", ...input });
+
+    try {
+      return await call<SyncOutcome>({ action: "connect-mt", ...input });
+    } catch (error) {
+      // Classified here rather than in `call`, because this is the only caller that
+      // knows what was attempted — and a server name is most of what makes the answer
+      // useful. See brokerFailure.ts for why the provider's own sentence cannot go
+      // straight to a trader.
+      throw asBrokerConnectError(error, context);
+    }
   },
 
   /**

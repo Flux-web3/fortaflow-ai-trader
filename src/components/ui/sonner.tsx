@@ -13,6 +13,12 @@ const Toaster = ({ ...props }: ToasterProps) => {
           // keeps a 1px hairline rather than the shadow doing the separating.
           toast:
             "group toast group-[.toaster]:bg-popover group-[.toaster]:text-popover-foreground group-[.toaster]:border group-[.toaster]:border-border group-[.toaster]:shadow-[var(--shadow-elevation-2)]",
+          // Some messages are several short paragraphs rather than one sentence — a
+          // failed broker connection names the server, what to check and which server
+          // names are recognised, and that is not readable as a run-on line. `pre-line`
+          // keeps the newlines those messages already contain and changes nothing for
+          // single-line ones, which is every other toast in the app.
+          title: "group-[.toast]:whitespace-pre-line",
           description: "group-[.toast]:text-muted-foreground",
           actionButton: "group-[.toast]:bg-primary group-[.toast]:text-primary-foreground",
           // Cancel is the quiet action: a real surface step and normal body text,

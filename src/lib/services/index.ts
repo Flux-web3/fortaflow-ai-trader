@@ -63,6 +63,14 @@ export {
   type SyncOutcome,
 } from "@/lib/services/brokerService";
 export {
+  asBrokerConnectError,
+  BrokerConnectError,
+  describeBrokerFailure,
+  type BrokerFailure,
+  type BrokerFailureContext,
+  type BrokerFailureKind,
+} from "@/lib/services/brokerFailure";
+export {
   integrationService,
   IntegrationError,
   capabilityDescriptions,
