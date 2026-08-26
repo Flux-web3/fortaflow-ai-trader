@@ -31,7 +31,17 @@ export function Hero() {
       className="scroll-mt-20 bg-background px-5 pt-16 pb-20 md:px-8 md:pt-24 md:pb-28"
     >
       <div className="mx-auto w-full max-w-6xl">
-        <div className="grid gap-12 lg:grid-cols-2 lg:items-center lg:gap-16">
+        {/* `lg:items-start`, not `lg:items-center`. The demo card is 610px tall against the
+            copy column's 267px — a ratio no amount of rewrapping closes, because the card's
+            chart and 2x2 metric strip are both load-bearing. Centring split that 343px
+            difference into 179px above the headline and 164px below it, and the half above
+            landed directly under the logo in the spot the eye enters the page, leaving the
+            two columns sharing no horizontal line at all: the copy's eyebrow sat 145px below
+            the card's. Every other section on the page opens on one line. Top-aligning gives
+            the hero the same property and moves the remaining space below finished text,
+            where it reads as the section breathing rather than as a gap the layout forgot
+            to fill. */}
+        <div className="grid gap-12 lg:grid-cols-2 lg:items-start lg:gap-16">
           {/* Copy first in the DOM so it stacks above the visual on narrow screens and
               reads first to a screen reader, regardless of the two-column layout.
               `max-w-2xl` caps the measure while this column is full-width; it is lifted
