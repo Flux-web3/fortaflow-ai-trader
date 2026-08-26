@@ -103,6 +103,27 @@ function messageFrom(body: unknown, fallback: string): string {
 }
 
 /**
+ * The machine-readable code MetaApi put on an error, whichever shape it used.
+ *
+ * Not `body.id`, which is what this used to read: that field is documented as an integer
+ * error *class* id, so stringifying it produced "3" and matched none of the codes it was
+ * compared against. Every entry in the translation table below was therefore unreachable,
+ * which is how a trader came to be shown ".dat file for server RoboForex-DemoPro not
+ * found, please check the server name or use a provisioning profile instead" verbatim.
+ *
+ * The codes live on `details`, which MetaApi sends as a bare string for some errors and
+ * as an object with `code` for others — the validation errors that carry
+ * `serversByBrokers` alongside it use the object form. Both are read here so the table
+ * works whichever arrives.
+ */
+function errorCode(body: unknown): string {
+  const details = (body as { details?: unknown } | null)?.details;
+  if (typeof details === "string") return details;
+  const code = (details as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "";
+}
+
+/**
  * Registers an account the trader already has, and returns MetaApi's id for it.
  *
  * "Account" is MetaApi's word for a stored connection to a trading account, and
@@ -139,6 +160,23 @@ export async function provisionAccount(input: {
       // are none to tag.
       magic: 0,
       region: region(),
+      // Sent together deliberately, because both MetaApi defaults are wrong here.
+      //
+      // `reliability` defaults to "high", and raising reliability is one of MetaApi's
+      // paid options — so a request that says nothing is a request to be billed. That is
+      // what production hit: a valid MT5 server, correctly resolved, refused with "To
+      // allow high reliability please top up your account".
+      //
+      // "regular" is the honest setting for this workload rather than merely the cheaper
+      // one. High reliability buys redundant nodes so an order still reaches the broker
+      // if one fails, and nothing here places an order — see `magic: 0` above. There is
+      // nothing for that redundancy to protect.
+      //
+      // The coupling is why `type` appears too: "regular" is documented as not offered on
+      // `cloud-g2`, and `cloud-g2` is the default. Opting out of the paid tier means
+      // naming `cloud-g1` as well. Leave these two alone unless you are changing both.
+      type: "cloud-g1",
+      reliability: "regular",
     }),
   });
 
@@ -165,14 +203,19 @@ export async function provisionAccount(input: {
   // The documented failure codes are worth translating: each one is a different
   // thing for the trader to go and change, and "400 Bad Request" is none of them.
   const raw = messageFrom(body, `MetaApi answered ${status}.`);
-  const code = String((body as { id?: unknown } | null)?.id ?? "");
+  const code = errorCode(body);
   const explained: Record<string, string> = {
-    E_SRV_NOT_FOUND:
-      "That server name was not recognised. Copy it exactly as MetaTrader shows it in File → Login to Trade Account, including the part after the dash.",
+    // E_SRV_NOT_FOUND is deliberately absent. It is the one code whose raw sentence is
+    // worth more than a translation of it: MetaApi fuzzy-searches its registry on a miss
+    // and names the servers it does hold for the broker, and that list is the only
+    // server data in the system that comes from the provider rather than from us.
+    // Replacing the sentence would drop it. `describeBrokerFailure` in the client parses
+    // the list out, rewrites the wording, and never lets ".dat" or "provisioning profile"
+    // reach a trader — so the useful half survives and the internal half does not.
     E_AUTH:
       "The broker rejected that login and password. If you are using your investor (read-only) password, check it has not been reset — changing the master password clears it.",
     E_SERVER_TIMEZONE:
-      "MetaApi could not determine this broker's server timezone. That needs a provisioning profile on the MetaApi side before the account can connect.",
+      "This broker's server timezone could not be determined, so the connection could not be completed.",
     ERR_OTP_REQUIRED:
       "This account has two-factor authentication switched on, which a connection like this cannot answer. A separate investor password without 2FA is the usual way round it.",
     E_PASSWORD_CHANGE_REQUIRED:

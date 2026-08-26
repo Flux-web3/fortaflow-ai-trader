@@ -184,6 +184,69 @@ describe("the RoboForex-ECN failure, the second one production hit", () => {
   });
 });
 
+describe("the messages the broker function itself sends", () => {
+  /*
+   * These are the `explained` table in supabase/functions/broker/metaapi.ts, copied
+   * verbatim. Every one of them was unreachable until that function stopped reading the
+   * machine code from the error body's `id` — an integer class id — instead of `details`,
+   * so deploying that correction changes which sentences arrive here for the first time.
+   *
+   * They are asserted because a message landing in the wrong class sends a trader to fix
+   * the thing that was not broken: "check the server name" for a password the broker
+   * refused, or "this server is not supported" for a timezone the provider could not
+   * detect. The timezone entry used to say "provisioning profile", which this classifier
+   * matches before it looks for a timezone, and that is exactly how it went wrong.
+   *
+   * E_SRV_NOT_FOUND is absent from the table on purpose: its raw sentence carries the
+   * provider's suggested server list, so the function passes it through for the parser
+   * above to read rather than replacing it.
+   */
+  const translated: readonly (readonly [string, string, string])[] = [
+    [
+      "E_AUTH",
+      "The broker rejected that login and password. If you are using your investor (read-only) password, check it has not been reset — changing the master password clears it.",
+      "authRejected",
+    ],
+    [
+      "E_SERVER_TIMEZONE",
+      "This broker's server timezone could not be determined, so the connection could not be completed.",
+      "accountConnectionFailed",
+    ],
+    [
+      "ERR_OTP_REQUIRED",
+      "This account has two-factor authentication switched on, which a connection like this cannot answer. A separate investor password without 2FA is the usual way round it.",
+      "accountConnectionFailed",
+    ],
+    [
+      "E_PASSWORD_CHANGE_REQUIRED",
+      "The broker is demanding a password change before it will allow a login. Sign in with MetaTrader once, set a new password, then reconnect.",
+      "accountConnectionFailed",
+    ],
+    [
+      "E_TRADING_ACCOUNT_DISABLED",
+      "The broker reports this account as disabled, so there is nothing to connect to.",
+      "accountConnectionFailed",
+    ],
+  ];
+
+  for (const [code, message, expected] of translated) {
+    test(`${code} lands in ${expected}`, () => {
+      const failure = describeBrokerFailure(message, { ...mt5, server: "RoboForex-Pro" });
+      expect(failure.kind).toBe(expected);
+      // None of these are about the server, so none may cast it as the problem.
+      expect(failure.message).not.toContain("not supported yet");
+    });
+  }
+
+  test("none of them put our provider's name or vocabulary in front of a trader", () => {
+    for (const [, message] of translated) {
+      const shown = describeBrokerFailure(message, mt5).message.toLowerCase();
+      expect(shown).not.toContain("metaapi");
+      expect(shown).not.toContain("provisioning profile");
+    }
+  });
+});
+
 describe("behaviour that already worked and must keep working", () => {
   test("a brand new MT5 account still reads as still-starting, and still retryable", () => {
     const existing =
