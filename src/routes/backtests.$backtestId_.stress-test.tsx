@@ -8,9 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { stressTestService } from "@/lib/services";
+import { stressReadiness, type StressReadiness } from "@/lib/stress/readiness";
 import { count, dateTime, percent, ratio, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { RobustnessBand, StressTestScenarioResult } from "@/lib/types";
+import type { RobustnessBand, StressTest, StressTestScenarioResult } from "@/lib/types";
 
 export const Route = createFileRoute("/backtests/$backtestId_/stress-test")({
   head: () => ({
@@ -19,7 +20,7 @@ export const Route = createFileRoute("/backtests/$backtestId_/stress-test")({
       {
         name: "description",
         content:
-          "Re-run a backtest under ten adverse scenarios — wider spreads, doubled slippage, missed entries, late fills and volatility regime shifts — and score how much of the edge survives.",
+          "Re-price a completed backtest's trades under ten adverse assumptions — wider spreads, doubled slippage, missed entries, late fills and volatility regime shifts — and score how much of the edge survives.",
       },
       { property: "og:title", content: "Stress test — FortaFlow" },
       {
@@ -97,6 +98,45 @@ const expectancyR = (value: number) => rMultiple(value, { digits: 2 });
 const numericCell = (value: number) =>
   cn("data-mono whitespace-nowrap px-5 py-3 text-right type-value tabular-nums", toneFor(value));
 
+/**
+ * What to say when the baseline cannot carry a verdict, rather than showing one anyway.
+ *
+ * All four of these states otherwise render the bottom of the scale — 0 / 100, a red
+ * "Overfit Risk" pill and copy about a result fitted to its sample — and in none of them is
+ * overfitting the cause. The losing-baseline case is worse than merely unhelpful: it pairs
+ * that verdict with a table in which every scenario that made the strategy worse is reported
+ * as a percentage improvement. See lib/stress/readiness.ts for what each state means and why
+ * they are distinguished.
+ *
+ * Worded to point at the actual next move. "Overfit Risk" on a run that filled no trades
+ * would send a trader to loosen rules that may be perfectly sound.
+ */
+const notReadyCopy: Record<
+  Exclude<StressReadiness["state"], "ready">,
+  (baseline: StressTest["baseline"]) => { title: string; lead: string; next: string }
+> = {
+  "no-trades": () => ({
+    title: "Nothing to stress",
+    lead: "The run completed but filled no trades. Every scenario here makes one assumption worse and measures what that costs the trades the run actually took, so with no trades there is nothing to make worse and no expectancy to erode.",
+    next: "Re-run the backtest over a period and with entry conditions that actually fill trades. Once it has realised trades, this page will have something to stress.",
+  }),
+  unmeasurable: (baseline) => ({
+    title: "The baseline cannot be measured",
+    lead: `The run recorded ${count(baseline.trades)} ${baseline.trades === 1 ? "trade" : "trades"}, but their R-multiples do not add up to a finite expectancy — at least one of them is missing or is not a number. Every figure on this page is a ratio against that expectancy.`,
+    next: "This is a fault in the stored run rather than a property of the strategy. Re-run the backtest, and if it happens again the trade records are the place to look.",
+  }),
+  flat: (baseline) => ({
+    title: "No edge to erode",
+    lead: `The run recorded ${count(baseline.trades)} ${baseline.trades === 1 ? "trade" : "trades"} with an expectancy of exactly 0.00R. A stress test measures how much of an edge survives once the assumptions get worse, and this run did not establish one in either direction.`,
+    next: "Every scenario would report a total collapse, which would say more about dividing by zero than about the strategy. Get the baseline off zero first — then the deltas here start to mean something.",
+  }),
+  negative: (baseline) => ({
+    title: "The baseline loses money",
+    lead: `Across ${count(baseline.trades)} ${baseline.trades === 1 ? "trade" : "trades"} this run averaged ${expectancyR(baseline.expectancy)} per trade, so there is no edge for a worse assumption to erode.`,
+    next: "Scenarios here are measured as a percentage of the baseline, and a bigger loss divided by a loss comes out positive — every scenario that made this worse would be reported as an improvement. The rules need to clear zero before making them harder tells you anything.",
+  }),
+};
+
 function StressTestPage() {
   const { backtestId } = Route.useParams();
   const { data, isLoading, isError, refetch } = useQuery({
@@ -140,10 +180,33 @@ function StressTestPage() {
         <Panel className="py-16 text-center">
           <h2 className="type-section-title text-on-surface">Backtest not found</h2>
           <p className="mt-2 type-value text-on-surface-variant">
-            A stress test re-runs a completed backtest, so there is nothing to stress here.
+            A stress test re-prices the trades a completed backtest took, so there is nothing to
+            stress here.
           </p>
           <Button asChild className="mt-6">
             <Link to="/backtests">Back to backtests</Link>
+          </Button>
+        </Panel>
+      </AppShell>
+    );
+  }
+
+  // The run exists, but three kinds of baseline cannot carry a verdict — and all three
+  // otherwise render as "Overfit Risk", 0 / 100. Checked before anything below reads
+  // `data.band` or `data.robustnessScore`, because those are the values that are wrong.
+  const readiness = stressReadiness(data.baseline);
+  if (readiness.state !== "ready") {
+    const copy = notReadyCopy[readiness.state](data.baseline);
+    return (
+      <AppShell title="Stress Test">
+        <Panel className="py-16 text-center">
+          <h2 className="type-section-title text-on-surface">{copy.title}</h2>
+          <p className="mx-auto mt-3 max-w-xl type-value text-on-surface-variant">{copy.lead}</p>
+          <p className="mx-auto mt-3 max-w-xl type-value text-on-surface-variant">{copy.next}</p>
+          <Button asChild className="mt-6">
+            <Link to="/backtests/$backtestId" params={{ backtestId }}>
+              Back to results
+            </Link>
           </Button>
         </Panel>
       </AppShell>
@@ -212,10 +275,10 @@ function StressTestPage() {
                 The baseline is only {count(base.trades)} {base.trades === 1 ? "trade" : "trades"},
                 so the robustness score is not statistically meaningful.
               </span>{" "}
-              Each scenario re-runs that same short sequence, which means one trade flipping under a
-              wider spread can move a scenario from pass to fail. Around {MEANINGFUL_SAMPLE} trades
-              is where these deltas start to describe the rules rather than the sample. Read the
-              score as a direction, not a grade.
+              Each scenario re-prices that same short sequence, which means one trade flipping under
+              a wider spread can move a scenario from pass to fail. Around {MEANINGFUL_SAMPLE}{" "}
+              trades is where these deltas start to describe the rules rather than the sample. Read
+              the score as a direction, not a grade.
             </p>
           </div>
         ) : null}
@@ -295,7 +358,7 @@ function StressTestPage() {
           <div className="p-5">
             <PanelHeader
               title="Scenario results"
-              subtitle="Each row re-runs the same trade sequence with one assumption made worse"
+              subtitle="Each row re-prices the same realised trades with one assumption made worse"
             />
           </div>
           <div className="overflow-x-auto">
@@ -342,6 +405,26 @@ function StressTestPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+          {/*
+            Stated where the numbers are, because the difference is easy to misread as a
+            stronger claim than it is. Every row above works from the trades the run already
+            took — adjusting their R-multiples, or dropping some of them — and none replays
+            the strategy against price bars. The limitation that follows is worth a sentence:
+            a cost large enough to have stopped an entry from ever triggering still shows the
+            trade taken, merely charged.
+          */}
+          <div className="border-t border-outline-variant p-5">
+            <p className="type-meta text-on-surface-variant">
+              <span className="label-caps mr-2 text-on-surface-variant">How this is measured</span>
+              Each scenario works from the {count(base.trades)} trades this run already took,
+              adjusting their R-multiples — or dropping some of them, where the scenario says so —
+              and recomputing expectancy from what is left. The strategy is not re-simulated against
+              price bars, so no scenario can add a trade or move where one entered: a wider spread
+              charges every entry more, but cannot remove an entry that would no longer have
+              triggered under it. Net return and drawdown are rescaled from the baseline in
+              proportion to R rather than re-derived from equity.
+            </p>
           </div>
         </Panel>
 
