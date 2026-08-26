@@ -1,8 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard } from "@/components/ui/metric-card";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AdherenceDistributionChart,
@@ -239,9 +240,43 @@ function OverviewTab() {
         </Panel>
 
         <Panel>
-          <PanelHeader title="Monthly returns" subtitle="Percentage return by month" />
+          <PanelHeader
+            title="Monthly returns"
+            subtitle={
+              data.startingEquitySet
+                ? "Percentage return by month"
+                : "Needs a starting balance to measure against"
+            }
+          />
           <div className="pt-4">
-            {data.monthlyReturns.length ? (
+            {/*
+              The one figure on this page that divides by the trader's starting balance.
+              `returnPct` is `sum(pnl) / startingEquity * 100` (analysis/index.ts:1240), and
+              with `startingEquitySet === false` that denominator is the 10000 column default
+              from migrations/0004:35 — a number nobody chose. So the bars would have real
+              heights derived from a fictional base: the same $400 month prints as +4.0% on
+              the placeholder and +0.4% once a $100,000 balance is set.
+
+              Suppressed rather than captioned, unlike the dashboard's equity curve. That
+              chart's shape is the trader's own P&L sequence and only its axis labels are
+              wrong, so it survives with a caption. Here the percentage IS the chart — every
+              bar height, the axis and the sign colouring are all the ratio — so there is no
+              real content left underneath to keep. The rest of this page is R-multiples,
+              absolute P&L and counts, none of which touch the balance, which is why only
+              this panel is gated.
+            */}
+            {!data.startingEquitySet ? (
+              <div className="flex flex-col items-start gap-3">
+                <p className="text-[13px] text-on-surface-variant">
+                  A monthly return is your P&amp;L for the month against the balance you started
+                  with, so it cannot be shown until that balance is set. Everything else on this
+                  page is measured in R or in cash and is unaffected.
+                </p>
+                <Button asChild size="sm" variant="outline">
+                  <Link to="/settings">Set your starting balance</Link>
+                </Button>
+              </div>
+            ) : data.monthlyReturns.length ? (
               <MonthlyReturnsChart data={data.monthlyReturns} />
             ) : (
               <p className="text-[13px] text-on-surface-variant">

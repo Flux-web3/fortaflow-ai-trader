@@ -177,24 +177,56 @@ export const coachService = {
     ]);
 
     const p = dashboard.performanceStats;
+
+    /*
+     * Three figures in this block and one whole block below are ratios against the trader's
+     * starting balance, and `startingEquitySet === false` means that balance is still the
+     * 10000 column default from migrations/0004:35 — a number nobody chose.
+     *
+     * The dashboard already suppresses them on screen. Sending them here anyway would put
+     * them back in front of the trader through the one surface that restates them in prose:
+     * asked "how am I doing?", the model would answer "your account is at $12,400, up 24%"
+     * about an account whose balance it has never been told. A wrong number in a tile is a
+     * wrong number; a wrong number in a sentence is advice.
+     *
+     * Withheld rather than labelled. A caveat costs tokens on every single turn and relies
+     * on the model choosing to honour it, whereas an absent line cannot be quoted. The note
+     * carries the explanation once, in the place the model reads for context anyway, and
+     * names the fix so the coach can offer it when the trader asks about account size.
+     */
+    const hasBalance = dashboard.startingEquitySet;
+    const accountNote = hasBalance
+      ? "From journalled trades only. Net P&L covers the last 30 days; everything else covers the whole journal"
+      : "From journalled trades only. Net P&L covers the last 30 days; everything else covers the whole journal. Account equity, return since the journal began, max drawdown and monthly returns are deliberately absent: this trader has not set a starting balance, so every figure measured against it would be a ratio against a placeholder. Do not estimate them. If they ask about account size, total return or drawdown, tell them to set a starting balance in Settings first";
+
     const blocks: StatBlock[] = [
       {
         title: "Account and live record",
-        note: "From journalled trades only. Net P&L covers the last 30 days; everything else covers the whole journal",
+        note: accountNote,
         lines: [
-          { label: "Account equity", value: currency(dashboard.accountEquity) },
+          ...(hasBalance
+            ? [{ label: "Account equity", value: currency(dashboard.accountEquity) }]
+            : []),
           { label: "Net P&L, last 30 days", value: currency(dashboard.netPnl, { sign: true }) },
-          {
-            label: "Return since the journal began",
-            value: percent(dashboard.equityChangePct, { sign: true }),
-          },
+          ...(hasBalance
+            ? [
+                {
+                  label: "Return since the journal began",
+                  value: percent(dashboard.equityChangePct, { sign: true }),
+                },
+              ]
+            : []),
           { label: "Total trades logged", value: String(p.totalTrades) },
           { label: "Win rate", value: percent(dashboard.winRate) },
           { label: "Profit factor", value: ratio(dashboard.profitFactor) },
           { label: "Average R per trade", value: rMultiple(dashboard.avgR, { digits: 2 }) },
           { label: "Average win", value: currency(p.avgWin) },
           { label: "Average loss", value: currency(p.avgLoss) },
-          { label: "Max drawdown", value: percent(dashboard.maxDrawdownPct) },
+          // Drawdown is a percentage of peak equity, and `peak` is seeded from the starting
+          // balance in buildEquityCurve, so this one is balance-derived at one remove.
+          ...(hasBalance
+            ? [{ label: "Max drawdown", value: percent(dashboard.maxDrawdownPct) }]
+            : []),
           { label: "Longest winning streak", value: String(p.longestWinStreak) },
           { label: "Longest losing streak", value: String(p.longestLossStreak) },
           { label: "Session open right now", value: dashboard.activeSession },
@@ -261,7 +293,10 @@ export const coachService = {
       }
     }
 
-    if (analytics.monthlyReturns.length) {
+    // Gated on the balance as well as on emptiness. Every cell in this table is
+    // `monthPnl / startingEquity`, so with an unset balance the whole block is ratios
+    // against the 10000 default — nothing here survives the way an R-multiple would.
+    if (hasBalance && analytics.monthlyReturns.length) {
       blocks.push({
         title: "Monthly returns",
         rows: {
