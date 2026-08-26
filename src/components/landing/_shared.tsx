@@ -228,8 +228,17 @@ export function DemoCard({
         className,
       )}
     >
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      {/* Stacked below `sm`, side by side above it. The right-hand cluster is `shrink-0` —
+          it has to be, a status pill and a demo-data marker that shrink become unreadable —
+          but on a phone that fixed 223px against a 246px row left the title 11 real pixels,
+          4% of itself: "Candidate: RSI reversion · EUR/USD · H1" rendered as one ellipsis.
+          The card's own identity was the only thing on the row losing the fight. Giving the
+          title the full width at base and dropping the cluster onto its own line costs ~28px
+          of card height on a phone and takes the title from 4% to 91% at 320 and to whole at
+          390. `items-start` is kept on both axes so the eyebrow's cap-line still sets the
+          row's top edge rather than the pill's taller pill-shape. */}
+      <div className="mb-4 flex flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-3">
+        <div className="min-w-0 max-w-full">
           {eyebrow ? <p className="label-caps text-on-surface-variant">{eyebrow}</p> : null}
           {title ? (
             <p className="mt-1 truncate font-display text-sm font-semibold text-on-surface">
