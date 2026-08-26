@@ -2,6 +2,7 @@ import {
   Area,
   Bar,
   BarChart,
+  CartesianGrid,
   Cell,
   ComposedChart,
   Line,
@@ -13,7 +14,7 @@ import {
 } from "recharts";
 import type { MonteCarloBand, MonteCarloBucket } from "@/lib/types";
 import { compactCurrency, percent } from "@/lib/format";
-import { axisStyle, ChartGrid, tooltipStyle } from "./chrome";
+import { axisStyle, gridProps, tooltipStyle } from "./chrome";
 
 /**
  * Recharts hands a ranged <Area> its raw [low, high] tuple rather than a scalar, so a plain
@@ -72,7 +73,7 @@ export function MonteCarloFanChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <ComposedChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <ChartGrid />
+        <CartesianGrid {...gridProps} />
         <XAxis dataKey="trade" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={32} />
         <YAxis
           tick={axisStyle}
@@ -168,7 +169,7 @@ export function MonteCarloDistributionChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <ChartGrid />
+        <CartesianGrid {...gridProps} />
         <XAxis dataKey="label" tick={axisStyle} tickLine={false} axisLine={false} />
         <YAxis
           tick={axisStyle}
@@ -209,7 +210,7 @@ export function WorstStreakChart({
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-        <ChartGrid />
+        <CartesianGrid {...gridProps} />
         <XAxis
           dataKey="length"
           tick={axisStyle}
