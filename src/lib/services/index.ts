@@ -55,6 +55,8 @@ export {
 } from "@/lib/services/profileService";
 export {
   brokerService,
+  connectablePlatforms,
+  isConnectablePlatform,
   platformLabels,
   type BrokerProviders,
   type ConnectMtInput,

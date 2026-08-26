@@ -145,11 +145,23 @@ export const brokerService = {
   /**
    * Registers an MT account and attempts a first pull.
    *
+   * Refuses a platform that is not in `connectablePlatforms` before spending a request
+   * on it. The guard is here rather than only on the form because this method is also
+   * reachable from a tab that was open before the platform was withdrawn and from a
+   * cached bundle, and the failure it prevents is not a clean one — see that constant.
+   *
    * @returns pending=true when the provider is still starting the terminal, which
    *   is the normal outcome for a brand new account and takes about a minute. Not
    *   an error: the connection exists and Sync will work shortly.
    */
   connectMt(input: ConnectMtInput): Promise<SyncOutcome> {
+    if (!isConnectablePlatform(input.platform)) {
+      return Promise.reject(
+        new Error(
+          `${platformLabels[input.platform]} accounts cannot be connected yet. MetaTrader 5 is supported today.`,
+        ),
+      );
+    }
     return call<SyncOutcome>({ action: "connect-mt", ...input });
   },
 
@@ -202,3 +214,26 @@ export const platformLabels: Record<BrokerPlatform, string> = {
   mt5: "MetaTrader 5",
   ctrader: "cTrader",
 };
+
+/**
+ * The platforms a trader can actually connect today.
+ *
+ * MT4 is deliberately absent, and this is a product fact rather than a missing secret:
+ * the integrations function ships no MT4 provider module, so an MT4 attempt either fails
+ * at the provider or — worse — registers a connection that then never pulls anything.
+ * That second outcome reads to the trader as FortaFlow quietly losing their trades, which
+ * is a far more expensive misunderstanding than a platform openly marked unavailable.
+ *
+ * Separate from `BrokerProviders`, which answers a different question: that reports which
+ * platforms this *deployment* holds secrets for, and its single `mt` flag cannot distinguish
+ * MT4 from MT5 in any case. This is the list that does not vary by environment.
+ *
+ * Exported so the connect form can grey the choice out before it is made. `connectMt`
+ * refuses it independently, because a disabled control is a courtesy and not a guarantee.
+ */
+export const connectablePlatforms: readonly BrokerPlatform[] = ["mt5", "ctrader"];
+
+/** Whether a trader can connect this platform today. See `connectablePlatforms`. */
+export function isConnectablePlatform(platform: BrokerPlatform): boolean {
+  return connectablePlatforms.includes(platform);
+}
