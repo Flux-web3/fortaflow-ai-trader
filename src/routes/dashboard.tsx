@@ -1,16 +1,17 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Sparkles, ArrowUpRight, Plus } from "lucide-react";
+import { ArrowUpRight, Plus } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { MetricCard, StatRow } from "@/components/ui/metric-card";
+import { MetricCard, profitFactorTone, signTone, StatRow } from "@/components/ui/metric-card";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EquityCurveChart } from "@/components/charts";
 import { Button } from "@/components/ui/button";
 import { AccountSwitcher } from "@/components/integrations/AccountSwitcher";
 import { analyticsService, alertService, journalService } from "@/lib/services";
-import { currency, percent, dateTime, rMultiple } from "@/lib/format";
+import { currency, percent, dateTime, rMultiple, ratio, toneFor } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -45,6 +46,32 @@ function Dashboard() {
     queryFn: () => journalService.list(),
   });
 
+  /*
+   * Two absences, and they are not the same absence.
+   *
+   * `startingEquitySet === false` means profiles.starting_equity is still the column
+   * default from migrations/0004:35 — 10000, a number nobody chose. `accountEquity` is
+   * literally `10000 + sum(pnl)`, so on an untouched account it reads "$10,000" and
+   * claims a balance the trader never has. Anything measured against that denominator
+   * is unrenderable, not merely imprecise.
+   *
+   * `totalTrades === 0` is a different void: the record itself is empty, so averages,
+   * streaks and win rate have nothing to average. Those figures are voided even when
+   * the balance is real.
+   *
+   * A brand-new account that clicked "Skip for now" on onboarding has both at once, but
+   * the conditions are independent — a trader can set a balance and log nothing, or
+   * import a CSV without ever setting a balance. Each figure is therefore gated on the
+   * condition that actually invalidates it. The single shared narrative for the empty
+   * account lives in the one panel that already writes it (insightFrom() returns "Log
+   * your first trade"), so the tiles stay quiet rather than repeating it four times.
+   *
+   * Suppression is an em dash plus a hint saying where to fix it, never a zero. $0.00 is
+   * a claim about the trader's money and is exactly as false as $10,000.
+   */
+  const hasBalance = data?.startingEquitySet ?? false;
+  const hasTrades = (data?.performanceStats.totalTrades ?? 0) > 0;
+
   return (
     <AppShell
       title="Command Center"
@@ -76,18 +103,59 @@ function Dashboard() {
       ) : (
         <div className="flex flex-col gap-6">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard label="Account equity" value={currency(data.accountEquity)} />
+            {/* Tile kept in place under every condition so the grid never reflows between
+                a set and an unset account — only the value and hint change. */}
+            <MetricCard
+              label="Account equity"
+              value={hasBalance ? currency(data.accountEquity) : "—"}
+              hint={
+                hasBalance ? undefined : (
+                  <Link
+                    to="/settings"
+                    className="underline underline-offset-2 hover:text-on-surface"
+                  >
+                    Set balance
+                  </Link>
+                )
+              }
+            />
             <MetricCard
               label="Net P&L (30d)"
-              value={currency(data.netPnl, { sign: true })}
-              tone={data.netPnl >= 0 ? "positive" : "negative"}
+              value={hasTrades ? currency(data.netPnl, { sign: true }) : "—"}
+              /* signTone, not an inline `>= 0`. A flat 0.00 is neither a gain nor a loss,
+                 and `>= 0` painted it in the colour of a gain. */
+              tone={hasTrades ? signTone(data.netPnl) : "neutral"}
+              hint={hasTrades ? undefined : "no trades logged"}
             />
-            <MetricCard label="Win rate" value={percent(data.winRate)} tone="accent" />
             <MetricCard
-              label="Profit factor"
-              value={data.profitFactor.toFixed(2)}
-              tone="positive"
+              label="Win rate"
+              value={hasTrades ? percent(data.winRate) : "—"}
+              hint={hasTrades ? undefined : "no trades logged"}
             />
+            {/*
+              Profit factor is dimensionless, so it renders through ratio() rather than
+              toFixed(2) — buildDashboard now returns POSITIVE_INFINITY when there are no
+              losses and NaN on an empty journal, which ratio() prints as `∞` and `—`.
+              toFixed would have printed the literal "Infinity".
+
+              Tone is computed, not hardcoded. This tile was `tone="positive"`, which painted
+              a profit factor of 0.6 — a losing system — in the colour of a gain. Break-even
+              for this figure is 1.0 rather than 0, so toneFor() is the wrong helper and
+              profitFactorTone() is the one that encodes it.
+
+              The empty journal is gated ahead of that helper: NaN is non-finite, and the
+              helper reads a non-finite factor as "no losing trades yet", which on an account
+              with no trades at all would imply an unbroken run of winners.
+            */}
+            {hasTrades ? (
+              <MetricCard
+                label="Profit factor"
+                value={ratio(data.profitFactor)}
+                {...profitFactorTone(data.profitFactor)}
+              />
+            ) : (
+              <MetricCard label="Profit factor" value="—" hint="no trades logged" />
+            )}
           </div>
 
           <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
@@ -95,22 +163,56 @@ function Dashboard() {
               <PanelHeader
                 title="Equity curve"
                 subtitle="Every logged trade, all strategies"
+                /*
+                 * Suppressed rather than zeroed when the starting balance is unset. A
+                 * percentage change is a ratio against a baseline, and this baseline is the
+                 * 10000 column default — so the figure would be a real number derived from
+                 * a fictional denominator. "+0.0%" would read as "flat", which is a claim;
+                 * absence reads as "not measurable", which is the truth.
+                 */
                 action={
-                  <span
-                    className={`data-mono text-sm ${
-                      data.equityChangePct >= 0 ? "text-secondary" : "text-destructive"
-                    }`}
-                  >
-                    {percent(data.equityChangePct, { sign: true })}
-                  </span>
+                  hasBalance ? (
+                    <span
+                      className={cn(
+                        "data-mono type-value tabular-nums",
+                        toneFor(data.equityChangePct),
+                      )}
+                    >
+                      {percent(data.equityChangePct, { sign: true })}
+                    </span>
+                  ) : undefined
                 }
               />
               <div className="pt-4">
                 {data.equityCurve.length ? (
-                  <EquityCurveChart data={data.equityCurve} />
+                  <>
+                    <EquityCurveChart data={data.equityCurve} />
+                    {/*
+                      The shape of this curve is real — it is the trader's own sequence of
+                      P&L. Only its vertical position is not: with no starting balance set,
+                      the series begins at the 10000 default, and the Y axis is currency
+                      formatted, so the gridline labels state balances the account has never
+                      held. Captioned rather than suppressed, because deleting a genuine
+                      performance shape to hide a wrong axis would cost more truth than it
+                      buys.
+                    */}
+                    {hasBalance ? null : (
+                      <p className="mt-3 type-meta text-on-surface-variant">
+                        Anchored to a placeholder starting balance — the shape is yours, the axis
+                        values are not.{" "}
+                        <Link
+                          to="/settings"
+                          className="underline underline-offset-2 hover:text-on-surface"
+                        >
+                          Set your balance
+                        </Link>
+                        .
+                      </p>
+                    )}
+                  </>
                 ) : (
                   <div className="flex h-64 flex-col items-center justify-center gap-3 text-center">
-                    <p className="text-[13px] text-on-surface-variant">
+                    <p className="type-value text-on-surface-variant">
                       The curve starts with your first logged trade.
                     </p>
                     <Button asChild size="sm" variant="outline">
@@ -122,9 +224,20 @@ function Dashboard() {
             </Panel>
 
             <div className="flex flex-col gap-6">
-              <Panel className="border-primary/30 bg-primary/5">
+              {/*
+                Emphasis is a solid primary border plus a surface step — the same pattern as
+                the run-summary panel in backtests.$backtestId.tsx.
+
+                This was `bg-primary/5`, which was two defects at once. Panel's className goes
+                through cn() = twMerge(clsx(...)), so a bg-* utility passed in DELETES Panel's
+                own bg-surface-container rather than layering over it: the most emphasised
+                panel on the dashboard had no surface at all and read as a hole punched in the
+                page. And even as an addition it would have been pointless, because an alpha
+                below ~/10 produces no perceptible step on a near-black canvas. If a Panel
+                ever needs a different surface, nest a div inside it instead of passing bg-*.
+              */}
+              <Panel className="border-primary/40 bg-surface-container-high">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 shrink-0 text-primary" />
                   {/*
                     "What your record shows" and not "Forta AI insight". The headline,
                     body and metrics below are computed by insightFrom() in
@@ -133,10 +246,14 @@ function Dashboard() {
                     claim one at all. No model is involved, and labelling arithmetic as
                     AI asks for trust the arithmetic has not earned. The coach on
                     /copilot is where a model does read these figures.
+
+                    The Sparkles icon went with the claim: a wand is the universal marker for
+                    generated content, so keeping it beside honest arithmetic re-made the
+                    claim the label was corrected to drop.
                   */}
-                  <span className="label-caps text-primary">What your record shows</span>
+                  <span className="label-caps text-on-surface-variant">What your record shows</span>
                 </div>
-                <h3 className="mt-3 font-display text-base font-semibold text-on-surface">
+                <h3 className="type-section-title mt-3 text-on-surface">
                   {data.aiInsight.headline}
                 </h3>
                 <p className="mt-2 text-[13px] leading-relaxed text-on-surface-variant">
@@ -157,29 +274,53 @@ function Dashboard() {
 
               <Panel>
                 <PanelHeader title="Performance stats" />
-                <div className="divide-y divide-outline-variant pt-2">
-                  <StatRow
-                    label="Average win"
-                    value={currency(data.performanceStats.avgWin)}
-                    tone="positive"
-                  />
-                  <StatRow
-                    label="Average loss"
-                    value={currency(data.performanceStats.avgLoss)}
-                    tone="negative"
-                  />
-                  <StatRow label="Average R" value={rMultiple(data.avgR)} />
-                  <StatRow
-                    label="Max drawdown"
-                    value={percent(data.maxDrawdownPct)}
-                    tone="negative"
-                  />
-                  <StatRow
-                    label="Longest win streak"
-                    value={data.performanceStats.longestWinStreak}
-                  />
-                  <StatRow label="Total trades" value={data.performanceStats.totalTrades} />
-                </div>
+                {/*
+                  Every row here is an aggregate over closed trades, so with none logged the
+                  list rendered $0.00 / $0.00 / 0.00R / 0.0% / 0 / 0 — six figures that look
+                  measured and are not. mean([]) is not 0, it is undefined; the zeros were an
+                  artefact of the reduce, and a trader reading "Average loss $0.00" would
+                  conclude they have never lost money.
+
+                  Replaced by one sentence rather than six em dashes: at this density a column
+                  of dashes is harder to read than the absence itself, and the tiles above
+                  already carry the per-figure suppression where the grid has to hold shape.
+                */}
+                {hasTrades ? (
+                  <div className="divide-y divide-outline-variant pt-2">
+                    <StatRow
+                      label="Average win"
+                      value={currency(data.performanceStats.avgWin)}
+                      tone="positive"
+                    />
+                    <StatRow
+                      label="Average loss"
+                      value={currency(data.performanceStats.avgLoss)}
+                      tone="negative"
+                    />
+                    <StatRow label="Average R" value={rMultiple(data.avgR)} />
+                    {/*
+                      Drawdown is a percentage of the running equity peak, and that peak is
+                      seeded by the starting balance — so the same £500 loss reads as 5% of a
+                      placeholder £10,000 or 25% of a real £2,000. The row stays, because its
+                      absence is itself informative, but the number does not.
+                    */}
+                    <StatRow
+                      label="Max drawdown"
+                      value={hasBalance ? percent(data.maxDrawdownPct) : "—"}
+                      tone={hasBalance ? "negative" : "neutral"}
+                    />
+                    <StatRow
+                      label="Longest win streak"
+                      value={data.performanceStats.longestWinStreak}
+                    />
+                    <StatRow label="Total trades" value={data.performanceStats.totalTrades} />
+                  </div>
+                ) : (
+                  <p className="type-value pt-3 text-on-surface-variant">
+                    Averages, streaks and drawdown are measured over closed trades. Nothing is shown
+                    here yet because nothing has been logged.
+                  </p>
+                )}
               </Panel>
             </div>
           </div>
