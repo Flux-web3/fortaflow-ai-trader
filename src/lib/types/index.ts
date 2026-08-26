@@ -1040,12 +1040,24 @@ export interface SyncProgress {
 /**
  * Which auth flow a provider's connect UI runs.
  *
- * Mirrors `AuthKind` in `supabase/functions/integrations/core/capabilities.ts`. Every
- * kind but `oauth2` renders the generated form from `authFields`; `oauth2` redirects.
- * No registered provider declares `oauth2` today, so that branch is unreachable until
- * one does — see `docs/integrations/adding-a-provider.md`.
+ * Mirrors `AuthKind` in `supabase/functions/integrations/core/capabilities.ts`. The two
+ * are separate declarations of one contract, so a kind added on one side and not the
+ * other is a wire mismatch the compiler cannot see: the descriptor is serialised as
+ * JSON, so a `kind` the frontend union does not list arrives as a valid string and
+ * fails at the switch instead of at the boundary. Change both together.
+ *
+ * `oauth2` redirects. `hmac`, `ed25519` and `bearer` render the generated form from
+ * `authFields`. No registered provider declares `oauth2` today, so that branch is
+ * unreachable until one does — see `docs/integrations/adding-a-provider.md`.
+ *
+ * `connector` renders NEITHER, and that is the one case worth stating explicitly
+ * because the fallback is wrong rather than merely unstyled: MetaTrader has no
+ * credential to collect, so `authFields` is empty, and a form generated from an empty
+ * field list is a submit button that sends nothing. What belongs there is the pairing
+ * panel — a short-lived code for the trader to paste into the connector they installed.
+ * `bridge` was removed when MetaTrader stopped going through MetaApi.
  */
-export type AuthKind = "hmac" | "ed25519" | "oauth2" | "bearer" | "bridge";
+export type AuthKind = "hmac" | "ed25519" | "oauth2" | "bearer" | "connector";
 
 /**
  * One credential input on the connect form.
@@ -1188,6 +1200,63 @@ export interface PublicPosition {
 }
 
 /**
+ * Whether a paired machine is reporting, and whether its terminal is open.
+ *
+ * Mirrors `ConnectorDeviceStatus` in
+ * `supabase/functions/integrations/repo/connector.ts`, with the same obligation as
+ * `AuthKind` above: two declarations of one contract, so a value added on one side
+ * arrives here as a valid string and fails at a switch rather than at the boundary.
+ *
+ * Not a column. The server derives all three at read time from `lastSeenAt` against
+ * its own clock, because the signal is a heartbeat that did *not* arrive — a machine
+ * that has gone to sleep does not write a row saying so. That is why the browser must
+ * never cache one of these values and reason about it later.
+ *
+ * `terminal_offline` is the state worth keeping distinct: the connector is alive and
+ * reporting, but MetaTrader itself is closed on that machine. Folding it into
+ * `offline` would tell a trader to go and restart software that is already running.
+ */
+export type ConnectorDeviceStatus = "connected" | "terminal_offline" | "offline";
+
+/**
+ * One machine paired to a connection.
+ *
+ * Mirrors `ConnectorDeviceRow` in `supabase/functions/integrations/repo/connector.ts`,
+ * which is documented there as THE projection: it names no `token_hash`, so nothing
+ * handed to a browser can carry the device's credential. Keep that true — this
+ * interface is the frontend's half of that promise, and a field added here that has a
+ * secret behind it would be a leak the type system had been made to permit.
+ *
+ * `mtLogin` and `mtServer` are what the connector found when it attached to the
+ * terminal, and both are null until it has reported once. They are the only way a
+ * trader with two machines can tell which is which, so they are rendered rather than
+ * treated as diagnostics.
+ */
+export interface PublicConnectorDevice {
+  id: string;
+  connectionId: string;
+  /** What the trader called this machine at pairing time, or null if they did not. */
+  label: string | null;
+  platform: "mt5";
+  status: ConnectorDeviceStatus;
+  /** The last heartbeat, or null on a device that paired and never reported. */
+  lastSeenAt: string | null;
+  mtLogin: string | null;
+  mtServer: string | null;
+}
+
+/**
+ * The devices attached to one connection.
+ *
+ * Absent rather than `{ devices: [] }` when nothing has ever been paired, which is the
+ * distinction that lets a panel choose between listing devices and rendering an
+ * explanation without having to know which providers can have a connector at all.
+ */
+export interface PublicConnectorView {
+  devices: PublicConnectorDevice[];
+}
+
+/**
  * One credential grant, with the accounts found inside it.
  *
  * Note what is absent: no credential, no token, not even a redacted one. This is
@@ -1219,6 +1288,20 @@ export interface PublicConnection {
   accounts: PublicAccount[];
   /** What the last completed sync stored. Null before the first sync finishes. */
   pulled: PulledCounts | null;
+  /**
+   * The connector devices paired to this connection, on the providers that have them.
+   *
+   * PRESENT MEANS NON-EMPTY. `connectionsAction` attaches this only where at least one
+   * live device was found, so `{ devices: [] }` never crosses the wire and absent covers
+   * two different situations that this field cannot tell apart: a provider with no
+   * connector at all, and a MetaTrader connection whose machines are all unpaired or
+   * revoked. Deciding whether to offer pairing therefore needs the provider descriptor's
+   * `authKind`; presence here is only ever the corroborating signal, never the whole one.
+   *
+   * The corollary matters when reading a revoke: the server filters `revoked_at is null`,
+   * so retiring the last machine makes this field disappear rather than empty out.
+   */
+  connector?: PublicConnectorView;
 }
 
 /**

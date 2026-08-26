@@ -71,6 +71,8 @@ export {
   type AccountDataSnapshot,
   type ConnectInput,
   type ConnectResult,
+  type ConnectorPairResult,
+  type ConnectorRevokeResult,
   type RunJobsResult,
   type SyncEnqueued,
   type SyncInput,

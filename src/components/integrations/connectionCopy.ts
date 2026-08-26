@@ -1,7 +1,12 @@
 import { datasetLabels } from "@/lib/services";
 import { dateTime } from "@/lib/format";
 import type { StatusTone } from "@/components/ui/status-pill";
-import type { ConnectionStatus, IntegrationDataset, PublicConnection } from "@/lib/types";
+import type {
+  ConnectionStatus,
+  ConnectorDeviceStatus,
+  IntegrationDataset,
+  PublicConnection,
+} from "@/lib/types";
 
 /**
  * The words and tones a connection is described with.
@@ -23,6 +28,46 @@ export const connectionPill: Record<ConnectionStatus, { tone: StatusTone; label:
   syncing: { tone: "running", label: "Syncing" },
   error: { tone: "failed", label: "Needs attention" },
   disconnected: { tone: "paused", label: "Disconnected" },
+};
+
+/**
+ * The words and tones one paired connector machine is described with.
+ *
+ * WHY `terminal_offline` IS AMBER AND NOT RED
+ * It means the connector is alive and reporting but MetaTrader itself is not running —
+ * which is the ordinary overnight state of a trader's desktop, not a fault. Red there
+ * would train people to ignore the one tone that does mean something. It is also the
+ * reason the label names the terminal rather than the connector: telling someone to
+ * restart software that is already running is the specific wrong instruction this
+ * distinction exists to prevent.
+ *
+ * WHY `offline` IS GREY RATHER THAN RED TOO
+ * A missing heartbeat is indistinguishable from a machine that was deliberately shut
+ * down for the weekend, and FortaFlow cannot tell those apart. The status is derived at
+ * read time from how long ago the last heartbeat was, never stored, because the signal
+ * is the arrival that did not happen.
+ */
+export const devicePill: Record<ConnectorDeviceStatus, { tone: StatusTone; label: string }> = {
+  connected: { tone: "active", label: "Connected" },
+  terminal_offline: { tone: "warning", label: "Terminal closed" },
+  offline: { tone: "paused", label: "Offline" },
+};
+
+/**
+ * What each device status actually means, in a sentence a trader can act on.
+ *
+ * Separate from the pill label because the label has to fit in a pill and this has to
+ * carry the instruction. Every one of them says what to do, or says explicitly that
+ * there is nothing to do — a status line that only names a state leaves the reader to
+ * guess whether they are being asked for something.
+ */
+export const deviceExplanation: Record<ConnectorDeviceStatus, string> = {
+  connected:
+    "The connector is running and MetaTrader is open. Trades are being sent as they close.",
+  terminal_offline:
+    "The connector is running, but MetaTrader is not open on that machine. Open the terminal and new trades will start arriving again — nothing is lost in the meantime.",
+  offline:
+    "This machine has not reported in for a few minutes. Check that it is switched on and that the FortaFlow connector is still running on it.",
 };
 
 const DATASET_ORDER: IntegrationDataset[] = [

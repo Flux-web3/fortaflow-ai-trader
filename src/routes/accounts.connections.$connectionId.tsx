@@ -24,6 +24,7 @@ import {
   pulledSummary,
 } from "@/components/integrations/connectionCopy";
 import { DisconnectDialog } from "@/components/integrations/DisconnectDialog";
+import { ConnectorPanel } from "@/components/integrations/ConnectorPanel";
 import {
   PermissionAllClear,
   PermissionWarnings,
@@ -107,6 +108,21 @@ function ConnectionDetailPage() {
     <ConnectionDetail
       connection={connection}
       permissionChecked={provider?.capabilities.includes("permissionIntrospection") ?? false}
+      /*
+       * Whether this connection is fed by a pushed connector rather than a pulled key.
+       *
+       * The descriptor is the primary signal and has to be, because `connector` is attached
+       * server-side only where a live device exists — it is absent both on a Binance
+       * connection and on a MetaTrader connection nobody has paired yet, which is exactly
+       * the visit where pairing is the only thing to do here.
+       *
+       * A present `connector` is accepted on its own as a fallback, so a failed `providers`
+       * read cannot hide machines the trader already has running; `provider` is null in that
+       * case, and hiding the only control that retires a device would be the worse of the
+       * two failures. The fallback is one-way, though: retiring the last machine on that
+       * degraded path removes the field and takes the panel with it until `providers` loads.
+       */
+      connectorProvider={provider?.authKind === "connector" || connection.connector !== undefined}
       jobs={jobs.data ?? []}
       jobsLoading={jobs.isLoading}
     />
@@ -116,12 +132,15 @@ function ConnectionDetailPage() {
 function ConnectionDetail({
   connection,
   permissionChecked,
+  connectorProvider,
   jobs,
   jobsLoading,
 }: {
   connection: PublicConnection;
   /** Whether the provider will tell us what the key is allowed to do. */
   permissionChecked: boolean;
+  /** Whether to offer connector pairing. See the call site for why it is two signals. */
+  connectorProvider: boolean;
   jobs: PublicSyncJob[];
   jobsLoading: boolean;
 }) {
@@ -292,6 +311,13 @@ function ConnectionDetail({
             </Button>
           </div>
         </Panel>
+
+        {/*
+          Above sync activity deliberately. A MetaTrader connection with nothing paired has
+          no accounts and no jobs, so every panel below this one is empty on the exact visit
+          where pairing is the only thing the trader came here to do.
+        */}
+        {connectorProvider ? <ConnectorPanel connection={connection} /> : null}
 
         <Panel>
           <PanelHeader

@@ -124,6 +124,15 @@ function ConnectPage() {
    * retyped anyway, so wiping is no loss; a rate limit or an exchange outage is not
    * the trader's fault and re-pasting a 64-character secret to retry it is a punishment
    * for our timing.
+   *
+   * WHY A CONNECTOR PROVIDER LEAVES THIS FLOW INSTEAD OF REACHING THE ACCOUNTS STEP
+   * A `connector` provider discovers nothing here, by design rather than by accident: the
+   * MetaTrader adapter's `verify()` makes no outbound call, so `result.accounts` is `[]`
+   * and the accounts step would render an empty picker with a disabled "Start the first
+   * sync" — a connection that is perfectly fine, presented as a failed one. Its accounts
+   * are created later, by the connector's first push. The real next step is the pairing
+   * code, which lives on the connection's own page and cannot be minted until this request
+   * has returned, because `connector-pair` resolves the connection row first.
    */
   async function handleConnect(values: { credentials: Record<string, string>; label: string }) {
     if (!provider) return true;
@@ -135,6 +144,22 @@ function ConnectPage() {
         ...(values.label ? { label: values.label } : {}),
         credentials: values.credentials,
       });
+
+      if (provider.authKind === "connector") {
+        // The server's warning is the one sentence that explains why no data has arrived
+        // yet, and this navigation throws the `warnings` state away, so it is carried by a
+        // toast instead. Indexed access is `string | undefined` under the strict flags, and
+        // a verify that warned about nothing still deserves a confirmation.
+        const warning = result.warnings[0];
+        if (warning) toast.warning(warning);
+        else toast.success(`${provider.name} is connected.`);
+        void navigate({
+          to: "/accounts/connections/$connectionId",
+          params: { connectionId: result.connectionId },
+        });
+        return true;
+      }
+
       setConnectionId(result.connectionId);
       setDiscovered(result.accounts);
       setWarnings(result.warnings);
@@ -143,8 +168,14 @@ function ConnectPage() {
       if (result.warnings.length === 0) toast.success("Credentials verified.");
       return true;
     } catch (error) {
+      // A connector has no credential that could have been wrong, so the generic fallback
+      // would misname the failure. Only a non-Error throw reaches either branch.
       const message =
-        error instanceof Error ? error.message : "Those credentials could not be verified.";
+        error instanceof Error
+          ? error.message
+          : provider.authKind === "connector"
+            ? "That connection could not be created."
+            : "Those credentials could not be verified.";
       setFailure(message);
       // Retryable means the provider failed us, not that the key is wrong.
       return !(error instanceof IntegrationError && error.retryable);
@@ -276,27 +307,33 @@ function StageBar({ stage }: { stage: Stage }) {
         const done = index < current;
         const active = index === current;
         return (
-          <li key={entry.id} className="flex items-center gap-2">
+          <li
+            key={entry.id}
+            className="flex items-center gap-2"
+            aria-current={active ? "step" : undefined}
+          >
             <span
               className={cn(
-                "flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold",
+                "flex h-5 w-5 items-center justify-center rounded-full border type-meta font-semibold",
                 active && "border-primary bg-primary text-on-primary",
-                done && "border-secondary bg-secondary/15 text-secondary",
+                // Solid mint on a real surface step. `bg-secondary/15` gave a completed
+                // step almost no fill, so "done" and "not reached yet" looked alike.
+                done && "border-secondary bg-surface-container-highest text-secondary",
                 !active && !done && "border-outline-variant text-on-surface-variant",
               )}
             >
-              {done ? <CheckCircle2 className="h-3 w-3" /> : index + 1}
+              {done ? <CheckCircle2 className="h-3 w-3" aria-hidden /> : index + 1}
             </span>
             <span
               className={cn(
-                "text-[12px]",
+                "type-meta",
                 active ? "font-medium text-on-surface" : "text-on-surface-variant",
               )}
             >
               {entry.label}
             </span>
             {index < STAGES.length - 1 ? (
-              <ArrowRight className="h-3 w-3 text-on-surface-variant" />
+              <ArrowRight className="h-3 w-3 text-on-surface-variant" aria-hidden />
             ) : null}
           </li>
         );
@@ -338,7 +375,7 @@ function ProviderStage({
               <Skeleton className="h-[86px]" />
             </div>
           ) : error ? (
-            <p className="text-[13px] text-destructive">
+            <p className="type-value text-destructive" role="alert">
               {error instanceof Error ? error.message : "Could not load the provider list."}
             </p>
           ) : (
@@ -384,9 +421,12 @@ function ProviderStage({
  * Steps 4 and 5.
  *
  * The descriptor's `authKind` decides which flow runs: `oauth2` sends the trader to
- * the provider and comes back through /accounts/oauth, and every other kind renders
- * the generated form. Inferring this from an empty `authFields` would be a proxy for
- * the real answer, and wrong the moment a form-based provider declares no fields.
+ * the provider and comes back through /accounts/oauth, `connector` names the machine they
+ * have to install something on, and every other kind renders the generated form. Inferring
+ * this from an empty `authFields` would be a proxy for the real answer, and it is wrong in
+ * both directions — wrong the moment a form-based provider legitimately declares no fields,
+ * and already wrong for `connector`, whose empty field list generated a submit button that
+ * sent nothing under a heading promising an API key that does not exist.
  *
  * No registered provider declares `oauth2` today, so that branch is unreachable
  * until one does — see `docs/integrations/adding-a-provider.md`.
@@ -407,15 +447,24 @@ function CredentialStage({
   onOauth: () => void;
 }) {
   const oauth = provider.authKind === "oauth2";
+  const connector = provider.authKind === "connector";
 
   return (
     <Panel>
       <PanelHeader
-        title={oauth ? `Sign in to ${provider.name}` : `Your ${provider.name} API key`}
+        title={
+          oauth
+            ? `Sign in to ${provider.name}`
+            : connector
+              ? `Connect ${provider.name}`
+              : `Your ${provider.name} API key`
+        }
         subtitle={
           oauth
             ? "You approve the access on their site. FortaFlow never sees your password."
-            : "Create a key with read access only, then paste it here."
+            : connector
+              ? "There is nothing to paste. A connector running beside your terminal does the reading."
+              : "Create a key with read access only, then paste it here."
         }
         action={
           <Button variant="ghost" size="sm" onClick={onBack} disabled={connecting}>
@@ -429,7 +478,14 @@ function CredentialStage({
         <PermissionNotice provider={provider} />
 
         {failure ? (
-          <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-[12px] leading-relaxed text-destructive">
+          // Solid border over a real surface step, and role="alert" because this appears
+          // after an async validation the trader is waiting on. The /40 border and /5 wash
+          // it replaces were both under 3:1 on this canvas (SC 1.4.11), so the one message
+          // explaining why a connection was refused had no boundary at all.
+          <p
+            className="rounded-lg border border-destructive bg-surface-container-high p-3 type-meta text-on-surface"
+            role="alert"
+          >
             {failure}
           </p>
         ) : null}
@@ -444,15 +500,109 @@ function CredentialStage({
               )}
               Continue to {provider.name}
             </Button>
-            <p className="mt-2 text-[11px] text-on-surface-variant">
+            <p className="mt-2 type-meta text-on-surface-variant">
               You will come back here automatically once you approve read access.
             </p>
           </div>
+        ) : connector ? (
+          // `credentials: {}` is deliberate and cannot be reduced to nothing: the edge
+          // function's `requireCredentials` refuses a body with no `credentials` key —
+          // `typeof undefined !== "object"` — and accepts an empty object, because the
+          // required-field loop runs over `authFields` and a connector declares none. The
+          // empty label is what lets the server name the connection after the provider
+          // instead of storing "".
+          <ConnectorInstallNotice
+            provider={provider}
+            connecting={connecting}
+            onCreate={() => void onSubmit({ credentials: {}, label: "" })}
+          />
         ) : (
           <CredentialForm provider={provider} submitting={connecting} onSubmit={onSubmit} />
         )}
       </div>
     </Panel>
+  );
+}
+
+/**
+ * The `connector` branch of step 4: what to install, where, and what happens after.
+ *
+ * WHY PROSE AND ONE BUTTON RATHER THAN A FORM
+ * MetaTrader issues no read-only API key, so its `authFields` is empty and the generated
+ * form this replaces was a submit button that sent nothing, under the heading "Your
+ * MetaTrader 5 API key" and the instruction to paste one. The credential is not optional or
+ * hidden — it does not exist. The work happens on a computer this page cannot see, so what
+ * belongs here is the sequence, then one button that creates the row a pairing code can
+ * hang off.
+ *
+ * WHY NO CODE IS SHOWN HERE
+ * There is no code to show yet. `connector-pair` resolves the connection before it mints
+ * anything, so nothing can exist until the button below has returned — which is also why
+ * this ends in a navigation rather than growing a pairing panel of its own. The panel lives
+ * on the connection's page, the one place a code can be reissued later.
+ */
+function ConnectorInstallNotice({
+  provider,
+  connecting,
+  onCreate,
+}: {
+  provider: PublicDescriptor;
+  connecting: boolean;
+  onCreate: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="type-value text-on-surface">
+        {provider.name} has no read-only API key to issue, so there is nothing for you to paste.
+        FortaFlow reads your account through a connector you install on the Windows computer your
+        terminal runs on, and that computer sends the data here.
+      </p>
+
+      <div className="rounded-lg border border-outline-variant bg-surface-container-high p-4">
+        <SectionLabel>What happens next</SectionLabel>
+        <ol className="ml-5 mt-1.5 list-decimal space-y-1.5 type-meta text-on-surface-variant marker:text-on-surface-variant">
+          <li>
+            The button below creates the connection. It exists immediately, unpaired, and reads
+            nothing yet.
+          </li>
+          <li>Its page then shows you a single-use pairing code.</li>
+          <li>
+            Install the FortaFlow connector on the computer running your {provider.name} terminal,
+            and paste that code into it.
+          </li>
+          <li>
+            The connector reads that terminal and sends your history, orders and positions to
+            FortaFlow. Nothing arrives until it is paired.
+          </li>
+        </ol>
+        <p className="mt-3 type-meta text-on-surface-variant">
+          The traffic only runs one way. The connector sends to FortaFlow, and FortaFlow has no
+          channel back to your machine — so there is nothing down which an order could be sent.
+        </p>
+      </div>
+
+      <div>
+        {/* The label states the state in words as well as the spinner, because a button whose
+            only difference between "ready" and "working" is a rotating glyph fails 1.4.1 for
+            anyone who cannot see it — and this one creates a row, so a second click matters. */}
+        <Button onClick={onCreate} disabled={connecting}>
+          {connecting ? (
+            <>
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
+              Creating the connection…
+            </>
+          ) : (
+            <>
+              Create connection
+              <ArrowRight className="ml-2 h-4 w-4" aria-hidden />
+            </>
+          )}
+        </Button>
+        <p className="mt-2 type-meta text-on-surface-variant">
+          You will land on this connection's page, where the pairing code is waiting.
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -507,7 +657,7 @@ function AccountStage({
             anything into their own P&L: Binance serves ninety days of funding, and a
             trader who assumes two years will draw the wrong conclusion from the gap.
           */}
-          <p className="text-[11px] leading-relaxed text-on-surface-variant">
+          <p className="type-meta text-on-surface-variant">
             {provider
               ? `${historyHorizonLabel(provider.historyHorizonDays)} — that is as far back as ${provider.name} serves. `
               : "The first sync reads as much history as this provider serves. "}
@@ -622,7 +772,7 @@ function SyncStage({
 
         <div>
           <SectionLabel>What happens next</SectionLabel>
-          <ul className="mt-1.5 flex flex-col gap-1 text-[11px] leading-relaxed text-on-surface-variant">
+          <ul className="mt-1.5 flex flex-col gap-1 type-meta text-on-surface-variant">
             <li>Later syncs read only what is new, so they finish in seconds.</li>
             <li>
               If your key stops working, the connection says so on this page and tells you whether

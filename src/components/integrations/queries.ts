@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { integrationService, profileService } from "@/lib/services";
+import { PAIRING_POLL_MS } from "@/lib/connector/pairing";
+import { integrationService, profileService, type ConnectorPairResult } from "@/lib/services";
 import type { PublicAccount, PublicConnection, PublicSyncJob } from "@/lib/types";
 
 /**
@@ -63,15 +64,28 @@ export function useProviders() {
  * waiting on a worker outside this browser, and making the trader reload to find out
  * their backfill finished is the whole failure this page exists to avoid; a page of
  * settled connections polling every 15s for no reason is the opposite failure.
+ *
+ * `pollForDevices` is the pairing panel's override, and it exists because the signal it
+ * waits for is invisible to the rule above: while a trader has a live pairing code on
+ * screen the connection is already `connected` and nothing is `syncing`, so the normal
+ * predicate would return `false` and the newly paired machine would not appear until the
+ * trader reloaded. It polls far faster than 15s because a connector redeems its code in a
+ * single request the moment Enter is pressed, and this interval is the entire delay
+ * between that happening and the panel admitting it.
+ *
+ * Two observers on one key is the intended shape here rather than a second request: the
+ * route reads the list and the panel drives the interval, and both see the same data.
  */
-export function useConnections() {
+export function useConnections(options: { pollForDevices?: boolean } = {}) {
   return useQuery({
     queryKey: integrationKeys.connections(),
     queryFn: () => integrationService.connections(),
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some((c) => c.status === "pending" || c.status === "syncing")
+    refetchInterval: (query) => {
+      if (options.pollForDevices) return PAIRING_POLL_MS;
+      return (query.state.data ?? []).some((c) => c.status === "pending" || c.status === "syncing")
         ? 15_000
-        : false,
+        : false;
+    },
   });
 }
 
@@ -174,6 +188,79 @@ export function useReconcileMutation() {
         integrationKeys.reconciliation(input.connectionId, input.accountId),
         report,
       );
+    },
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Connector pairing                                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A minted code, plus when we received it.
+ *
+ * `receivedAtMs` is stamped here rather than read inside the panel because it is a
+ * property of the response and not of any render: it is the browser-clock reading that
+ * `pairingRemainingMs` measures elapsed time against, and a component that sampled it in
+ * an effect would be recording when React got round to running, not when the code was
+ * issued.
+ */
+export interface MintedPairing extends ConnectorPairResult {
+  /** `Date.now()` at the moment the mint response landed. */
+  receivedAtMs: number;
+}
+
+/**
+ * Mint a one-time pairing code for a MetaTrader connection.
+ *
+ * WHY A MUTATION AND NOT A QUERY, EMPHATICALLY
+ * The response is a live credential for ten minutes. A query would key it, retain it in
+ * a cache that survives navigation, print it in devtools, and refetch it on window focus
+ * — and each refetch mints a *new* code while expiring the one on screen, so a trader who
+ * alt-tabbed to the connector to paste the code would come back to a code that had just
+ * been invalidated by their own alt-tab. Same reasoning as `connect` above: a secret is
+ * never a query.
+ *
+ * `gcTime: 0` drops the result from the mutation cache as soon as the panel unmounts, so
+ * the code cannot be read back by a later mount of the same component. While the panel is
+ * mounted, `mutation.data` is the single owner of the code — the panel keeps no copy of
+ * its own, and `mutation.reset()` is what clears it.
+ *
+ * Nothing is invalidated on success. Minting writes only to `connector_pairings`, which is
+ * not in any read model the browser has — the device rows the panel is waiting for appear
+ * when the connector redeems the code, which is a separate event this mutation cannot see.
+ * The panel polls for that itself.
+ */
+export function useConnectorPairMutation() {
+  return useMutation({
+    mutationFn: async (connectionId: string): Promise<MintedPairing> => {
+      const result = await integrationService.connectorPair(connectionId);
+      return { ...result, receivedAtMs: Date.now() };
+    },
+    gcTime: 0,
+  });
+}
+
+/**
+ * Retire one paired machine, leaving the connection and its history intact.
+ *
+ * Invalidates the connections list because the device it revoked is read from there, and
+ * the refetch is what makes the row disappear: `readConnectorDevices` filters
+ * `revoked_at is null`, so a revoked machine is dropped from the projection rather than
+ * listed in a revoked state — which is also why `ConnectorDeviceStatus` has no such member.
+ * The reasoning is on that function: a revoked machine is not one that might come back, so
+ * leaving it on the page would invite the trader to wait for a reconnection that cannot
+ * happen. Without this invalidation the row would simply sit there until the next poll.
+ *
+ * The action is idempotent server-side and answers `{ revoked: true }` for a device that
+ * was already revoked, so a caller must not present a second click as a failure.
+ */
+export function useConnectorRevokeMutation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (deviceId: string) => integrationService.connectorRevoke(deviceId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: integrationKeys.connections() });
     },
   });
 }

@@ -21,10 +21,13 @@ import { describe, expect, test } from "bun:test";
 import {
   compactCurrency,
   count,
+  countdown,
   currency,
+  dateTime,
   percent,
   ratio,
   rMultiple,
+  sinceLabel,
   toneFor,
 } from "../../src/lib/format.ts";
 
@@ -194,5 +197,80 @@ describe("toneFor", () => {
     for (const value of [-2, -0.01, 0, 0.01, 2]) {
       expect(toneFor(value)).not.toContain("primary");
     }
+  });
+});
+
+describe("countdown", () => {
+  test("renders m:ss with the seconds padded and the minute not", () => {
+    expect(countdown(600_000)).toBe("10:00");
+    expect(countdown(547_000)).toBe("9:07");
+    expect(countdown(59_000)).toBe("0:59");
+    expect(countdown(7_000)).toBe("0:07");
+  });
+
+  test("floors, so it is never late", () => {
+    // The direction of error is the whole point. This renders time left on a credential that
+    // stops working when it runs out: showing 0:09 when 9.6 seconds remain is invisible,
+    // showing 0:01 when the code is already gone is a support ticket.
+    expect(countdown(9_600)).toBe("0:09");
+    expect(countdown(999)).toBe("0:00");
+  });
+
+  test("clamps at zero rather than counting into the negatives", () => {
+    // A countdown reaches its deadline between ticks, so a negative input is ordinary.
+    expect(countdown(0)).toBe("0:00");
+    expect(countdown(-1)).toBe("0:00");
+    expect(countdown(-90_000)).toBe("0:00");
+  });
+
+  test("reads as a duration and not as a clock time", () => {
+    // `0:07`, never `00:07`. A padded minute is what a wall clock looks like, and this is
+    // seven seconds remaining rather than seven minutes past midnight.
+    expect(countdown(7_000)).not.toBe("00:07");
+    // Uncapped past the hour rather than wrapping to 1:00, which would read as one minute.
+    expect(countdown(61 * 60_000)).toBe("61:00");
+  });
+});
+
+describe("sinceLabel", () => {
+  const NOW = Date.parse("2026-08-26T12:00:00.000Z");
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+
+  test("under a minute is words, not a number", () => {
+    // The question a heartbeat answers is "is this alive", and "0 minutes ago" is a worse
+    // answer to it than "moments ago".
+    expect(sinceLabel(ago(0), NOW)).toBe("moments ago");
+    expect(sinceLabel(ago(59_000), NOW)).toBe("moments ago");
+  });
+
+  test("minutes are singular at one and plural after", () => {
+    expect(sinceLabel(ago(60_000), NOW)).toBe("1 minute ago");
+    expect(sinceLabel(ago(119_000), NOW)).toBe("1 minute ago");
+    expect(sinceLabel(ago(120_000), NOW)).toBe("2 minutes ago");
+    expect(sinceLabel(ago(59 * 60_000), NOW)).toBe("59 minutes ago");
+  });
+
+  test("hours are singular at one and plural after", () => {
+    expect(sinceLabel(ago(60 * 60_000), NOW)).toBe("1 hour ago");
+    expect(sinceLabel(ago(3 * 60 * 60_000), NOW)).toBe("3 hours ago");
+    expect(sinceLabel(ago(23 * 60 * 60_000), NOW)).toBe("23 hours ago");
+  });
+
+  test("past a day it hands off to the absolute time", () => {
+    // "37 hours ago" is arithmetic nobody asked for; at that range the instant is the more
+    // useful fact.
+    const twoDays = ago(48 * 60 * 60_000);
+    expect(sinceLabel(twoDays, NOW)).toBe(dateTime(twoDays));
+    expect(sinceLabel(twoDays, NOW)).not.toContain("ago");
+  });
+
+  test("a timestamp slightly in the future reads as recent, not as a prediction", () => {
+    // The browser and server clocks disagree by seconds routinely. "in 4 minutes" beside a
+    // device that has already reported is nonsense a trader would have to reason about.
+    expect(sinceLabel(new Date(NOW + 4 * 60_000).toISOString(), NOW)).toBe("moments ago");
+  });
+
+  test("an unparseable timestamp says so instead of rendering NaN", () => {
+    expect(sinceLabel("not a timestamp", NOW)).toBe("at an unknown time");
   });
 });

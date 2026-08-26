@@ -128,6 +128,66 @@ export const timeOnly = (iso: string) =>
   new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
 
 /**
+ * A remaining duration as `m:ss` — a deadline ticking down, not a wall-clock time.
+ *
+ * WHY IT FLOORS RATHER THAN ROUNDS
+ * This renders time left on something that stops working when it runs out, so the two
+ * directions of error are not equivalent. Flooring under-promises: with 9.6 seconds left
+ * it says `0:09`, and at 0.4 seconds it already says `0:00` while the thing is briefly
+ * still valid. Rounding or ceiling would show `0:01` after the deadline had passed, which
+ * is the one output that turns "your code expired" into "the app said I had a second left
+ * and it lied". Being early is invisible; being late is a support ticket.
+ *
+ * Clamps at zero rather than printing `-0:03`. A negative input is normal, not a bug —
+ * a countdown reaches its deadline between ticks.
+ *
+ * Minutes are unpadded and uncapped: `9:07`, `0:00`, and `61:00` if a caller ever hands
+ * it more than an hour. Padding the minute would read as a clock time rather than a
+ * duration, which is the opposite of what this is for.
+ */
+export const countdown = (ms: number) => {
+  const total = Math.max(0, Math.floor(ms / 1_000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+};
+
+/**
+ * How long ago something happened, in words.
+ *
+ * For a signal whose meaning is its recency — a heartbeat from a machine, a last-seen
+ * timestamp. `dateTime` is the wrong tool there: `Aug 26, 14:32` makes a reader do the
+ * subtraction against a clock they may not share, and the question being asked is only
+ * ever "is this thing still alive", which is an interval and not an instant.
+ *
+ * Past a day it hands off to `dateTime`, because at that range the exact moment is the
+ * more useful fact and "37 hours ago" is arithmetic nobody asked for.
+ *
+ * `now` is a parameter rather than a call to `Date.now()` inside so that the boundaries
+ * are testable. Callers pass nothing.
+ *
+ * WHY A FUTURE TIMESTAMP READS AS "moments ago"
+ * The browser clock and the server clock disagree by seconds routinely and by minutes
+ * occasionally, so `now - then` going negative is an ordinary event rather than a
+ * corrupted record. "in 4 minutes" beside a device that has already reported is
+ * nonsense a trader would have to reason about; the truthful reading of a heartbeat
+ * timestamped slightly ahead of us is that it just arrived.
+ */
+export const sinceLabel = (iso: string, now: number = Date.now()) => {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return "at an unknown time";
+
+  const seconds = Math.floor((now - then) / 1_000);
+  if (seconds < 60) return "moments ago";
+
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+
+  return dateTime(iso);
+};
+
+/**
  * The colour class for a signed figure: profit, loss, or flat.
  *
  * Returns `text-success`, not `text-secondary`. The two resolve to the same green in
