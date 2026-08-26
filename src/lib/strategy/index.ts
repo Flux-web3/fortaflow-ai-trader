@@ -15,6 +15,8 @@ export { clarityLabel, detectAmbiguity, probeBars } from "./ambiguity";
 
 export type { AmbiguityFinding, AmbiguityKind, AmbiguityReport, StrategySketch } from "./ambiguity";
 
+export { canonicalJson, sameConditions } from "./conditionEquality";
+
 export {
   ACTION_KIND_LABELS,
   JOIN_LABELS,

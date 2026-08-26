@@ -24,7 +24,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { strategyService, backtestService, dnaService } from "@/lib/services";
 import { count, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
-import { phraseActionKind } from "@/lib/strategy";
+import { phraseActionKind, sameConditions } from "@/lib/strategy";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StrategyCondition } from "@/lib/types";
 import { toast } from "sonner";
@@ -78,8 +78,8 @@ function describeRuleEdit(
   before: { entryConditions: StrategyCondition[]; exitConditions: StrategyCondition[] },
   after: RuleDraft,
 ): string {
-  const entryChanged = JSON.stringify(before.entryConditions) !== JSON.stringify(after.entry);
-  const exitChanged = JSON.stringify(before.exitConditions) !== JSON.stringify(after.exit);
+  const entryChanged = !sameConditions(before.entryConditions, after.entry);
+  const exitChanged = !sameConditions(before.exitConditions, after.exit);
   if (entryChanged && exitChanged) return "Edited the entry and exit rules";
   if (exitChanged) return "Edited the exit rules";
   return "Edited the entry rules";
@@ -191,15 +191,13 @@ function StrategyDetail() {
   /*
    * Whether the draft differs from the rules on file.
    *
-   * `JSON.stringify` is sound *here* for a specific reason: the draft is seeded from these
-   * same arrays, so a row nobody touched is still the identical object with the identical
-   * key order, and any difference therefore came from an edit. It would not be sound as a
-   * general way to compare two conditions built independently, where equal rules can
-   * serialise differently.
+   * Compared canonically rather than by `JSON.stringify` — see `sameConditions` in
+   * `src/lib/strategy/conditionEquality.ts` for why the obvious version reports an edit that
+   * has been undone as an outstanding change.
    */
   const dirty = editing
-    ? JSON.stringify([editing.entry, editing.exit]) !==
-      JSON.stringify([strategy.entryConditions, strategy.exitConditions])
+    ? !sameConditions(editing.entry, strategy.entryConditions) ||
+      !sameConditions(editing.exit, strategy.exitConditions)
     : false;
 
   return (
