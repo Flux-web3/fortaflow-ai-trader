@@ -238,8 +238,13 @@ function BacktestDetail() {
           onClearSelection={() => setSelectedTradeId(null)}
         />
 
+        {/* `min-w-0` on the two columns, not on the Panels inside them: these divs are the
+            grid items, and it is the item's own automatic minimum size that floors the
+            track. At base width the `xl:`-prefixed tracks are absent and this is a single
+            implicit `auto` track, which the charts' fixed-width svgs would otherwise pin
+            open. See the note on `Panel`. */}
         <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <div className="flex flex-col gap-6">
+          <div className="flex min-w-0 flex-col gap-6">
             <Panel>
               <PanelHeader
                 title="Equity curve"
@@ -264,7 +269,7 @@ function BacktestDetail() {
             </Panel>
           </div>
 
-          <div className="flex flex-col gap-6">
+          <div className="flex min-w-0 flex-col gap-6">
             <Panel>
               <PanelHeader title="Metrics" />
               <div className="divide-y divide-outline-variant pt-2">

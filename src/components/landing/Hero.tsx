@@ -82,10 +82,18 @@ export function Hero() {
             </p>
           </div>
 
+          {/* `min-w-0` is load-bearing, not defensive. This div is the grid item, and a grid
+              item's automatic minimum size is *content-based* — the track can never resolve
+              narrower than what it holds. The card below contains a Recharts
+              `ResponsiveContainer`, which measures its parent and emits a fixed-width `<svg>`;
+              that svg's width then becomes the floor, so the single implicit `auto` track at
+              base width stuck at 359px and pushed the page 59px past a 320px viewport.
+              `min-w-0` overrides the automatic minimum so the track is free to shrink.
+              Same reasoning `ChartFrame` records in `Showcase.tsx`. */}
           <div
             ref={ref}
             className={cn(
-              "transition-all duration-700 ease-out",
+              "min-w-0 transition-all duration-700 ease-out",
               shown ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0",
             )}
           >

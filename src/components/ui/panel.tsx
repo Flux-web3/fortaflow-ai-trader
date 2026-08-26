@@ -1,6 +1,20 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
+/**
+ * The product's standard surface.
+ *
+ * `min-w-0` is load-bearing. A Panel is almost always a grid or flex item, and such an
+ * item's automatic minimum size is *content-based* — the track cannot resolve narrower
+ * than its contents. Most Panels hold a chart, and a Recharts `ResponsiveContainer`
+ * measures its parent and emits a fixed-width `<svg>`; that width then becomes the floor,
+ * so the track can never shrink back. Because the repo's `minmax(0,…)` tracks are written
+ * with breakpoint prefixes (`xl:grid-cols-2`), the protection is absent at exactly the
+ * widths that need it, and the grid falls back to one implicit `auto` track on a phone.
+ * `min-w-0` overrides the automatic minimum here so every Panel is free to shrink. It is
+ * inert when a Panel is an ordinary block child, where `min-width: auto` already computes
+ * to 0. Same reasoning `ChartFrame` records in `landing/Showcase.tsx`.
+ */
 export function Panel({
   children,
   className,
@@ -13,7 +27,7 @@ export function Panel({
   return (
     <section
       className={cn(
-        "rounded-lg border border-outline-variant bg-surface-container",
+        "min-w-0 rounded-lg border border-outline-variant bg-surface-container",
         padded && "p-5",
         className,
       )}
