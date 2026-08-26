@@ -88,68 +88,77 @@ export function LandingNav() {
     // a compositing layer that has to repaint on every scroll frame. The 1px bottom
     // border is what separates the bar from the page.
     <header className="sticky top-0 z-50 border-b border-outline-variant bg-background">
-      <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-5 md:px-8">
-        {/* The lockup renders the wordmark as text, so the link is labelled for its
+      {/* The gutter sits on this wrapper, OUTSIDE the `max-w-6xl` measure, which is how
+          `Section` and `Footer` do it. Having it inside the measure — as this did — inset the
+          bar's contents a further 32px, so the logo and the Get Started button were the only
+          things on the page not sharing its vertical lines: measured 220/1264 against
+          144/1296 for all eleven sections and the footer. It cannot move up onto `<header>`
+          itself, because the bottom border and the mobile menu's top border are full-bleed
+          and padding would pull them off the viewport edges. */}
+      <div className="px-5 md:px-8">
+        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4">
+          {/* The lockup renders the wordmark as text, so the link is labelled for its
             destination only — `label={null}` inside the lockup already prevents the
             mark from announcing the name a second time. */}
-        <Link
-          to="/"
-          aria-label="FortaFlow home"
-          className="shrink-0 rounded-sm focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          <FortaFlowLockup markClassName="h-8 w-8" wordmarkClassName="text-xl" />
-        </Link>
-
-        <nav aria-label="Page sections" className="hidden lg:flex lg:items-center">
-          {NAV_SECTIONS.map((section) => (
-            <AnchorLink
-              key={section.id}
-              to={section.id}
-              current={active === section.id}
-              className={cn(
-                "relative px-3 py-2 text-sm",
-                active === section.id
-                  ? "text-on-surface after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-primary"
-                  : "text-on-surface-variant hover:text-on-surface",
-              )}
-            >
-              {section.label}
-            </AnchorLink>
-          ))}
-        </nav>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {user ? (
-            <Button asChild size="sm">
-              <Link to="/dashboard">Go to Dashboard</Link>
-            </Button>
-          ) : (
-            <>
-              {/* Hidden on the smallest screens: the sign-up path matters more than the
-                  log-in path there, and the mobile panel below still offers both. */}
-              <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-                <Link to="/login">Log in</Link>
-              </Button>
-              <Button asChild size="sm">
-                <Link to="/signup">Get Started</Link>
-              </Button>
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setOpen((value) => !value)}
-            aria-label={open ? "Close menu" : "Open menu"}
-            aria-expanded={open}
-            aria-controls="landing-nav-menu"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
+          <Link
+            to="/"
+            aria-label="FortaFlow home"
+            className="shrink-0 rounded-sm focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
           >
-            {open ? (
-              <X className="h-5 w-5" aria-hidden />
+            <FortaFlowLockup markClassName="h-8 w-8" wordmarkClassName="text-xl" />
+          </Link>
+
+          <nav aria-label="Page sections" className="hidden lg:flex lg:items-center">
+            {NAV_SECTIONS.map((section) => (
+              <AnchorLink
+                key={section.id}
+                to={section.id}
+                current={active === section.id}
+                className={cn(
+                  "relative px-3 py-2 text-sm",
+                  active === section.id
+                    ? "text-on-surface after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-primary"
+                    : "text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                {section.label}
+              </AnchorLink>
+            ))}
+          </nav>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {user ? (
+              <Button asChild size="sm">
+                <Link to="/dashboard">Go to Dashboard</Link>
+              </Button>
             ) : (
-              <Menu className="h-5 w-5" aria-hidden />
+              <>
+                {/* Hidden on the smallest screens: the sign-up path matters more than the
+                  log-in path there, and the mobile panel below still offers both. */}
+                <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
+                  <Link to="/login">Log in</Link>
+                </Button>
+                <Button asChild size="sm">
+                  <Link to="/signup">Get Started</Link>
+                </Button>
+              </>
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={() => setOpen((value) => !value)}
+              aria-label={open ? "Close menu" : "Open menu"}
+              aria-expanded={open}
+              aria-controls="landing-nav-menu"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
+            >
+              {open ? (
+                <X className="h-5 w-5" aria-hidden />
+              ) : (
+                <Menu className="h-5 w-5" aria-hidden />
+              )}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -158,46 +167,45 @@ export function LandingNav() {
         hidden={!open}
         className="border-t border-outline-variant bg-background lg:hidden"
       >
-        <nav
-          aria-label="Page sections"
-          className="mx-auto flex w-full max-w-6xl flex-col px-5 py-3 md:px-8"
-        >
-          {NAV_SECTIONS.map((section) => (
-            <AnchorLink
-              key={section.id}
-              to={section.id}
-              onNavigate={close}
-              current={active === section.id}
-              className={cn(
-                "border-b border-outline-variant/60 px-1 py-3 text-sm last:border-b-0",
-                // A left rule rather than the desktop underline: these rows already
-                // carry bottom borders as separators, so a second horizontal line
-                // would read as one of them rather than as a marker.
-                active === section.id
-                  ? "relative text-on-surface before:absolute before:inset-y-2 before:-left-2 before:w-px before:bg-primary"
-                  : "text-on-surface-variant hover:text-on-surface",
-              )}
-            >
-              {section.label}
-            </AnchorLink>
-          ))}
-        </nav>
+        <div className="px-5 md:px-8">
+          <nav aria-label="Page sections" className="mx-auto flex w-full max-w-6xl flex-col py-3">
+            {NAV_SECTIONS.map((section) => (
+              <AnchorLink
+                key={section.id}
+                to={section.id}
+                onNavigate={close}
+                current={active === section.id}
+                className={cn(
+                  "border-b border-outline-variant/60 px-1 py-3 text-sm last:border-b-0",
+                  // A left rule rather than the desktop underline: these rows already
+                  // carry bottom borders as separators, so a second horizontal line
+                  // would read as one of them rather than as a marker.
+                  active === section.id
+                    ? "relative text-on-surface before:absolute before:inset-y-2 before:-left-2 before:w-px before:bg-primary"
+                    : "text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                {section.label}
+              </AnchorLink>
+            ))}
+          </nav>
 
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-5 pb-4 md:px-8">
-          {user ? (
-            <Button asChild onClick={close}>
-              <Link to="/dashboard">Go to Dashboard</Link>
-            </Button>
-          ) : (
-            <>
-              <Button asChild variant="outline" onClick={close}>
-                <Link to="/login">Log in</Link>
-              </Button>
+          <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 pb-4">
+            {user ? (
               <Button asChild onClick={close}>
-                <Link to="/signup">Get Started</Link>
+                <Link to="/dashboard">Go to Dashboard</Link>
               </Button>
-            </>
-          )}
+            ) : (
+              <>
+                <Button asChild variant="outline" onClick={close}>
+                  <Link to="/login">Log in</Link>
+                </Button>
+                <Button asChild onClick={close}>
+                  <Link to="/signup">Get Started</Link>
+                </Button>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </header>
