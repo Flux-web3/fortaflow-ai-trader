@@ -191,7 +191,7 @@ function StressTestPage() {
     );
   }
 
-  // The run exists, but three kinds of baseline cannot carry a verdict — and all three
+  // The run exists, but four kinds of baseline cannot carry a verdict — and all four
   // otherwise render as "Overfit Risk", 0 / 100. Checked before anything below reads
   // `data.band` or `data.robustnessScore`, because those are the values that are wrong.
   const readiness = stressReadiness(data.baseline);

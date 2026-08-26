@@ -20,6 +20,7 @@ import { DrawdownChart, EquityCurveChart, RDistributionChart } from "@/component
 import { ProvenanceUnavailable, RunProvenance } from "@/components/backtest/RunProvenance";
 import { TradeChartPanel } from "@/components/backtest/TradeChartPanel";
 import { backtestService } from "@/lib/services";
+import { runIntegrityNotices, type RunNotice } from "@/lib/backtest/runIntegrity";
 import { count, currency, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -55,6 +56,69 @@ const MEANINGFUL_SAMPLE = 30;
  * the point, not a local reimplementation of it.
  */
 const expectancyR = (value: number) => rMultiple(value, { digits: 2 });
+
+/**
+ * What each integrity notice says, and how loudly.
+ *
+ * The result stays on screen under all of them, which is a deliberate difference from the
+ * stress-test page's guards. There the numbers were arithmetic on a denominator that did not
+ * exist, so showing them was showing nothing. Here the metrics are the engine's own output,
+ * computed in full before the first write and correct about the run it performed — what is in
+ * doubt is whether the record of that run survived being saved. Withholding a correct equity
+ * curve because its trade log came back short would destroy the only copy the trader has. So
+ * each notice names which part not to trust and leaves the rest legible.
+ *
+ * The copy names the sections rather than pointing at them ("the headline metrics", not "the
+ * figures above"), because the banners sit between the header and the metric grid and every
+ * section they qualify is below them.
+ */
+function runNoticeCopy(notice: RunNotice): { title: string; body: string; tone: NoticeTone } {
+  switch (notice.kind) {
+    case "unfinished":
+      return {
+        tone: "warning",
+        title: `This run is still recorded as ${notice.status}, and nothing is going to finish it.`,
+        body:
+          "A backtest is replayed inside the request that asked for it — there is no queue and no " +
+          "worker, so a run left at this status was abandoned rather than left in progress. The " +
+          "engine had already finished when this row was written, so the headline metrics are its " +
+          "real output; what is unproven is whether the writes after that one landed. Run it " +
+          "again if you need a record you can rely on.",
+      };
+    case "failed":
+      return {
+        tone: "failed",
+        title: "This run failed while saving.",
+        body:
+          "The strategy was replayed and the headline metrics came out of that replay, but a " +
+          "write failure was recorded afterwards, so part of the run is not on file. Read the " +
+          "trade log and the chart as incomplete rather than as what the strategy did.",
+      };
+    case "trade-count-mismatch": {
+      const gap = Math.abs(notice.expected - notice.saved);
+      const missing = notice.saved < notice.expected;
+      return {
+        tone: "failed",
+        title: missing
+          ? `${count(gap)} of this run's ${count(notice.expected)} trades are not on file.`
+          : `The trade log holds ${count(gap)} more trades than this run's metrics counted.`,
+        body:
+          `The headline metrics were computed by the engine across ${count(notice.expected)} ` +
+          `trades. The trade log, the chart and the R-multiple distribution are drawn from the ` +
+          `${count(notice.saved)} that came back from storage. Each is accurate about its own ` +
+          `source, which is why they disagree — and it means this run cannot be reproduced from ` +
+          `what was saved.`,
+      };
+    }
+  }
+}
+
+/** Severity is carried by colour as well as by wording, so it survives being skim-read. */
+type NoticeTone = "warning" | "failed";
+const noticeTone: Record<NoticeTone, { border: string; icon: string }> = {
+  warning: { border: "border-warning", icon: "text-warning" },
+  failed: { border: "border-destructive", icon: "text-destructive" },
+};
 
 function BacktestDetail() {
   const { backtestId } = Route.useParams();
@@ -116,6 +180,11 @@ function BacktestDetail() {
   const d = data.diagnostics;
   const thinSample = m.totalTrades < MEANINGFUL_SAMPLE;
 
+  // Whether this row is a trustworthy record of the run it describes. Two independent things
+  // can be wrong — the write sequence and the saved trade log — so this is a list, and it is
+  // rendered above the metric grid because it changes how to read everything in it.
+  const notices = runIntegrityNotices(data);
+
   // Skipped rules change what every other number on the page means, so the panel
   // explaining them goes above the charts when there are any. With nothing skipped
   // it is reference material and belongs after the result.
@@ -170,6 +239,41 @@ function BacktestDetail() {
             </div>
           </div>
         </Panel>
+
+        {notices.length ? (
+          <div className="flex flex-col gap-3">
+            {notices.map((notice) => {
+              const copy = runNoticeCopy(notice);
+              const tone = noticeTone[copy.tone];
+              return (
+                <div
+                  key={notice.kind}
+                  className={cn(
+                    "flex items-start gap-3 rounded-lg border bg-surface-container-high p-4",
+                    tone.border,
+                  )}
+                >
+                  <TriangleAlert className={cn("mt-0.5 h-4 w-4 shrink-0", tone.icon)} />
+                  <p className="type-value text-on-surface-variant">
+                    <span className="font-semibold text-on-surface">{copy.title}</span> {copy.body}
+                  </p>
+                </div>
+              );
+            })}
+            {/*
+              One action for the stack rather than one per banner. Every notice here has the
+              same remedy — run the test again — and repeating the button would imply the two
+              problems could be fixed separately.
+            */}
+            <div>
+              <Button asChild size="sm" variant="outline">
+                <Link to="/backtests/new">
+                  <RotateCcw className="h-4 w-4" /> Run this test again
+                </Link>
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {/*
           Trade count sits in the headline row rather than only in the Metrics panel below.
