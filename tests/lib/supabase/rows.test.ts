@@ -1,5 +1,5 @@
 /**
- * `src/lib/supabase/rows.ts` — the backtest trade mapping, across migration 0011.
+ * `src/lib/supabase/rows.ts` — the row mappings whose difficulty is nullability.
  *
  * WHY THIS NEEDS TESTS
  * 0011 added four nullable columns, and nullable is the whole difficulty. A trade
@@ -9,6 +9,13 @@
  * both directions, and `exactOptionalPropertyTypes` is what makes that expressible —
  * `{ stopPrice: undefined }` is a different type from `{}`.
  *
+ * `toAlert` is here for the same reason with a worse failure mode. `alerts.last_checked_at`
+ * is null on every row in the database, because no alert evaluator exists; the mapper used
+ * to substitute `created_at`, so both alert screens printed "Last checked" followed by the
+ * moment the trader pressed save. That is not a formatting slip — it is the app claiming to
+ * be watching the market. The tests below pin the absence, and pin it against that exact
+ * substitution rather than against undefined in general.
+ *
  * Most of what follows therefore asserts an *absence*, which is the fragile direction:
  * a future change that helpfully defaulted a missing stop to 0 would break no assertion
  * phrased as "this value is correct". `toHaveProperty` is used rather than a value
@@ -16,19 +23,22 @@
  * when the key is missing and when it is present and undefined, and only one of those
  * survives a round trip through PostgREST.
  *
- * The last test is a compile-time guard rather than a runtime one: it builds a
- * `Required<BacktestTradeRow>` literal, so adding a field to the interface without
- * adding it to the select list stops this file compiling. That failure mode is
- * otherwise silent — the column is simply never fetched, arrives undefined, and the
- * value disappears with nothing to notice it.
+ * The column-list tests are compile-time guards rather than runtime ones: they build a
+ * `Required<…Row>` literal, so adding a field to the interface without adding it to the
+ * select list stops this file compiling. That failure mode is otherwise silent — the
+ * column is simply never fetched, arrives undefined, and the value disappears with
+ * nothing to notice it.
  */
 
 import { describe, expect, test } from "bun:test";
 
 import {
+  ALERT_COLUMNS,
   BACKTEST_TRADE_COLUMNS,
+  toAlert,
   toBacktestTrade,
   toBacktestTradeInserts,
+  type AlertRow,
   type BacktestTradeRow,
 } from "../../../src/lib/supabase/rows.ts";
 import type { BacktestTrade } from "../../../src/lib/types/index.ts";
@@ -203,6 +213,136 @@ describe("BACKTEST_TRADE_COLUMNS", () => {
     // a typo, which makes PostgREST reject the whole select, or dead weight.
     const known = new Set(Object.keys(storedRow()));
     for (const column of BACKTEST_TRADE_COLUMNS.split(",").map((entry) => entry.trim())) {
+      expect(known).toContain(column);
+    }
+  });
+});
+
+/**
+ * An alert as PostgREST returns it. Defaults are the state every row in the database is
+ * actually in: never checked, never triggered, every condition still pending.
+ */
+const alertRow = (overrides: Partial<AlertRow> = {}): AlertRow => ({
+  id: "alert-1",
+  user_id: "user-1",
+  strategy_id: "strategy-1",
+  strategy_name: "London sweep",
+  name: "London sweep watch",
+  instrument: "EUR/USD",
+  timeframe: "H1",
+  status: "active",
+  natural_language: "Price sweeps the Asia session low and RSI is above 40",
+  conditions: [
+    { id: "ac-0", label: "Price sweeps the Asia session low", state: "pending" },
+    { id: "ac-1", label: "RSI is above 40", state: "pending" },
+  ],
+  channels: ["in-app"],
+  created_at: "2026-08-20T09:14:00.000Z",
+  last_checked_at: null,
+  triggered_at: null,
+  strategies: { name: "London sweep" },
+  ...overrides,
+});
+
+describe("toAlert — last_checked_at", () => {
+  test("leaves lastCheckedAt absent when the column is null", () => {
+    const alert = toAlert(alertRow());
+    expect(alert).not.toHaveProperty("lastCheckedAt");
+  });
+
+  test("does not fall back to the creation time", () => {
+    // The regression this file exists for. `created_at` is populated on every row, so a
+    // `?? row.created_at` fallback type-checks, satisfies "lastCheckedAt is a string",
+    // and makes both alert screens report a check that never happened. Asserting the
+    // absence alone would not catch a future fallback onto some *other* timestamp, so
+    // this pins the specific value that was wrong — while confirming createdAt itself
+    // still arrives, which is what makes the substitution tempting.
+    const alert = toAlert(alertRow({ created_at: "2026-08-20T09:14:00.000Z" }));
+    expect(alert.createdAt).toBe("2026-08-20T09:14:00.000Z");
+    expect(alert.lastCheckedAt).not.toBe("2026-08-20T09:14:00.000Z");
+    expect(alert).not.toHaveProperty("lastCheckedAt");
+  });
+
+  test("passes the column through once something writes it", () => {
+    // No evaluator exists yet, so this path is unreachable in production today. It is
+    // tested because the absence above must not be implemented as a hardcoded drop: the
+    // day an evaluator lands, the value has to appear without touching the mapper.
+    const alert = toAlert(alertRow({ last_checked_at: "2026-08-26T21:00:00.000Z" }));
+    expect(alert.lastCheckedAt).toBe("2026-08-26T21:00:00.000Z");
+  });
+});
+
+describe("toAlert — the other nullable columns", () => {
+  test("leaves triggeredAt absent until the alert fires", () => {
+    expect(toAlert(alertRow())).not.toHaveProperty("triggeredAt");
+  });
+
+  test("reads triggeredAt when it is set", () => {
+    const alert = toAlert(alertRow({ triggered_at: "2026-08-25T13:05:00.000Z" }));
+    expect(alert.triggeredAt).toBe("2026-08-25T13:05:00.000Z");
+  });
+
+  test("drops strategyId when the strategy is gone", () => {
+    // Deliberate: the pages render their "view strategy" link off the presence of this
+    // key, and a link to a deleted row is worse than no link.
+    const alert = toAlert(alertRow({ strategy_id: null }));
+    expect(alert).not.toHaveProperty("strategyId");
+  });
+
+  test("prefers the joined strategy name over the denormalised copy", () => {
+    const alert = toAlert(alertRow({ strategy_name: "Stale name" }));
+    expect(alert.strategyName).toBe("London sweep");
+  });
+
+  test("falls back to the stored name when the join returns nothing", () => {
+    const alert = toAlert(alertRow({ strategies: null, strategy_name: "London sweep" }));
+    expect(alert.strategyName).toBe("London sweep");
+  });
+
+  test("leaves strategyName absent when the alert never had a strategy", () => {
+    const alert = toAlert(alertRow({ strategies: null, strategy_name: "", strategy_id: null }));
+    expect(alert).not.toHaveProperty("strategyName");
+  });
+});
+
+describe("toAlert — array columns", () => {
+  test("keeps the stored conditions and their pending state", () => {
+    const alert = toAlert(alertRow());
+    expect(alert.conditions).toHaveLength(2);
+    expect(alert.conditions.every((condition) => condition.state === "pending")).toBe(true);
+  });
+
+  test("substitutes an empty list rather than null conditions", () => {
+    // A null here would crash both screens on `.map` and `.length`. The column is
+    // `not null` in 0001, so this guards a wire-level surprise, not a schema one.
+    const alert = toAlert(alertRow({ conditions: null as unknown as AlertRow["conditions"] }));
+    expect(alert.conditions).toEqual([]);
+  });
+
+  test("defaults channels to in-app, matching the column default", () => {
+    const alert = toAlert(alertRow({ channels: null as unknown as AlertRow["channels"] }));
+    expect(alert.channels).toEqual(["in-app"]);
+  });
+});
+
+describe("ALERT_COLUMNS", () => {
+  test("asks for every column the row type declares", () => {
+    const complete: Required<AlertRow> = alertRow() as Required<AlertRow>;
+    const requested = ALERT_COLUMNS.split(",").map((column) =>
+      // `strategies (name)` is an embedded resource, not a column — the relation name is
+      // what the row type declares, so the projection is trimmed off before comparing.
+      column.trim().replace(/\s*\(.*$/, ""),
+    );
+    for (const column of Object.keys(complete)) {
+      expect(requested).toContain(column);
+    }
+  });
+
+  test("requests nothing it cannot map", () => {
+    const known = new Set(Object.keys(alertRow()));
+    for (const column of ALERT_COLUMNS.split(",").map((entry) =>
+      entry.trim().replace(/\s*\(.*$/, ""),
+    )) {
       expect(known).toContain(column);
     }
   });

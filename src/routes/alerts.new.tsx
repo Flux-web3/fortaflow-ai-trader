@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft, Bell, Wand2 } from "lucide-react";
+import { ArrowLeft, Check, ListChecks, Scissors, TriangleAlert } from "lucide-react";
 import { z } from "zod";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -30,10 +30,10 @@ export const Route = createFileRoute("/alerts/new")({
       {
         name: "description",
         content:
-          "Describe the setup you want to be notified about and FortaFlow tracks each condition until they all resolve.",
+          "Write out the setup you are waiting for and keep it as a list of conditions, one criterion at a time.",
       },
       { property: "og:title", content: "Create an alert — FortaFlow" },
-      { property: "og:description", content: "Condition-based alerts built from plain English." },
+      { property: "og:description", content: "Condition lists written in plain English." },
     ],
   }),
   component: NewAlert,
@@ -64,7 +64,7 @@ function NewAlert() {
       .map((p) => p.trim())
       .filter((p) => p.length > 4);
     if (!parts.length) {
-      toast.error("Describe the conditions you want tracked.");
+      toast.error("Describe the conditions in a sentence or two.");
       return;
     }
     setConditions(parts);
@@ -73,7 +73,7 @@ function NewAlert() {
 
   async function save() {
     if (!conditions.length) {
-      toast.error("Extract the conditions first.");
+      toast.error("Split the description into conditions first.");
       return;
     }
     setSaving(true);
@@ -87,7 +87,11 @@ function NewAlert() {
         conditions: conditions.map((label) => ({ label })),
         ...(strategy ? { strategyId: strategy.id, strategyName: strategy.name } : {}),
       });
-      toast.success("Alert created and now monitoring");
+      // "Alert created and now monitoring" was the wrong half of that sentence: the row
+      // is written, and nothing monitors it. Saying so here matters more than on either
+      // alert screen, because this is the moment the trader decides whether to keep
+      // watching the chart themselves.
+      toast.success("Alert saved. Nothing is monitoring it yet — keep watching the chart.");
       navigate({ to: "/alerts" });
     } finally {
       setSaving(false);
@@ -175,14 +179,19 @@ function NewAlert() {
               </div>
             </div>
             <Button onClick={extract} variant="outline" className="mt-5 w-full">
-              <Wand2 className="h-4 w-4" /> Extract conditions
+              <Scissors className="h-4 w-4" /> Split into conditions
             </Button>
           </Panel>
 
           <Panel>
+            {/* Was "Tracked conditions — Each one is monitored independently". Nothing
+                tracks or monitors them: `extract` is a text split, not a parser, and no
+                evaluator reads the saved rows. The subtitle now states the mechanism,
+                which also explains why re-wording the description is the way to change
+                the list — there is no per-condition editor and nothing to interpret. */}
             <PanelHeader
-              title="Tracked conditions"
-              subtitle="Each one is monitored independently"
+              title="Your conditions"
+              subtitle="Split on “and”, commas, semicolons and full stops"
             />
             {conditions.length ? (
               <div className="flex flex-col gap-3 pt-5">
@@ -199,15 +208,29 @@ function NewAlert() {
                     </li>
                   ))}
                 </ul>
+                {/* Before the button, not after it: the claim this corrects is the one the
+                    trader acts on, and a notice they read on the next screen has already
+                    cost them the decision it was meant to inform. */}
+                <div className="mt-2 flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
+                  <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                  <p className="type-value text-on-surface-variant">
+                    <span className="font-semibold text-on-surface">
+                      Saving this will not start a monitor.
+                    </span>{" "}
+                    FortaFlow has no alert evaluator yet, so nothing will check these conditions
+                    against price and no notification will be sent, on any channel. What you get is
+                    the list, written down beside the strategy it came from.
+                  </p>
+                </div>
                 <Button onClick={save} disabled={saving} className="mt-2">
-                  <Bell className="h-4 w-4" /> {saving ? "Creating…" : "Create alert"}
+                  <Check className="h-4 w-4" /> {saving ? "Saving…" : "Save alert"}
                 </Button>
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
-                <Bell className="h-6 w-6 text-on-surface-variant" />
+                <ListChecks className="h-6 w-6 text-on-surface-variant" />
                 <p className="max-w-xs text-[13px] text-on-surface-variant">
-                  Extracted conditions will show here with their live tracking state.
+                  Your conditions will show here, one per line, in the order you wrote them.
                 </p>
               </div>
             )}

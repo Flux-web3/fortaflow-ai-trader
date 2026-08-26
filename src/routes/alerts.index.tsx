@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Plus, Pause, Play } from "lucide-react";
+import { Plus, Pause, Play, TriangleAlert } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/panel";
 import { StatusPill } from "@/components/ui/status-pill";
@@ -20,12 +20,12 @@ export const Route = createFileRoute("/alerts/")({
       {
         name: "description",
         content:
-          "Condition-based trading alerts with live per-condition state, so you know exactly which criteria are still pending.",
+          "Write down the exact conditions that define your setup, one criterion at a time, and keep them beside the strategy they came from.",
       },
       { property: "og:title", content: "Alerts — FortaFlow" },
       {
         property: "og:description",
-        content: "Know exactly which setup conditions are met right now.",
+        content: "Write down the conditions that define your setup, criterion by criterion.",
       },
     ],
   }),
@@ -68,6 +68,26 @@ function AlertsPage() {
       }
     >
       <div className="flex flex-col gap-5">
+        {/*
+          Above the filters because it changes how to read every card below them,
+          including the "pending" state on every condition and the Active pill on
+          every alert. Shown unconditionally rather than only when the list is
+          non-empty: a trader arriving at an empty list is about to create an
+          alert, which is exactly when this matters most.
+        */}
+        <div className="flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+          <p className="type-value text-on-surface-variant">
+            <span className="font-semibold text-on-surface">
+              Alerts are saved but not yet monitored.
+            </span>{" "}
+            FortaFlow has no alert evaluator running, so no alert here is being checked against
+            price, every condition stays pending however the market moves, and no notification will
+            be sent. Treat these as a written record of what you intend to watch, and keep watching
+            it yourself.
+          </p>
+        </div>
+
         <div className="flex gap-2 overflow-x-auto">
           {filters.map((f) => (
             <button
@@ -137,7 +157,9 @@ function AlertsPage() {
                   <span className="min-w-0 truncate text-[11px] text-on-surface-variant">
                     {alert.triggeredAt
                       ? `Triggered ${dateTime(alert.triggeredAt)}`
-                      : `Last checked ${dateTime(alert.lastCheckedAt)}`}
+                      : alert.lastCheckedAt
+                        ? `Last checked ${dateTime(alert.lastCheckedAt)}`
+                        : `Saved ${dateTime(alert.createdAt)} · never checked`}
                   </span>
                   <Button
                     size="sm"
@@ -163,7 +185,8 @@ function AlertsPage() {
           <Panel className="py-16 text-center">
             <h3 className="font-display text-lg font-semibold text-on-surface">No alerts here</h3>
             <p className="mt-2 text-[13px] text-on-surface-variant">
-              Create a condition-based alert and FortaFlow will track each criterion for you.
+              Write down the conditions that define a setup and they stay here, criterion by
+              criterion, beside the strategy they came from.
             </p>
             <Button asChild className="mt-6">
               <Link to="/alerts/new">Create alert</Link>

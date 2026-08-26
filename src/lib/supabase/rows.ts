@@ -488,10 +488,11 @@ export function toAlert(row: AlertRow): Alert {
     timeframe: row.timeframe,
     status: row.status,
     createdAt: row.created_at,
-    // last_checked_at is nullable because nothing has evaluated the alert yet.
-    // The domain type requires a string, and "created, never checked" is most
-    // honestly rendered as the creation time.
-    lastCheckedAt: row.last_checked_at ?? row.created_at,
+    // Omitted while null rather than backfilled from created_at. Nothing evaluates alerts
+    // yet, so this column is null on every row, and substituting the creation time made
+    // both screens print "Last checked <the moment you saved it>". The domain type now
+    // allows the absence, which is the only value a trader cannot mistake for a check.
+    ...(row.last_checked_at === null ? {} : { lastCheckedAt: row.last_checked_at }),
     ...(row.triggered_at === null ? {} : { triggeredAt: row.triggered_at }),
     naturalLanguage: row.natural_language,
     conditions: row.conditions ?? [],

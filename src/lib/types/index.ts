@@ -430,10 +430,32 @@ export interface Alert {
   timeframe: Timeframe;
   status: AlertStatus;
   createdAt: string;
-  lastCheckedAt: string;
+  /**
+   * When something last evaluated this alert against price. ABSENT until something does.
+   *
+   * Optional rather than required, and the distinction is the whole point: no evaluator
+   * exists yet. `supabase/functions/` has broker, coach, connector, integrations and
+   * market-data, and none of them reads the `alerts` table, so `alerts.last_checked_at`
+   * is null on every row in the database.
+   *
+   * It was previously required, which forced the row mapper to substitute `created_at`,
+   * and both alert screens then printed "Last checked <the moment you saved it>" — an
+   * alert that has never been looked at, reporting a check. Rendering the creation time
+   * looked like the conservative choice and was in fact the only reading a trader could
+   * not distinguish from a working monitor. A missing value has no such reading.
+   */
+  lastCheckedAt?: string;
   triggeredAt?: string;
   naturalLanguage: string;
   conditions: AlertConditionState[];
+  /**
+   * Where a trigger would be delivered. Nothing delivers anything yet.
+   *
+   * Not collected anywhere: the new-alert form has no channel field, so this is whatever
+   * `alertService.create` writes. It wrote `["push", "in-app"]`, which the detail page
+   * rendered as the trader's own delivery configuration and promised to push through.
+   * There is no push registration, no email sender and no in-app inbox.
+   */
   channels: ("push" | "email" | "in-app")[];
 }
 

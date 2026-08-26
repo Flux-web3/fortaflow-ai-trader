@@ -10,10 +10,11 @@ import type { Alert, AlertStatus, Timeframe } from "@/lib/types";
  * restricts SELECT to the caller, and repeating the filter in the query would
  * suggest it is what provides the isolation.
  *
- * Nothing evaluates these yet: an alert is a stored intent, and last_checked_at
- * stays at its creation time until something is running the conditions. That is
- * a missing feature, not a broken read, and the list page shows the status the
- * row actually has rather than implying a monitor exists.
+ * Nothing evaluates these yet: an alert is a stored intent. There is no alert
+ * evaluator in supabase/functions (broker, coach, connector, integrations and
+ * market-data are the only ones), so last_checked_at is null on every row and
+ * every condition stays "pending" forever. Both alert screens say so plainly
+ * rather than rendering a monitor that does not exist.
  */
 
 function fail(action: string, error: PostgrestError): never {
@@ -77,7 +78,12 @@ export const alertService = {
               label: condition.label,
               state: "pending" as const,
             })),
-            channels: ["push", "in-app"],
+            // in-app only, which is also the column default. This wrote ["push", "in-app"],
+            // and the detail page rendered it back as the trader's delivery configuration
+            // and promised to push a notification through both. The form collects no
+            // channels, there is no push registration and there is no sender, so the widest
+            // honest claim is the one channel the app could in principle satisfy itself.
+            channels: ["in-app"],
           },
           userId,
         ),
