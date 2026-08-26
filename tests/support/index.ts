@@ -84,11 +84,25 @@ import { fakeTransport, type FakeTransport } from "./transport.ts";
  * virtual time as the transport's retries — without that, a test asserting "it
  * waited before the second call" has two unrelated notions of when.
  *
- * `credentials` is a plain record here rather than the `SecretRecord` that
- * `core/crypto.ts` hands the real adapter, because an adapter test should not have
- * to encrypt anything to run. What that costs is that the runtime redaction guard
- * is not exercised by adapter tests; it is covered directly in
- * `tests/functions/integrations/core/crypto.test.ts` instead.
+ * `credentials` is a plain record, and that is not a simplification of what
+ * production hands an adapter. `AdapterContext.credentials` is typed `Credentials`,
+ * which `core/adapter.ts:126` defines as `Record<string, string>`, and the sealed
+ * path arrives at the same shape — `openCredential` in `core/crypto.ts` returns
+ * `CredentialFields`, a `Readonly<Record<string, string>>`. An adapter therefore
+ * cannot tell a decrypted credential from this one, which is what lets an adapter
+ * test run without a keyring.
+ *
+ * What it does cost is that no adapter test travels through the encryption itself:
+ * `sealCredential`, `openCredential` and the key material they refuse are not
+ * reached from here. The path that does reach them is
+ * `tests/actions/connect-connector.test.ts`, which connects MetaTrader through the
+ * real `storeCredential` and asserts the stored ciphertext is not the plaintext it
+ * was given.
+ *
+ * (This paragraph previously named a `SecretRecord` type and a
+ * `tests/functions/integrations/core/crypto.test.ts` file as the mitigation.
+ * Neither has ever existed in this repository — which is the failure mode a comment
+ * naming a test has, and the reason the pointer above is to a file that does.)
  */
 export interface TestContext {
   transport: FakeTransport;

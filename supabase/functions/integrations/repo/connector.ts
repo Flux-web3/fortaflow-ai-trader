@@ -16,9 +16,14 @@
  * forbids both in every module under `integrations/` except three entry points. The
  * dependency between the two functions also already runs connector -> integrations
  * (`connector/pair.ts` imports `core/errors.ts`), so importing back would be a cycle
- * across a function boundary. `tests/security/connector-pairing.test.ts` pins this
- * implementation against the published SHA-256 test vectors, which is what keeps the two
- * copies interoperable: both agree with the standard, so both agree with each other.
+ * across a function boundary. `tests/security/connector-pairing.test.ts` closes that gap in
+ * two moves rather than one: it pins this copy against the published SHA-256 vectors, and it
+ * reads the other copy as text and requires the two declarations to be identical character
+ * for character. Only this side can be executed from a test — that is the whole reason the
+ * copy exists — so "both agree with the standard" is not a proof that is available here.
+ * Byte equality with a copy that is itself pinned to the standard is the stronger form
+ * anyway: it fails on a divergence in the hash, the encoding, the padding or the case, where
+ * equal digests on a handful of inputs would not.
  *
  * WHAT THIS MODULE WILL NOT RETURN
  * No function here returns `code_hash` or `token_hash`, and no return type has a field

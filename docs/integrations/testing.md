@@ -68,7 +68,7 @@ it rolls back. Silence is success: each section ends with one `ok` notice.
 
 ## The layers, and what each one catches alone
 
-The suite has four layers. They are not redundant: each catches a class of bug the others
+The suite has five layers. They are not redundant: each catches a class of bug the others
 are structurally incapable of seeing.
 
 **Architecture gates** — `tests/architecture/testability.test.ts`. These read the source
@@ -97,7 +97,33 @@ the unpredicted ones — quantities as decimal strings so `a - b` concatenates, 
 timestamps landing a date in 1970, a `commission` field absent rather than zero on a rebated
 fill — and each is obvious in a real payload and invisible in a hand-written one.
 
-**Engine tests against the in-memory repository** — `tests/sync/**`. The sync engine's
+**Action tests through the real registry** — `tests/actions/**`. A mapper test and an engine
+test between them still leave the request path unasserted: what an action does with a body,
+which descriptor it resolves, what it refuses before writing anything, and what the row looks
+like once it has finished. `tests/actions/connect-connector.test.ts` is the first file at this
+layer and takes the auth kind whose shape is unlike the other five — MetaTrader's `connector`,
+which arrives as `credentials: {}` because the trader has nothing to type, the connector on
+their own machine being what will read the terminal. It runs against the real registry and the
+real adapter rather than a double, because that adapter's `verify()` returns a constant without
+touching the network, so a fake would have replaced the code under test with a restatement of
+the answer expected from it; the `fakeTransport` handed out anyway is asserted to have recorded
+nothing.
+
+Two habits from that file are worth copying. Every "this was allowed" assertion needs a paired
+"and it is still being checked" — an empty credential that connects proves nothing on its own,
+because a `checkCredentials` deleted outright would pass it, so the same empty credential is put
+to a provider that declares required fields and the refusal is required to name the field's
+label. And a constant an action does not read has to be asserted where it is produced:
+`connectAction` answers a hardcoded `verified: true` and never consults `VerifyResult.ok`, so
+the adapter's `verify()` is called directly in the same file. This is also the only layer that
+reaches the encryption — `storeCredential`, the keyring, and a sealed row asserted not to
+contain its own plaintext — since an adapter test is handed a plaintext credential record by
+design. That costs a `Deno.env` stand-in, installed at the top of the file and argued there:
+`config.ts` is one of the three modules rule 3.1 permits to read the environment, so the seam
+being stood in front of is the seam the architecture nominated rather than one worked around.
+
+**Engine tests against the in-memory repository** — `tests/sync/**` and `tests/reconcile/**`.
+The sync engine's
 interesting behaviour is almost entirely repetition: an overlapping window must upsert rather
 than duplicate, a resumed backfill must continue from the stored cursor, two concurrent
 worker ticks must not both claim the same job. Those are assertions about rows, not about
@@ -108,6 +134,13 @@ leave the double green about a table the engine no longer writes. Every port met
 `async` even though a map lookup is not, because `repo/db.ts` must satisfy the same
 interface; a synchronous port would be a seam existing only for the tests, which is the exact
 failure mode where the suite is green and the deployed code cannot be written against it.
+`tests/reconcile/**` sits at the same layer, over the module a trader consults when FortaFlow's
+numbers and the venue's disagree, and it is shaped around the second failure direction as much
+as the first: roughly half of it asserts that a discrepancy is *not* reported, because a
+reconciler that cries mismatch over a perfectly synced account gets muted, and a muted
+reconciler is not a reconciler. Its provider is a hand-built adapter whose capability list is
+the dial driving the skip behaviour — the clearest example in the suite of a fake adapter, and
+the one to read before writing another.
 
 **Tenancy, in two layers that cannot substitute for each other.** In the browser the
 publishable key means Postgres RLS is the only thing between one trader and another's rows,
@@ -131,6 +164,35 @@ that resolves to a real end user, so a service-role tick gets a 401. Today the o
 that reaches the tick is a trader's own browser polling while the page is open. The assertion
 is still worth keeping — the unscoped reach has to end at the queue before any scheduled
 caller could be let in.
+
+The TypeScript side of that is `tests/security/**`, three files with three different jobs.
+`tenancy.test.ts` reads `supabase/migrations/0008_integrations.sql` as text, which is the only
+way to assert that a policy exists on every table and *only* where intended without a database
+to run it against. `tenancy-boundary.test.ts` takes the other half — that the application layer
+never asks for another trader's rows and refuses to write across tenants — at the seam where
+the service-role key means nothing else is watching. `connector-pairing.test.ts` covers the
+surface the MetaTrader connector authenticates through, and is worth reading for what a tenancy
+assertion has to establish past the refusal itself: that another trader's row and a row that
+does not exist are refused *identically* — a connection id when minting a pairing code, a device
+id when revoking one — because a distinguishable "not yours" is an existence oracle over other
+traders' devices; that a refusal leaves no row behind and touches nothing of the other trader's;
+that the code is persisted only as a digest and reaches no log line, asserted by stringifying
+the stored row and requiring the plaintext not to appear anywhere in it; and that revoking is a
+revocation rather than a delete, and idempotent, so a second call does not rewrite when the
+first one happened.
+
+That file also carries the one assertion rule 3.1 makes impossible to write the obvious way.
+`sha256Hex` exists twice — in `repo/connector.ts` and in `connector/shared.ts` — because the
+second is not importable from the first, so a test cannot load both copies and compare their
+output. It closes that in two moves instead: the importable copy is pinned against the published
+FIPS 180-4 vectors, and the other copy is read off disk as text with the two function
+declarations required to be identical character for character. Byte equality with a copy that is
+itself pinned to the standard is the stronger form anyway — equal digests over a handful of
+inputs would survive a divergence in the encoding, the padding or the case, and this does not.
+The guard the pairing test needs for that to mean anything is the one worth copying if the
+pattern is ever reused: a test asserting two extracted strings are equal passes vacuously on
+`"" === ""` the moment a rename makes the extraction find nothing, so a separate assertion
+requires each extraction to have found a declaration at all.
 
 ## Writing a test for a new provider adapter
 

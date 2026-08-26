@@ -41,7 +41,14 @@
  * the bit count — the two are the same fact — and raising the bit count breaks the assertion
  * below. But it is a two-hop guard and worth saying so: a change to `CODE_LENGTH` that left
  * `PAIRING_CODE_BITS` at 60 would leave the server's own doc comments self-contradictory and
- * would slide past this test. Closing that last gap would mean exporting `CODE_LENGTH`.
+ * would slide past this test.
+ *
+ * That last hop is closed elsewhere, and without exporting anything.
+ * `tests/security/connector-pairing.test.ts` calls `generatePairingCode()` two hundred times
+ * and requires every result to match `/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{12}$/`, which pins the
+ * private constant by its output instead of by its name. Read the two together: this file
+ * says the client and the server agree on the number, that one says the server's number is
+ * twelve.
  *
  * IMPORTS ARE RELATIVE, WITH EXPLICIT `.ts`
  *

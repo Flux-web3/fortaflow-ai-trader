@@ -150,9 +150,11 @@ export class MetaTraderAdapter implements ProviderAdapter {
    * `ok: false` was the tempting answer — nothing has paired yet, so nothing can be read
    * yet. It is the wrong one, because `ok` does not mean what it would need to mean here.
    * Neither caller reads it: `connectAction` answers a hardcoded `verified: true` and stores
-   * the row as `pending`, and the `verify` action writes `status: "connected"` whenever this
-   * method returns without throwing. So `ok: false` would not have shown the trader anything
-   * — it would have been a field nobody consults, dressed as a state.
+   * the row as `connected` — `persist` inserts `pending`, seals the credential, writes the
+   * accounts and promotes the row at the end, and this provider reaches that promotion having
+   * written no accounts at all — and the `verify` action writes `status: "connected"` whenever
+   * this method returns without throwing. So `ok: false` would not have shown the trader
+   * anything — it would have been a field nobody consults, dressed as a state.
    *
    * The state it wanted to express is real, and it lives somewhere else. Whether a connector
    * is paired, running and reporting is device liveness, it changes without anyone
