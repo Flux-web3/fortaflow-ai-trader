@@ -38,8 +38,10 @@ import {
   toAlert,
   toBacktestTrade,
   toBacktestTradeInserts,
+  toBrokerConnection,
   type AlertRow,
   type BacktestTradeRow,
+  type BrokerConnectionRow,
 } from "../../../src/lib/supabase/rows.ts";
 import type { BacktestTrade } from "../../../src/lib/types/index.ts";
 
@@ -345,5 +347,64 @@ describe("ALERT_COLUMNS", () => {
     )) {
       expect(known).toContain(column);
     }
+  });
+});
+
+/**
+ * `toBrokerConnection` is where provider text becomes something a screen will draw.
+ *
+ * `last_error` is the one field on this row that MetaApi writes the wording of, and
+ * `BrokerConnection.lastError` is documented as "a sentence for the user". Those two
+ * facts were in conflict in production: a sync failure stored the provider's message
+ * verbatim, and a card on /accounts drew it with our own account uuid and a transaction
+ * id still in it. Three separate components render this string; scrubbing at the mapper
+ * is what makes a fourth unable to reintroduce the leak, so the assertion belongs here
+ * rather than in any one of them.
+ */
+const connectionRow = (overrides: Partial<BrokerConnectionRow> = {}): BrokerConnectionRow => ({
+  id: "conn-1",
+  platform: "mt5",
+  label: "RoboForex-ECN 67208100",
+  account_login: "67208100",
+  server: "RoboForex-ECN",
+  is_live: false,
+  status: "error",
+  broker_name: "RoboForex",
+  currency: "USD",
+  balance: "10000.00",
+  equity: "10000.00",
+  leverage: 100,
+  last_synced_at: null,
+  last_error: "",
+  synced_trades: 0,
+  created_at: "2026-08-29T09:00:00.000Z",
+  ...overrides,
+});
+
+describe("toBrokerConnection", () => {
+  test("strips the ids the provider quoted back at us", () => {
+    const connection = toBrokerConnection(
+      connectionRow({
+        last_error:
+          "It seems like the account 5d53f294-24da-4618-bd53-2c9b9142f7cd is not connected to broker yet, please retry in a few minutes. (f691bd5df8384874a7367d9364e26cbd)",
+      }),
+    );
+
+    expect(connection.lastError).not.toContain("5d53f294");
+    expect(connection.lastError).not.toContain("f691bd5d");
+    expect(connection.lastError).toBe(
+      "It seems like the account is not connected to broker yet, please retry in a few minutes.",
+    );
+  });
+
+  test("an error with nothing to hide is unchanged", () => {
+    const stored = "The broker rejected the password for this account.";
+    expect(toBrokerConnection(connectionRow({ last_error: stored })).lastError).toBe(stored);
+  });
+
+  test("a healthy connection still reports no error", () => {
+    // The scrubber trims, so a column that is empty must not become anything else — the
+    // card decides whether to draw the warning box on this string being falsy.
+    expect(toBrokerConnection(connectionRow()).lastError).toBe("");
   });
 });

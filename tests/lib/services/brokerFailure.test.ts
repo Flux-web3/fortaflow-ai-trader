@@ -36,6 +36,7 @@ import {
   asBrokerConnectError,
   BrokerConnectError,
   describeBrokerFailure,
+  scrubProviderIds,
 } from "../../../src/lib/services/brokerFailure.ts";
 
 /** The exact message production returned. Do not tidy it up. */
@@ -296,6 +297,42 @@ describe("what never reaches a trader", () => {
       mt5,
     );
     expect(failure.message).not.toContain("0123456789abcdef");
+  });
+
+  /**
+   * The scrubber is tested directly as well as through the classifier, because the leak
+   * that reached production did not come through the classifier at all. A *sync* failure
+   * is written to `broker_connections.last_error` and drawn from the row, so
+   * `describeBrokerFailure` never sees it; `toBrokerConnection` calls this function
+   * instead. Both ids below are the ones a card on /accounts actually displayed.
+   *
+   * The clause between them is paraphrased — what is pinned here is that neither id
+   * survives and that removing them leaves a readable sentence, not the provider's
+   * wording, which is theirs to change.
+   */
+  const productionLeak =
+    "It seems like the account 5d53f294-24da-4618-bd53-2c9b9142f7cd is not connected to broker yet, please retry in a few minutes. (f691bd5df8384874a7367d9364e26cbd)";
+
+  test("the ids production leaked do not survive the scrubber", () => {
+    const cleaned = scrubProviderIds(productionLeak);
+
+    expect(cleaned).not.toContain("5d53f294");
+    expect(cleaned).not.toContain("f691bd5d");
+  });
+
+  test("removing an id does not leave a hole where it was", () => {
+    const cleaned = scrubProviderIds(productionLeak);
+
+    // A gap-toothed sentence reads as a bug of its own, so the seams are pinned too: no
+    // double space where the uuid was, and no bare "()" where the transaction id was.
+    expect(cleaned).toBe(
+      "It seems like the account is not connected to broker yet, please retry in a few minutes.",
+    );
+  });
+
+  test("text with nothing to hide is returned as it came", () => {
+    const clean = "The broker rejected the password for account 67208100.";
+    expect(scrubProviderIds(clean)).toBe(clean);
   });
 });
 

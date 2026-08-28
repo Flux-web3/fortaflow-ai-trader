@@ -153,8 +153,17 @@ const serverNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
  * The provider quotes account ids back in some messages, and a trader reading
  * "(3b89e0f2-…)" learns only that something internal leaked. Transaction ids are bare
  * 32-character hex and get the same treatment.
+ *
+ * Exported because a connection attempt is not the only way provider text reaches a
+ * screen. A *sync* failure is stored on the connection row and rendered from there, and
+ * that path never passes through this file — which is how a card on /accounts came to
+ * display "It seems like the account 5d53f294-24da-4618-bd53-2c9b9142f7cd is not
+ * connected to broker yet … (f691bd5df8384874a7367d9364e26cbd)", both ids intact. So
+ * `toBrokerConnection` applies this at the point the row becomes a domain object, which
+ * covers every present and future render site rather than the two that existed. The raw
+ * text stays in the database column for whoever is debugging it.
  */
-function scrubIds(text: string): string {
+export function scrubProviderIds(text: string): string {
   return text
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "")
     .replace(/\b[0-9a-f]{32}\b/gi, "")
@@ -282,7 +291,7 @@ export function describeBrokerFailure(
   raw: string,
   context: BrokerFailureContext = {},
 ): BrokerFailure {
-  const providerMessage = scrubIds(raw);
+  const providerMessage = scrubProviderIds(raw);
   const suggestedServers = parseSuggestedServers(raw);
   const kind = classifyKind(raw, suggestedServers.length > 0);
 

@@ -27,6 +27,7 @@ import type {
   Timeframe,
   TradeOutcome,
 } from "../types";
+import { scrubProviderIds } from "../services/brokerFailure";
 
 /**
  * Translation layer between Postgres rows and the domain types in @/lib/types.
@@ -687,7 +688,12 @@ export function toBrokerConnection(row: BrokerConnectionRow): BrokerConnection {
     equity: money(row.equity),
     leverage: row.leverage,
     lastSyncedAt: row.last_synced_at,
-    lastError: row.last_error,
+    // Scrubbed here rather than at each place it is drawn, because `lastError` is typed
+    // as "a sentence for the user" and arrives as whatever the provider said — MetaApi
+    // quotes our own account id and a transaction id back inside it. Three surfaces
+    // render this string and none of them scrubbed it; doing it at the boundary means a
+    // fourth cannot reintroduce the leak. The column keeps the unedited text.
+    lastError: scrubProviderIds(row.last_error),
     syncedTrades: num(row.synced_trades),
     createdAt: row.created_at,
   };
