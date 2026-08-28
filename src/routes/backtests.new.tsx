@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/select";
 import { CostPreview } from "@/components/backtest/CostPreview";
 import { RunStages, type RunStage } from "@/components/backtest/RunStages";
-import { backtestService, strategyService } from "@/lib/services";
+import { backtestService, profileService, strategyService } from "@/lib/services";
 import { marketDataService } from "@/lib/services/marketDataService";
 import { invalidateAfterBacktestRun } from "@/lib/queryInvalidation";
 import { count, shortDate } from "@/lib/format";
@@ -115,6 +115,19 @@ const MAX_CAPITAL = 999_999_999_999.99;
 
 /** Above this, risk per trade is aggressive enough to be worth saying out loud. */
 const AGGRESSIVE_RISK_PCT = 5;
+
+/**
+ * What the two account fields open at before the profile has been read.
+ *
+ * Named rather than inlined because the seeding below compares against them: the
+ * trader's own figures are applied only while a field still holds one of these, so a
+ * number they have already typed is never overwritten by a query that resolves a
+ * moment later. `RISK_FALLBACK` deliberately equals `DEFAULT_RISK_PCT` in
+ * profileService — a trader with no stored preference should see the same 1% either
+ * way, rather than one number before the query and another after it.
+ */
+const CAPITAL_FALLBACK = "100000";
+const RISK_FALLBACK = "1";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -264,8 +277,43 @@ function NewBacktest() {
   const [timeframe, setTimeframe] = useState<Timeframe>("H1");
   const [periodStart, setPeriodStart] = useState("2024-01-01");
   const [periodEnd, setPeriodEnd] = useState("2025-01-01");
-  const [initialCapital, setInitialCapital] = useState("100000");
-  const [riskPerTradePct, setRiskPerTradePct] = useState("1");
+  /**
+   * The trader's own balance and risk, which the profile already held and nothing read.
+   *
+   * `profiles.starting_equity` is what Settings collects and what every cash figure on the
+   * dashboard is measured against; `profiles.risk_pct` is what onboarding asks for. Both were
+   * ignored here, so somebody who told FortaFlow they trade a $4,000 account at 0.5% got this
+   * form pre-filled with $100,000 at 1% and a result page quoting profit in dollars that were
+   * never theirs. The percentages would survive the mismatch; nothing denominated in currency
+   * would.
+   *
+   * One query for two reads because they are two columns of the same profiles row, and
+   * separate queries would mean two loading states feeding one seeding decision.
+   *
+   * `startingEquityState` rather than `startingEquity`: the column has been nullable since
+   * migration 0013 so that "never set" is representable, and the plain accessor substitutes
+   * DEFAULT_STARTING_EQUITY for the null. That constant is fine as a divisor and wrong here —
+   * seeding 10,000 into a field labelled "Starting balance" presents a placeholder as the
+   * trader's own figure, which is exactly what the `isSet` flag exists to prevent. Capital is
+   * therefore left at the form default when nobody has set a balance, and the hint under the
+   * field only appears when the number really did come from the profile.
+   */
+  const { data: profileDefaults } = useQuery({
+    queryKey: ["backtest-form-defaults"],
+    queryFn: async () => {
+      const [preferences, equity] = await Promise.all([
+        profileService.preferences(),
+        profileService.startingEquityState(),
+      ]);
+      return {
+        riskPct: preferences.riskPct,
+        ...(equity.isSet ? { capital: equity.value } : {}),
+      };
+    },
+  });
+
+  const [initialCapital, setInitialCapital] = useState(CAPITAL_FALLBACK);
+  const [riskPerTradePct, setRiskPerTradePct] = useState(RISK_FALLBACK);
 
   const selectedStrategy = strategies?.find((entry) => entry.id === strategyId);
 
@@ -293,6 +341,53 @@ function NewBacktest() {
       setRiskPerTradePct(String(selectedStrategy.risk.riskPerTradePct));
     }
   }
+
+  /**
+   * The profile seeds the same two fields, once, and always loses a contest.
+   *
+   * Same render-time technique and the same reason as above. The precedence is the point:
+   * a strategy's declared risk is the number its saved results were produced at, so it
+   * outranks a global preference, and the guard is `!selectedStrategy` rather than a check on
+   * the seeded value. Both blocks run in one render pass, where `riskPerTradePct` still holds
+   * its pre-update value, so comparing against the fallback would let this block fire in the
+   * very render the strategy block seeds and queue the later — losing — write. Asking whether
+   * a strategy is selected at all cannot race. When a strategy arrives after this has already
+   * seeded, the block above overwrites it, which is the same ordering by a different route.
+   *
+   * The fallback comparisons protect the trader's typing: the profile row can resolve after
+   * they have started filling the form in, and a field they have touched must not be replaced.
+   * There is no id to compare against here as there is for strategies, because there is only
+   * ever one profile — hence the plain once-only flag.
+   */
+  const [profileSeeded, setProfileSeeded] = useState(false);
+  if (profileDefaults && !profileSeeded) {
+    setProfileSeeded(true);
+    if (profileDefaults.capital !== undefined && initialCapital === CAPITAL_FALLBACK) {
+      setInitialCapital(String(profileDefaults.capital));
+    }
+    if (!selectedStrategy && riskPerTradePct === RISK_FALLBACK) {
+      setRiskPerTradePct(String(profileDefaults.riskPct));
+    }
+  }
+
+  /**
+   * Where each seeded number came from, said under the field it landed in.
+   *
+   * Derived from the value on screen rather than from whether a seed fired, so a hint never
+   * outlives the number it describes: type over a seeded field and the note goes, and a
+   * profile balance that happens to equal the form default is still attributed correctly.
+   */
+  const capitalFromProfile =
+    profileDefaults?.capital !== undefined && initialCapital === String(profileDefaults.capital);
+  const riskFromStrategy =
+    selectedStrategy !== undefined &&
+    riskPerTradePct === String(selectedStrategy.risk.riskPerTradePct);
+  const riskSource =
+    riskFromStrategy && selectedStrategy
+      ? `${selectedStrategy.name} declares this risk — it is what its saved results were run at.`
+      : profileDefaults !== undefined && riskPerTradePct === String(profileDefaults.riskPct)
+        ? "Your default risk. A strategy that declares its own replaces it."
+        : undefined;
 
   const [errors, setErrors] = useState<FieldErrors>({});
   const [running, setRunning] = useState(false);
@@ -587,9 +682,17 @@ function NewBacktest() {
                   onChange={(e) => setInitialCapital(e.target.value)}
                   className={invalidStyles}
                   aria-invalid={Boolean(errors.initialCapital)}
-                  aria-describedby={describedBy("initialCapital")}
+                  aria-describedby={describedBy(
+                    "initialCapital",
+                    capitalFromProfile && "initialCapital-source",
+                  )}
                 />
                 <FieldError id="initialCapital-error" message={errors.initialCapital} />
+                {capitalFromProfile && !errors.initialCapital ? (
+                  <p id="initialCapital-source" className="type-meta text-on-surface-variant">
+                    Your balance from Settings. Editing it here only changes this run.
+                  </p>
+                ) : null}
               </div>
 
               <div className="flex flex-col gap-2">
@@ -610,10 +713,16 @@ function NewBacktest() {
                   aria-invalid={Boolean(errors.riskPerTradePct)}
                   aria-describedby={describedBy(
                     "riskPerTradePct",
+                    riskSource && "riskPerTradePct-source",
                     riskIsAggressive && "riskPerTradePct-caution",
                   )}
                 />
                 <FieldError id="riskPerTradePct-error" message={errors.riskPerTradePct} />
+                {riskSource && !errors.riskPerTradePct ? (
+                  <p id="riskPerTradePct-source" className="type-meta text-on-surface-variant">
+                    {riskSource}
+                  </p>
+                ) : null}
                 {riskIsAggressive && !errors.riskPerTradePct ? (
                   /* A caution, not a rejection. The engine will run it and the arithmetic
                      is sound; it is the trader's risk appetite, and telling them what it
