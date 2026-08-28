@@ -782,8 +782,15 @@ The gate is human review, not money.
 
 So the cTrader button cannot work before Spotware replies. Nothing in this repo
 can shorten that wait, and the app is honest about it: while `CTRADER_CLIENT_ID`
-is unset, `/accounts` hides the cTrader option instead of offering a button that
-fails.
+or `CTRADER_CLIENT_SECRET` is unset, `/accounts` shows the cTrader chip disabled
+with the reason next to it — "not set up on this FortaFlow deployment yet, so
+connecting would fail. Nothing you can fix from here" — and the _Authorise with
+cTrader_ button is disabled on the same condition.
+
+It does not _hide_ the option, which this file claimed until 2026-08-29. Hiding
+it would make our missing configuration look like cTrader being unsupported,
+which is the reasoning `ProviderPicker` already records for the newer section on
+the same page. Shown, disabled, with the reason.
 
 The requested scope is `accounts`, which is view-only — cTrader itself refuses
 order placement on a token issued for it. Traders type no password into FortaFlow

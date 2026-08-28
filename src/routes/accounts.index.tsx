@@ -62,17 +62,24 @@ const platforms: BrokerPlatform[] = ["mt5", "mt4", "ctrader"];
 /**
  * Ties a greyed-out chip to the sentence that explains it. A dimmed control with no stated
  * reason is a dead end, and dimming is invisible to anyone not reading the pixels.
+ *
+ * Two ids because there are two unrelated reasons a chip can be dark, and one sentence
+ * covering both would be wrong about whichever chip it was not describing. cTrader is the
+ * case that forced the split: it is a platform FortaFlow supports, dimmed because this
+ * deployment has no cTrader credentials, and it used to be dimmed with no description at
+ * all — the only note on the page was wired to the product-level refusal, so a trader saw
+ * cTrader greyed out directly above a sentence calling cTrader supported.
  */
 const unsupportedNoteId = "platform-unsupported-note";
+const unconfiguredNoteId = "platform-unconfigured-note";
 
 /**
- * Both lists are derived from `connectablePlatforms` rather than written out, so the sentence
- * on screen cannot drift from what `brokerService.connectMt` will actually accept.
+ * Derived from `connectablePlatforms` rather than written out, so the sentence on screen
+ * cannot drift from what `brokerService.connectMt` will actually accept.
  */
 const unsupportedLabels = platforms
   .filter((option) => !isConnectablePlatform(option))
   .map((option) => platformLabels[option]);
-const supportedLabels = connectablePlatforms.map((option) => platformLabels[option]);
 
 /** Where cTrader sends the user back to. Must match the app's registered redirect URI. */
 const ctraderRedirect = () => `${window.location.origin}/accounts/callback`;
@@ -119,6 +126,34 @@ function AccountsPage() {
 
   const isMt = platform !== "ctrader";
   const formReady = form.login.trim() && form.password && form.server.trim();
+
+  /**
+   * Whether this deployment holds the secrets a platform needs. Separate question from
+   * whether FortaFlow supports the platform at all, and `providers` cannot answer the
+   * second one — its single `mt` flag covers MetaTrader as a whole and cannot tell MT4
+   * from MT5.
+   *
+   * An unresolved query counts as provisioned on purpose. Defaulting to "not set up"
+   * would dim every chip for as long as the request takes and then blame a configuration
+   * problem we had not finished asking about.
+   */
+  const isProvisioned = (option: BrokerPlatform) =>
+    option === "ctrader" ? providers.data?.ctrader !== false : providers.data?.mt !== false;
+
+  /**
+   * The two halves of `connectablePlatforms`, split by what this deployment can actually
+   * do today. Naming a platform as supported while its chip is dark is what the split
+   * exists to prevent, and it also disarms the same trap on the MetaTrader side: when
+   * `METAAPI_TOKEN` is eventually retired in favour of the native connector, `mt` flips
+   * false and both MetaTrader chips go dark — the sentence below stops calling them
+   * supported at the same moment, rather than continuing to advertise them.
+   */
+  const connectableLabels = connectablePlatforms
+    .filter((option) => isProvisioned(option))
+    .map((option) => platformLabels[option]);
+  const unconfiguredLabels = connectablePlatforms
+    .filter((option) => !isProvisioned(option))
+    .map((option) => platformLabels[option]);
 
   async function connectMt() {
     if (!formReady || busy) return;
@@ -213,10 +248,7 @@ function AccountsPage() {
               // `mt` flag cannot separate MT4 from MT5. `isConnectablePlatform` is the product
               // answer and does not vary by environment — which is what makes MT4 unavailable
               // even on a deployment that does hold the MetaTrader secrets.
-              const provisioned =
-                option === "ctrader"
-                  ? providers.data?.ctrader !== false
-                  : providers.data?.mt !== false;
+              const provisioned = isProvisioned(option);
               const supported = isConnectablePlatform(option);
               const available = provisioned && supported;
               return (
@@ -229,10 +261,13 @@ function AccountsPage() {
                   // it is still only a courtesy — the service refuses independently.
                   disabled={!available}
                   // A disabled button leaves the tab order but stays in the accessibility
-                  // tree, so this is what carries the reason to a screen reader. Only the
-                  // product-level refusal gets a description: a missing deployment secret is
-                  // an ops condition, not something to explain to a trader.
-                  aria-describedby={supported ? undefined : unsupportedNoteId}
+                  // tree, so this is what carries the reason to a screen reader. Whichever
+                  // of the two sentences is actually about this chip: a missing deployment
+                  // secret used to be treated as ops-only and left undescribed, which meant
+                  // the cTrader chip announced itself as unavailable with no reason given.
+                  aria-describedby={
+                    !supported ? unsupportedNoteId : provisioned ? undefined : unconfiguredNoteId
+                  }
                   aria-pressed={platform === option}
                   className={cn(
                     "inline-flex min-h-11 shrink-0 items-center rounded-full border px-4 type-meta transition-colors",
@@ -258,9 +293,20 @@ function AccountsPage() {
 
           {unsupportedLabels.length > 0 ? (
             <p id={unsupportedNoteId} className="mt-2 type-meta text-on-surface-variant">
-              {unsupportedLabels.join(" and ")} cannot be connected yet —{" "}
-              {supportedLabels.join(" and ")} {supportedLabels.length === 1 ? "is" : "are"}{" "}
-              supported today.
+              {unsupportedLabels.join(" and ")} cannot be connected yet
+              {connectableLabels.length > 0
+                ? ` — ${connectableLabels.join(" and ")} ${
+                    connectableLabels.length === 1 ? "is" : "are"
+                  } supported today.`
+                : "."}
+            </p>
+          ) : null}
+
+          {unconfiguredLabels.length > 0 ? (
+            <p id={unconfiguredNoteId} className="mt-2 type-meta text-on-surface-variant">
+              {unconfiguredLabels.join(" and ")} {unconfiguredLabels.length === 1 ? "is" : "are"}{" "}
+              not set up on this FortaFlow deployment yet, so connecting would fail. Nothing you can
+              fix from here.
             </p>
           ) : null}
 
@@ -364,7 +410,17 @@ function AccountsPage() {
                   only covers the accounts you already had.
                 </p>
               </div>
-              <Button onClick={connectCtrader} disabled={busy === "connect"} className="self-start">
+              <Button
+                onClick={connectCtrader}
+                // Reachable even while the chip is disabled: `providers` starts unresolved,
+                // so the cTrader chip is briefly clickable before the answer arrives, and
+                // the platform it selects then sticks. Without this guard the trader lands
+                // on a live Authorise button that hands them to cTrader and fails on the
+                // way back, with no credentials on this deployment to complete the grant.
+                disabled={busy === "connect" || !isProvisioned("ctrader")}
+                aria-describedby={isProvisioned("ctrader") ? undefined : unconfiguredNoteId}
+                className="self-start"
+              >
                 <Link2 className="h-4 w-4" />
                 {busy === "connect" ? "Opening cTrader…" : "Authorise with cTrader"}
               </Button>
