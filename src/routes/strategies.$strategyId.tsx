@@ -7,6 +7,7 @@ import {
   Bell,
   Network,
   Pencil,
+  RotateCcw,
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
@@ -103,15 +104,28 @@ export const Route = createFileRoute("/strategies/$strategyId")({
 
 function StrategyDetail() {
   const { strategyId } = Route.useParams();
-  const { data: strategy, isLoading } = useQuery({
+  const {
+    data: strategy,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ["strategy", strategyId],
     queryFn: () => strategyService.get(strategyId),
   });
-  const { data: dna } = useQuery({
+  const {
+    data: dna,
+    isError: dnaFailed,
+    refetch: refetchDna,
+  } = useQuery({
     queryKey: ["strategy-dna", strategyId],
     queryFn: () => dnaService.summary(strategyId),
   });
-  const { data: backtests } = useQuery({
+  const {
+    data: backtests,
+    isError: backtestsFailed,
+    refetch: refetchBacktests,
+  } = useQuery({
     queryKey: ["backtests", strategyId],
     queryFn: () => backtestService.list(strategyId),
   });
@@ -164,6 +178,26 @@ function StrategyDetail() {
     return (
       <AppShell title="Strategy">
         <Skeleton className="h-96 rounded-lg" />
+      </AppShell>
+    );
+  }
+
+  // A failed request and a strategy that does not exist are different facts, and this page
+  // rendered the second for both. A trader told "not found" after a dropped connection goes
+  // and builds a second copy of a strategy that is still sitting in their library.
+  if (isError) {
+    return (
+      <AppShell title="Strategy">
+        <Panel className="border-destructive py-16 text-center">
+          <h2 className="type-section-title text-on-surface">Could not load this strategy</h2>
+          <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
+            The request for this strategy did not come back. Its rules and its version history are
+            unaffected — this is the page failing to fetch them, not the definition being lost.
+          </p>
+          <Button className="mt-6" onClick={() => void refetch()}>
+            <RotateCcw className="h-4 w-4" /> Try again
+          </Button>
+        </Panel>
       </AppShell>
     );
   }
@@ -505,7 +539,23 @@ function StrategyDetail() {
           </TabsContent>
 
           <TabsContent value="dna" className="mt-4">
-            {dna ? (
+            {dnaFailed ? (
+              /*
+                A failed DNA request is not a strategy that has never been analysed. The empty
+                state below reads as "run a backtest first", which sends a trader off to
+                re-run work whose analysis already exists and is simply not on screen.
+              */
+              <Panel className="border-destructive py-12 text-center">
+                <h3 className="type-section-title text-on-surface">Could not load strategy DNA</h3>
+                <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
+                  The request for the DNA summary did not come back. Any analysis already generated
+                  for this strategy is unaffected — this is the page failing to fetch it.
+                </p>
+                <Button variant="outline" className="mt-6" onClick={() => void refetchDna()}>
+                  <RotateCcw className="h-4 w-4" /> Try again
+                </Button>
+              </Panel>
+            ) : dna ? (
               <div className="grid gap-6 xl:grid-cols-3">
                 {/*
                   `bg-primary/5` here was worse than subtle, it was absent: Panel merges
@@ -706,7 +756,26 @@ function StrategyDetail() {
                     </Link>
                   </li>
                 ))}
-                {!backtests?.length ? (
+                {backtestsFailed ? (
+                  /* A failed list is not an untested strategy. "No backtests yet" is the worst
+                     available answer to a dropped request here — it reads the rules above as
+                     unproven when they are not, and invites a trader to pay for runs they
+                     have already done. */
+                  <li className="py-8 text-center">
+                    <p className="mx-auto max-w-md type-value text-on-surface-variant">
+                      The list of runs for this strategy did not come back. Any completed backtests
+                      are unaffected — this is the page failing to fetch them.
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-4"
+                      onClick={() => void refetchBacktests()}
+                    >
+                      <RotateCcw className="h-4 w-4" /> Try again
+                    </Button>
+                  </li>
+                ) : !backtests?.length ? (
                   <li className="py-8 text-center type-value text-on-surface-variant">
                     No backtests yet for this strategy.
                   </li>

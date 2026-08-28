@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard } from "@/components/ui/metric-card";
@@ -62,14 +63,57 @@ function AnalyticsPage() {
   );
 }
 
+/**
+ * What a panel says when its own request failed, in place of its empty state.
+ *
+ * Every empty state on this page is a claim about the journal — "log a few trades", "no
+ * scored trades yet", "every journalled trade followed its plan" — and a failed fetch
+ * produces exactly the same empty arrays that an empty journal does. So a trader with
+ * hundreds of logged trades was being told they had logged none, and in the violations
+ * panel was being certified as having followed every plan by a request that never
+ * arrived. Per panel rather than per page because each panel has its own query, and one
+ * of them failing does not make the other two wrong.
+ */
+function PanelFetchError({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <p className="type-value text-on-surface-variant">
+        {what} did not come back. Nothing in your journal has changed — this is the page failing to
+        fetch it.
+      </p>
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        <RotateCcw className="h-4 w-4" /> Try again
+      </Button>
+    </div>
+  );
+}
+
 function OverviewTab() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["analytics"],
     queryFn: () => analyticsService.analytics(),
   });
 
-  if (isLoading || !data) {
+  if (isLoading) {
     return <Skeleton className="h-96 rounded-lg" />;
+  }
+
+  // The guard used to be `isLoading || !data`, which leaves a failed request rendering a
+  // skeleton for as long as the trader is willing to wait for it. A skeleton is a promise
+  // that something is on its way, and after the query has already given up nothing is.
+  if (isError || !data) {
+    return (
+      <Panel className="border-destructive py-16 text-center">
+        <h2 className="type-section-title text-on-surface">Could not load your analytics</h2>
+        <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
+          The request for your session, volatility and monthly figures did not come back. Your
+          journal is unaffected — this is the page failing to fetch it.
+        </p>
+        <Button className="mt-6" onClick={() => void refetch()}>
+          <RotateCcw className="h-4 w-4" /> Try again
+        </Button>
+      </Panel>
+    );
   }
 
   const days = [...new Set(data.heatmap.map((c) => c.day))];
@@ -291,15 +335,30 @@ function OverviewTab() {
 }
 
 function AdherenceTab() {
-  const { data: trend, isLoading: trendLoading } = useQuery({
+  const {
+    data: trend,
+    isLoading: trendLoading,
+    isError: trendFailed,
+    refetch: refetchTrend,
+  } = useQuery({
     queryKey: ["adherence-trend"],
     queryFn: () => adherenceService.trend(),
   });
-  const { data: violations, isLoading: violationsLoading } = useQuery({
+  const {
+    data: violations,
+    isLoading: violationsLoading,
+    isError: violationsFailed,
+    refetch: refetchViolations,
+  } = useQuery({
     queryKey: ["adherence-violations"],
     queryFn: () => adherenceService.violationSummary(),
   });
-  const { data: distribution, isLoading: distributionLoading } = useQuery({
+  const {
+    data: distribution,
+    isLoading: distributionLoading,
+    isError: distributionFailed,
+    refetch: refetchDistribution,
+  } = useQuery({
     queryKey: ["adherence-distribution"],
     queryFn: () => adherenceService.distribution(),
   });
@@ -332,7 +391,7 @@ function AdherenceTab() {
           label="Average adherence"
           value={scored ? `${avg}%` : "—"}
           tone={!scored ? "neutral" : avg >= 90 ? "positive" : avg >= 75 ? "accent" : "negative"}
-          hint={`${points.length} trades`}
+          hint={trendFailed ? "not loaded" : `${points.length} trades`}
         />
         <MetricCard
           label="Lowest scoring trade"
@@ -346,14 +405,21 @@ function AdherenceTab() {
                   ? "accent"
                   : "negative"
           }
-          hint={worst ? worst.instrument : undefined}
+          hint={trendFailed ? "not loaded" : worst ? worst.instrument : undefined}
         />
-        <MetricCard label="Rule violations" value={violationCount} />
+        {/* A zero here is a finding — no violations — and a failed fetch is not. Both tiles
+            read 0 for both, and "Rule violations 0" is the reading a trader is most likely
+            to take at face value and stop checking. */}
+        <MetricCard
+          label="Rule violations"
+          value={violationsFailed ? "—" : violationCount}
+          hint={violationsFailed ? "not loaded" : undefined}
+        />
         <MetricCard
           label="Cost of deviations"
-          value={rMultiple(totalRCost)}
-          tone={totalRCost < 0 ? "negative" : "neutral"}
-          hint="estimated"
+          value={violationsFailed ? "—" : rMultiple(totalRCost)}
+          tone={!violationsFailed && totalRCost < 0 ? "negative" : "neutral"}
+          hint={violationsFailed ? "not loaded" : "estimated"}
         />
       </div>
 
@@ -367,7 +433,9 @@ function AdherenceTab() {
           }
         />
         <div className="pt-4">
-          {points.length ? (
+          {trendFailed ? (
+            <PanelFetchError what="Your adherence scores" onRetry={() => void refetchTrend()} />
+          ) : points.length ? (
             <AdherenceTrendChart data={points} />
           ) : (
             <p className="text-[13px] text-on-surface-variant">
@@ -386,7 +454,12 @@ function AdherenceTab() {
           <div className="pt-4">
             {/* distribution() always returns the same five buckets, so guard on the summed count
                 rather than on buckets.length, which is never zero. */}
-            {bucketed ? (
+            {distributionFailed ? (
+              <PanelFetchError
+                what="The score distribution"
+                onRetry={() => void refetchDistribution()}
+              />
+            ) : bucketed ? (
               <AdherenceDistributionChart data={buckets} />
             ) : (
               <p className="text-[13px] text-on-surface-variant">
@@ -422,7 +495,17 @@ function AdherenceTab() {
                 </p>
               </div>
             ))}
-            {!rows.length ? (
+            {/* The empty state here does not merely report an absence, it awards a verdict —
+                "every journalled trade followed its plan" — and a failed request produced the
+                same empty rows an unblemished journal does. Of everything on this page that
+                is the sentence a trader would most want to be true and least think to check,
+                so the failure has to displace it rather than sit alongside it. */}
+            {violationsFailed ? (
+              <PanelFetchError
+                what="Your logged violations"
+                onRetry={() => void refetchViolations()}
+              />
+            ) : !rows.length ? (
               <p className="text-[13px] text-on-surface-variant">
                 No rule violations logged yet — every journalled trade followed its plan.
               </p>
