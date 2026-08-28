@@ -109,9 +109,24 @@ async function identify(request: Request, config: IntegrationsConfig): Promise<C
     });
   }
 
+  // `Authorization`, capitalised, and the capital is the whole point.
+  //
+  // supabase-js seeds its own client with `Authorization: Bearer <anon key>` and then
+  // merges `global.headers` over the top. JS object keys are case-sensitive, so a
+  // lowercase `authorization` here did not replace that seed — both survived, and
+  // `Headers` combines same-name entries into one comma-joined value. GoTrue then saw
+  // `authorization: Bearer <jwt>, Bearer <jwt>`, which fails its Bearer-token parse
+  // before any token is examined:
+  //
+  //   Bearer <garbage>                   -> 403 bad_jwt        (header read, token rejected)
+  //   Bearer <garbage>, Bearer <garbage> -> 401 no_authorization
+  //
+  // A valid, unexpired JWT therefore failed exactly like a forged one, and every caller
+  // was told their sign-in had expired while they were plainly signed in. `broker` never
+  // had the bug because it passes no `global.headers` at all.
   const client = createClient(config.supabaseUrl, config.anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
-    global: { headers: { authorization: `Bearer ${token}` } },
+    global: { headers: { Authorization: `Bearer ${token}` } },
   });
 
   const { data, error } = await client.auth.getUser(token);
