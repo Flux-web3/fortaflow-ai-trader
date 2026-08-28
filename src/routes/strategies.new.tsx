@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
-import { ArrowLeft, Sparkles, Wand2 } from "lucide-react";
+import { ArrowLeft, ListChecks, Sparkles, Wand2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
@@ -18,13 +18,13 @@ import { toast } from "sonner";
 export const Route = createFileRoute("/strategies/new")({
   head: () => ({
     meta: [
-      { title: "AI Strategy Builder — FortaFlow" },
+      { title: "Strategy Builder — FortaFlow" },
       {
         name: "description",
         content:
-          "Describe a trading setup in plain English and Forta AI converts it into structured IF/AND/THEN strategy logic.",
+          "Describe a trading setup in plain English, review the structured IF/AND/THEN logic read out of it, and edit anything it missed.",
       },
-      { property: "og:title", content: "AI Strategy Builder — FortaFlow" },
+      { property: "og:title", content: "Strategy Builder — FortaFlow" },
       {
         property: "og:description",
         content: "Turn a trading idea into structured, testable strategy logic in seconds.",
@@ -102,7 +102,7 @@ function StrategyBuilder() {
    * The draft stays the single source of truth rather than the conditions being lifted into
    * state of their own, which is what keeps `report` honest: it is a `useMemo` over the
    * draft, so a rule edited here re-runs the ambiguity check and the findings below the
-   * rules describe the rules currently on screen rather than the ones the model first
+   * rules describe the rules currently on screen rather than the ones the parse first
    * produced. `save` already sends `draft.entryConditions`, so an edit needs nothing further
    * to persist.
    *
@@ -164,8 +164,16 @@ function StrategyBuilder() {
     }
   }
 
+  /*
+    "Strategy Builder", not "AI Strategy Builder". The landing page lists an AI Strategy
+    Builder under FutureVision's DIRECTIONS — "the intention is that you will be able to
+    describe a setup in plain language" — so naming the shipped page after it had the
+    product contradicting itself, with the honest version on the marketing site and the
+    claim on the feature. Renaming here keeps that entry forward-looking, which is what
+    it is: see the badge below for what actually produces the draft today.
+  */
   return (
-    <AppShell title="AI Strategy Builder">
+    <AppShell title="Strategy Builder">
       <div className="flex flex-col gap-6">
         <Link
           to="/strategies"
@@ -178,7 +186,7 @@ function StrategyBuilder() {
           <Panel>
             <PanelHeader
               title="Describe your setup"
-              subtitle="Plain English. Forta AI extracts the structured conditions."
+              subtitle="Plain English. The conditions it recognises are extracted, and whatever it could not read is flagged."
             />
             <div className="pt-4">
               <Textarea
@@ -221,8 +229,17 @@ function StrategyBuilder() {
               subtitle={draft ? `${draft.market} · ${draft.timeframe}` : "Nothing parsed yet"}
               action={
                 draft ? (
+                  /*
+                    Not "AI parsed". aiService.parseStrategy is keyword matching — it recognises
+                    the instrument, an RSI period and threshold, a volume phrase, a session, the
+                    timeframe and a few structure rules, and builds the draft out of whatever it
+                    spotted. detectAmbiguity re-reads the same description and reports below the
+                    rules what no condition captured, and every row stays editable until the
+                    trader saves. So the badge claims only what is true: these rules came out of
+                    the text they wrote.
+                  */
                   <span className="inline-flex items-center gap-1.5 text-[12px] text-secondary">
-                    <Sparkles className="h-3.5 w-3.5" /> AI parsed
+                    <ListChecks className="h-3.5 w-3.5" /> Parsed from your text
                   </span>
                 ) : null
               }
@@ -324,8 +341,8 @@ function StrategyBuilder() {
               <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
                 <Sparkles className="h-6 w-6 text-on-surface-variant" />
                 <p className="max-w-xs text-[13px] text-on-surface-variant">
-                  Your structured IF / AND / THEN logic tree will appear here once Forta AI parses
-                  the description.
+                  Your structured IF / AND / THEN logic tree will appear here once your description
+                  has been parsed.
                 </p>
               </div>
             )}

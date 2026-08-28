@@ -20,7 +20,7 @@ export const Route = createFileRoute("/journal/")({
       {
         name: "description",
         content:
-          "Log every trade with rule adherence scoring, R-multiple, market context and an AI review of your execution.",
+          "Log every trade with rule adherence scoring, R-multiple, market context and a review of your execution measured against your own history.",
       },
       { property: "og:title", content: "Trade Journal — FortaFlow" },
       {
@@ -211,7 +211,14 @@ function JournalPage() {
                       <div className="rounded-lg border border-primary/30 bg-primary/5 p-4">
                         <div className="flex items-center gap-2">
                           <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-                          <span className="label-caps text-primary">AI review</span>
+                          {/*
+                            Not "AI review", and matching the wording already used on the
+                            trade detail page. reviewFor() in journalService is arithmetic:
+                            it names the rules broken on this trade and compares the R of
+                            rule-following against rule-breaking trades in this journal,
+                            declining to quote a gap until both cohorts hold three trades.
+                          */}
+                          <span className="label-caps text-primary">Rule adherence review</span>
                         </div>
                         <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
                           {entry.aiReview}

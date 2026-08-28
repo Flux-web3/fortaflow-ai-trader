@@ -33,7 +33,7 @@ const highlights = [
   {
     icon: Bot,
     title: "Describe it in plain English",
-    body: "Forta AI converts your idea into structured IF/AND/THEN logic.",
+    body: "Your plain-English idea becomes structured IF/AND/THEN logic you can review and edit.",
   },
   {
     icon: LineChart,

@@ -253,7 +253,8 @@ function StrategyLibrary() {
               <>
                 <h3 className="type-section-title text-on-surface">No strategies yet</h3>
                 <p className="mt-2 type-value text-on-surface-variant">
-                  Describe a setup in plain English and Forta AI will structure it for you.
+                  Describe a setup in plain English and the conditions it recognises will be
+                  structured for you.
                 </p>
                 <Button asChild className="mt-6">
                   <Link to="/strategies/new">Build a strategy</Link>

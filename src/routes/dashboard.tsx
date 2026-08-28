@@ -20,12 +20,12 @@ export const Route = createFileRoute("/dashboard")({
       {
         name: "description",
         content:
-          "Live account equity, win rate, profit factor, active alerts and AI insight across your trading strategies.",
+          "Live account equity, win rate, profit factor, active alerts and what your own record shows across your trading strategies.",
       },
       { property: "og:title", content: "Command Center — FortaFlow" },
       {
         property: "og:description",
-        content: "Your trading performance and AI insight at a glance.",
+        content: "Your trading performance and what your record shows, at a glance.",
       },
     ],
   }),

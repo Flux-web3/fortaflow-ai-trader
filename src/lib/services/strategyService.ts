@@ -219,7 +219,12 @@ export const strategyService = {
     const version: StrategyVersion & { definition: StrategyDefinition } = {
       version: FIRST_VERSION,
       createdAt,
-      changeSummary: "Created with Forta AI Strategy Builder",
+      // Not "Forta AI Strategy Builder": aiService.parseStrategy is keyword matching,
+      // and this line is shown to the trader in version history. Rows written before
+      // this change keep the old wording, deliberately — version history records what
+      // it recorded, and rewriting a past entry to read better is the opposite of the
+      // point of having one.
+      changeSummary: "Created with the Strategy Builder",
       definition: toStrategyDefinition(row),
       definitionSource: "snapshot",
     };

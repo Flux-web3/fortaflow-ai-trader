@@ -23,7 +23,7 @@ const round = (value: number, digits = 2) => Number(value.toFixed(digits));
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
 
 /**
- * The one-line read shown under "Forta AI review" on a trade.
+ * The one-line read shown under "Rule adherence review" on a trade.
  *
  * Measured against the caller's own history rather than asserted. The previous
  * version claimed trades in a given adherence band "average 0.9R higher than

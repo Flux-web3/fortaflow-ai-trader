@@ -28,7 +28,7 @@ export const Route = createFileRoute("/journal/new")({
       {
         name: "description",
         content:
-          "Record entry, exit, size, session and which strategy rules you followed to get an adherence score and AI review.",
+          "Record entry, exit, size, session and which strategy rules you followed to get an adherence score and a review measured against your own history.",
       },
       { property: "og:title", content: "Log a trade — FortaFlow" },
       {
