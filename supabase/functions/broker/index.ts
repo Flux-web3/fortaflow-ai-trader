@@ -231,7 +231,6 @@ async function connectMt(
       server,
       name: label || `${platform.toUpperCase()} ${login}`,
     }));
-  await metaapi.deployAccount(accountId);
 
   const { data: connection, error } = await db
     .from("broker_connections")
@@ -256,22 +255,37 @@ async function connectMt(
     throw new BrokerError(`Could not save the connection: ${error?.message ?? "unknown error"}`);
   }
 
-  // Try to pull straight away. A reconnect usually succeeds because MetaApi still
-  // has the terminal running; a brand new account almost never does, because the
-  // terminal takes a minute or so to start. Both are normal, so a failure here
-  // leaves the row as 'pending' with an explanation rather than an error.
+  // Try to pull straight away. A reconnect of an account MetaApi still has running
+  // succeeds here; a brand new one almost never does, because the terminal behind it takes
+  // a minute or two to reach the broker for the first time. Both are normal, and
+  // `ensureReady` inside the sync is what tells either of them apart from an account that
+  // is genuinely broken — it also starts a stopped account on the way past, which is why
+  // there is no longer an eager deploy above it.
   try {
     return json(await syncConnection(db, connection as ConnectionRow));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "The account is still starting up.";
+  } catch (cause) {
+    const id = (connection as ConnectionRow).id;
+    const retryable = cause instanceof BrokerError && cause.retryable;
+    const message = cause instanceof Error ? cause.message : "The account is still starting up.";
+
+    // The branch is the point, and it is the same rule as the sync handler's. A retryable
+    // failure is not an error — it means "ask again shortly" — so it must not write
+    // `last_error`, which the connection card draws as the reason an account needs
+    // attention. Recording MetaApi's "not connected to broker yet" there is how a
+    // connection under a minute from working came to be presented as broken.
     await db
       .from("broker_connections")
-      .update({ status: "pending", last_error: message })
-      .eq("id", (connection as ConnectionRow).id);
+      .update(
+        retryable
+          ? { status: "pending", last_error: "" }
+          : { status: "error", last_error: message },
+      )
+      .eq("id", id);
+
     return json({
-      connectionId: (connection as ConnectionRow).id,
-      pending: true,
-      message: `Account connected. ${message}`,
+      connectionId: id,
+      pending: retryable,
+      message: retryable ? `Account connected. ${message}` : message,
     });
   }
 }
@@ -346,6 +360,16 @@ async function syncConnection(db: SupabaseClient, connection: ConnectionRow) {
     throw new BrokerError("This connection was never finished. Disconnect it and try again.");
   }
 
+  // Checked before the row claims to be syncing, because 'syncing' is a promise that data
+  // is on its way. MetaApi hands back an account id long before the terminal behind it has
+  // reached the broker, and reading it that early is the whole of the failure `ensureReady`
+  // exists to stop. It also returns the region the account is really running in — which is
+  // why nothing below can build a client-API URL without having called it.
+  const region =
+    connection.platform === "ctrader"
+      ? ""
+      : await metaapi.ensureReady(connection.external_account_id);
+
   await db.from("broker_connections").update({ status: "syncing" }).eq("id", connection.id);
 
   const { from, to } = syncWindow(connection.last_synced_at);
@@ -364,8 +388,8 @@ async function syncConnection(db: SupabaseClient, connection: ConnectionRow) {
     snapshot = result.snapshot;
     trades = result.trades;
   } else {
-    snapshot = await metaapi.accountInformation(connection.external_account_id);
-    trades = await metaapi.pullHistory(connection.external_account_id, from, to);
+    snapshot = await metaapi.accountInformation(connection.external_account_id, region);
+    trades = await metaapi.pullHistory(connection.external_account_id, from, to, region);
   }
 
   await writeTrades(db, connection, trades);
@@ -471,9 +495,18 @@ Deno.serve(async (request) => {
         const message = error instanceof Error ? error.message : "The sync failed.";
         // Never left as 'syncing': a status nothing will ever clear reads as a
         // hung account and hides the reason it stopped.
+        //
+        // Retryable does not write `last_error`, for the reason spelled out in connectMt:
+        // that column is the connection card's "needs attention" text, and a provider
+        // saying "come back in a minute" is not that. Leaving it empty is also what keeps
+        // the row in 'pending', which is the signal the client polls on.
         await db
           .from("broker_connections")
-          .update({ status: retryable ? "pending" : "error", last_error: message })
+          .update(
+            retryable
+              ? { status: "pending", last_error: "" }
+              : { status: "error", last_error: message },
+          )
           .eq("id", connection.id);
         return json({ error: message, retryable }, retryable ? 202 : 400);
       }

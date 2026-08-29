@@ -218,7 +218,22 @@ function classifyKind(raw: string, hasSuggestions: boolean): BrokerFailureKind {
 
   // Ours, thrown before any request is spent. Both already read well.
   if (text.includes("cannot be connected yet")) return "platformUnsupported";
-  if (text.includes("still being detected")) return "stillStarting";
+
+  // Waiting, not failing — checked first because it is the commonest outcome of a first
+  // connection and the least like an error. "still being detected" is MetaApi's
+  // provisioning 202; the other three are the broker function's readiness gate reporting
+  // which stage the account has reached. A first MT5 connection spends one to three
+  // minutes in here, and every one of these means "ask again shortly".
+  if (
+    includesAny(text, [
+      "still being detected",
+      "still connecting to your broker",
+      "still starting up",
+      "is being started again",
+    ])
+  ) {
+    return "stillStarting";
+  }
 
   if (
     includesAny(text, [
@@ -264,6 +279,13 @@ function classifyKind(raw: string, hasSuggestions: boolean): BrokerFailureKind {
       "password change",
       "disabled",
       "timezone",
+      // The readiness gate's two terminal outcomes. DEPLOY_FAILED and its siblings are
+      // states MetaApi will not leave on its own, so unlike the waits above these are
+      // genuinely finished — and the account being gone from the provider is the same
+      // thing from the trader's side: reconnect, and if that fails the credentials are
+      // being refused.
+      "could not start a terminal",
+      "no longer registered",
     ])
   ) {
     return "accountConnectionFailed";

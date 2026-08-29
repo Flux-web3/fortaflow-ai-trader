@@ -747,14 +747,45 @@ Per-account API usage is billed on top of the subscription; their pricing page
 renders "API access pricing is temporarily unavailable" rather than a number, so
 confirm the per-account rate in their dashboard before connecting several.
 
-`METAAPI_REGION` is optional and defaults to `new-york`. Set it to the region
-closest to the broker's server (`london`, `singapore`, …) — it decides which of
-their data centres the terminal runs in, which is most of the sync latency.
+`METAAPI_REGION` is optional and defaults to `new-york`. It decides which of their
+data centres a **new** account is created in, which is most of the sync latency, so
+set it to the region closest to the broker's server. Only `new-york` and `london`
+are public — the other ids that appear in MetaApi's own docs samples (`vint-hill`,
+`us-west`, `singapore`) do not resolve as client-API hosts.
 
-**First connection to any given broker server takes about a minute.** MetaApi
-answers `202` while it works out that broker's settings, and the account is not
-readable yet. The app shows _Starting up_ and polls; it is not an error, and the
-code specifically avoids provisioning a second (billable) copy while waiting.
+It is deliberately **not** used to read an account back. The region is a property
+of the account, MetaApi assigns one whether we ask or not, and a replica can sit in
+a different region from its primary — so `ensureReady` reads the region off the
+account and every client-API call is built from that. Changing this secret
+therefore does not orphan accounts that were created under the old value.
+
+**First connection to any given broker server takes one to three minutes**, and
+that is normal rather than a fault. Two separate waits are involved and they fail
+differently:
+
+- MetaApi answers `202` to provisioning while it works out the broker's settings.
+  The code specifically avoids provisioning a second (billable) copy while waiting.
+- Then the account exists but the terminal behind it has not logged in to the
+  broker yet. Reading it in that window returns `504` with "It seems like the
+  account … is not connected to broker yet". `ensureReady` checks
+  `state === DEPLOYED` and `connectionStatus === CONNECTED` — on the account or any
+  replica — before any read is attempted, which is what MetaApi's own SDK does
+  (`waitConnected`, 300s ceiling, 1s interval).
+
+Throughout both, the row sits at `pending` with an **empty** `last_error` and the
+card shows _Starting up_. That emptiness is load-bearing: `last_error` is what the
+card draws as the reason an account needs attention, so a provider saying "come
+back in a minute" must never be written there. An Edge Function cannot hold a
+request open for three minutes, so the waiting happens on the client — `/accounts`
+re-invokes `sync` while a connection is `pending` rather than only re-reading the
+row.
+
+Not implemented, and the documented next step if an account reaches `DEPLOYED` but
+never `CONNECTED`: the provisioning `symbol` field, which MetaApi documents as "for
+G1 accounts only and only in case your MT account fails to connect to broker". It
+is not sent speculatively because it has to name a symbol the broker actually
+lists, and broker suffixes vary (`EURUSD`, `EURUSD.ecn`, …) — guessing one would
+trade a diagnosable failure for an undiagnosable one.
 
 ### c. cTrader Open API, for cTrader (free, but gated on approval)
 

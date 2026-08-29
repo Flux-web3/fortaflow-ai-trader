@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link2, Plug, RefreshCw, ShieldCheck, TriangleAlert, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
@@ -19,6 +19,12 @@ import {
   platformLabels,
 } from "@/lib/services";
 import { currency, dateTime, toneFor } from "@/lib/format";
+import {
+  allSpent,
+  dueForRetry,
+  PENDING_SYNC_POLL_MS,
+  prunePendingAttempts,
+} from "@/lib/broker/pendingRetry";
 import { cn } from "@/lib/utils";
 import type { BrokerConnection, BrokerConnectionStatus, BrokerPlatform } from "@/lib/types";
 
@@ -84,6 +90,130 @@ const unsupportedLabels = platforms
 /** Where cTrader sends the user back to. Must match the app's registered redirect URI. */
 const ctraderRedirect = () => `${window.location.origin}/accounts/callback`;
 
+/**
+ * Re-invokes `sync` for connections stuck on `pending`, quietly, until they resolve.
+ *
+ * WHY THIS IS NOT A MUTATION
+ * A mutation would hand the page an `isPending` a card could render, an `error` a toast
+ * could pick up, and an entry in devtools that reads like something the trader did. None
+ * of that is wanted. The trader did not ask for this call and must not be told about it:
+ * the whole of its UI is the "Starting up" pill already on the card, and the only thing it
+ * changes is how long that pill stays there.
+ *
+ * WHY THE REJECTION IS SWALLOWED
+ * "Still connecting" is the *expected* answer here, not a failure — but `brokerService`
+ * has to raise it, because 202 is a success status to supabase-js and the sentence in the
+ * body would otherwise be returned as data. So the rejection this discards is, in the
+ * normal case, the server working exactly as designed. Nothing is lost by ignoring it: a
+ * genuine failure moves the row to `error` with a `lastError`, and the card renders that
+ * on its own from the next read.
+ *
+ * @param connections the read model. Anything not `pending` is left alone — `syncing`
+ *   already has a worker on it, and `connected`, `error` and `disconnected` are settled.
+ * @param isBusy the trader's own Sync now or Disconnect, by connection id. Their click
+ *   owns the connection while it runs: two syncs against one account double the provider
+ *   requests and can interleave writes, and theirs is the one with a toast attached.
+ * @param onResolved run after an attempt that actually returned something, so the pill and
+ *   the trade list catch up. Not run for a 202, which changed nothing worth re-reading.
+ */
+function usePendingSyncRetry(options: {
+  connections: BrokerConnection[] | undefined;
+  isBusy: (connectionId: string) => boolean;
+  onResolved: () => void;
+}) {
+  // Read through a ref rather than closed over, because both callbacks are fresh closures
+  // on every render and an effect that depended on them would tear down and rebuild the
+  // interval on every keystroke in the connect form above — restarting the cadence each
+  // time, so a pending connection would be re-asked either far faster than every 20s or,
+  // while the trader kept typing, never.
+  const latest = useRef(options);
+  useEffect(() => {
+    latest.current = options;
+  });
+
+  const attempts = useRef(new Map<string, number>());
+  const inFlight = useRef(new Set<string>());
+
+  // The interval's handle. Held in a ref rather than a local because `tick` has to be able
+  // to stop the interval that runs it, and the handle does not exist yet at the point where
+  // `tick` is written.
+  const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+
+  // An in-flight request cannot be cancelled, so unmounting has to be recorded rather than
+  // relied upon: without this the last attempt of a page the trader has navigated away
+  // from would still invalidate its queries.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // Joined into a string rather than kept as an array so the effect below re-runs when
+  // *which* connections are pending changes, and not merely because a poll handed back a
+  // new array with the same ids in it.
+  const pendingKey = (options.connections ?? [])
+    .filter((connection) => connection.status === "pending")
+    .map((connection) => connection.id)
+    .join(",");
+
+  useEffect(() => {
+    const ids = pendingKey === "" ? [] : pendingKey.split(",");
+
+    // Runs before the early return, so it also runs on the change to an empty set — which
+    // is the case that matters. See `prunePendingAttempts`: pruning only while some other
+    // connection happened to still be pending would let a row that goes back to `pending`
+    // inherit an exhausted budget and never be asked again.
+    prunePendingAttempts(attempts.current, ids);
+    if (!ids.length) return;
+
+    const tick = () => {
+      // Not a hidden tab's problem: nobody is watching the pill this exists to change, and
+      // the provider charges for the request either way. Skipping the tick rather than
+      // clearing the interval is the whole of the pause — no request leaves while the
+      // document is hidden, and the next tick after it comes back does the work. Tearing
+      // the timer down and rebuilding it on `visibilitychange` would also let a trader
+      // burn the entire budget in seconds by alt-tabbing repeatedly.
+      if (document.visibilityState !== "visible") return;
+
+      // Every pending connection has spent its budget, so no later tick can do anything
+      // either. Stop rather than run an empty one for as long as the page stays open.
+      if (allSpent(ids, attempts.current)) {
+        clearInterval(timer.current);
+        return;
+      }
+
+      for (const id of dueForRetry(ids, {
+        attempts: attempts.current,
+        inFlight: inFlight.current,
+        isBusy: latest.current.isBusy,
+      })) {
+        attempts.current.set(id, (attempts.current.get(id) ?? 0) + 1);
+        inFlight.current.add(id);
+        void brokerService
+          .sync(id)
+          .then(() => {
+            if (mounted.current) latest.current.onResolved();
+          })
+          .catch(() => {
+            // Silent by design — see the note above this hook. The rejection expected here
+            // is the 202 that says the terminal is still starting up.
+          })
+          .finally(() => {
+            inFlight.current.delete(id);
+          });
+      }
+    };
+
+    // No attempt on mount. `connect-mt` already tried once on the server and it was that
+    // attempt's 202 which put the row in `pending`, so asking again immediately would
+    // spend a request on an answer we are already holding.
+    timer.current = setInterval(tick, PENDING_SYNC_POLL_MS);
+    return () => clearInterval(timer.current);
+  }, [pendingKey]);
+}
+
 function AccountsPage() {
   const queryClient = useQueryClient();
   const [platform, setPlatform] = useState<BrokerPlatform>("mt5");
@@ -123,6 +253,16 @@ function AccountsPage() {
       // freshly synced account changes what the account-level cards should say.
       queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
     ]);
+
+  // The other half of the poll above. That query re-reads a `pending` row; this re-asks the
+  // question that would change it. Given `busy` so a background attempt never races the
+  // trader's own Sync now, and `refresh` so a connection that finally comes up updates the
+  // pill and the trade list the same way a manual sync does.
+  usePendingSyncRetry({
+    connections: connections.data,
+    isBusy: (connectionId) => busy === connectionId,
+    onResolved: () => void refresh(),
+  });
 
   const isMt = platform !== "ctrader";
   const formReady = form.login.trim() && form.password && form.server.trim();

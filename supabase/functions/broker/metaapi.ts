@@ -53,13 +53,26 @@ import {
 const PROVISIONING = "https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai";
 
 /**
- * The client API is regional and there is no global alias — the host carries the
- * region, and calling the wrong one answers 404 for an account that exists. The
- * region a new account is deployed to is chosen by MetaApi unless asked for, so
- * this is set once, as a secret, and used for both provisioning and reading.
+ * The client API is regional and there is no global alias: the host carries the region,
+ * and an account deployed to one region is not visible on another region's host.
+ *
+ * The region is a property of the account, not of this deployment, so it is read back
+ * off the account rather than configured — `ensureReady` returns it and every reader
+ * below takes it as an argument. MetaApi's own SDK does the same thing
+ * (`metatraderAccount.ts` passes `this.region` into its url builder), and it has to:
+ * MetaApi picks a region when we do not insist on one, a replica can live in a
+ * different region from its primary, and either can be the copy that is actually up.
+ *
+ * `METAAPI_REGION` survives as the region new accounts are *requested* in, which is a
+ * different question and the only one an environment variable can answer.
+ *
+ * Not verified, and left alone deliberately: the SDK also *fetches* the `agiliumtrade.ai`
+ * half from `/users/current/servers/mt-client-api` and caches it for ten minutes rather
+ * than hardcoding it. Both public regions answer on the hardcoded domain today
+ * (probed 2026-08-29), so this is a latent assumption rather than a live bug.
  */
-const clientHost = () => `https://mt-client-api-v1.${region()}.agiliumtrade.ai`;
-const region = () => Deno.env.get("METAAPI_REGION") ?? "new-york";
+const clientHost = (region: string) => `https://mt-client-api-v1.${region}.agiliumtrade.ai`;
+const requestedRegion = () => Deno.env.get("METAAPI_REGION") ?? "new-york";
 
 const token = () => requireEnv("METAAPI_TOKEN");
 
@@ -159,7 +172,7 @@ export async function provisionAccount(input: {
       // through the API so they can be told apart from the trader's own, and there
       // are none to tag.
       magic: 0,
-      region: region(),
+      region: requestedRegion(),
       // Sent together deliberately, because both MetaApi defaults are wrong here.
       //
       // `reliability` defaults to "high", and raising reliability is one of MetaApi's
@@ -273,33 +286,192 @@ export async function deleteAccount(accountId: string): Promise<string | null> {
 /**
  * Asks MetaApi to start the terminal for this account, if it is not already.
  *
- * Best-effort and deliberately silent. A newly created account is normally
- * deployed for you, but an account that was previously undeployed — MetaApi does
- * that to idle accounts on some plans — answers 404 from the client API until it
- * is running again, which reads to the trader as "my history vanished". Calling
- * this on every connect and before a failed sync is cheaper than explaining it.
+ * A newly created account is normally started for you, but an account that was
+ * previously undeployed — MetaApi does that to idle accounts on some plans — answers
+ * 404 from the client API until it is running again, which reads to the trader as "my
+ * history vanished". Calling this on connect, and again whenever `ensureReady` finds the
+ * account stopped, is cheaper than explaining it.
+ *
+ * Refusals are thrown rather than swallowed, which is the change from the version that
+ * ignored every outcome. Deploying is the point at which a plan limit bites — the
+ * production failure that sent us to `reliability: "regular"` was a billing refusal at
+ * exactly this step — and discarding that turns an answerable "top up your account" into
+ * an account that silently never starts.
  */
 export async function deployAccount(accountId: string): Promise<void> {
+  let status: number;
+  let body: unknown;
   try {
-    await call(PROVISIONING, `/users/current/accounts/${accountId}/deploy`, { method: "POST" });
+    ({ status, body } = await call(PROVISIONING, `/users/current/accounts/${accountId}/deploy`, {
+      method: "POST",
+    }));
   } catch {
-    // Nothing to report: the sync that follows will say if the account is unreachable.
-  }
-}
-
-export async function accountInformation(accountId: string): Promise<AccountSnapshot> {
-  const { status, body } = await call(
-    clientHost(),
-    `/users/current/accounts/${accountId}/account-information`,
-  );
-
-  if (status === 404) {
     throw new BrokerError(
-      "MetaApi has not finished starting this account yet. Give it a minute and sync again.",
+      "Could not reach the broker service to start this account. Try again shortly.",
       { retryable: true },
     );
   }
-  if (status !== 200) throw new BrokerError(messageFrom(body, `MetaApi answered ${status}.`));
+
+  // 204 is documented; 200 and 202 are accepted rather than assumed wrong. Deploying an
+  // account that is already running is a no-op either way.
+  if (status === 204 || status === 200 || status === 202) return;
+  if (status === 404) {
+    throw new BrokerError(
+      "This account is no longer registered with the broker service. Disconnect it and connect it again.",
+    );
+  }
+  if (status >= 500) {
+    throw new BrokerError(
+      "Could not reach the broker service to start this account. It will be retried.",
+      { retryable: true },
+    );
+  }
+  throw new BrokerError(
+    messageFrom(body, `The broker service answered ${status} when starting the account.`),
+  );
+}
+
+/** An account or one of its replicas, as the provisioning API describes it. */
+interface AccountNode {
+  region?: unknown;
+  state?: unknown;
+  connectionStatus?: unknown;
+}
+
+const nodeText = (node: AccountNode, key: keyof AccountNode): string => {
+  const value = node[key];
+  return typeof value === "string" ? value : "";
+};
+
+/** The account exists but nothing is running for it. A deploy is what fixes these. */
+const STOPPED = new Set(["UNDEPLOYED", "UNDEPLOY_FAILED", "DRAFT"]);
+/** States MetaApi will not leave on its own, however long anyone waits. */
+const FAILED = new Set(["DEPLOY_FAILED", "REDEPLOY_FAILED", "DELETE_FAILED", "DELETING"]);
+
+/**
+ * Confirms the terminal behind this account is running and logged in to the broker, and
+ * returns the region it is running in.
+ *
+ * WHY THIS EXISTS
+ * MetaApi returns an account id from provisioning long before the account can be read.
+ * The code this replaces treated the id as permission: it POSTed /accounts, fired a
+ * deploy it ignored the result of, and immediately asked the client API for
+ * account-information. MetaApi answered
+ *
+ *   504  "It seems like the account <id> is not connected to broker yet, please retry
+ *         in a few minutes."
+ *
+ * which is not the 404 the caller special-cased, so nothing marked it retryable, so the
+ * sentence was written to `broker_connections.last_error` and the row went to 'error'.
+ * The trader was shown "Needs attention" on an account that was under a minute from
+ * working, and nothing ever asked again — the 15s refresh on /accounts only re-read the
+ * row it had just been told was broken. Every first MT5 connection failed this way.
+ *
+ * MetaApi's own SDK never reads an account without waiting first: `waitDeployed` polls
+ * `state`, `waitConnected` polls `connectionStatus`, both default to a 300s ceiling at
+ * 1s intervals, and every example in the package calls `waitConnected()` before touching
+ * a connection. One to three minutes is normal for a first connection to a given server.
+ *
+ * An Edge Function cannot hold a request open for five minutes, so this deliberately
+ * does not poll: it reads the state once and reports it. Not-ready is a retryable
+ * BrokerError, which the caller records as 'pending' with no error text, and the client
+ * asks again. Returning the region is what makes the gate unskippable — neither reader
+ * below can build a URL without one.
+ */
+export async function ensureReady(accountId: string): Promise<string> {
+  const { status, body } = await call(PROVISIONING, `/users/current/accounts/${accountId}`);
+
+  if (status === 404) {
+    throw new BrokerError(
+      "This account is no longer registered with the broker service. Disconnect it here and connect it again.",
+    );
+  }
+  if (status !== 200 || typeof body !== "object" || body === null) {
+    throw new BrokerError(
+      "Could not reach the broker service to check on this account. It will be retried.",
+      { retryable: true },
+    );
+  }
+
+  const account = body as AccountNode & { accountReplicas?: unknown };
+  const replicas = Array.isArray(account.accountReplicas)
+    ? (account.accountReplicas as AccountNode[])
+    : [];
+
+  // A replica counts. MetaApi routes to whichever copy is up and its own waitConnected
+  // accepts the primary *or* any replica; reading the region off the same node matters,
+  // because a replica does not have to share its primary's.
+  const live = [account, ...replicas].find(
+    (node) =>
+      nodeText(node, "state") === "DEPLOYED" && nodeText(node, "connectionStatus") === "CONNECTED",
+  );
+  if (live) return nodeText(live, "region") || requestedRegion();
+
+  // Not ready is not the same as broken, and telling those apart is the whole job:
+  // DEPLOYING resolves on its own, DEPLOY_FAILED never will, and a stopped account needs
+  // a push nobody else is going to give it.
+  const state = nodeText(account, "state");
+
+  if (STOPPED.has(state)) {
+    await deployAccount(accountId);
+    throw new BrokerError(
+      "Your account was stopped and is being started again. This takes a minute or so.",
+      { retryable: true },
+    );
+  }
+
+  if (FAILED.has(state)) {
+    throw new BrokerError(
+      "The broker service could not start a terminal for this account. Disconnect it and connect it again — if that fails a second time, the account number, password or server is being rejected.",
+    );
+  }
+
+  // Everything left is on its way: CREATED and DEPLOYING, or DEPLOYED and not yet logged
+  // in (DISCONNECTED, DISCONNECTED_FROM_BROKER). The five minutes is MetaApi's own
+  // ceiling rather than a guess, and naming it is what stops the wait reading as a stall.
+  throw new BrokerError(
+    "Still connecting to your broker. The first connection to a server takes a minute or two, and there is nothing to do but wait. If it is still here after five minutes, check the account number, password and server name.",
+    { retryable: true },
+  );
+}
+
+/**
+ * Whether a client-API failure is worth another attempt rather than a red card.
+ *
+ * 404 is the documented answer for an account that is not provisioned *yet*, and a
+ * gateway error is what comes back while the terminal behind it restarts — neither
+ * describes anything a trader can go and change. The text match is here because MetaApi
+ * answers 504 with "…is not connected to broker yet, please retry in a few minutes":
+ * a message that says in words that it is retryable, recorded as permanent because only
+ * the status code was read. `ensureReady` should stop that arriving at all; this is the
+ * second line, for the account that drops off between the check and the read.
+ */
+function transient(status: number, body: unknown): boolean {
+  if (status === 404 || status === 408 || status === 429 || status >= 500) return true;
+  const message = messageFrom(body, "").toLowerCase();
+  return message.includes("not connected to broker") || message.includes("not synchronized");
+}
+
+/** The retryable sentence for a reader that lost the account mid-request. */
+const stillStarting = () =>
+  new BrokerError(
+    "Your broker connection is still starting up. That is normal on a first sync and it will finish on its own.",
+    { retryable: true },
+  );
+
+export async function accountInformation(
+  accountId: string,
+  region: string,
+): Promise<AccountSnapshot> {
+  const { status, body } = await call(
+    clientHost(region),
+    `/users/current/accounts/${accountId}/account-information`,
+  );
+
+  if (status !== 200) {
+    if (transient(status, body)) throw stillStarting();
+    throw new BrokerError(messageFrom(body, `MetaApi answered ${status}.`));
+  }
 
   const info = (body ?? {}) as Record<string, unknown>;
   return {
@@ -343,22 +515,24 @@ const MAX_PAGES = 30;
  * in, one coming out — and the endpoint returns both, plus deposits, withdrawals
  * and credit adjustments. Pairing happens in toTrades below.
  */
-async function historyDeals(accountId: string, from: Date, to: Date): Promise<Deal[]> {
+async function historyDeals(
+  accountId: string,
+  from: Date,
+  to: Date,
+  region: string,
+): Promise<Deal[]> {
   const base = `/users/current/accounts/${accountId}/history-deals/time/${from.toISOString()}/${to.toISOString()}`;
   const deals: Deal[] = [];
 
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const { status, body } = await call(
-      clientHost(),
+      clientHost(region),
       `${base}?offset=${page * PAGE}&limit=${PAGE}`,
     );
-    if (status === 404) {
-      throw new BrokerError(
-        "MetaApi has not finished starting this account yet. Give it a minute and sync again.",
-        { retryable: true },
-      );
+    if (status !== 200) {
+      if (transient(status, body)) throw stillStarting();
+      throw new BrokerError(messageFrom(body, `MetaApi answered ${status}.`));
     }
-    if (status !== 200) throw new BrokerError(messageFrom(body, `MetaApi answered ${status}.`));
 
     const batch = Array.isArray(body) ? (body as Deal[]) : [];
     deals.push(...batch);
@@ -452,6 +626,7 @@ export async function pullHistory(
   accountId: string,
   from: Date,
   to: Date,
+  region: string,
 ): Promise<NormalisedTrade[]> {
-  return toTrades(await historyDeals(accountId, from, to));
+  return toTrades(await historyDeals(accountId, from, to, region));
 }
