@@ -404,6 +404,25 @@ s3_access_key = "env(S3_ACCESS_KEY)"
 # Configures AWS_SECRET_ACCESS_KEY for S3 bucket
 s3_secret_key = "env(S3_SECRET_KEY)"
 
+# The MT5 connector endpoint, and the only function here that turns JWT verification off.
+#
+# It has to. A connector is a Windows program on the trader's own PC holding a device
+# token, not a browser holding a Supabase session, so there is no JWT for the gateway to
+# check — and with the default `verify_jwt = true` the gateway rejects every pair,
+# heartbeat and ingest call before a line of `connector/index.ts` runs. The endpoint is
+# reachable, answers 401, and nothing in the function's own logs says why.
+#
+# This is declared here rather than passed as `--no-verify-jwt` at deploy time so that the
+# setting is a property of the repository. A flag is only as durable as whoever remembers
+# to type it, and the failure it causes is a dead endpoint that looks like a code bug.
+#
+# Turning verification off does NOT make the function unauthenticated. `connector/auth.ts`
+# looks a device up by SHA-256 token hash and takes `user_id` and `connection_id` off that
+# row, ignoring anything in the request body — see the invariants at the top of
+# `connector/index.ts`. What changes is only which layer does the checking.
+[functions.connector]
+verify_jwt = false
+
 # pg-delta is the schema diff engine for db diff / db pull / db remote commit.
 # Set enabled = false to fall back to the legacy migra engine.
 [experimental.pgdelta]
