@@ -365,4 +365,4 @@ The project demonstrates work across:
 
 ### Analyze. Test. Evolve.
 
-FortaFlow is being built to help traders move from **ideas to evidence, evidence to insight, and insight to better strategies.**
+FortaFlow is being built to help traders move from **ideas to evidence, evidence to insight, and insight to better strategies. 🤗**
