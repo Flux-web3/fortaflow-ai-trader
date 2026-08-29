@@ -27,7 +27,7 @@ import type {
   Timeframe,
   TradeOutcome,
 } from "../types";
-import { scrubProviderIds } from "../services/brokerFailure";
+import { summariseStoredFailure } from "../services/brokerFailure";
 
 /**
  * Translation layer between Postgres rows and the domain types in @/lib/types.
@@ -688,12 +688,15 @@ export function toBrokerConnection(row: BrokerConnectionRow): BrokerConnection {
     equity: money(row.equity),
     leverage: row.leverage,
     lastSyncedAt: row.last_synced_at,
-    // Scrubbed here rather than at each place it is drawn, because `lastError` is typed
-    // as "a sentence for the user" and arrives as whatever the provider said — MetaApi
-    // quotes our own account id and a transaction id back inside it. Three surfaces
-    // render this string and none of them scrubbed it; doing it at the boundary means a
-    // fourth cannot reintroduce the leak. The column keeps the unedited text.
-    lastError: scrubProviderIds(row.last_error),
+    // Phrased here rather than at each place it is drawn, because `lastError` is typed as
+    // "a sentence for the user" and arrives as whatever the provider said. Two things are
+    // wrong with that text and only one of them is obvious: MetaApi quotes our own account
+    // id and a transaction id back inside it, and — on a billing refusal against *our*
+    // balance — it also says "please top up your account". Three surfaces render this
+    // string; none of them scrubbed the ids, and none of them could have known to distrust
+    // the wording. Doing both at the point the row becomes a domain object means a fourth
+    // cannot reintroduce either problem. The column keeps the unedited text for debugging.
+    lastError: summariseStoredFailure(row.last_error, row.platform),
     syncedTrades: num(row.synced_trades),
     createdAt: row.created_at,
   };

@@ -475,6 +475,61 @@ export function describeBrokerFailure(
 }
 
 /**
+ * Kinds whose provider sentence must not reach a trader even after id-scrubbing.
+ *
+ * A set rather than an inline equality check, because what puts a kind in here is not that
+ * its sentence leaks an identifier — `scrubProviderIds` handles those, and handles them for
+ * every kind. It is that the sentence carries an *instruction aimed at someone else*.
+ * Anything `describeBrokerFailure` declines to repeat for that reason has to be declined
+ * here too; otherwise the two boundaries hold different opinions about the same sentence,
+ * and the one on screen is whichever of them the text happened to travel through.
+ */
+const withheldProviderWording: ReadonlySet<BrokerFailureKind> = new Set(["providerLimitReached"]);
+
+/**
+ * One trader-safe line for a failure the Edge Function already stored on the row.
+ *
+ * WHY THIS IS NOT JUST `describeBrokerFailure(raw).message`
+ * That writes for a toast or a full-page failure: a headline, a server line and a
+ * suggestion list, joined by blank lines. This feeds a single `<p>` inside a connection
+ * card, where blank lines collapse and three paragraphs land as one run-on sentence. The
+ * shape here has to be one line — so the provider's own wording, scrubbed, is the right
+ * answer nearly always, because it is the only part that says what actually went wrong.
+ *
+ * WHY IT IS NOT `scrubProviderIds` EITHER, WHICH IS WHAT IT REPLACED
+ * Scrubbing removes identifiers. It does not remove instructions, and one provider sentence
+ * is an instruction pointed at the wrong person: MetaApi answers a refusal on FortaFlow's
+ * own unpaid balance with "please top up your account". Scrubbed, that sentence is
+ * perfectly id-free and still tells a trader whose account number, password and server are
+ * all fine to go and pay for something that would not help them — and it reached a card
+ * that way, under a NEEDS ATTENTION pill, where it reads as a bill. `describeBrokerFailure`
+ * had already decided to withhold it (see the comment on the `providerLimitReached`
+ * branch). The stored path simply never asked, because it knew about ids and not about
+ * wording.
+ *
+ * Empty in, empty out, deliberately. The card decides whether to draw its warning box at
+ * all on this string being falsy, so a connection with nothing wrong must not acquire a
+ * sentence on the way through here.
+ */
+export function summariseStoredFailure(raw: string, platform?: PlatformName): string {
+  const scrubbed = scrubProviderIds(raw);
+  if (!scrubbed) return "";
+
+  // Classified from `raw` and not from `scrubbed`, so this and `describeBrokerFailure` are
+  // reading byte-identical input and cannot reach different verdicts about one sentence.
+  const kind = classifyKind(raw, parseSuggestedServers(raw).length > 0);
+  if (!withheldProviderWording.has(kind)) return scrubbed;
+
+  // Deliberately says what is true and what to do about it, in that order: the trader's
+  // next action is *nothing*, and a line that does not say so leaves them looking for one.
+  return (
+    `FortaFlow can't reach ${platformNames[platform ?? "mt5"]} right now. This is a limit on ` +
+    `FortaFlow's own account, not yours — there is nothing for you to pay, top up or ` +
+    `change, and nothing about your trading account was altered.`
+  );
+}
+
+/**
  * A failed connection attempt, carrying why alongside the sentence to show.
  *
  * `message` is trader-facing and already complete, so a caller that only does

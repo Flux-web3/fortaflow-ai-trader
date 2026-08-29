@@ -338,7 +338,13 @@ function AccountsPage() {
   async function sync(connection: BrokerConnection) {
     setBusy(connection.id);
     try {
-      const result = await brokerService.sync(connection.id);
+      // The platform and server are passed so the failure can be phrased about *this*
+      // account rather than in the abstract — the same context `connect` supplies. Without
+      // it a sync failure fell through to the provider's raw sentence, ids and all.
+      const result = await brokerService.sync(connection.id, {
+        platform: connection.platform,
+        server: connection.server,
+      });
       await refresh();
       toast.success(`Synced — ${result.pulled ?? 0} trades read, ${result.total ?? 0} stored.`);
     } catch (error) {

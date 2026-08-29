@@ -355,11 +355,14 @@ describe("ALERT_COLUMNS", () => {
  *
  * `last_error` is the one field on this row that MetaApi writes the wording of, and
  * `BrokerConnection.lastError` is documented as "a sentence for the user". Those two
- * facts were in conflict in production: a sync failure stored the provider's message
- * verbatim, and a card on /accounts drew it with our own account uuid and a transaction
- * id still in it. Three separate components render this string; scrubbing at the mapper
- * is what makes a fourth unable to reintroduce the leak, so the assertion belongs here
- * rather than in any one of them.
+ * facts were in conflict in production, in two different ways. A sync failure stored the
+ * provider's message verbatim, and a card on /accounts drew it with our own account uuid
+ * and a transaction id still in it. Then, once the ids were being stripped, the same path
+ * drew a sentence telling the trader to top up an account that was not theirs.
+ *
+ * Three separate components render this string, so both answers belong at the mapper: that
+ * is what makes a fourth unable to reintroduce either problem, and why the assertions are
+ * here rather than in any one of them.
  */
 const connectionRow = (overrides: Partial<BrokerConnectionRow> = {}): BrokerConnectionRow => ({
   id: "conn-1",
@@ -406,5 +409,47 @@ describe("toBrokerConnection", () => {
     // The scrubber trims, so a column that is empty must not become anything else — the
     // card decides whether to draw the warning box on this string being falsy.
     expect(toBrokerConnection(connectionRow()).lastError).toBe("");
+  });
+
+  test("does not pass on a provider sentence that bills the wrong person", () => {
+    /*
+     * The second half of the same conflict, and the half that scrubbing cannot reach.
+     * MetaApi answers a refusal on FortaFlow's own unpaid balance with:
+     *
+     *   "To allow trading account deployment please top up your account. (914b9db1…)"
+     *
+     * Stripping the id leaves that sentence id-free and still wrong: it appeared on this
+     * exact row — a demo account, status `error`, NEEDS ATTENTION — and told a trader whose
+     * account number, password and server were all fine to go and pay for something that
+     * would not have helped. `describeBrokerFailure` had always declined to repeat it; the
+     * mapper reached the screen without asking.
+     *
+     * Asserted at the mapper rather than only on the policy function, because the defect
+     * was this call site choosing the weaker helper, and that is what could come back.
+     */
+    const connection = toBrokerConnection(
+      connectionRow({
+        last_error:
+          "To allow trading account deployment please top up your account. (914b9db11bba4d31bb6d2ca134c20ef0)",
+      }),
+    );
+
+    expect(connection.lastError).not.toContain("top up your account");
+    expect(connection.lastError).not.toContain("914b9db1");
+    expect(connection.lastError).toContain("not yours");
+    // One line: three components draw this, and the one on /accounts uses a plain <p>.
+    expect(connection.lastError).not.toContain("\n");
+  });
+
+  test("still says which terminal, from the row's own platform", () => {
+    // The mapper has the platform to hand, so the sentence should not have to guess.
+    const mt4 = toBrokerConnection(
+      connectionRow({
+        platform: "mt4",
+        last_error: "To allow trading account deployment please top up your account.",
+      }),
+    );
+
+    expect(mt4.lastError).toContain("MetaTrader 4");
   });
 });

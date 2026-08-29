@@ -37,6 +37,7 @@ import {
   BrokerConnectError,
   describeBrokerFailure,
   scrubProviderIds,
+  summariseStoredFailure,
 } from "../../../src/lib/services/brokerFailure.ts";
 
 /** The exact message production returned. Do not tidy it up. */
@@ -406,5 +407,98 @@ describe("BrokerConnectError", () => {
     const error = asBrokerConnectError("something fell over", mt5);
     expect(error.kind).toBe("unknown");
     expect(error.message).toContain("something fell over");
+  });
+});
+
+describe("summariseStoredFailure — the third production billing message", () => {
+  /*
+   * The one on the card, and a worse refusal than the two above: not "to allow high
+   * reliability" — which is why `reliability` was set to "regular" in the first place — but
+   * a refusal to deploy the account at all.
+   *
+   *   "To allow trading account deployment please top up your account.
+   *    (914b9db11bba4d31bb6d2ca134c20ef0)"
+   *
+   * `describeBrokerFailure` had classified sentences like this correctly since it was
+   * written. It was never asked. A *stored* failure reached the screen through the row
+   * mapper, which knew to strip the id and did — the card showed no uuid — and then printed
+   * "please top up your account" under a NEEDS ATTENTION pill, on a demo account whose
+   * number, password and server were all fine.
+   */
+  const raw =
+    "To allow trading account deployment please top up your account. (914b9db11bba4d31bb6d2ca134c20ef0)";
+
+  test("does not tell the trader to top up their own account", () => {
+    const line = summariseStoredFailure(raw, "mt5");
+
+    expect(line).not.toContain("top up your account");
+    expect(line).toContain("not yours");
+    expect(line).toContain("nothing for you to pay");
+  });
+
+  test("strips the transaction id, which is bare undashed hex", () => {
+    // The id in this one is 32 hex characters with no dashes, so the uuid pattern alone
+    // would have missed it. It is the id that was on the toast.
+    expect(summariseStoredFailure(raw, "mt5")).not.toContain("914b9db1");
+  });
+
+  test("is one line, because the card renders it in a <p> with no whitespace-pre-line", () => {
+    // The reason this is not `describeBrokerFailure(...).message`. That is three paragraphs
+    // joined by blank lines, and on this surface they collapse into a run-on sentence.
+    expect(summariseStoredFailure(raw, "mt5")).not.toContain("\n");
+  });
+
+  test("names the terminal the connection is actually for", () => {
+    expect(summariseStoredFailure(raw, "mt4")).toContain("MetaTrader 4");
+    expect(summariseStoredFailure(raw, "ctrader")).toContain("cTrader");
+    // A row with no platform to hand still has to read as a sentence.
+    expect(summariseStoredFailure(raw)).toContain("MetaTrader 5");
+  });
+
+  test("agrees with describeBrokerFailure about the same sentence", () => {
+    // The property that keeps the two boundaries from drifting: one classifier, one
+    // verdict, whichever path the text arrived on.
+    expect(describeBrokerFailure(raw, mt5).kind).toBe("providerLimitReached");
+  });
+
+  test("also covers the earlier high-reliability wording", () => {
+    const earlier = summariseStoredFailure(
+      "To allow high reliability please top up your account. (e0b37b7d97074c0bb682363fc169a842)",
+      "mt5",
+    );
+    expect(earlier).not.toContain("please top up");
+    expect(earlier).not.toContain("high reliability");
+  });
+});
+
+describe("summariseStoredFailure — everything it must leave alone", () => {
+  test("an empty column stays empty", () => {
+    // Load-bearing. The card draws its warning box on this string being falsy, so a
+    // healthy connection acquiring a sentence here would grow a warning out of nothing.
+    expect(summariseStoredFailure("", "mt5")).toBe("");
+    expect(summariseStoredFailure("   ", "mt5")).toBe("");
+  });
+
+  test("keeps the provider's wording for every other class", () => {
+    // The default, and it has to be: the provider's sentence is the only part that says
+    // what actually went wrong. `providerLimitReached` is the exception, not the rule.
+    const line = summariseStoredFailure("The broker rejected that login and password.", "mt5");
+    expect(line).toBe("The broker rejected that login and password.");
+  });
+
+  test("still strips ids from a class whose wording it keeps", () => {
+    const line = summariseStoredFailure(
+      "It seems like the account 5d53f294-24da-4618-bd53-2c9b9142f7cd is not connected to broker yet, please retry. (f691bd5df8384874a7367d9364e26cbd)",
+      "mt5",
+    );
+
+    expect(line).toBe("It seems like the account is not connected to broker yet, please retry.");
+  });
+
+  test("does not mistake a broker complaining about the trader's own balance", () => {
+    // The narrowness that makes this safe. "Insufficient funds" is the trader's problem
+    // and replacing it with "nothing for you to pay" would be a lie.
+    const line = summariseStoredFailure("Your trading account has insufficient funds.", "mt5");
+    expect(line).toBe("Your trading account has insufficient funds.");
   });
 });

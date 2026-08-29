@@ -1,6 +1,7 @@
 import {
   asBrokerConnectError,
   BrokerConnectError,
+  type BrokerFailureContext,
   describeBrokerFailure,
 } from "@/lib/services/brokerFailure";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
@@ -205,8 +206,25 @@ export const brokerService = {
     return call<{ connectionIds: string[] }>({ action: "connect-ctrader", code, redirectUri });
   },
 
-  sync(connectionId: string): Promise<SyncOutcome> {
-    return call<SyncOutcome>({ action: "sync", connectionId });
+  /**
+   * Pulls whatever the provider has that we do not.
+   *
+   * @param context the connection's own platform and server. Optional, and the reason it
+   *   is optional is who calls this: the trader's own Sync now button has a toast to put
+   *   the answer on and passes it, while the background pending-retry on /accounts and the
+   *   cTrader callback both swallow the rejection by design and have nothing to phrase.
+   *   Passing nothing costs only the terminal name, which defaults to MT5.
+   */
+  async sync(connectionId: string, context: BrokerFailureContext = {}): Promise<SyncOutcome> {
+    try {
+      return await call<SyncOutcome>({ action: "sync", connectionId });
+    } catch (error) {
+      // Same reason as connectMt, and this is the path that was still missing it. A sync
+      // failure's raw text went straight to `toast.error`, which is how MetaApi's own
+      // account uuid came to be printed on /accounts — and how its "top up your account"
+      // reached a trader whose account was fine. See brokerFailure.ts.
+      throw asBrokerConnectError(error, context);
+    }
   },
 
   /**
