@@ -439,7 +439,19 @@ export function describeBrokerFailure(
         ),
       };
 
-    case "providerLimitReached":
+    case "providerLimitReached": {
+      /*
+       * The one class of failure that now has to answer in two different ways, because
+       * MetaTrader 5 has somewhere else to go and MetaTrader 4 does not.
+       *
+       * The wording below used to end the conversation for both: "FortaFlow can't connect
+       * MetaTrader 5 accounts right now … this one is ours to fix." That was true while the
+       * provider was the only road to MT5. It stopped being true when the native connector
+       * shipped, and it is worse than merely stale — it tells a trader to sit and wait for
+       * us when the thing they want is already on the page they are looking at. MT4 still
+       * has no second road, so its three paragraphs are unchanged.
+       */
+      const viaConnector = (context.platform ?? "mt5") === "mt5";
       return {
         kind,
         retryable: false,
@@ -451,12 +463,19 @@ export function describeBrokerFailure(
         // account", and the account it means is FortaFlow's. Passing it through sends a
         // trader off to pay for something that would not help. It stays on
         // `providerMessage` for telemetry, where whoever has to top the balance up is.
-        message: paragraphs(
-          `FortaFlow can't connect ${terminal} accounts right now`,
-          `The service FortaFlow uses to reach ${terminal} has hit a limit on FortaFlow's own account. Your account number, password and server are all fine — there is nothing for you to pay, top up or change.`,
-          `This one is ours to fix, and nothing about your trading account was altered.`,
-        ),
+        message: viaConnector
+          ? paragraphs(
+              `This account was connected the old way, and ${terminal} has a better one now`,
+              `The service FortaFlow used to reach ${terminal} has hit a limit on FortaFlow's own account. Your account number, password and server are all fine — there is nothing for you to pay, top up or change, and nothing about your trading account was altered.`,
+              `${terminal} now connects through a small connector you install on the Windows computer your terminal already runs on, which does not use that service at all. Disconnect this account, then choose "Set up ${terminal}" to connect it again.`,
+            )
+          : paragraphs(
+              `FortaFlow can't connect ${terminal} accounts right now`,
+              `The service FortaFlow uses to reach ${terminal} has hit a limit on FortaFlow's own account. Your account number, password and server are all fine — there is nothing for you to pay, top up or change.`,
+              `This one is ours to fix, and nothing about your trading account was altered.`,
+            ),
       };
+    }
 
     default:
       return {
@@ -520,10 +539,23 @@ export function summariseStoredFailure(raw: string, platform?: PlatformName): st
   const kind = classifyKind(raw, parseSuggestedServers(raw).length > 0);
   if (!withheldProviderWording.has(kind)) return scrubbed;
 
-  // Deliberately says what is true and what to do about it, in that order: the trader's
-  // next action is *nothing*, and a line that does not say so leaves them looking for one.
+  // Deliberately says what is true and what to do about it, in that order — and for MT5 the
+  // second half changed. While the provider was the only road to MT5 the honest advice was
+  // that the trader's next action is *nothing*; now there is a real one, and a line that
+  // still says "nothing you can do" is the difference between a card that dead-ends and a
+  // card that recovers. MT4 and cTrader have no connector to be pointed at, so they keep the
+  // original sentence, which is still exactly true for them.
+  const terminal = platformNames[platform ?? "mt5"];
+  if ((platform ?? "mt5") === "mt5") {
+    return (
+      `This account was connected through a service that has hit a limit on FortaFlow's own ` +
+      `account, not yours — there is nothing for you to pay, top up or change, and nothing ` +
+      `about your trading account was altered. ${terminal} now connects through a connector ` +
+      `you install instead: disconnect this account and set it up again.`
+    );
+  }
   return (
-    `FortaFlow can't reach ${platformNames[platform ?? "mt5"]} right now. This is a limit on ` +
+    `FortaFlow can't reach ${terminal} right now. This is a limit on ` +
     `FortaFlow's own account, not yours — there is nothing for you to pay, top up or ` +
     `change, and nothing about your trading account was altered.`
   );

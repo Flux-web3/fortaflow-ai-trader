@@ -184,6 +184,26 @@ describe("the RoboForex-ECN failure, the second one production hit", () => {
     const brokerSide = describeBrokerFailure("Your trading account has insufficient funds.", mt5);
     expect(brokerSide.kind).not.toBe("providerLimitReached");
   });
+
+  test("sends an MT5 trader to the connector instead of telling them to wait", () => {
+    // The regression this protects against is a stale reassurance, which is the kind that
+    // survives review because every word of it is kind. "This one is ours to fix" was true
+    // while the provider was the only road to MT5; once the connector shipped it became an
+    // instruction to sit still in front of a working alternative.
+    expect(failure.message).toContain("connector");
+    expect(failure.message).toContain("Disconnect this account");
+    expect(failure.message).not.toContain("ours to fix");
+  });
+
+  test("still tells an MT4 trader to wait, because MT4 has nowhere else to go", () => {
+    // The other half of the same property: the connector is MT5-only, so offering it to an
+    // MT4 trader would be a dead end dressed up as a fix.
+    const mt4 = describeBrokerFailure(raw, { platform: "mt4", server: "RoboForex-ECN" });
+
+    expect(mt4.message).toContain("ours to fix");
+    expect(mt4.message).not.toContain("connector");
+    expect(mt4.message).toContain("nothing for you to pay");
+  });
 });
 
 describe("the messages the broker function itself sends", () => {
@@ -453,6 +473,15 @@ describe("summariseStoredFailure — the third production billing message", () =
     expect(summariseStoredFailure(raw, "ctrader")).toContain("cTrader");
     // A row with no platform to hand still has to read as a sentence.
     expect(summariseStoredFailure(raw)).toContain("MetaTrader 5");
+  });
+
+  test("offers the connector on the card too, and only for MT5", () => {
+    // The card is the surface the trader is actually looking at when this fires — the one
+    // that showed a NEEDS ATTENTION pill and no way forward — so the recovery has to be on
+    // this line and not only in the fuller message behind it.
+    expect(summariseStoredFailure(raw, "mt5")).toContain("disconnect this account");
+    expect(summariseStoredFailure(raw, "mt4")).not.toContain("connector");
+    expect(summariseStoredFailure(raw, "ctrader")).not.toContain("connector");
   });
 
   test("agrees with describeBrokerFailure about the same sentence", () => {
