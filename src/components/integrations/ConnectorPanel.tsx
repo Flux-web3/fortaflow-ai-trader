@@ -222,6 +222,8 @@ export function ConnectorPanel({ connection }: { connection: PublicConnection })
         />
       )}
 
+      {devices.length === 0 || minted !== null ? <InstallSteps /> : null}
+
       {devices.length > 0 ? (
         <div className="mt-5">
           <SectionLabel>Paired machines</SectionLabel>
@@ -436,5 +438,74 @@ function DeviceRow({
           : `Last heard from ${sinceLabel(device.lastSeenAt)}.`}
       </p>
     </li>
+  );
+}
+
+/**
+ * How to actually get the connector — the one thing this panel used to leave out.
+ *
+ * The prose above said "install the FortaFlow connector" and the button minted a code, and
+ * between those two there was nothing: no download, no command, no location. A trader who
+ * followed the flow exactly as designed arrived at a twelve-character code that expires in
+ * ten minutes and no way to spend it. That is the difference between a pairing flow that is
+ * built and one that works, and it is why these three commands are on screen next to the
+ * code rather than only in `connector/README.md`.
+ *
+ * `pip install .` from a folder, not `pip install fortaflow-connector`. The connector is
+ * distributed as the `connector` directory that ships with FortaFlow and is not published
+ * to PyPI, so naming a package would fail with "No matching distribution found" — which a
+ * trader reads as their own mistake, and which is the exact failure mode this block exists
+ * to remove.
+ *
+ * Shown while no machine is paired, and again whenever a code is live, because minting a
+ * second code means a second machine that has not been set up yet. Once a machine is
+ * reporting and no code is outstanding it disappears: instructions for work already done
+ * are noise on the page that has to answer "is it still running".
+ */
+function InstallSteps() {
+  return (
+    <div className="mt-5 rounded-lg border border-outline-variant bg-surface-container-high p-4">
+      <SectionLabel>Installing the connector</SectionLabel>
+      <p className="mt-1.5 type-meta text-on-surface-variant">
+        On the Windows computer running your MetaTrader 5 terminal, with the terminal open and
+        logged in. It needs{" "}
+        <a
+          href="https://www.python.org/downloads/windows/"
+          target="_blank"
+          rel="noreferrer"
+          className="underline decoration-outline hover:decoration-on-surface"
+        >
+          Python 3.10 or newer
+        </a>
+        {" — "}tick <strong className="text-on-surface">Add Python to PATH</strong> in the
+        installer, which is what makes these commands work.
+      </p>
+      <ol className="mt-3 ml-5 list-decimal space-y-2.5 type-meta text-on-surface-variant marker:text-on-surface-variant">
+        <li>
+          Open Command Prompt, go to the <code className="text-on-surface">connector</code> folder
+          that came with FortaFlow, and install it. The dot at the end matters.
+          <pre className="mt-1.5 overflow-x-auto rounded-md bg-surface-container-highest p-2.5 type-meta text-on-surface">
+            <code>pip install .</code>
+          </pre>
+        </li>
+        <li>
+          Pair it, once per computer, using the code above.
+          <pre className="mt-1.5 overflow-x-auto rounded-md bg-surface-container-highest p-2.5 type-meta text-on-surface">
+            <code>python -m fortaflow_connector pair --code YOUR-CODE</code>
+          </pre>
+        </li>
+        <li>
+          Start it, and leave the window open. It reads your terminal and sends to FortaFlow about
+          once a minute; closing the window stops the syncing and does nothing to your trading.
+          <pre className="mt-1.5 overflow-x-auto rounded-md bg-surface-container-highest p-2.5 type-meta text-on-surface">
+            <code>python -m fortaflow_connector run</code>
+          </pre>
+        </li>
+      </ol>
+      <p className="mt-3 type-meta text-on-surface-variant">
+        Your MetaTrader login and password are never typed into the connector and never sent to
+        FortaFlow — it reads the terminal session you opened yourself.
+      </p>
+    </div>
   );
 }

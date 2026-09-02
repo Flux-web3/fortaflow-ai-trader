@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link2, Plug, RefreshCw, ShieldCheck, TriangleAlert, Unplug } from "lucide-react";
@@ -264,7 +264,27 @@ function AccountsPage() {
     onResolved: () => void refresh(),
   });
 
-  const isMt = platform !== "ctrader";
+  /**
+   * Three platforms, three different ways in, and MT5 no longer shares one with MT4.
+   *
+   * MT5 is served by the native connector: the trader installs a small program on the
+   * Windows machine their terminal already runs on, and it pushes to the `connector`
+   * Edge Function. There is no credential for this page to collect — no login, no
+   * investor password, no server name — because the connector reads a terminal the
+   * trader logged into themselves. So the MT5 branch below is a doorway into
+   * `/accounts/connect`, which owns that flow, and not a form.
+   *
+   * Until this split, `isMt` was `platform !== "ctrader"` and MT5 fell into the MT4
+   * credential form, which submits to `brokerService.connectMt` → the legacy `broker`
+   * function → MetaApi. That is the obsolete path: MetaApi refuses on this deployment
+   * ("To allow trading account deployment please top up your account"), so selecting
+   * MT5 — the chip this page defaults to — could only ever produce a connection stuck
+   * on NEEDS ATTENTION. The native flow was already built, deployed and reachable from
+   * `IntegrationsSection` above; nothing on the MetaTrader half of the page pointed at
+   * it.
+   */
+  const isMt5 = platform === "mt5";
+  const isMt = platform === "mt4";
   const formReady = form.login.trim() && form.password && form.server.trim();
 
   /**
@@ -273,20 +293,33 @@ function AccountsPage() {
    * second one — its single `mt` flag covers MetaTrader as a whole and cannot tell MT4
    * from MT5.
    *
+   * MT5 answers `true` unconditionally, and that is the point of the connector rather
+   * than an exemption from a check. `providers.mt` reports whether `METAAPI_TOKEN` is
+   * set, and MT5 no longer goes anywhere near MetaApi — its descriptor declares
+   * `serverSecrets: []`, so there is no environment variable an operator could forget
+   * that would stop it working. Leaving it on the `mt` flag would have dimmed the chip
+   * for the wrong reason the moment MetaApi is retired, which is the direction this
+   * deployment is going.
+   *
    * An unresolved query counts as provisioned on purpose. Defaulting to "not set up"
    * would dim every chip for as long as the request takes and then blame a configuration
    * problem we had not finished asking about.
    */
-  const isProvisioned = (option: BrokerPlatform) =>
-    option === "ctrader" ? providers.data?.ctrader !== false : providers.data?.mt !== false;
+  const isProvisioned = (option: BrokerPlatform) => {
+    if (option === "mt5") return true;
+    return option === "ctrader" ? providers.data?.ctrader !== false : providers.data?.mt !== false;
+  };
 
   /**
    * The two halves of `connectablePlatforms`, split by what this deployment can actually
    * do today. Naming a platform as supported while its chip is dark is what the split
-   * exists to prevent, and it also disarms the same trap on the MetaTrader side: when
-   * `METAAPI_TOKEN` is eventually retired in favour of the native connector, `mt` flips
-   * false and both MetaTrader chips go dark — the sentence below stops calling them
-   * supported at the same moment, rather than continuing to advertise them.
+   * exists to prevent.
+   *
+   * MetaTrader used to be the trap here: one `mt` flag covered both platforms, so
+   * retiring `METAAPI_TOKEN` would have darkened MT4 and MT5 together. It now only
+   * governs MT4 — MT5 is provisioned by definition — so when MetaApi goes, the sentence
+   * below stops naming MT4 and MT5 keeps working, which is the whole point of moving it
+   * onto the connector.
    */
   const connectableLabels = connectablePlatforms
     .filter((option) => isProvisioned(option))
@@ -456,7 +489,34 @@ function AccountsPage() {
             </p>
           ) : null}
 
-          {isMt ? (
+          {isMt5 ? (
+            /*
+             * No form, deliberately. Everything the legacy path asked for here — login,
+             * investor password, server — is information the connector already has by
+             * being inside the terminal session, and asking for it again would be
+             * collecting a credential we have no use for. The one thing MT5 needs from
+             * this page is a way into the flow that mints a pairing code, which lives on
+             * the connection's own page behind `/accounts/connect`.
+             */
+            <div className="mt-5 flex flex-col gap-4">
+              <div className="flex items-start gap-2.5 rounded-lg border border-secondary bg-surface-container-high p-3.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden />
+                <p className="type-meta text-on-surface-variant">
+                  MetaTrader 5 connects through a small{" "}
+                  <strong className="text-on-surface">connector you install</strong> on the Windows
+                  computer your terminal already runs on. You log in to MetaTrader yourself, so your
+                  broker password never leaves that computer and FortaFlow never sees it. The
+                  connector only ever sends — it cannot place, change or cancel an order.
+                </p>
+              </div>
+              <Button asChild className="self-start">
+                <Link to="/accounts/connect" search={{ provider: "metatrader5" }}>
+                  <Plug className="h-4 w-4" />
+                  Set up MetaTrader 5
+                </Link>
+              </Button>
+            </div>
+          ) : isMt ? (
             <div className="mt-5 flex flex-col gap-4">
               <div className="flex items-start gap-2.5 rounded-lg border border-secondary bg-surface-container-high p-3.5">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden />
