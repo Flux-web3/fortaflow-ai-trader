@@ -46,15 +46,18 @@ pip install .
 
 Pairing links this one computer to your FortaFlow account. You only do it once per computer.
 
-1. In the FortaFlow web app, open Settings, then Connections, then "Connect MetaTrader 5".
-2. FortaFlow shows you a pairing code. It can be used once and it expires quickly, so use it straight away.
-3. In Command Prompt, run the command below, replacing YOUR-PAIRING-CODE with the code from the web app.
+1. In the FortaFlow web app, open **Accounts** in the sidebar. In the "Connect a trading account" panel, leave **MetaTrader 5** selected and click **Set up MetaTrader 5**.
+2. On the next page, click **Create connection**. FortaFlow makes the connection and takes you to its own page.
+3. On that page, find the "Connector" panel and click **Pair a machine**. FortaFlow shows you a pairing code. It can be used once and it expires about ten minutes after it appears, so use it straight away. The same page lists the install commands next to the code, so you can leave it open while you work through them.
+4. In Command Prompt, run the command below, replacing YOUR-PAIRING-CODE with the code from the web app.
 
 ```
 python -m fortaflow_connector pair --code YOUR-PAIRING-CODE
 ```
 
-Pairing saves a device token in the file `%LOCALAPPDATA%\FortaFlow\connector\device.json`. Treat that file as this computer's key to your FortaFlow account. It lives inside your own Windows user profile and is protected by your Windows account, but it is ordinary text and it is not encrypted, so do not email it and do not paste it into a chat. If you think someone else has seen it, revoke this connection in the FortaFlow web app and pair again.
+The page keeps watching while you do this, so once the connector reports in, the machine appears under "Paired machines" without you refreshing anything.
+
+Pairing saves a device token in the file `%LOCALAPPDATA%\FortaFlow\connector\device.json`. Treat that file as this computer's key to your FortaFlow account. It lives inside your own Windows user profile and is protected by your Windows account, but it is ordinary text and it is not encrypted, so do not email it and do not paste it into a chat. If you think someone else has seen it, open the connection's page in FortaFlow, click **Retire** next to this machine under "Paired machines", and then pair again with a new code.
 
 To pair the same computer a second time you must add `--force`, because the new token replaces the stored one: `python -m fortaflow_connector pair --code YOUR-NEW-CODE --force`.
 
@@ -92,12 +95,12 @@ If you want your account to keep syncing while your home PC is switched off, a V
 
 - **The log keeps saying "terminal offline".** MetaTrader 5 is closed, or it is open but not logged in. Open MT5 and log in. The connector picks up again on its own.
 - **"python is not recognised as an internal or external command".** Python was installed without being added to PATH. Reinstall Python and tick "Add Python to PATH".
-- **The connector stops with a message about the device being revoked.** Someone removed this connection in the FortaFlow web app. Generate a new pairing code and pair again.
+- **The connector stops with a message about the device being revoked.** This machine was retired in the FortaFlow web app. Open the connection's page, click **Pair another machine** for a fresh code, and pair again with `--force`.
 - **An error about the wrong account.** This computer was paired while a different MT5 account number was logged in. Either log back in to the account you paired, or pair this computer again with a new code and `--force`.
 
 ## Uninstall or disconnect
 
-1. In the FortaFlow web app, open Settings, then Connections, and revoke this connection.
+1. In the FortaFlow web app, open **Accounts**, click the MetaTrader 5 connection, and under "Paired machines" click **Retire** next to this computer. Confirm when it asks. Everything the machine has already sent stays on your account; it just stops sending anything new.
 2. Delete the file `%LOCALAPPDATA%\FortaFlow\connector\device.json`.
 3. Remove the program with `pip uninstall fortaflow-connector`.
 4. Delete the Startup shortcut or the Task Scheduler task, if you created one.
