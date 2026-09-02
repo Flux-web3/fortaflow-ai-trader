@@ -16,6 +16,7 @@ import type {
   StrategyAction,
   StrategyCondition,
   StrategyDefinition,
+  StrategyStatus,
   StrategyVersion,
 } from "@/lib/types";
 
@@ -292,6 +293,39 @@ export const strategyService = {
     return toStrategy(row, [...existing.versions, entry]);
   },
 
+  /**
+   * Move a strategy between library states.
+   *
+   * A plain update, deliberately not `saveVersion`. Status is not part of the
+   * definition a backtest was measured against, so filing one as archived would
+   * otherwise mint a v1.1 whose rules are byte-identical to v1.0 — a history entry
+   * recording that nothing happened to the logic, which every backtest comparison
+   * then has to explain away. `saveVersion` is for changes to the rules; this is
+   * filing, and filing does not deserve a version.
+   *
+   * Worth being plain about what this does *not* do, because "activate" invites the
+   * assumption. Nothing in the app branches on status: it orders and filters the
+   * library, colours a pill, and gets mentioned when the coach describes a strategy.
+   * Activating one does not arm it, place an order, or start evaluating alerts —
+   * there is no evaluator yet — so the menu that calls this has to say so.
+   */
+  async setStatus(id: string, status: StrategyStatus): Promise<Strategy> {
+    // updated_at is left to the strategies_touch trigger, as in saveVersion: a value
+    // sent from here would only be overwritten inside the same transaction.
+    const { data, error } = await getSupabase()
+      .from("strategies")
+      .update({ status })
+      .eq("id", id)
+      .select(STRATEGY_COLUMNS)
+      .single();
+
+    if (error) fail("update the strategy", error);
+
+    // History is not re-read. The callers are a library row and a header menu, and
+    // neither renders versions — `list` leaves them empty for the same reason.
+    return toStrategy(data as unknown as StrategyRow);
+  },
+
   async duplicate(id: string): Promise<Strategy> {
     const userId = await requireUserId();
     const source = await strategyService.get(id);
@@ -331,5 +365,25 @@ export const strategyService = {
     };
     await insertVersionRow(row.id, userId, version);
     return toStrategy(row, [version]);
+  },
+
+  /**
+   * Delete a strategy and everything the database hangs off it.
+   *
+   * The cascade is worth stating outright, because it reaches further than the row
+   * the trader is looking at. `strategy_versions` (migration 0001) and `backtests`
+   * both cascade, and `backtest_trades` cascades from backtests in turn — so this
+   * destroys the entire measured history of the strategy, every run and every trade
+   * in every run, not just the definition. `alerts` and `journal_entries` are
+   * `on delete set null` instead: those rows survive with their own data intact and
+   * simply stop pointing anywhere.
+   *
+   * Nothing is soft-deleted and there is no undo. The `archived` status is the
+   * reversible version of this operation, which is why the menu offers it first and
+   * why the confirmation spells out what the irreversible one takes with it.
+   */
+  async remove(id: string): Promise<void> {
+    const { error } = await getSupabase().from("strategies").delete().eq("id", id);
+    if (error) fail("delete the strategy", error);
   },
 };

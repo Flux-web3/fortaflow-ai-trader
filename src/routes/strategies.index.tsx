@@ -1,15 +1,16 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Plus, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { LayoutGrid, List, Plus, RefreshCw, Search } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/panel";
-import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { StrategyGridCard, StrategyListRow } from "@/components/strategy/StrategyLibraryItem";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { useStoredView } from "@/hooks/use-stored-view";
 import { strategyService } from "@/lib/services";
-import { count, percent, ratio, shortDate, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -35,17 +36,36 @@ export const Route = createFileRoute("/strategies/")({
 const filters = ["all", "active", "testing", "draft", "archived"] as const;
 
 /**
- * Below this many trades a card's three figures describe a sample, not a strategy.
+ * The two ways to lay the library out, and which one a trader gets first.
  *
- * 30 is the floor `src/lib/backtest/summary.ts` and the backtest routes already use for
- * the same judgement, so the library agrees with the run pages a trader clicks through
- * to rather than presenting nine trades as settled and then hedging one screen later.
+ * List is the default deliberately. A library is read by comparing — "which of these is
+ * actually working" is answered by running an eye down the win-rate column — and a grid
+ * makes that comparison jump around. The card view stays because it is genuinely better
+ * for a small library being browsed rather than audited: it shows the description, which
+ * a row cannot afford.
+ *
+ * The choice is remembered in a cookie rather than a URL parameter. A shared link to the
+ * library should open in the layout the *recipient* prefers, not the sender's; the
+ * filters are in state for the same reason and this follows them.
  */
-const MEANINGFUL_SAMPLE = 30;
+const VIEWS = ["list", "grid"] as const;
+type LibraryView = (typeof VIEWS)[number];
+
+/**
+ * Module-level so its identity is stable across renders — `useStoredView` takes this as
+ * a dependency of the effect that reads the cookie, and an inline arrow would re-run it
+ * on every render.
+ */
+function isLibraryView(value: string): value is LibraryView {
+  return VIEWS.includes(value as LibraryView);
+}
+
+const VIEW_COOKIE = "fortaflow-strategy-view";
 
 function StrategyLibrary() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<(typeof filters)[number]>("all");
+  const { view, setView } = useStoredView<LibraryView>(VIEW_COOKIE, "list", isLibraryView);
 
   /*
    * The input stays controlled on `query` so typing is immediate; only the query
@@ -84,43 +104,85 @@ function StrategyLibrary() {
               className="pl-9"
             />
           </div>
-          <div
-            className="flex shrink-0 gap-2 overflow-x-auto"
-            role="group"
-            aria-label="Filter by status"
-          >
-            {filters.map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setStatus(f)}
-                aria-pressed={status === f}
-                className={cn(
-                  "shrink-0 rounded-full border px-3 py-1.5 type-meta capitalize transition-colors",
-                  status === f
-                    ? // Selected reads as a raised, bordered chip rather than a tinted
-                      // one: on this canvas an alpha wash is nearly invisible, and a
-                      // coloured label would be the only signal — so weight and surface
-                      // carry it, with aria-pressed carrying it for anyone not looking.
-                      "border-outline bg-surface-raised font-semibold text-on-surface"
-                    : "border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface",
-                )}
-              >
-                {f}
-              </button>
-            ))}
+          <div className="flex shrink-0 items-center gap-3">
+            <div
+              className="flex min-w-0 gap-2 overflow-x-auto"
+              role="group"
+              aria-label="Filter by status"
+            >
+              {filters.map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setStatus(f)}
+                  aria-pressed={status === f}
+                  className={cn(
+                    "shrink-0 rounded-full border px-3 py-1.5 type-meta capitalize transition-colors",
+                    status === f
+                      ? // Selected reads as a raised, bordered chip rather than a tinted
+                        // one: on this canvas an alpha wash is nearly invisible, and a
+                        // coloured label would be the only signal — so weight and surface
+                        // carry it, with aria-pressed carrying it for anyone not looking.
+                        "border-outline bg-surface-raised font-semibold text-on-surface"
+                      : "border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface",
+                  )}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+
+            {/*
+              `type="single"` with no `onValueChange` guard against "" would be a bug worth
+              naming: a Radix single toggle group deselects when its active item is pressed
+              again, and it reports that by emitting an empty string. Falling through would
+              set the view to "" and render neither layout, so an empty value is treated as
+              "they pressed the one already on" and ignored.
+
+              A ToggleGroup rather than the filter chips' hand-rolled buttons because this
+              is a genuine roving-tabindex radio group — one of two, always exactly one —
+              and Radix supplies the arrow-key behaviour and `aria-pressed` that the chips
+              above only approximate.
+            */}
+            <ToggleGroup
+              type="single"
+              value={view}
+              onValueChange={(next) => {
+                if (isLibraryView(next)) setView(next);
+              }}
+              variant="outline"
+              size="sm"
+              aria-label="Library layout"
+              className="shrink-0 gap-0 rounded-md border border-outline-variant p-0.5"
+            >
+              <ToggleGroupItem value="list" aria-label="List view" className="border-0">
+                <List className="h-4 w-4" aria-hidden />
+              </ToggleGroupItem>
+              <ToggleGroupItem value="grid" aria-label="Card view" className="border-0">
+                <LayoutGrid className="h-4 w-4" aria-hidden />
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
         </div>
 
         {isLoading ? (
+          /*
+            The placeholder follows the chosen view. A grid of tall cards standing in for
+            what arrives as a list is not a loading state, it is a wrong answer that gets
+            replaced — the layout visibly reflows the moment the data lands, which reads
+            as a bug. Rows are `h-14` and cards `h-52` because those are roughly what the
+            real things measure.
+          */
           <div
-            className="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
+            className={cn(
+              view === "list" ? "flex flex-col gap-2" : "grid gap-4 md:grid-cols-2 xl:grid-cols-3",
+            )}
             role="status"
             aria-live="polite"
           >
             <span className="sr-only">Loading strategies…</span>
             {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-52 rounded-lg" />
+              <Skeleton key={i} className={cn("rounded-lg", view === "list" ? "h-14" : "h-52")} />
             ))}
           </div>
         ) : isError ? (
@@ -138,89 +200,25 @@ function StrategyLibrary() {
             </Button>
           </Panel>
         ) : data?.length ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {data.map((strategy) => (
-              <Link
-                key={strategy.id}
-                to="/strategies/$strategyId"
-                params={{ strategyId: strategy.id }}
-                className="group"
-              >
-                {/* Hover lifts the border to the solid outline token, not a
-                    half-alpha brand tint. Flat and architectural: the card gains
-                    an edge, it does not light up. */}
-                <Panel className="flex h-full flex-col transition-colors group-hover:border-outline">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
-                    <div className="min-w-0">
-                      <h3 className="truncate type-section-title text-on-surface">
-                        {strategy.name}
-                      </h3>
-                      <p className="data-mono mt-1 type-meta text-on-surface-variant">
-                        {strategy.instruments.join(", ")} · {strategy.timeframe} · v
-                        {strategy.version}
-                      </p>
-                    </div>
-                    <StatusPill status={strategy.status} />
-                  </div>
-
-                  <p className="mt-3 line-clamp-2 type-value text-on-surface-variant">
-                    {strategy.description}
-                  </p>
-
-                  <div className="mt-4 grid grid-cols-3 gap-2 border-t border-outline-variant pt-4">
-                    <div>
-                      <p className="label-caps text-on-surface-variant">Win rate</p>
-                      <p className="data-mono mt-1 type-value text-on-surface">
-                        {strategy.stats.trades ? percent(strategy.stats.winRate) : "—"}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="label-caps text-on-surface-variant">PF</p>
-                      <p className="data-mono mt-1 type-value text-on-surface">
-                        {strategy.stats.trades ? ratio(strategy.stats.profitFactor) : "—"}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="label-caps text-on-surface-variant">Net</p>
-                      <p
-                        className={cn(
-                          "data-mono mt-1 type-value",
-                          toneFor(strategy.stats.netReturnPct),
-                        )}
-                      >
-                        {strategy.stats.trades
-                          ? percent(strategy.stats.netReturnPct, { sign: true })
-                          : "—"}
-                      </p>
-                    </div>
-                  </div>
-
-                  <p className="mt-4 type-meta text-on-surface-variant">
-                    Updated {shortDate(strategy.updatedAt)}
-                  </p>
-
-                  {/*
-                    The three figures above are arithmetic on however many trades the
-                    strategy has, and the card gives no clue how many that is. A 78% win
-                    rate over nine trades and one over four hundred render identically, so
-                    the sample size is stated wherever it is too small to carry them —
-                    beside the numbers, not one screen deeper. The icon is decorative; the
-                    sentence is the whole signal, so colour is not doing this alone.
-                  */}
-                  {strategy.stats.trades > 0 && strategy.stats.trades < MEANINGFUL_SAMPLE ? (
-                    <p className="mt-3 flex items-start gap-2 border-t border-outline-variant pt-3 type-meta text-warning">
-                      <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-                      <span>
-                        {count(strategy.stats.trades)}{" "}
-                        {strategy.stats.trades === 1 ? "trade" : "trades"} so far — under{" "}
-                        {MEANINGFUL_SAMPLE} these figures describe the sample, not the rules.
-                      </span>
-                    </p>
-                  ) : null}
-                </Panel>
-              </Link>
-            ))}
-          </div>
+          view === "list" ? (
+            /*
+              `padded={false}` because the rows own their own padding: a row's hover
+              highlight and its bottom rule both have to run the full width of the panel,
+              and a panel that inset them would leave a gutter of un-highlighted surface
+              on each side.
+            */
+            <Panel padded={false} className="overflow-hidden">
+              {data.map((strategy) => (
+                <StrategyListRow key={strategy.id} strategy={strategy} />
+              ))}
+            </Panel>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {data.map((strategy) => (
+                <StrategyGridCard key={strategy.id} strategy={strategy} />
+              ))}
+            </div>
+          )
         ) : (
           /* Two different empty states behind one condition before now. "Build a
              strategy" is the right answer to an empty library and the wrong answer

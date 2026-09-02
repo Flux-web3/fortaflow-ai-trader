@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -19,6 +19,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { LogicTree } from "@/components/strategy/LogicTree";
 import { ConditionBuilder } from "@/components/strategy/ConditionBuilder";
+import { StrategyActions } from "@/components/strategy/StrategyActions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -104,6 +105,7 @@ export const Route = createFileRoute("/strategies/$strategyId")({
 
 function StrategyDetail() {
   const { strategyId } = Route.useParams();
+  const navigate = useNavigate();
   const {
     data: strategy,
     isLoading,
@@ -278,12 +280,27 @@ function StrategyDetail() {
                 ))}
               </div>
             </div>
-            <div className="hidden shrink-0 flex-col gap-2 md:flex">
-              <Button asChild variant="outline" size="sm">
+            {/*
+              The menu is the only control here that is NOT hidden on a phone, and that
+              is deliberate. Every other affordance on this header — Backtest in the app
+              bar, Create alert beside it — is `md:` and up, which left a phone with no
+              way to delete, duplicate or re-file a strategy at all. The menu carries all
+              of those in 32 pixels, so on a narrow screen it is the whole toolbar.
+            */}
+            <div className="flex shrink-0 items-start gap-2">
+              <Button asChild variant="outline" size="sm" className="hidden md:inline-flex">
                 <Link to="/alerts/new" search={{ strategyId: strategy.id }}>
                   <Bell className="h-4 w-4" /> Create alert
                 </Link>
               </Button>
+              <StrategyActions
+                strategy={strategy}
+                context="detail"
+                // The page is rendering a strategy that no longer exists and its own
+                // query is about to resolve to nothing, so it leaves rather than
+                // showing a "not found" for a row the trader just deleted on purpose.
+                onDeleted={() => void navigate({ to: "/strategies" })}
+              />
             </div>
           </div>
         </Panel>

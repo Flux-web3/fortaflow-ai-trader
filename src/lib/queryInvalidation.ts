@@ -73,6 +73,49 @@ export async function invalidateAfterStrategyChange(client: QueryClient): Promis
 }
 
 /**
+ * Deleting one reaches most of the app, because the foreign keys do.
+ *
+ * This is a wider list than invalidateAfterStrategyChange and the difference is the
+ * schema, not caution. `backtests` cascades from `strategies` (migration 0001) and
+ * `backtest_trades` cascades from `backtests`, so every run of the deleted strategy
+ * and every trade inside those runs is gone — which moves the run lists and both DNA
+ * surfaces exactly as finishing a run does, in the other direction.
+ *
+ * `alerts` and `journal_entries` are `on delete set null` rather than cascade, so
+ * those rows survive. They are still wrong in cache: a journal entry renders
+ * `strategyName`, and analytics and every adherence view are computed from the
+ * journal joined against the strategy list (analyticsService.ts:28-44,
+ * adherenceService.ts:31-60). A trade whose strategy just stopped existing reads
+ * differently even though the trade itself did not change.
+ *
+ * ["strategy", id] is named individually because it is a sibling of ["strategies"],
+ * not a child, so the prefix above does not reach it — and it is the key the detail
+ * page is still holding at the moment it navigates away.
+ */
+export async function invalidateAfterStrategyDelete(
+  client: QueryClient,
+  strategyId: string,
+): Promise<void> {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: ["strategies"] }),
+    client.invalidateQueries({ queryKey: ["strategy", strategyId] }),
+    client.invalidateQueries({ queryKey: ["dashboard"] }),
+    // Prefix, covering both the all-runs list and ["backtests", strategyId].
+    client.invalidateQueries({ queryKey: ["backtests"] }),
+    client.invalidateQueries({ queryKey: ["strategy-dna", strategyId] }),
+    client.invalidateQueries({ queryKey: ["strategy-dna-profile", strategyId] }),
+    client.invalidateQueries({ queryKey: ["alerts"] }),
+    client.invalidateQueries({ queryKey: ["journal"] }),
+    client.invalidateQueries({ queryKey: ["journal-stats"] }),
+    client.invalidateQueries({ queryKey: ["analytics"] }),
+    client.invalidateQueries({ queryKey: ["adherence-trend"] }),
+    client.invalidateQueries({ queryKey: ["adherence-violations"] }),
+    client.invalidateQueries({ queryKey: ["adherence-distribution"] }),
+    client.invalidateQueries({ queryKey: ["trade-adherence"] }),
+  ]);
+}
+
+/**
  * One trade logged, or two hundred imported, and eight cached reads are wrong.
  *
  * The journal is the only table any of this comes from, so everything derived from it
