@@ -148,12 +148,25 @@ export function phraseActionKind(kind: ActionKind): string {
  *
  * `subject` and `value` are passed through untouched: both are already trader-facing text
  * ("RSI(14)", "Previous Day High") produced by `builderVocabulary`, not tokens.
+ *
+ * A row carrying `text` is a rule the trader typed as a sentence, and it is returned
+ * verbatim. This function is the single place the product decides how a rule reads —
+ * `LogicTree`, the coach, the strategy summaries and every aria-label come through here —
+ * so honouring `text` in one branch is what makes a written rule read as itself everywhere
+ * instead of as the empty or half-guessed triple stored alongside it. Trimmed rather than
+ * used raw because the string comes straight from a textarea, and a trailing newline turns
+ * into a stray space in the middle of an assembled sentence; blank after trimming falls
+ * through to the triple, so a row whose text was cleared still shows whatever structure it
+ * has rather than nothing at all.
  */
 export function phraseCondition(condition: {
   subject: string;
   operator: ConditionOperator;
   value: string;
+  text?: string;
 }): string {
+  const written = condition.text?.trim();
+  if (written) return written;
   const parts = [condition.subject, phraseOperator(condition.operator), condition.value];
   return parts.filter((part) => part !== "").join(" ");
 }
@@ -172,6 +185,7 @@ export function phraseConditionGroup(
     operator: ConditionOperator;
     value: string;
     join: ConditionJoin;
+    text?: string;
   }[],
 ): string {
   return conditions

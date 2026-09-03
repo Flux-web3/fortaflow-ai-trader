@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
-import { ArrowLeft, ListChecks, Sparkles, Wand2 } from "lucide-react";
+import { ArrowLeft, ImageUp, ListChecks, Sparkles, Wand2 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConditionBuilder } from "@/components/strategy/ConditionBuilder";
 import { ClarificationPanel } from "@/components/strategy/ClarificationPanel";
+import { ChartImportPanel } from "@/components/strategy/ChartImportPanel";
 import { detectAmbiguity } from "@/lib/strategy";
 import { aiService, strategyService, type ParsedStrategyDraft } from "@/lib/services";
 import { invalidateAfterStrategyChange } from "@/lib/queryInvalidation";
@@ -59,6 +60,17 @@ function StrategyBuilder() {
    * already does — the action stays available and says what it will cost.
    */
   const [edited, setEdited] = useState(false);
+  /**
+   * Which input produced the draft on screen.
+   *
+   * Kept because the badge above the rules names it, and after the chart importer landed
+   * "Parsed from your text" became a claim that is sometimes false — the least acceptable
+   * kind of label on this screen, where the whole design is about not overstating what was
+   * understood. A trader looking at a rule needs to know whether it came from a sentence
+   * they wrote or from a model's reading of a picture, because those are worth different
+   * amounts of scrutiny.
+   */
+  const [source, setSource] = useState<"text" | "chart">("text");
 
   /**
    * What the parse could not test, recomputed whenever the draft changes.
@@ -115,6 +127,32 @@ function StrategyBuilder() {
     setEdited(true);
   }
 
+  /**
+   * Take the draft read out of a chart image and put it on screen.
+   *
+   * Deliberately the same landing point as `parse()`: the picture and the paragraph are two
+   * ways of describing one setup, and everything past this line — the editable rules, the
+   * ambiguity report, Save — must not be able to tell which one produced the draft. A second
+   * "imported strategy" state beside `draft` would fork all of that in half.
+   *
+   * `edited` is set because the draft did not come from `input`. It labels the convert button
+   * as replacing what is on screen, which by then is true: the text box still holds whatever
+   * the trader typed, or nothing at all, and converting it would discard the chart's rules.
+   *
+   * The description is copied into the text box ONLY when the box is empty. A trader who
+   * wrote a paragraph and then imported a screenshot to fill in the gaps still owns those
+   * words, and silently overwriting them is the one unrecoverable thing this screen could do
+   * — there is no undo on a textarea whose value was replaced from code.
+   */
+  function acceptChartDraft(parsed: ParsedStrategyDraft) {
+    setDraft(parsed);
+    setName(parsed.name);
+    setEdited(true);
+    setSource("chart");
+    setInput((current) => (current.trim() ? current : parsed.description));
+    toast.success("Chart read — check every rule before saving");
+  }
+
   function refine() {
     const field = describeRef.current;
     if (!field) return;
@@ -136,6 +174,7 @@ function StrategyBuilder() {
       setDraft(parsed);
       setName(parsed.name);
       setEdited(false);
+      setSource("text");
     } finally {
       setParsing(false);
     }
@@ -182,50 +221,74 @@ function StrategyBuilder() {
           <ArrowLeft className="h-4 w-4" /> Back to library
         </Link>
 
-        <div className="grid gap-6 xl:grid-cols-2">
-          <Panel>
-            <PanelHeader
-              title="Describe your setup"
-              subtitle="Plain English. The conditions it recognises are extracted, and whatever it could not read is flagged."
-            />
-            <div className="pt-4">
-              <Textarea
-                ref={describeRef}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                rows={7}
-                placeholder="e.g. Buy EUR/USD when price breaks the previous day high during the London session…"
-                className="resize-none"
+        <div className="grid items-start gap-6 xl:grid-cols-2">
+          {/*
+            Two panels stacked in the left column, one in the right: the left column is "how
+            you tell it what you trade" and the right is "what it made of that". The chart
+            importer sits below the text box rather than beside it because they are
+            alternatives — a trader uses one or the other for a given idea — and side-by-side
+            inputs of equal weight ask which one is correct before either has been tried.
+
+            `items-start` because the columns no longer have any reason to be the same height;
+            without it the right panel stretches to match two stacked panels and floats its
+            empty state in the middle of a tall grey box.
+          */}
+          <div className="flex flex-col gap-6">
+            <Panel>
+              <PanelHeader
+                title="Describe your setup"
+                subtitle="Plain English. The conditions it recognises are extracted, and whatever it could not read is flagged."
               />
-              <div className="mt-4 flex flex-col gap-2">
-                <span className="label-caps text-on-surface-variant">Try one of these</span>
-                {examples.map((example) => (
-                  <button
-                    key={example}
-                    type="button"
-                    onClick={() => setInput(example)}
-                    className="rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 text-left text-[12px] text-on-surface-variant transition-colors hover:border-primary/50 hover:text-on-surface"
-                  >
-                    {example}
-                  </button>
-                ))}
+              <div className="pt-4">
+                <Textarea
+                  ref={describeRef}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  rows={7}
+                  placeholder="e.g. Buy EUR/USD when price breaks the previous day high during the London session…"
+                  className="resize-none"
+                />
+                <div className="mt-4 flex flex-col gap-2">
+                  <span className="label-caps text-on-surface-variant">Try one of these</span>
+                  {examples.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      onClick={() => setInput(example)}
+                      className="rounded-lg border border-outline-variant bg-surface-container-low px-3 py-2 text-left text-[12px] text-on-surface-variant transition-colors hover:border-primary/50 hover:text-on-surface"
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
+                <Button onClick={parse} disabled={parsing} className="mt-5 w-full">
+                  <Wand2 className="h-4 w-4" />
+                  {parsing
+                    ? "Structuring your logic…"
+                    : edited
+                      ? "Convert again — replaces your edited rules"
+                      : draft
+                        ? "Convert again"
+                        : "Convert to strategy logic"}
+                </Button>
               </div>
-              <Button onClick={parse} disabled={parsing} className="mt-5 w-full">
-                <Wand2 className="h-4 w-4" />
-                {parsing
-                  ? "Structuring your logic…"
-                  : edited
-                    ? "Convert again — replaces your edited rules"
-                    : draft
-                      ? "Convert again"
-                      : "Convert to strategy logic"}
-              </Button>
-            </div>
-          </Panel>
+            </Panel>
+
+            <ChartImportPanel onDraft={acceptChartDraft} />
+          </div>
 
           <Panel>
+            {/*
+              "Your rules", not "Structured logic". The panel holds both kinds now — rules
+              written as a sentence and rules built from the indicator catalog — and the old
+              title asserted that everything in it had been structured, which is the one
+              claim this product must not make loosely: a rule in the trader's own words is
+              recorded and reported, not tested, and the builder says so on the row itself.
+              Naming the panel after what it contains rather than after what happened to it
+              also stops the heading arguing with the "Add rule" button underneath it.
+            */}
             <PanelHeader
-              title="Structured logic"
+              title="Your rules"
               subtitle={draft ? `${draft.market} · ${draft.timeframe}` : "Nothing parsed yet"}
               action={
                 draft ? (
@@ -239,7 +302,23 @@ function StrategyBuilder() {
                     the text they wrote.
                   */
                   <span className="inline-flex items-center gap-1.5 text-[12px] text-secondary">
-                    <ListChecks className="h-3.5 w-3.5" /> Parsed from your text
+                    {source === "chart" ? (
+                      <>
+                        {/*
+                          A different sentence and a different icon, because it is a
+                          materially weaker claim. Keyword matching over text the trader
+                          wrote can only be wrong about their words; a model reading a
+                          screenshot can be wrong about what is in the picture. Saying "read
+                          from your chart" puts the trader in the frame of checking a
+                          reading rather than confirming a transcription.
+                        */}
+                        <ImageUp className="h-3.5 w-3.5" /> Read from your chart — check each rule
+                      </>
+                    ) : (
+                      <>
+                        <ListChecks className="h-3.5 w-3.5" /> Parsed from your text
+                      </>
+                    )}
                   </span>
                 ) : null
               }
@@ -340,9 +419,18 @@ function StrategyBuilder() {
             ) : (
               <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
                 <Sparkles className="h-6 w-6 text-on-surface-variant" />
+                {/*
+                  Promising an "IF / AND / THEN logic tree" set the wrong expectation from the
+                  first screen: it told a trader that whatever they typed would come back as
+                  structure, when what comes back is whatever the parser recognised, and the
+                  rest is theirs to write as rules in their own words. Describing the panel as
+                  editable rules is both true and the thing they need to know, because it is
+                  the invitation to fix what the parser missed rather than retype the
+                  description until it guesses right.
+                */}
                 <p className="max-w-xs text-[13px] text-on-surface-variant">
-                  Your structured IF / AND / THEN logic tree will appear here once your description
-                  has been parsed.
+                  Your rules appear here once your description has been read, or once a chart has.
+                  Every one stays editable, and you can add more in your own words.
                 </p>
               </div>
             )}

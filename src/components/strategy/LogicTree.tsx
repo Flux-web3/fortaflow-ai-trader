@@ -56,13 +56,31 @@ export function LogicTree({
             </span>
             <div className="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-low px-4 py-3">
               <div className="label-caps text-on-surface-variant">{condition.category}</div>
-              <p className="mt-1 type-value text-on-surface">
-                <span className="data-mono">{condition.subject}</span>{" "}
-                <span className="text-on-surface-variant">
-                  {phraseOperator(condition.operator)}
-                </span>{" "}
-                <span className="data-mono">{condition.value}</span>
-              </p>
+              {/*
+                A rule the trader wrote as a sentence is printed as that sentence, not as the
+                three spans. Those spans read `subject`, `operator` and `value`, and on a
+                written row the first and last are usually empty — so this tree, which is the
+                read-only face of the strategy on the detail page and in every review, would
+                show a category chip above a lone operator word where the trader's rule should
+                be. `phraseCondition` already makes exactly this choice for the one-string
+                callers; this is the same decision spelled out in markup, and only markup is
+                why it has to be repeated at all.
+
+                Where a written rule also carries an indicator reading, the sentence is still
+                what is shown: it is the rule, and the triple is one testable part of it. The
+                builder is where the two are seen side by side.
+              */}
+              {condition.text !== undefined ? (
+                <p className="mt-1 type-value text-on-surface">{condition.text}</p>
+              ) : (
+                <p className="mt-1 type-value text-on-surface">
+                  <span className="data-mono">{condition.subject}</span>{" "}
+                  <span className="text-on-surface-variant">
+                    {phraseOperator(condition.operator)}
+                  </span>{" "}
+                  <span className="data-mono">{condition.value}</span>
+                </p>
+              )}
               {condition.note ? (
                 <p className="mt-1 type-meta text-on-surface-variant">{condition.note}</p>
               ) : null}

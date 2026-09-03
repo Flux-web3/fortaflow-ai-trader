@@ -29,7 +29,19 @@ export type ConditionOperator =
   | "within"
   | "is_true";
 
-/** A single structured predicate. Never free text — this feeds backtests and alerts. */
+/**
+ * A single rule. Structured where the engine can be, in the trader's own words where it
+ * cannot — and honest about which of the two it is.
+ *
+ * This used to say "never free text", and that was a claim about the *data* being made to
+ * hold up a claim about the *product*: because every rule was a triple, every rule looked
+ * testable. It was not true even then. The parser writes triples the builder catalog cannot
+ * spell, `compileRules` files what it cannot compute under `skipped`, and a trader whose
+ * actual rule is "wait for the London open to settle before entering" had nowhere to put it
+ * except a `note` nobody reads or a subject/value pair invented to look structured. Rules
+ * that matter were being left out of the strategy entirely, which is worse for correctness
+ * than recording them plainly and saying they are not tested.
+ */
 export interface StrategyCondition {
   id: string;
   category: ConditionCategory;
@@ -41,6 +53,26 @@ export interface StrategyCondition {
   /** How this joins the preceding condition in the group. */
   join: "IF" | "AND" | "OR";
   note?: string;
+  /**
+   * The rule exactly as the trader wrote it, when they wrote it as a sentence.
+   *
+   * Present means this row was typed as prose and `text` is the authority on what it says:
+   * every surface phrases the row from this string verbatim rather than assembling
+   * `subject operator value`, and the compiler reports it under this wording too. The
+   * triple is then a best-effort structuring of the same sentence — often empty strings,
+   * sometimes a partial reading — and must never be shown to the trader in place of what
+   * they actually said.
+   *
+   * Absent — the common case — means the row was built from the catalog and the triple is
+   * the whole rule. Absent is not the same as empty: an empty string would make a built row
+   * claim to be prose and print as nothing.
+   *
+   * Deliberately not a migration. Conditions live in a `jsonb` column, so an extra key rides
+   * along on read and write for free; adding a column would have meant a schema change for a
+   * field only the app ever interprets, and would have broken the `jsonb_build_object` shape
+   * that migration 0009's `save_strategy_version` RPC and its backfill both build.
+   */
+  text?: string;
 }
 
 export interface StrategyAction {

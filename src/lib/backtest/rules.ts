@@ -726,7 +726,54 @@ function compileCondition(
 ): CompiledCondition | { reason: string } {
   const { category, subject, operator, value } = condition;
   const bars = cache.bars;
-  const stated = `${subject} ${operator.replace(/_/g, " ")} ${value}`.trim();
+  // Every reason this function returns quotes the rule back at the trader, and for a rule
+  // they typed as a sentence the only quotation they will recognise is the sentence. The
+  // triple on a written row is a best-effort structuring and is frequently empty, so
+  // assembling one here would produce reasons like `" is not a value this engine can
+  // measure"` — true, useless, and unrecognisable as the rule it is about.
+  const written = condition.text?.trim();
+  const stated = written ?? `${subject} ${operator.replace(/_/g, " ")} ${value}`.trim();
+
+  // A rule written in words, with no structured reading attached: recorded, reported, and
+  // not tested.
+  //
+  // This is the honest half of letting traders write "wait for the London open to settle
+  // before entering" as a rule in the first place. The engine reads price bars; it does not
+  // read English, and there is no amount of string matching here that would turn a sentence
+  // into a test without guessing at what it means. Guessing is the failure mode this whole
+  // file exists to avoid — a rule assumed true is invented, and a strategy backtested with
+  // an invented rule reports a win rate for a strategy nobody trades.
+  //
+  // So it takes the same road as "no red news within the hour" has always taken: it lands in
+  // `skipped`, the results screen names it among the rules that were not applied, and the
+  // trader judges the number knowing which of their rules the number does and does not
+  // include. Declining is deliberately not the same as dropping — the rule stays in the
+  // strategy, in their words, and stays visible in every report.
+  //
+  // The escape hatch is the triple. A written row that also carries a complete
+  // subject/value pair is asserting that the pair is the testable reading of the sentence,
+  // and it falls through to the ordinary path below and runs. Refusing it would loosen the
+  // backtest by throwing away a test the engine can genuinely perform, which is the same
+  // kind of silent inaccuracy in the other direction.
+  //
+  // Keyed off `text` being present rather than non-blank, so that a row emptied back to
+  // nothing is still recognised as a written row and reported as blank, rather than falling
+  // through and being reported as `"" is not a value this engine can measure`.
+  if (condition.text !== undefined && (subject.trim() === "" || value.trim() === "")) {
+    if (!written) {
+      return {
+        reason:
+          `This rule is blank — nothing was typed in it and no indicator rule was set — so ` +
+          `there was nothing to test. Write it in words or delete the row.`,
+      };
+    }
+    return {
+      reason:
+        `"${written}" is written in your own words, so it was not tested — the engine reads ` +
+        `price bars and cannot judge a rule from its wording. Everything else still ran. ` +
+        `Add an indicator rule under it if you want it applied.`,
+    };
+  }
 
   // "Instrument equals EUR/USD" is not a test on the bars — it is a statement about
   // which bars to use, and the run config already decided that. When it agrees with
@@ -986,12 +1033,24 @@ export function compileRules(
     }
     const compiled = compileCondition(condition, cache, options);
     if ("reason" in compiled) {
-      skipped.push({
-        id: condition.id,
-        label:
-          `${condition.subject} ${condition.operator.replace(/_/g, " ")} ${condition.value}`.trim(),
-        reason: compiled.reason,
-      });
+      // The label is what the results screen prints under "rules that were not applied", so
+      // it has to be the rule as the trader knows it. For a written row that is the sentence
+      // they typed; for a built row it is the triple, de-underscored — deliberately not run
+      // through `OPERATOR_PHRASES`, because this file imports nothing outside `../types` so
+      // that the engine can run in a job worker.
+      //
+      // A written row never falls back to its triple. The triple on one is a placeholder —
+      // an empty subject, an empty value, and the neutral `is_true` operator the builder
+      // parks there so the shape is valid — and joining it produces the label "is true",
+      // which reads as a rule the trader never wrote and matches nothing on their screen.
+      // An emptied row is named as empty instead, which is at least true and points at the
+      // row to delete.
+      const written = condition.text?.trim();
+      const label =
+        condition.text !== undefined
+          ? (written ?? "") || "Empty rule"
+          : `${condition.subject} ${condition.operator.replace(/_/g, " ")} ${condition.value}`.trim();
+      skipped.push({ id: condition.id, label, reason: compiled.reason });
       continue;
     }
     current!.push(compiled);

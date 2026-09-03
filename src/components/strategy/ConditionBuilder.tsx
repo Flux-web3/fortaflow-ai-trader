@@ -1,5 +1,5 @@
-import { useId } from "react";
-import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
+import { useId, useState } from "react";
+import { ChevronDown, ChevronUp, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   buildCondition,
@@ -56,6 +57,24 @@ import type { ConditionOperator, StrategyCondition } from "@/lib/types";
  * the parser, which says things the builder does not, and the alternative to showing
  * them read-only is a select that silently snaps a trader's rule to the nearest one it
  * happens to know.
+ *
+ * WHY THE TEXT BOX COMES FIRST
+ * The paragraph above is right about spelling and was wrong about the shape of the job. It
+ * assumed every rule a trader has is a comparison between two things the catalog knows, so
+ * the only way in was five selects — and a trader whose actual rule is "wait for the London
+ * open to settle" had to either drop it or dress it up as a triple to get it recorded. Rules
+ * that were part of how they trade were being left out of the strategy altogether, and a
+ * strategy missing a rule is a worse artefact than one carrying a rule the engine cannot run.
+ *
+ * So the primary control on a new rule is a box you type a sentence into, and the indicator
+ * picker sits underneath it as the option you take when the rule *is* a comparison — which
+ * is the order the trader asked for and, more to the point, the order of the thinking: say
+ * the rule, then make it measurable if it can be. Nothing above about catalog spelling is
+ * relaxed by this. A rule built with the picker is still assembled entirely from catalog
+ * tokens; the text box does not write a subject or a value, it writes `text`, and
+ * `compileRules` files a text-only rule under `skipped` with its own wording so the results
+ * screen names it among the rules that were not applied. The trader is never told a written
+ * rule is running.
  */
 
 /** Stable for the lifetime of the module — the catalog is data and never changes shape. */
@@ -82,6 +101,54 @@ interface ResolvedRow {
   indicator: BuilderIndicator;
   value: BuilderValue;
 }
+
+/**
+ * A rule the trader typed, with no measurable reading attached yet.
+ *
+ * `category` and `operator` have to be *something* — they are required fields, and the row
+ * has to survive a round trip through `jsonb` and back — so the two least presumptuous
+ * values in each union are used. `confirmation` is the category that says "one more thing
+ * that has to hold" without claiming the rule is about price, an indicator or risk, and
+ * getting that wrong is not cosmetic: `ambiguity.ts` reads `category === "risk"` as the
+ * trader having stated a stop, so a written rule filed under `risk` would clear the
+ * "no stop stated" warning on a strategy that never mentioned one. `is_true` is the
+ * operator with no direction in it — `compileRules` sums operator bias to guess long or
+ * short when the actions do not say, and a written rule must not cast a vote in a
+ * direction nobody asked for.
+ *
+ * Neither field is ever shown for a written row. `phraseCondition` returns `text` verbatim,
+ * and `compileCondition` declines the row before it reads either one. They exist so the
+ * shape is valid, not so anything reads them.
+ */
+function buildTextCondition(
+  text: string,
+  join: StrategyCondition["join"],
+  id: string,
+): StrategyCondition {
+  return {
+    id,
+    category: "confirmation",
+    subject: "",
+    operator: "is_true",
+    value: "",
+    join,
+    text,
+  };
+}
+
+/** Whether this row was written as prose — the presence of the key, not its content. */
+const isWritten = (condition: StrategyCondition) => condition.text !== undefined;
+
+/**
+ * Whether a written row also carries a measurable reading the engine will actually run.
+ *
+ * Both halves, because `compileCondition` declines the row unless both are filled: half a
+ * triple is not a test, and a row that showed the indicator controls on the strength of a
+ * subject alone would let a trader watch themselves configure something that is silently
+ * still being skipped.
+ */
+const hasStructure = (condition: StrategyCondition) =>
+  condition.subject.trim() !== "" && condition.value.trim() !== "";
 
 /**
  * The catalog entries behind a stored condition, or null when it was not written by the
@@ -288,6 +355,146 @@ function RowControls({
   );
 }
 
+/**
+ * A rule in the trader's own words, with the indicator controls underneath it as an option.
+ *
+ * The layout is the argument. The box is full width and holds what the trader said; the
+ * indicator picker is a disclosure below it, closed until asked for, because most rules are
+ * said once and never need to be turned into a comparison. Opening it does not replace the
+ * sentence — the two coexist on one row, the sentence being what the rule *means* and the
+ * picker being the part of it the engine can actually test — which is why the strip below
+ * says plainly which of the two is running.
+ */
+function WrittenRowControls({
+  condition,
+  index,
+  onTextChange,
+  onSelectionChange,
+  onClearStructure,
+}: {
+  condition: StrategyCondition;
+  index: number;
+  onTextChange: (next: string) => void;
+  onSelectionChange: (next: BuilderSelection) => void;
+  onClearStructure: () => void;
+}) {
+  const ids = useId();
+  const structured = hasStructure(condition);
+  const row = structured ? resolveRow(condition) : null;
+  // Open when there is already something to show, so a saved rule with an indicator on it
+  // does not hide it behind a click. Uncontrolled after that: a trader who opens the picker
+  // to look and closes it again has said nothing about the rule, and persisting that would
+  // mean writing to the strategy on a UI gesture.
+  const [showIndicator, setShowIndicator] = useState(structured);
+
+  return (
+    <div className="mt-4 flex min-w-0 flex-1 flex-col gap-2">
+      <Label htmlFor={`${ids}-text`} className="label-caps text-on-surface-variant">
+        Rule {index + 1}
+      </Label>
+      <Textarea
+        id={`${ids}-text`}
+        value={condition.text ?? ""}
+        rows={2}
+        // Written the way it would be said out loud, because that is the input this box is
+        // asking for and an example does more than an instruction to establish it. The
+        // example is deliberately one the engine cannot test — a placeholder showing "RSI
+        // below 30" would send every trader to the picker for rules that belong here.
+        placeholder="Say the rule in your own words — e.g. wait for the London open to settle before entering"
+        className="min-h-[60px] resize-y"
+        onChange={(event) => onTextChange(event.target.value)}
+      />
+
+      {showIndicator || structured ? (
+        <div
+          id={`${ids}-indicator`}
+          className="flex flex-col gap-2 rounded-md border border-outline-variant bg-surface-container px-3 py-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="label-caps text-on-surface-variant">Indicator rule</span>
+            {structured ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 text-on-surface-variant"
+                // Named per row: with several rules open there are several "Remove" buttons,
+                // and a screen reader announcing the third of them as "Remove" gives no way
+                // to tell which rule is about to lose its indicator.
+                aria-label={`Remove the indicator rule from rule ${index + 1}`}
+                onClick={() => {
+                  onClearStructure();
+                  setShowIndicator(false);
+                }}
+              >
+                Remove
+              </Button>
+            ) : null}
+          </div>
+          {row ? (
+            <div className="flex flex-wrap items-start gap-2">
+              <RowControls row={row} onSelectionChange={onSelectionChange} />
+            </div>
+          ) : structured ? (
+            /*
+              A triple the catalog cannot spell — the parser's wording, carried on a row the
+              trader has since written a sentence for. Shown read-only for the same reason
+              the built-only branch below does it: the selects would snap it to the nearest
+              catalog entry, changing what the engine tests without saying so. What is
+              different here is that this branch must exist at all. Keying the strip off
+              `resolveRow` alone would have hidden an unspellable triple entirely, and since
+              `compileCondition` runs a complete triple regardless of whether the builder can
+              spell it, the trader would have been looking at a rule labelled as untested
+              while a test they could not see was filtering their backtest.
+            */
+            <p className="min-w-0 text-sm text-on-surface">
+              <span className="data-mono">{condition.subject}</span>{" "}
+              <span className="text-on-surface-variant">{OPERATOR_LABELS[condition.operator]}</span>{" "}
+              <span className="data-mono">{condition.value}</span>
+            </p>
+          ) : (
+            <>
+              <p className="text-[12px] text-on-surface-variant">
+                Pick the part of this rule the engine can measure. Your wording stays as it is —
+                this is what gets tested.
+              </p>
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onSelectionChange(defaultSelection(condition.join))}
+                >
+                  <Plus />
+                  Choose an indicator
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      ) : (
+        <div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-on-surface-variant"
+            // A disclosure, so its state has to be announced rather than inferred from the
+            // label swapping out of the accessibility tree when the panel opens.
+            aria-expanded={false}
+            aria-controls={`${ids}-indicator`}
+            aria-label={`Add an indicator rule to rule ${index + 1}`}
+            onClick={() => setShowIndicator(true)}
+          >
+            <SlidersHorizontal />
+            Add an indicator rule
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Controlled visual builder for a strategy's conditions — one row per rule. */
 export function ConditionBuilder({
   conditions,
@@ -311,13 +518,76 @@ export function ConditionBuilder({
     commit(conditions.map((condition, position) => (position === index ? next : condition)));
   }
 
+  /**
+   * A new rule starts as an empty sentence, not as an EMA cross.
+   *
+   * It used to start as a fully-formed catalog condition, which made the first thing a
+   * trader saw a rule they had not written and now had to either edit into theirs or
+   * delete. Starting blank asks the question instead of answering it, and the empty row is
+   * honest about being empty: `compileRules` reports a blank written row as blank rather
+   * than pretending it filtered anything.
+   */
   function addCondition() {
+    commit([
+      ...conditions,
+      buildTextCondition("", conditions.length === 0 ? "IF" : "AND", crypto.randomUUID()),
+    ]);
+  }
+
+  /** The other way in: a rule that already is a comparison, straight from the catalog. */
+  function addIndicatorCondition() {
     const built = buildCondition(
       defaultSelection(conditions.length === 0 ? "IF" : "AND"),
       crypto.randomUUID(),
     );
     if (!built) return;
     commit([...conditions, built]);
+  }
+
+  function setText(index: number, text: string) {
+    const previous = conditions[index];
+    if (!previous) return;
+    // `text` is written even when blank. Its presence is what marks the row as one the
+    // trader is writing rather than one built from the catalog, and dropping the key on an
+    // empty box would turn a half-typed rule into a malformed built one mid-keystroke.
+    replaceAt(index, { ...previous, text });
+  }
+
+  /**
+   * Attach or change the measurable half of a written rule, without disturbing the wording.
+   *
+   * Deliberately not `applySelection`: that one rebuilds the row from the catalog and would
+   * drop `text` on the floor, which is the trader's own sentence and the only part of the
+   * row they cannot get back.
+   */
+  function applyStructure(index: number, draft: BuilderSelection) {
+    const previous = conditions[index];
+    if (!previous) return;
+    const built = buildCondition(reconcileSelection(draft), previous.id);
+    if (!built) return;
+    replaceAt(index, {
+      ...built,
+      text: previous.text ?? "",
+      ...(previous.note ? { note: previous.note } : {}),
+    });
+  }
+
+  /**
+   * Take the indicator back off a written rule, leaving the sentence.
+   *
+   * Emptying `subject` and `value` rather than deleting the row, because the row is the
+   * trader's rule and only the machine-readable part of it is being withdrawn. `category`
+   * and `operator` go back to the neutral pair for the same reason `buildTextCondition`
+   * picks them: a leftover `risk` category would go on suppressing the "no stop stated"
+   * warning after the rule that justified it was removed.
+   */
+  function clearStructure(index: number) {
+    const previous = conditions[index];
+    if (!previous) return;
+    replaceAt(index, {
+      ...buildTextCondition(previous.text ?? "", previous.join, previous.id),
+      ...(previous.note ? { note: previous.note } : {}),
+    });
   }
 
   function applySelection(index: number, draft: BuilderSelection) {
@@ -358,19 +628,31 @@ export function ConditionBuilder({
 
       {conditions.length === 0 ? (
         <p className="rounded-lg border border-dashed border-outline-variant bg-surface-container-low px-4 py-6 text-center text-sm text-on-surface-variant">
-          No rules yet. Add one to say what has to be true before this strategy acts.
+          No rules yet. Add one and say, in your own words, what has to be true before this strategy
+          acts.
         </p>
       ) : (
         <ul className="flex flex-col gap-2">
           {conditions.map((condition, index) => {
-            const row = resolveRow(condition);
+            const written = isWritten(condition);
+            const row = written ? null : resolveRow(condition);
             // Both halves come from the catalog: what the subject is, and what the engine
             // does with the right-hand number. "Is within a band" and "is within 10 pips
             // of" read identically in the selects and are two different tests, so the
             // phrasing belongs next to the behaviour rather than here.
-            const hint = row
-              ? `${row.indicator.hint} ${SHAPE_HINTS[row.value.shape]}`
-              : "Written from your description in wording the builder does not offer. Move or remove it — replacing it with a built rule is the only way to change what it tests.";
+            //
+            // A written row gets its hint from what is actually attached to it, and the
+            // wording is the promise the results screen has to keep: the sentence alone is
+            // recorded and reported, not tested, and only the indicator half runs. Saying
+            // so on the row itself is cheaper for the trader than finding it out from the
+            // skipped list after a backtest.
+            const hint = written
+              ? hasStructure(condition)
+                ? "Your wording is kept with the strategy. The indicator rule below it is the part the backtest tests."
+                : "Kept with the strategy in your words. A backtest cannot test wording, so this rule is listed as not applied — add an indicator rule below it to have it tested."
+              : row
+                ? `${row.indicator.hint} ${SHAPE_HINTS[row.value.shape]}`
+                : "Written from your description in wording the builder does not offer. Move or remove it — replacing it with a built rule is the only way to change what it tests.";
 
             return (
               <li
@@ -410,7 +692,15 @@ export function ConditionBuilder({
                     </ToggleGroup>
                   )}
 
-                  {row ? (
+                  {written ? (
+                    <WrittenRowControls
+                      condition={condition}
+                      index={index}
+                      onTextChange={(next) => setText(index, next)}
+                      onSelectionChange={(next) => applyStructure(index, next)}
+                      onClearStructure={() => clearStructure(index)}
+                    />
+                  ) : row ? (
                     <RowControls
                       row={row}
                       onSelectionChange={(next) => applySelection(index, next)}
@@ -476,10 +766,26 @@ export function ConditionBuilder({
         </ul>
       )}
 
-      <div>
+      {/*
+        Two ways to add, in the order a trader thinks. "Add rule" is the primary and opens a
+        box to type into; "indicator rule" is the secondary, for when the rule is already a
+        comparison and typing it out first would be a step for nothing. The same choice the
+        row itself offers, hoisted to the list so it is reachable without adding a row first.
+      */}
+      <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" onClick={addCondition}>
           <Plus />
           Add rule
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="text-on-surface-variant"
+          onClick={addIndicatorCondition}
+        >
+          <SlidersHorizontal />
+          Add indicator rule
         </Button>
       </div>
     </section>

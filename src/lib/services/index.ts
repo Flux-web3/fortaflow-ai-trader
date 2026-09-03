@@ -88,6 +88,17 @@ export {
   type SyncInput,
   type VerifyResult,
 } from "@/lib/services/integrationService";
+export {
+  chartVisionService,
+  acceptedImageTypes,
+  chartImageAccept,
+  MAX_IMAGE_BYTES,
+  MAX_NOTE_LENGTH,
+  type AcceptedImageType,
+  type ChartReading,
+  type ChartVisionInput,
+  type ChartVisionResult,
+} from "@/lib/services/chartVisionService";
 
 export interface ParsedStrategyDraft {
   name: string;

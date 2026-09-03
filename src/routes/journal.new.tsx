@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { journalService, strategyService } from "@/lib/services";
 import { invalidateAfterJournalChange } from "@/lib/queryInvalidation";
+import { phraseCondition } from "@/lib/strategy/ruleLanguage";
 import type { Direction, Session, TradeOutcome } from "@/lib/types";
 import { toast } from "sonner";
 
@@ -70,10 +71,13 @@ function NewJournalEntry() {
   const [saving, setSaving] = useState(false);
 
   const strategy = strategies?.find((s) => s.id === strategyId);
+  // `phraseCondition` rather than the triple, because a rule the trader wrote as a sentence
+  // carries an empty subject and value — assembling those by hand puts a blank checkbox on
+  // this form and then persists that blank string into `rulesFollowed`, where it is the
+  // record of which rule was kept. Two written rules would also produce the same empty
+  // string, and this list is keyed and diffed by label, so they would collide into one.
   const ruleList = strategy
-    ? strategy.entryConditions.map(
-        (c) => `${c.subject} ${c.operator.replace(/_/g, " ")} ${c.value}`,
-      )
+    ? strategy.entryConditions.map((c) => phraseCondition(c))
     : [
         "Traded the planned setup",
         "Respected the stop loss",

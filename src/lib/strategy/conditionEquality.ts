@@ -70,7 +70,45 @@ export function canonicalJson(value: unknown): string {
  *
  * Order within a list is significant and is meant to be: `join` describes how a condition
  * relates to the one before it, so moving a row changes what the strategy tests.
+ *
+ * Rules written as prose are normalised first — see `normaliseCondition`. Everything else is
+ * compared exactly, because for a built rule every field is a catalog token where a
+ * difference of any kind is a real difference.
  */
 export function sameConditions(a: StrategyCondition[], b: StrategyCondition[]): boolean {
-  return canonicalJson(a) === canonicalJson(b);
+  return canonicalJson(a.map(normaliseCondition)) === canonicalJson(b.map(normaliseCondition));
+}
+
+/**
+ * The comparable form of one condition: `text` trimmed, and dropped when it says nothing.
+ *
+ * Two spellings of a written rule that this file must not call an edit, both of which the
+ * key-sorting above cannot reach because they are differences in the *values*:
+ *
+ * Trailing whitespace. `text` comes out of a textarea, where Enter is a legitimate keystroke
+ * and leaves a newline the trader cannot see. "London open\n" and "London open" read the
+ * same on every screen — `phraseCondition` trims before printing — and compile the same, so
+ * treating them as different rules leaves Save lit with nothing to save, which is the exact
+ * defect this module was written to fix, arriving by a new route.
+ *
+ * Blank versus absent. A row whose prose was cleared back to nothing is a row with no prose,
+ * and `{text: ""}` must therefore equal `{}`. This is also what the rest of the code already
+ * believes: `phraseCondition` falls through to the triple on a blank string, and the builder
+ * omits the key rather than writing an empty one, so without this the same rule saved by two
+ * different paths would compare unequal.
+ *
+ * Only `text` is normalised. Trimming `subject` or `value` too would be tidier-looking and
+ * wrong: those are catalog spellings, and quietly equating two of them that differ would hide
+ * a genuine edit rather than a cosmetic one.
+ */
+function normaliseCondition(condition: StrategyCondition): StrategyCondition {
+  // An absent key is already the canonical form, and `canonicalJson` drops a key whose value
+  // is `undefined`, so both spellings of "no prose" are handled before any string work.
+  if (condition.text === undefined) return condition;
+  const written = condition.text.trim();
+  if (written !== "" && written === condition.text) return condition;
+  // Rebuilt rather than mutated: the caller's arrays are React state on the edit screens,
+  // and this comparison runs on every render.
+  const { text: _text, ...rest } = condition;
+  return written ? { ...rest, text: written } : rest;
 }

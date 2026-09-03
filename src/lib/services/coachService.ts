@@ -26,6 +26,7 @@ import { adherenceService } from "@/lib/services/adherenceService";
 import { backtestService } from "@/lib/services/backtestService";
 import { strategyService } from "@/lib/services/strategyService";
 import { currency, percent, ratio, rMultiple, shortDate } from "@/lib/format";
+import { phraseCondition } from "@/lib/strategy/ruleLanguage";
 import type { Backtest, Strategy, StrategyCondition } from "@/lib/types";
 
 export interface StatBlock {
@@ -74,8 +75,17 @@ const MAX_RUNS = 12;
 const MAX_HEATMAP_BUCKETS = 5;
 const MAX_MONTHS = 18;
 
+/**
+ * One rule as a line for the model.
+ *
+ * The join is prefixed here and the rest delegated to `phraseCondition`, which is what the
+ * trader's own screens print. Assembling the triple inline instead would send a rule written
+ * as a sentence to the model as "AND   is true" — the coach would then be advising on a
+ * strategy whose rules it cannot see, and confidently, since nothing in that string signals
+ * that anything is missing.
+ */
 const conditionText = (condition: StrategyCondition) =>
-  `${condition.join} ${condition.subject} ${condition.operator.replace(/_/g, " ")} ${condition.value}`;
+  `${condition.join} ${phraseCondition(condition)}`;
 
 function strategyBlock(strategies: Strategy[]): StatBlock {
   const shown = strategies.slice(0, MAX_STRATEGIES);

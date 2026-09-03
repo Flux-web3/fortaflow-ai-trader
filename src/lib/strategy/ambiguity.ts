@@ -531,10 +531,34 @@ function mentions(text: string, phrase: string): boolean {
   return matchOf(text, phrase) !== null;
 }
 
-/** Every condition restated as one lowercase string, for "did any rule mention this". */
+/**
+ * Every condition restated as one lowercase string, for "did any rule mention this".
+ *
+ * A rule written as prose contributes its sentence, and has to. This string answers one
+ * question — did the trader address this in their rules at all — and for a written rule the
+ * sentence *is* the rule, while `subject` and `value` are usually empty. Leaving it out made
+ * the `no-stop` finding fire at a trader who had written "my stop goes under the last swing
+ * low" as an exit rule: the check reads this string for the stop vocabulary, found an empty
+ * triple, and told them nothing in their strategy said where the idea was wrong while that
+ * rule sat on screen in their own words.
+ *
+ * Note what this does and does not reach. It is a vocabulary match, so a stop described
+ * without any of those words — "close under the previous swing low" — still does not clear
+ * the warning from prose alone. That is the intended conservative direction: the finding is a
+ * question, not an accusation, and asking it of a trader who did state a stop obliquely costs
+ * less than staying quiet for one who stated none. A `risk`-category condition clears it
+ * outright, which is the escape hatch for a stop expressed as structure rather than words.
+ *
+ * It also feeds the `mention` mode's "the description says X but no rule reads it" guard,
+ * and suppressing that one on prose is the right reading rather than a side effect: the rule
+ * is already reported, once, as an `untestable-rule` carrying the engine's own reason and the
+ * id of the row it came from. Reporting the same gap a second time under a vaguer heading
+ * would count it twice in the clarity denominator and score the strategy down for one thing
+ * the trader can only fix once.
+ */
 const conditionText = (conditions: StrategyCondition[]) =>
   conditions
-    .map((c) => `${c.subject} ${c.value}`)
+    .map((c) => [c.text ?? "", c.subject, c.value].filter((part) => part !== "").join(" "))
     .join(" | ")
     .toLowerCase();
 
@@ -642,7 +666,13 @@ export function detectAmbiguity(sketch: StrategySketch): AmbiguityReport {
   /* --- parsed rules the engine rejected --- */
   const skippedLabels: string[] = [];
   for (const skipped of [...entry.skipped, ...exit.skipped]) {
-    skippedLabels.push(skipped.label.toLowerCase());
+    // Guarded because the guard below tests containment both ways, and every string
+    // contains the empty one — a single blank label would suppress every term finding in
+    // the report. `compileRules` cannot produce one today (the operator token is always
+    // present), but a label is a display string assembled from stored data, and the cost
+    // of being wrong about that is silence rather than noise.
+    const label = skipped.label.trim().toLowerCase();
+    if (label !== "") skippedLabels.push(label);
     findings.push({
       kind: "untestable-rule",
       subject: skipped.label,
@@ -678,7 +708,30 @@ export function detectAmbiguity(sketch: StrategySketch): AmbiguityReport {
     // is the engine's own words rather than this file's guess at them. Saying it
     // twice would also count it twice in the clarity denominator, scoring a
     // strategy down for one gap the trader can only fix once.
-    if (skippedLabels.some((label) => label.includes(hit.toLowerCase()))) continue;
+    //
+    // Containment in both directions, for the same reason the guard below it checks
+    // both ways. The two strings come from different places — `hit` is lifted out of
+    // the description, the label out of the rule — and neither reliably contains the
+    // other. A one-directional test was survivable while every label was a built
+    // triple, since "order block present" does contain "order block". It stopped
+    // being survivable once a rule could be a sentence the trader typed: "I only take
+    // these at order blocks" as the rule and "order block" in the description are the
+    // same gap, and neither string is a substring of the other, so the finding
+    // appeared twice — once quoting their rule, once quoting their description.
+    // `mentions` rather than `String.includes`, now that a label can be a whole sentence the
+    // trader typed. Raw containment over prose suppresses on a coincidence: the "ob" entry in
+    // the order-block vocabulary is inside "problem", "job" and "October", so a rule reading
+    // "I skip the October runs" would silently cancel the order-block finding.
+    //
+    // One direction only, and deliberately. The gap is "this rule and this term are the same
+    // thing", which shows up as the rule's wording containing the term — "I only take these at
+    // order blocks" contains "order block". The other direction, a term containing the rule's
+    // wording, is not that: it means the trader's rule is a short fragment of a longer and
+    // different term, and treating it as a duplicate suppresses a real finding. A rule reading
+    // "moving average" would cancel the separate MACD question for "moving average convergence
+    // divergence" — two gaps, one silently dropped.
+    const lowered = hit.toLowerCase();
+    if (skippedLabels.some((label) => mentions(label, lowered))) continue;
 
     // The same guard applied across the table, not just against rejected rules.
     //
@@ -689,9 +742,8 @@ export function detectAmbiguity(sketch: StrategySketch): AmbiguityReport {
     // the same double-count as above arriving through a different door, and it is a
     // door that opens every time somebody adds a term. Checking containment both
     // ways catches the overlap whichever entry happens to be the more specific.
-    const lowered = hit.toLowerCase();
     if (
-      reportedSubjects.some((subject) => subject.includes(lowered) || lowered.includes(subject))
+      reportedSubjects.some((subject) => mentions(subject, lowered) || mentions(lowered, subject))
     ) {
       continue;
     }
@@ -699,8 +751,12 @@ export function detectAmbiguity(sketch: StrategySketch): AmbiguityReport {
     if (check.mode === "operator") {
       if ((check.operators ?? []).some((op) => usedOperators.has(op))) continue;
     } else if (check.mode === "mention") {
+      // Word-bounded for the same reason as the label guard above: `stated` now carries the
+      // trader's sentences, not just catalog triples, so the needle "sma" matched inside
+      // "smart" — and "smart money" is itself a term in this table, so a rule mentioning it
+      // cancelled the moving-average finding.
       const needles = check.mentions ?? check.terms;
-      if (needles.some((needle) => stated.includes(needle.toLowerCase()))) continue;
+      if (needles.some((needle) => mentions(stated, needle))) continue;
     }
 
     findings.push({
@@ -786,9 +842,13 @@ export function detectAmbiguity(sketch: StrategySketch): AmbiguityReport {
    * idea is wrong, and demanding the word "stop" on top of that is asking them to
    * repeat themselves to satisfy a keyword.
    */
+  // One vocabulary for both places it can be said. Testing the description against five words
+  // and the rules against only "stop" would mean a trader who wrote "invalidation below the
+  // swing low" as a rule is told they stated no stop, while the same sentence in the
+  // description clears it — the warning would depend on which box the words went in.
+  const STOP_WORDS = ["stop", "stop loss", "sl", "invalidation", "risk"];
   const statesStop =
-    ["stop", "stop loss", "sl", "invalidation", "risk"].some((word) => mentions(text, word)) ||
-    mentions(stated, "stop") ||
+    STOP_WORDS.some((word) => mentions(text, word) || mentions(stated, word)) ||
     [...sketch.entryConditions, ...sketch.exitConditions].some((c) => c.category === "risk");
   if (text.trim() !== "" && !statesStop) {
     findings.push({
