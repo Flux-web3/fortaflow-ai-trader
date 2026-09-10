@@ -19,15 +19,29 @@
  *
  * ORDER OF WRITES
  * Account first, because positions, orders and deals all carry `account_id` as a
- * foreign key and there is nothing to attach them to until it exists.
+ * foreign key and there is nothing to attach them to until it exists. Positions the
+ * terminal no longer reports are pruned last, after the upsert has refreshed the rows
+ * that survive — the block that does it argues both the ordering and the two conditions
+ * that have to hold before anything is deleted.
+ *
+ * IT IS THE ONLY PLACE IN THIS FUNCTION THAT DELETES ANYTHING
+ * Every other write in the tree is an upsert. A delete is here because MetaTrader
+ * publishes no close event and absence from a complete push is the only signal a
+ * position ended; the alternative is a table that only grows and a trader looking at
+ * open positions they closed. Nothing about it is driven by a field the connector
+ * chooses freely: `final` is a protocol flag, the set of tickets to keep comes from the
+ * push itself, and the scope is the device's own `user_id` and this connection's
+ * account. Adding a second delete to this function is a decision of the same weight as
+ * this one was.
  */
 
 import { IntegrationError } from "../integrations/core/errors.ts";
 
 import type { Db } from "./shared.ts";
-import { asObject, asRows, asString } from "./shared.ts";
+import { asObject, asRows, asString, asText } from "./shared.ts";
 import type { Device, Row } from "./repo.ts";
 import {
+  deleteMissingPositions,
   insertJob,
   jobForRun,
   latestAccountId,
@@ -140,10 +154,62 @@ export async function ingestAction(
 
   const accepted = {
     account: acceptedAccount,
-    positions: await upsertRows(db, device, "provider_positions", withAccount(positions), POSITION_KEY.join(",")),
-    orders: await upsertRows(db, device, "provider_orders", withAccount(orders), CHILD_KEY.join(",")),
-    deals: await upsertRows(db, device, "provider_executions", withAccount(deals), CHILD_KEY.join(",")),
+    positions: await upsertRows(
+      db,
+      device,
+      "provider_positions",
+      withAccount(positions),
+      POSITION_KEY.join(","),
+    ),
+    orders: await upsertRows(
+      db,
+      device,
+      "provider_orders",
+      withAccount(orders),
+      CHILD_KEY.join(","),
+    ),
+    deals: await upsertRows(
+      db,
+      device,
+      "provider_executions",
+      withAccount(deals),
+      CHILD_KEY.join(","),
+    ),
   };
+
+  /* ---------------- positions the terminal no longer reports ---------------- */
+
+  /**
+   * A closed MetaTrader position is not reported as closed. It stops appearing in
+   * `positions_get()`, and nothing else ever says so — so absence from a complete push
+   * is the only close signal this protocol has. Without acting on it, `provider_positions`
+   * only ever grows: a position closed months ago keeps the quantity and the unrealised
+   * P&L it had at the last sync, shows on the accounts page as open, and is counted by
+   * every exposure and P&L figure derived from that table.
+   *
+   * TWO CONDITIONS, AND THE SECOND IS THE ONE THAT MATTERS
+   * `final` alone is not enough. A run's last chunk may carry only deals, and treating
+   * that as "no positions are open" would delete every open position the trader has. So
+   * the key must also be PRESENT, and `Array.isArray` is what distinguishes the two
+   * cases that `positions.length === 0` cannot tell apart:
+   *
+   *  - key absent — this chunk is not making a claim about positions. Nothing is pruned.
+   *  - key present and empty — the terminal reports nothing open, which is a real and
+   *    ordinary state after a trader flattens. Everything is pruned, and it must be, or
+   *    a flat account is the one case that can never be cleared.
+   *
+   * It reads `body["positions"]` rather than the mapped array on purpose: a position
+   * that failed to map is a row this server could not store, not a position that closed,
+   * and pruning on the mapped count would let a mapping bug delete live rows. It is
+   * scoped to the tickets in the push for the same reason — see `deleteMissingPositions`
+   * for the tenancy scoping and for why this has to run after the upsert above.
+   */
+  if (isFinal && Array.isArray(body["positions"]) && accountId !== null) {
+    const open = asRows(body["positions"])
+      .map((row) => asText(row["ticket"]) ?? asText(row["externalId"]))
+      .filter((ticket): ticket is string => ticket !== null);
+    await deleteMissingPositions(db, device, accountId, open);
+  }
 
   /* ---------------- the job row the existing UI reads ---------------- */
 

@@ -44,6 +44,16 @@
  * `pair` response, which is the entire purpose of that call.
  *
  * ────────────────────────────────────────────────────────────────────────────
+ * WHAT THIS FUNCTION CAN DO TO A TRADER'S DATA
+ * It upserts `provider_accounts`, `provider_positions`, `provider_orders`,
+ * `provider_executions` and `provider_sync_jobs`, and it deletes exactly one thing: the
+ * position rows a complete push no longer lists, scoped to the device's own `user_id`
+ * and to this connection's account. MetaTrader publishes no close event, so absence is
+ * the only signal a position ended — `ingest.ts` argues the conditions in full. It is
+ * named here because this header is where the blast radius of the endpoint is supposed
+ * to be legible, and a delete that is not written down is one nobody audits.
+ *
+ * ────────────────────────────────────────────────────────────────────────────
  * WHY THIS IS A SEPARATE FUNCTION FROM `integrations`
  * That function runs with `verify_jwt = true` and `tests/architecture/wire-contract.test.ts`
  * pins it to exactly eleven actions. A connector holds a device token rather than a

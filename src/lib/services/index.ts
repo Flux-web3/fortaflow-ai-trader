@@ -41,6 +41,7 @@ export { alertService } from "@/lib/services/alertService";
 export { journalService } from "@/lib/services/journalService";
 export { analyticsService } from "@/lib/services/analyticsService";
 export { adherenceService } from "@/lib/services/adherenceService";
+export { providerService } from "@/lib/services/providerService";
 export {
   coachService,
   type CoachContext,

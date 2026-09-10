@@ -150,6 +150,73 @@ export async function upsertRows(
   return rows.length;
 }
 
+/**
+ * Delete this account's positions whose `external_id` is not in `keep`. Returns nothing.
+ *
+ * WHY THIS FUNCTION EXISTS AT ALL, IN A FILE WHERE EVERY OTHER WRITE IS AN UPSERT
+ * A closed MetaTrader position stops appearing in `positions_get()`. It is not reported
+ * as closed — it is simply absent from the next push — so an upsert-only ingest leaves
+ * its row in `provider_positions` forever, holding the quantity and unrealised P&L it
+ * had at the last sync. The trader sees an open position they closed weeks ago, with a
+ * floating profit that never moves, and every account-level exposure and P&L figure
+ * computed from that table includes it. Absence is the only close signal the protocol
+ * has, so acting on it is the only way the table can ever shrink.
+ *
+ * WHY IT IS SAFE TO DELETE ON AN ABSENCE
+ * The caller — `ingest.ts` — only reaches this on a chunk that is BOTH final AND
+ * carries a `positions` array, so a partial push cannot empty the table. That guard is
+ * documented there because it is the guard that matters; this function does the delete
+ * it is told to do.
+ *
+ * TENANCY
+ * Scoped by `user_id` from the device row and by `account_id`, in that order, for the
+ * same reason as everything else in this file: `user_id` comes from a row written while
+ * the trader was signed in and never from a request body. `account_id` is passed in
+ * rather than taken from the device because it is not a property of the device — it is
+ * resolved per request in `ingest.ts`. An unscoped delete here would be the one
+ * statement in this tree capable of destroying another trader's data, so both filters
+ * are applied before the `not(...)` and neither is optional.
+ *
+ * IT MUST RUN AFTER THE POSITION UPSERT, NOT BEFORE
+ * `provider_positions` is keyed on `(user_id, account_id, provider_symbol, side)` and
+ * not on `external_id`, so on a hedging account several tickets collapse onto one row
+ * and that row carries whichever ticket `dedupe` kept last. The upsert is what refreshes
+ * it to a ticket from the current push. Pruning first would compare the surviving row
+ * against a ticket that closed and delete a position that is still open.
+ *
+ * A ROW WITH A NULL `external_id` IS NEVER PRUNED
+ * The column is nullable (`0008_integrations.sql:625`) and SQL's `not in` is unknown
+ * rather than true for a null, so such a row is left alone. That is the conservative
+ * direction and the one to keep: a stale row that has to be cleared by hand is a smaller
+ * failure than a live position deleted out from under a trader. The connector in this
+ * repository always supplies a ticket — `_ticket` at `adapters/mt5.py:119-140` returns
+ * None only for `0` or a fractional value and a terminal produces neither — so the case
+ * does not arise from it.
+ */
+export async function deleteMissingPositions(
+  db: Db,
+  device: Device,
+  accountId: string,
+  keep: readonly string[],
+): Promise<void> {
+  let query = db
+    .from("provider_positions")
+    .delete()
+    .eq("user_id", device.userId)
+    .eq("account_id", accountId);
+  if (keep.length > 0) {
+    // PostgREST's `in` list is a bracketed, comma-separated set and its members are
+    // quoted here because `external_id` is broker-supplied text: an unquoted comma
+    // inside a ticket would split one id into two and spare the wrong row, and an
+    // unescaped double quote would truncate the list. Ids that survive `asText` are
+    // digits today, so neither character can actually occur — the escaping is here so
+    // that stays true if the id source ever widens.
+    const list = keep.map((id) => `"${id.replace(/"/g, '""')}"`).join(",");
+    query = query.not("external_id", "in", `(${list})`);
+  }
+  unwrap("delete", "provider_positions", (await query) as Result<null>);
+}
+
 /* ------------------------------------------------------------------ */
 /* The sync job                                                        */
 /* ------------------------------------------------------------------ */
