@@ -146,6 +146,17 @@ export async function refreshIntegrations(client: QueryClient): Promise<void> {
     client.invalidateQueries({ queryKey: integrationKeys.all }),
     client.invalidateQueries({ queryKey: ["dashboard"] }),
     client.invalidateQueries({ queryKey: ["analytics"] }),
+    /*
+     * The provider read surface, which reads the same accounts straight from Postgres
+     * rather than through this Edge Function (`../providers/queries.ts`). It polls on
+     * its own and needs no help with ordinary drift — but connecting or disconnecting
+     * changes which accounts exist *now*, from inside this browser, and waiting up to
+     * thirty seconds to admit that would leave a just-removed account on the dashboard.
+     * Named as a literal rather than imported so this module keeps its current
+     * direction of dependency; the string is asserted against `providerKeys.all` in
+     * `tests/providers/queries.test.ts`.
+     */
+    client.invalidateQueries({ queryKey: ["providers"] }),
   ]);
 }
 

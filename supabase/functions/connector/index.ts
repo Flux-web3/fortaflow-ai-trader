@@ -123,9 +123,64 @@ function log(fields: Record<string, unknown>): void {
   console.log(JSON.stringify({ at: new Date().toISOString(), fn: "connector", ...fields }));
 }
 
-/** A JSON body from a POST. Malformed JSON is a `badRequest`, not a 500. */
+/**
+ * The most a single push may weigh, in bytes.
+ *
+ * WHY THERE HAS TO BE ONE AT ALL
+ * `readBody` runs before `authenticateDevice` — it has to, because the action name is
+ * read out of the body and `pair` carries its credential there. So until this cap
+ * existed, anyone who could reach the URL could make the isolate buffer a body of any
+ * size in memory before a single check ran. That is a memory-exhaustion path open to an
+ * unauthenticated caller, and it is the one §16 of the phase brief asks about.
+ *
+ * WHY SIXTEEN MEGABYTES AND NOT SOMETHING TIGHTER
+ * The number has to sit above the largest honest push and far below the isolate's
+ * memory. A sync sends one batch containing the account snapshot, open positions, and
+ * every order and deal inside the history window — `DEFAULT_HISTORY_DAYS = 30` in
+ * `connector/fortaflow_connector/config.py:55`, and a trader may raise it. At a few
+ * hundred bytes of JSON per deal that is tens of thousands of fills before this is
+ * reached, which no retail account produces in a month; an abusive body is orders of
+ * magnitude larger still. Erring high is deliberate: the cost of being too generous is
+ * that an attacker gets to buffer 16 MB, and the cost of being too mean is that a real
+ * trader's sync fails permanently and for a reason they cannot see. Those are not
+ * symmetric.
+ *
+ * The refusal is a `badRequest`, whose `retryable` is false
+ * (`../integrations/core/errors.ts` RETRYABLE table). That matters more than the status
+ * number: a payload over the cap will be over it again on the next attempt, so a
+ * retryable error here would turn one oversized push into an endless loop of them.
+ */
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+
+/** The refusal, in one place so the two checks below cannot word it differently. */
+function tooLarge(): never {
+  throw badRequest(
+    `This push was larger than the ${MAX_BODY_BYTES / (1024 * 1024)} MB limit. ` +
+      "Lower FORTAFLOW_HISTORY_DAYS in your connector configuration and start it again.",
+  );
+}
+
+/**
+ * A JSON body from a POST, refused past `MAX_BODY_BYTES`. Malformed JSON is a
+ * `badRequest`, not a 500.
+ *
+ * WHY THE LENGTH IS CHECKED TWICE
+ * `Content-Length` is the cheap check and it is the one that usually fires: it rejects
+ * before a byte of the body is read. But it is a claim made by the caller, it is absent
+ * under chunked transfer encoding, and a caller who wants to defeat it need only omit
+ * it. So it is treated as an optimisation and never as the enforcement. The running
+ * count over the stream is the enforcement, and it is what makes the guarantee true
+ * regardless of what the headers said.
+ *
+ * `request.text()` cannot be used for this. It buffers the whole body before returning,
+ * which is precisely the thing being bounded — by the time it resolves, the memory has
+ * already been spent.
+ */
 async function readBody(request: Request): Promise<Record<string, unknown>> {
-  const text = await request.text();
+  const declared = Number(request.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) tooLarge();
+
+  const text = await readCappedText(request);
   if (text.trim() === "") return {};
   let parsed: unknown;
   try {
@@ -137,6 +192,46 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
     throw badRequest("The request body must be a JSON object.");
   }
   return parsed as Record<string, unknown>;
+}
+
+/**
+ * The body as text, abandoning the read the moment it exceeds the cap.
+ *
+ * The reader is cancelled rather than merely dropped on the way out, so the remaining
+ * bytes are not left to arrive into a stream nobody is draining — the point of stopping
+ * early is to stop paying for the rest of the transfer, and returning without
+ * cancelling would give up most of that.
+ *
+ * Chunks are decoded incrementally with `stream: true` so that a multi-byte character
+ * split across a chunk boundary is reassembled rather than turned into a replacement
+ * character. Concatenating the bytes first and decoding once would also work, but it
+ * would hold the payload twice at the moment of decoding.
+ */
+async function readCappedText(request: Request): Promise<string> {
+  if (request.body === null) return "";
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      bytes += value.byteLength;
+      if (bytes > MAX_BODY_BYTES) tooLarge();
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    // Releasing the lock first keeps `cancel` from throwing on an already-finished
+    // stream, which would replace a real error with a meaningless one.
+    reader.releaseLock();
+    await request.body.cancel().catch(() => undefined);
+  }
+
+  return text + decoder.decode();
 }
 
 /** The requested action, from the last path segment or from the body. */
