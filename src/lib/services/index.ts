@@ -39,6 +39,12 @@ export { backtestService, type BacktestConfig } from "@/lib/services/backtestSer
 export { seedService } from "@/lib/services/seedService";
 export { alertService } from "@/lib/services/alertService";
 export { journalService } from "@/lib/services/journalService";
+export { journalImageService, type StagedImage } from "@/lib/services/journalImageService";
+export {
+  providerJournalService,
+  type ProviderJournalPreview,
+  type ProviderJournalRunResult,
+} from "@/lib/services/providerJournalService";
 export { analyticsService } from "@/lib/services/analyticsService";
 export { adherenceService } from "@/lib/services/adherenceService";
 export { providerService } from "@/lib/services/providerService";

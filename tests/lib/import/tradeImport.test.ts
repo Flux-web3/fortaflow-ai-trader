@@ -440,6 +440,7 @@ describe("duplicates", () => {
   const already: JournalEntry[] = [
     {
       id: "existing-1",
+      source: "import",
       date: "2026-08-03T11:47:00.000Z",
       instrument: "EURUSD",
       direction: "long",
@@ -457,6 +458,7 @@ describe("duplicates", () => {
       notes: "Imported from x.csv. Ticket 7001.",
       marketConditions: "",
       aiReview: "",
+      images: [],
     },
   ];
 

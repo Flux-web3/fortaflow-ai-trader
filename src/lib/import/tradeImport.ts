@@ -627,6 +627,11 @@ export function buildImportPreview(options: BuildImportOptions): ImportPreview {
         rulesFollowed: [],
         notes: noteParts.join(" "),
         marketConditions: "",
+        // A CSV upload is its own provenance, distinct from a hand-typed trade
+        // and from a broker sync. The provider ids stay unset (this did not come
+        // from a synced account) and it starts with no attached pictures.
+        source: "import",
+        images: [],
       },
     };
 

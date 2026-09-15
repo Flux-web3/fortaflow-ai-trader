@@ -15,6 +15,8 @@ import type {
   Direction,
   EquityPoint,
   JournalEntry,
+  JournalEntryImage,
+  JournalEntrySource,
   RBucket,
   RiskRules,
   Session,
@@ -546,15 +548,64 @@ export interface JournalEntryRow {
   market_conditions: string;
   ai_review: string;
   screenshot_path: string | null;
+  source: JournalEntrySource;
+  provider_account_id: string | null;
+  provider_position_external_id: string | null;
   created_at: string;
   strategies?: { name: string } | null;
+  /**
+   * Embedded child rows from the PostgREST resource embedding in
+   * JOURNAL_ENTRY_COLUMNS. Optional because a bare `select("*")` would not
+   * include them, and null-tolerant because an entry with no pictures embeds
+   * as an empty array on some PostgREST versions and as null on others.
+   */
+  journal_entry_images?: JournalEntryImageRow[] | null;
+}
+
+/**
+ * A row of journal_entry_images. `width`/`height` are carried so the column
+ * list matches the table, but they are not surfaced on the domain
+ * {@link JournalEntryImage} — nothing renders raw dimensions, and a decode can
+ * legitimately leave them null (migration 0015 §5). The mapper drops them.
+ */
+export interface JournalEntryImageRow {
+  id: string;
+  storage_path: string;
+  caption: string | null;
+  position: number;
+  width: number | null;
+  height: number | null;
+  byte_size: number | string;
+  content_type: string;
+  created_at: string;
+}
+
+/**
+ * Columns for journal_entry_images, used both as the embedded selection inside
+ * JOURNAL_ENTRY_COLUMNS and when the image service reads rows back after an
+ * insert. One definition so the two cannot drift.
+ */
+export const JOURNAL_ENTRY_IMAGE_COLUMNS =
+  "id, storage_path, caption, position, width, height, byte_size, content_type, created_at";
+
+export function toJournalEntryImage(row: JournalEntryImageRow): JournalEntryImage {
+  return {
+    id: row.id,
+    storagePath: row.storage_path,
+    caption: row.caption ?? "",
+    position: num(row.position),
+    byteSize: num(row.byte_size),
+    contentType: row.content_type,
+    createdAt: row.created_at,
+  };
 }
 
 export const JOURNAL_ENTRY_COLUMNS =
   "id, user_id, strategy_id, strategy_name, traded_at, instrument, direction, entry_price, " +
   "exit_price, position_size, risk_pct, r_multiple, pnl, outcome, session, adherence_score, " +
-  "rules_followed, notes, market_conditions, ai_review, screenshot_path, created_at, " +
-  "strategies (name)";
+  "rules_followed, notes, market_conditions, ai_review, screenshot_path, source, " +
+  "provider_account_id, provider_position_external_id, created_at, strategies (name), " +
+  `journal_entry_images ( ${JOURNAL_ENTRY_IMAGE_COLUMNS} )`;
 
 /** A trade taken without a strategy attached. Matches what the log-trade form sends. */
 export const DISCRETIONARY = "Discretionary";
@@ -582,6 +633,29 @@ export function toJournalEntry(row: JournalEntryRow): JournalEntry {
     notes: row.notes,
     marketConditions: row.market_conditions,
     aiReview: row.ai_review,
+    // Pre-0015 rows have no source column value only in theory — the migration
+    // backfilled `'manual'` and made it NOT NULL — but the coalesce keeps the
+    // mapper honest against a row read before that column exists in a cache.
+    source: row.source ?? "manual",
+    // Dropped rather than set to undefined when null: exactOptionalPropertyTypes
+    // means `providerAccountId: undefined` is not the same as the key being
+    // absent, and JournalEntry marks both provider ids optional.
+    ...(row.provider_account_id === null ? {} : { providerAccountId: row.provider_account_id }),
+    ...(row.provider_position_external_id === null
+      ? {}
+      : { providerPositionExternalId: row.provider_position_external_id }),
+    // Sorted here rather than trusting embed order: PostgREST honours the inner
+    // order-by only if asked, and position is the trader's chosen sequence.
+    // created_at then id break ties so two images written in one insert cannot
+    // reshuffle between renders.
+    images: (row.journal_entry_images ?? [])
+      .map(toJournalEntryImage)
+      .sort(
+        (a, b) =>
+          a.position - b.position ||
+          a.createdAt.localeCompare(b.createdAt) ||
+          a.id.localeCompare(b.id),
+      ),
   };
 }
 
@@ -612,6 +686,12 @@ export function toJournalEntryInsert(
     notes: entry.notes,
     market_conditions: entry.marketConditions,
     ai_review: entry.aiReview,
+    source: entry.source,
+    // Null, not omitted: these are real nullable columns and a manual entry
+    // must write NULL so the partial unique index in 0015 §3 does not treat it
+    // as part of a provider round turn.
+    provider_account_id: entry.providerAccountId ?? null,
+    provider_position_external_id: entry.providerPositionExternalId ?? null,
   };
 }
 

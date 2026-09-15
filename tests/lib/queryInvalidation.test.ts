@@ -164,7 +164,7 @@ describe("invalidateAfterStrategyChange", () => {
 });
 
 describe("invalidateAfterJournalChange", () => {
-  test("stales all eight derived views, and nothing else", async () => {
+  test("stales all nine derived views, and nothing else", async () => {
     const client = seededClient();
     await invalidateAfterJournalChange(client);
 
@@ -173,8 +173,12 @@ describe("invalidateAfterJournalChange", () => {
         ["journal"],
         // The outcome-filtered list, reached by prefix.
         ["journal", "win"],
-        // A sibling key, so it needs naming on its own.
+        // Sibling keys, so they need naming on their own. ["journal-entry", id] is the
+        // trade detail page's own read: editing an entry to correct it must refresh it,
+        // and the bare ["journal-entry"] prefix reaches every open detail page after an
+        // edit or import — the reason it joined this fan-out.
         ["journal-stats"],
+        ["journal-entry", "entry-1"],
         ["dashboard"],
         ["analytics"],
         ["adherence-trend"],

@@ -493,6 +493,43 @@ export interface Alert {
 
 export type TradeOutcome = "win" | "loss" | "breakeven";
 
+/**
+ * Where a journal entry came from, which decides what may be edited without lying.
+ *
+ * `manual` is a trade the trader typed in themselves. `import` came from a CSV they
+ * uploaded. `provider` was built from deals a broker reported through the MT5 connector.
+ *
+ * The distinction is not cosmetic. A `provider` entry's prices, volume and P&L are the
+ * broker's record of what happened; a trader may still correct them, but the UI has to
+ * say whose number it was showing first, because a silently overwritten broker figure is
+ * indistinguishable afterwards from one the broker never sent.
+ */
+export type JournalEntrySource = "manual" | "import" | "provider";
+
+/**
+ * One picture attached to a journal entry.
+ *
+ * `storagePath` is an object key inside the PRIVATE `journal-images` bucket and is never
+ * a URL. The bucket has no public route, so a path is not a capability: reaching the
+ * bytes needs a signed URL minted for a caller whose `auth.uid()` matches the first
+ * segment of the path, which is what the bucket's policies check. Storing a URL instead
+ * would either mean a public bucket or a signed link rotting in the database after its
+ * expiry — this way the link is minted at render time and the database keeps the fact
+ * rather than the credential.
+ */
+export interface JournalEntryImage {
+  id: string;
+  /** Object key: `{userId}/{uuid}.{ext}`. Not a URL. */
+  storagePath: string;
+  /** The trader's own words about the picture. Doubles as the `alt` text. */
+  caption: string;
+  /** Display order, ascending. Stable so a re-render cannot reshuffle a trader's charts. */
+  position: number;
+  byteSize: number;
+  contentType: string;
+  createdAt: string;
+}
+
 export interface JournalEntry {
   id: string;
   date: string;
@@ -513,8 +550,66 @@ export interface JournalEntry {
   notes: string;
   marketConditions: string;
   aiReview: string;
-  screenshotAlt?: string;
+  source: JournalEntrySource;
+  /** Set only on `provider` entries: which synced account the deals came from. */
+  providerAccountId?: string;
+  /**
+   * Set only on `provider` entries: the broker's position id the round turn was built
+   * from. This is the idempotency key — it is what stops a second sync filing the same
+   * closed trade twice, and it is backed by a partial unique index rather than by a
+   * client-side check.
+   */
+  providerPositionExternalId?: string;
+  /** Attached charts, ascending by `position`. Empty for an entry with none. */
+  images: JournalEntryImage[];
 }
+
+/**
+ * What a caller supplies to create a journal entry.
+ *
+ * The four omitted fields are all decided by the writer rather than the caller: `id` and
+ * `aiReview` were already, and `source`, `images` and the two provider ids are set by
+ * whichever service performs the write — the manual form cannot claim to be a broker
+ * import, and the provider importer cannot be asked to supply a picture. Named rather
+ * than written as an inline `Omit` at each call site because it is now four exclusions
+ * deep and four copies of that drift.
+ */
+export type JournalEntryDraft = Omit<
+  JournalEntry,
+  "id" | "aiReview" | "source" | "images" | "providerAccountId" | "providerPositionExternalId"
+>;
+
+/**
+ * A correction to an existing entry.
+ *
+ * Every field is optional because the edit form sends what changed. `id` is not in here:
+ * it identifies the row and is passed separately, so that no patch object can be built
+ * that appears to move an entry to a different id. Nor is `source` — a trade's origin is
+ * a historical fact and re-labelling a broker import as manual would erase the one signal
+ * that says whose numbers these were.
+ */
+export type JournalEntryPatch = Partial<
+  Pick<
+    JournalEntry,
+    | "date"
+    | "instrument"
+    | "direction"
+    | "strategyId"
+    | "strategyName"
+    | "entry"
+    | "exit"
+    | "positionSize"
+    | "riskPct"
+    | "rMultiple"
+    | "pnl"
+    | "outcome"
+    | "session"
+    | "adherenceScore"
+    | "rulesFollowed"
+    | "notes"
+    | "marketConditions"
+  >
+>;
 
 export interface DashboardSnapshot {
   accountEquity: number;

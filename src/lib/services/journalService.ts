@@ -6,7 +6,8 @@ import {
   toJournalEntryInsert,
   type JournalEntryRow,
 } from "@/lib/supabase/rows";
-import type { JournalEntry } from "@/lib/types";
+import type { JournalEntry, JournalEntryDraft, JournalEntryPatch, TradeOutcome } from "@/lib/types";
+import type { ProviderJournalCandidate } from "@/lib/analysis/providerJournal";
 
 /**
  * The trade journal, backed by Supabase.
@@ -23,6 +24,17 @@ const round = (value: number, digits = 2) => Number(value.toFixed(digits));
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
 
 /**
+ * The review line on a provider-built entry. Fixed, and deliberately makes no
+ * claim about rule adherence: the entry was reconstructed from a broker's deal
+ * history, which carries no plan and no checklist, so {@link reviewFor} cannot
+ * speak to it without inventing discipline from an empty `rulesFollowed`.
+ */
+const PROVIDER_REVIEW =
+  "Built from your broker's deal history rather than logged by hand, so it carries no rule " +
+  "checklist and no adherence score. The prices and P&L are the broker's record; correct " +
+  "them if they read wrong.";
+
+/**
  * The one-line read shown under "Rule adherence review" on a trade.
  *
  * Measured against the caller's own history rather than asserted. The previous
@@ -31,14 +43,22 @@ const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.le
  * said. This compares the two cohorts that exist in the journal and reports the
  * gap it finds, or says there is not enough history to compare yet.
  *
+ * Takes only `rulesFollowed` because that is all it reads — narrow enough to be
+ * handed a freshly merged edit as easily as a draft.
+ *
  * @param history entries already logged, not including this one.
  */
-function reviewFor(entry: Omit<JournalEntry, "id" | "aiReview">, history: JournalEntry[]): string {
+function reviewFor(entry: Pick<JournalEntry, "rulesFollowed">, history: JournalEntry[]): string {
   const clean = entry.rulesFollowed.every((rule) => rule.followed);
   const broken = entry.rulesFollowed.filter((rule) => !rule.followed);
 
+  // `length > 0` guard on the clean cohort, and nowhere else: `[].every(...)`
+  // is `true`, so an import- or provider-sourced entry — which has no rule
+  // checklist at all — would otherwise be counted as a trade that "followed
+  // every rule" and pad this comparison with trades that never had rules. The
+  // broken cohort needs no such guard: `[].some(...)` is already `false`.
   const cleanR = history
-    .filter((e) => e.rulesFollowed.every((r) => r.followed))
+    .filter((e) => e.rulesFollowed.length > 0 && e.rulesFollowed.every((r) => r.followed))
     .map((e) => e.rMultiple);
   const brokenR = history
     .filter((e) => e.rulesFollowed.some((r) => !r.followed))
@@ -92,20 +112,87 @@ export const journalService = {
     return toJournalEntry(data as unknown as JournalEntryRow);
   },
 
-  async create(entry: Omit<JournalEntry, "id" | "aiReview">): Promise<JournalEntry> {
+  async create(draft: JournalEntryDraft): Promise<JournalEntry> {
     const userId = await requireUserId();
     // The review compares this trade against the rest of the journal, so the
     // history has to be read before the write — afterwards this entry would be
     // in its own comparison cohort.
     const history = await journalService.list();
 
+    // The writer, not the caller, decides these three: a trade typed into the
+    // log form is `manual` by definition, starts with no pictures, and its
+    // review is computed here rather than supplied.
+    const full: Omit<JournalEntry, "id"> = {
+      ...draft,
+      source: "manual",
+      images: [],
+      aiReview: reviewFor(draft, history),
+    };
+
     const { data, error } = await getSupabase()
       .from("journal_entries")
-      .insert(toJournalEntryInsert({ ...entry, aiReview: reviewFor(entry, history) }, userId))
+      .insert(toJournalEntryInsert(full, userId))
       .select(JOURNAL_ENTRY_COLUMNS)
       .single();
 
     if (error) fail("log the trade", error);
+    return toJournalEntry(data as unknown as JournalEntryRow);
+  },
+
+  /**
+   * Applies a correction to one entry and returns the saved result.
+   *
+   * A patch carries only the fields the edit form changed (see
+   * {@link JournalEntryPatch}); `source`, the provider ids and the images are
+   * not among them, because a trade's origin is a fact and its pictures are
+   * managed through the image service, not this write.
+   *
+   * Two fields are recomputed rather than trusted from the patch unless it set
+   * them explicitly:
+   *
+   *   - `outcome` follows the sign of P&L. A trader who corrects a losing
+   *     trade's P&L to a positive number means it was a win, and leaving the
+   *     old `loss` would put a green trade in the loss column of every stat.
+   *   - `adherenceScore` is the share of rules kept — but only when the entry
+   *     has a rule checklist. A provider or import entry has none, and its
+   *     stored score must be left alone rather than recomputed to 0.
+   *
+   * The review is likewise only recomputed when there are rules to speak to,
+   * for the same reason `createMany` does not compute one: `reviewFor` reads an
+   * empty checklist as "every rule followed".
+   */
+  async update(id: string, patch: JournalEntryPatch): Promise<JournalEntry> {
+    const userId = await requireUserId();
+    const current = await journalService.get(id);
+    if (!current) throw new Error("Could not update that trade: it no longer exists.");
+
+    const merged: JournalEntry = { ...current, ...patch };
+    const rules = merged.rulesFollowed;
+
+    const outcome: TradeOutcome =
+      patch.outcome ?? (merged.pnl > 0 ? "win" : merged.pnl < 0 ? "loss" : "breakeven");
+
+    const adherenceScore =
+      patch.adherenceScore ??
+      (rules.length
+        ? Math.round((rules.filter((r) => r.followed).length / rules.length) * 100)
+        : current.adherenceScore);
+
+    const aiReview = rules.length
+      ? reviewFor(
+          merged,
+          (await journalService.list()).filter((e) => e.id !== id),
+        )
+      : current.aiReview;
+
+    const { data, error } = await getSupabase()
+      .from("journal_entries")
+      .update(toJournalEntryInsert({ ...merged, outcome, adherenceScore, aiReview }, userId))
+      .eq("id", id)
+      .select(JOURNAL_ENTRY_COLUMNS)
+      .single();
+
+    if (error) fail("update the trade", error);
     return toJournalEntry(data as unknown as JournalEntryRow);
   },
 
@@ -164,6 +251,101 @@ export const journalService = {
     }
 
     return written;
+  },
+
+  /**
+   * Files a batch of trades reconstructed from a broker's deal history.
+   *
+   * Distinct from {@link createMany} in two ways that matter. Every row is
+   * stamped `source: 'provider'` and carries the broker position id it was
+   * built from, and the review is the fixed {@link PROVIDER_REVIEW} rather than
+   * a computed one — a deal history has no rule checklist to review against.
+   *
+   * Idempotent against the partial unique index from migration 0015 §3. The
+   * caller is expected to have already filtered out positions it has filed
+   * before (that is the normal path, via {@link listProviderPositionIds}); this
+   * is what holds when that read loses a race. A chunk that trips the index is
+   * retried a row at a time, and each row that trips it is counted as skipped
+   * rather than raised — a position filed twice is not an error, it is the
+   * second sync doing nothing, which is the point.
+   *
+   * @returns the entries created, plus how many were skipped as already filed.
+   */
+  async createFromProvider(
+    entries: ReadonlyArray<ProviderJournalCandidate>,
+  ): Promise<{ created: JournalEntry[]; skipped: number }> {
+    if (entries.length === 0) return { created: [], skipped: 0 };
+    const userId = await requireUserId();
+
+    const rows = entries.map((entry) =>
+      toJournalEntryInsert(
+        { ...entry, source: "provider", images: [], aiReview: PROVIDER_REVIEW },
+        userId,
+      ),
+    );
+
+    const CHUNK = 250;
+    const created: JournalEntry[] = [];
+    let skipped = 0;
+
+    for (let start = 0; start < rows.length; start += CHUNK) {
+      const slice = rows.slice(start, start + CHUNK);
+      const { data, error } = await getSupabase()
+        .from("journal_entries")
+        .insert(slice)
+        .select(JOURNAL_ENTRY_COLUMNS);
+
+      if (error) {
+        // 23505 = the partial unique index rejecting a position already filed
+        // for this account. Expected under a race with the read-side filter, so
+        // fall back to inserting the chunk one row at a time and skip only the
+        // rows that actually collide — the rest of the chunk still lands.
+        if (error.code === "23505") {
+          for (const row of slice) {
+            const single = await getSupabase()
+              .from("journal_entries")
+              .insert(row)
+              .select(JOURNAL_ENTRY_COLUMNS);
+            if (single.error) {
+              if (single.error.code === "23505") {
+                skipped += 1;
+                continue;
+              }
+              fail("import your broker trades", single.error);
+            }
+            created.push(...(single.data as unknown as JournalEntryRow[]).map(toJournalEntry));
+          }
+          continue;
+        }
+        fail("import your broker trades", error);
+      }
+      created.push(...(data as unknown as JournalEntryRow[]).map(toJournalEntry));
+    }
+
+    return { created, skipped };
+  },
+
+  /**
+   * The broker position ids already journalled for one synced account.
+   *
+   * The importer's read-side dedupe: a position in this set has been filed and
+   * must not be filed again. Scoped to the account and to rows that carry a
+   * position id — the partial index in 0015 §3 makes this a cheap, narrow read.
+   */
+  async listProviderPositionIds(accountId: string): Promise<Set<string>> {
+    const { data, error } = await getSupabase()
+      .from("journal_entries")
+      .select("provider_position_external_id")
+      .eq("provider_account_id", accountId)
+      .not("provider_position_external_id", "is", null);
+
+    if (error) fail("check which broker trades are already journalled", error);
+
+    const ids = new Set<string>();
+    for (const row of (data ?? []) as Array<{ provider_position_external_id: string | null }>) {
+      if (row.provider_position_external_id) ids.add(row.provider_position_external_id);
+    }
+    return ids;
   },
 
   /**

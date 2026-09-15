@@ -116,7 +116,7 @@ export async function invalidateAfterStrategyDelete(
 }
 
 /**
- * One trade logged, or two hundred imported, and eight cached reads are wrong.
+ * One trade logged, two hundred imported, or one corrected, and nine cached reads are wrong.
  *
  * The journal is the only table any of this comes from, so everything derived from it
  * has to go at once: the dashboard and the analytics view are both built from
@@ -129,13 +129,21 @@ export async function invalidateAfterStrategyDelete(
  * measuredRCost(rule, history) (analysis/index.ts:846) - the cost attributed to a
  * broken rule is measured across every other trade. So a new entry changes what an
  * older entry's own adherence detail says.
+ *
+ * ["journal-entry"] is the single-entry read behind the trade detail page
+ * (journal.$entryId.tsx). Editing an entry makes its own ["journal-entry", id] stale,
+ * and it is a sibling of ["journal"] rather than a child, so the prefix below does not
+ * reach it and it is named on its own. Invalidating the bare prefix also covers the
+ * detail page of any entry, which is the correct and cheapest thing to do after an
+ * edit or an import - an unmounted detail page refetches only when next opened.
  */
 export async function invalidateAfterJournalChange(client: QueryClient): Promise<void> {
   await Promise.all([
     // Prefix, so this covers the outcome-filtered ["journal", outcome].
     client.invalidateQueries({ queryKey: ["journal"] }),
-    // A sibling key rather than a child, so the prefix above does not reach it.
+    // Sibling keys rather than children, so the prefix above does not reach them.
     client.invalidateQueries({ queryKey: ["journal-stats"] }),
+    client.invalidateQueries({ queryKey: ["journal-entry"] }),
     client.invalidateQueries({ queryKey: ["dashboard"] }),
     client.invalidateQueries({ queryKey: ["analytics"] }),
     client.invalidateQueries({ queryKey: ["adherence-trend"] }),
