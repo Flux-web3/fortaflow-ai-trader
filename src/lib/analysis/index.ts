@@ -19,6 +19,14 @@ import type {
   TradeAdherence,
   ViolationSummary,
 } from "@/lib/types";
+/*
+ * `ratio` is imported for the one place this module builds a *display string* containing a
+ * profit factor (the strategy-DNA strengths list). Everywhere else this module returns
+ * numbers and leaves formatting to the routes. It is needed because profit factor can now
+ * be non-finite: a bare `.toFixed(2)` printed the literal "Infinity" into prose, where
+ * `ratio()` prints `∞`. lib/format has no imports of its own, so there is no cycle.
+ */
+import { ratio } from "@/lib/format";
 
 /*
  * Resampling and streak probability live in their own modules and are re-exported here.
@@ -90,7 +98,37 @@ export function statsFromR(rs: number[]): RStats {
     trades: rs.length,
     winRate: round((wins.length / rs.length) * 100, 1),
     expectancy: round(sum(rs) / rs.length, 3),
-    profitFactor: grossLoss === 0 ? grossWin : round(grossWin / grossLoss, 2),
+    /*
+     * Same units error as buildDashboard's copy of this line, and the same fix. Here
+     * `grossWin` is a sum of R-multiples rather than of currency, so returning it reported
+     * a figure in R through a dimensionless field — a run of 12 winning trades with no
+     * losers surfaced as "profit factor 18.4", which is its net R, not its profit factor.
+     *
+     * This field is only ever formatted and never calculated with, which is what makes a
+     * non-finite sentinel safe to return. `statsFromR` feeds the strategy-DNA route, which
+     * renders it through `ratio()` (`∞` for infinity, `—` for NaN) and pairs it with
+     * `profitFactorTone()`'s explicit `!Number.isFinite` branch reading "no losing trades
+     * yet" — and it also populates `StressTest.baseline` and every
+     * `StressTestScenarioResult`, where the figure is either rendered the same way or not
+     * read at all. There are nine call sites, not two: before adding one that does
+     * arithmetic on this field, give it a `Number.isFinite` guard.
+     *
+     * Nothing derived from statsFromR is persisted (stress-test and Monte Carlo results are
+     * computed on read), so no JSON boundary turns this into null —
+     * comparisonService.score() clamps with Math.min but reads Backtest.metrics, which
+     * comes from metrics.ts and is clamped to MAX_RATIO there instead.
+     *
+     * The NaN branch is NOT the no-trades case. The empty-array early return above already
+     * answers that with 0, so NaN is reachable only for a non-empty sample in which every
+     * trade is exactly 0R — no winner and no loser, so the ratio has neither a numerator
+     * nor a denominator to report.
+     */
+    profitFactor:
+      grossLoss === 0
+        ? grossWin > 0
+          ? Number.POSITIVE_INFINITY
+          : Number.NaN
+        : round(grossWin / grossLoss, 2),
     maxDrawdownR: round(maxDd, 2),
     netR: round(sum(rs), 2),
   };
@@ -617,7 +655,7 @@ export function buildStrategyDNA(
 
   const strengths = [
     stats.expectancy > 0
-      ? `${stats.expectancy.toFixed(2)}R expectancy per trade at a ${stats.profitFactor.toFixed(2)} profit factor`
+      ? `${stats.expectancy.toFixed(2)}R expectancy per trade at a ${ratio(stats.profitFactor)} profit factor`
       : null,
     stats.winRate >= 50
       ? `Wins ${stats.winRate.toFixed(1)}% of ${stats.trades} backtested trades`
@@ -1105,9 +1143,38 @@ export function buildDashboard(
     accountEquity,
     netPnl: round(sum(last30.map((entry) => entry.pnl))),
     winRate: stats.winRate,
-    // With no losses there is no ratio to take, so profit factor is reported as
-    // the gross win. It is an incomplete figure either way until both sides exist.
-    profitFactor: grossLoss === 0 ? round(grossWin) : round(grossWin / grossLoss),
+    /*
+     * Profit factor: gross win over gross loss, and therefore dimensionless.
+     *
+     * With no losses the denominator is zero and the factor is genuinely unbounded, so
+     * that is what is returned. This used to return `round(grossWin)` — the gross win in
+     * account currency — through a field every consumer renders as a ratio. That is a
+     * units error rather than a rounding one: a £4,200 winning streak with no losses
+     * surfaced as "profit factor 4200", a number that looks plausible and is meaningless.
+     * `ratio()` in lib/format renders a non-finite input as `∞`, which is the honest
+     * symbol for an unbounded factor.
+     *
+     * An empty journal is not infinity either — it is no data — so a record with neither
+     * wins nor losses returns NaN, which `ratio()` renders as an em dash. Without this
+     * branch a brand-new account would claim an infinite edge over zero trades.
+     *
+     * SAFE TO RETURN A NON-FINITE HERE, checked rather than assumed:
+     *  - Not persisted. analyticsService.dashboard() calls buildDashboard on every read
+     *    and returns it straight to the component; nothing writes a DashboardSnapshot to
+     *    the database or over the wire, so there is no JSON.stringify boundary to turn
+     *    Infinity into null. (BacktestMetrics.profitFactor *is* persisted, and that path
+     *    is deliberately left alone — see metrics.ts, which clamps to MAX_RATIO = 100.)
+     *  - No consumer does arithmetic on this field. The two readers of the dashboard
+     *    snapshot's profit factor both format it: the route below and coachService, which
+     *    builds a display string. comparisonService.score() does `Math.min(pf, 5)` but
+     *    reads Backtest.metrics, not this snapshot, so it never sees this value.
+     */
+    profitFactor:
+      grossLoss === 0
+        ? grossWin > 0
+          ? Number.POSITIVE_INFINITY
+          : Number.NaN
+        : round(grossWin / grossLoss),
     avgR: round(mean(ordered.map((entry) => entry.rMultiple))),
     maxDrawdownPct: equityCurve.length
       ? round(Math.min(...equityCurve.map((point) => point.drawdownPct)))

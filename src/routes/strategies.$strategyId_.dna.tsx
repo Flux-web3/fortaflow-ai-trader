@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Network, Sparkles, TriangleAlert } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
-import { MetricCard, StatRow } from "@/components/ui/metric-card";
+import { MetricCard, profitFactorTone, StatRow } from "@/components/ui/metric-card";
 import type { MetricTone } from "@/components/ui/metric-card";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
@@ -73,19 +73,10 @@ const hourLabel = (label: string) => `${label.padStart(2, "0")}:00`;
 const metricTone = (value: number): MetricTone =>
   value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
 
-/**
- * Profit factor's break-even is 1.0, not 0.0, so it cannot use `metricTone`.
- *
- * It is also unbounded: `ratio` renders a run with zero gross loss as `∞`, which is honest
- * but not a gain to colour — an infinite profit factor means nothing lost yet, on a sample
- * too small to have lost. Returns props rather than a tone so the exactly-1.0 case can drop
- * the colour and say "break-even" instead, colour never being the only carrier (WCAG 1.4.1).
- */
-const profitFactorTone = (value: number): { tone: MetricTone; hint?: string } => {
-  if (!Number.isFinite(value)) return { tone: "neutral", hint: "no losing trades yet" };
-  if (value === 1) return { tone: "neutral", hint: "break-even" };
-  return { tone: value > 1 ? "positive" : "negative" };
-};
+/* Profit-factor tone lives in `components/ui/metric-card` beside MetricTone, because
+   /dashboard needs the same rule and was hardcoding tone="positive" for want of it. A local
+   duplicate that had drifted from it used to sit here and has been deleted; `git log -S` on
+   the shared one, not on this file, is what finds its history. */
 
 /*
  * Tone comes from the shared toneFor() rather than an inline ternary. Two things were
