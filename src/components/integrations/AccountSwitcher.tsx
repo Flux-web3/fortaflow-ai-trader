@@ -84,6 +84,18 @@ function accountSubtitle({ account, connection }: ActiveAccount): string {
     .join(" · ");
 }
 
+/**
+ * The escape-hatch action both fallback states carry — "Try again" on a failed read,
+ * "Connect an account" on an empty one.
+ *
+ * Purple is fills, strokes and the mark now, so these are neutral and semibold. The
+ * underline is painted at rest rather than on hover only: both sit at the end of a row of
+ * grey explanatory copy, where weight alone does not read as something you can press
+ * (SC 1.4.1). min-h-11 gives the 44px touch target (SC 2.5.8) that px-1 py-1 did not.
+ */
+const inlineAction =
+  "inline-flex min-h-11 shrink-0 items-center rounded-md px-2 type-value font-medium text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none";
+
 export function AccountSwitcher({ className }: { className?: string }) {
   const { active, options, isFallback, isPending, isError, error, refetch } = useActiveAccount();
   const setActive = useSetActiveAccount();
@@ -100,7 +112,7 @@ export function AccountSwitcher({ className }: { className?: string }) {
         aria-live="polite"
       >
         <Loader2 className="h-4 w-4 shrink-0 animate-spin text-on-surface-variant" />
-        <span className="text-[13px] text-on-surface-variant">Loading your accounts…</span>
+        <span className="type-value text-on-surface-variant">Loading your accounts…</span>
       </div>
     );
   }
@@ -114,23 +126,23 @@ export function AccountSwitcher({ className }: { className?: string }) {
     return (
       <div
         className={cn(
-          "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-destructive/40 bg-surface-container px-4 py-3",
+          // Solid border, and the existing bg-surface-container stays as-is: this element
+          // already has a real surface step, so the only defect was the /40 alpha failing
+          // SC 1.4.11. A second step here would have been wrong.
+          "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-destructive bg-surface-container px-4 py-3",
           className,
         )}
+        role="alert"
       >
-        <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
+        <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-medium text-on-surface">Could not load your accounts</p>
-          <p className="text-[12px] text-on-surface-variant">
+          <p className="type-value font-medium text-on-surface">Could not load your accounts</p>
+          <p className="type-meta text-on-surface-variant">
             {error?.message ?? "The connections list did not come back."} Everything below is still
             your own logged history.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={refetch}
-          className="shrink-0 rounded-md px-1 py-1 text-[13px] font-medium text-primary hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-        >
+        <button type="button" onClick={refetch} className={inlineAction}>
           Try again
         </button>
       </div>
@@ -153,16 +165,13 @@ export function AccountSwitcher({ className }: { className?: string }) {
       >
         <Wallet className="h-4 w-4 shrink-0 text-on-surface-variant" />
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-medium text-on-surface">No broker account connected</p>
-          <p className="text-[12px] text-on-surface-variant">
+          <p className="type-value font-medium text-on-surface">No broker account connected</p>
+          <p className="type-meta text-on-surface-variant">
             Connect one to measure these figures against a real balance. Strategies, backtests and
             the journal work without it.
           </p>
         </div>
-        <Link
-          to="/accounts/connect"
-          className="shrink-0 rounded-md px-1 py-1 text-[13px] font-medium text-primary hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-        >
+        <Link to="/accounts/connect" className={inlineAction}>
           Connect an account
         </Link>
       </div>
@@ -192,28 +201,29 @@ export function AccountSwitcher({ className }: { className?: string }) {
             {/* Says outright that nothing was chosen, rather than presenting a default
                 as though the trader had picked it. */}
             {isFallback && options.length > 1 ? (
-              <span className="hidden text-[11px] text-on-surface-variant sm:inline">
+              <span className="hidden type-meta text-on-surface-variant sm:inline">
                 (first of {options.length})
               </span>
             ) : null}
           </span>
           <span className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-            <span className="truncate text-[15px] font-semibold text-on-surface">
+            <span className="truncate type-section-title text-on-surface">
               {active.account.label}
             </span>
             {value ? (
-              <span className="data-mono shrink-0 text-[13px] text-on-surface-variant">
-                {value}
-              </span>
+              <span className="data-mono shrink-0 type-value text-on-surface-variant">{value}</span>
             ) : (
-              <span className="text-[12px] text-on-surface-variant">Not synced yet</span>
+              <span className="type-meta text-on-surface-variant">Not synced yet</span>
             )}
           </span>
-          <span className="mt-0.5 block truncate text-[11px] text-on-surface-variant">
+          <span className="mt-0.5 block truncate type-meta text-on-surface-variant">
             {accountSubtitle(active)}
           </span>
         </span>
-        <ChevronsUpDown className="h-4 w-4 shrink-0 text-on-surface-variant transition-colors group-hover:text-primary" />
+        <ChevronsUpDown
+          className="h-4 w-4 shrink-0 text-on-surface-variant transition-colors group-hover:text-on-surface"
+          aria-hidden
+        />
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
@@ -222,7 +232,7 @@ export function AccountSwitcher({ className }: { className?: string }) {
         // so a long account label is not re-truncated at a narrower width.
         className="w-[var(--radix-dropdown-menu-trigger-width)] min-w-[18rem]"
       >
-        <DropdownMenuLabel className="text-[12px] font-normal text-on-surface-variant">
+        <DropdownMenuLabel className="type-meta font-normal text-on-surface-variant">
           {options.length === 1
             ? "One account connected"
             : `${options.length} accounts across your connections`}
@@ -253,14 +263,14 @@ export function AccountSwitcher({ className }: { className?: string }) {
               >
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline justify-between gap-3">
-                    <span className="truncate text-[13px] font-medium text-on-surface">
+                    <span className="truncate type-value font-medium text-on-surface">
                       {option.account.label}
                     </span>
-                    <span className="data-mono shrink-0 text-[12px] text-on-surface-variant">
+                    <span className="data-mono shrink-0 type-meta text-on-surface-variant">
                       {optionValue ?? "—"}
                     </span>
                   </span>
-                  <span className="mt-0.5 block truncate text-[11px] text-on-surface-variant">
+                  <span className="mt-0.5 block truncate type-meta text-on-surface-variant">
                     {accountSubtitle(option)}
                   </span>
                 </span>

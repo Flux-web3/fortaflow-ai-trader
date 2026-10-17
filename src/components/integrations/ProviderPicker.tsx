@@ -29,7 +29,7 @@ export function ProviderPicker({
 }) {
   if (providers.length === 0) {
     return (
-      <p className="text-[13px] text-on-surface-variant">
+      <p className="type-value text-on-surface-variant">
         This deployment has no exchange or broker integrations configured yet.
       </p>
     );
@@ -70,34 +70,41 @@ function ProviderOption({
       onClick={() => onSelect(provider)}
       className={cn(
         "w-full rounded-lg border p-3.5 text-left transition-colors",
+        "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        // Base surface outside the ternary, one rung above the enclosing Panel, so an
+        // option reads as an object on the panel rather than a flat region of it.
+        "bg-surface-container-high",
         selected
-          ? "border-primary bg-primary/10"
-          : "border-outline-variant bg-surface-container hover:border-outline",
+          ? // Solid brand border plus one further rung. Not bg-surface-raised — raised and
+            // container-high are the same 0.235 in dark, which would have left the chosen
+            // provider with no surface delta at all. Along the ramp it separates in both
+            // schemes: brighter in dark, deeper in light.
+            "border-primary bg-surface-container-highest"
+          : "border-outline-variant hover:border-outline",
         !provider.configured && "cursor-not-allowed opacity-60 hover:border-outline-variant",
       )}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
+          {/* A venue-kind glyph, not a brand mark, so it brightens on select rather than
+              turning purple. */}
           <Icon
             className={cn(
               "h-4 w-4 shrink-0",
-              selected ? "text-primary" : "text-on-surface-variant",
+              selected ? "text-on-surface" : "text-on-surface-variant",
             )}
+            aria-hidden
           />
-          <span className="truncate text-[13px] font-semibold text-on-surface">
-            {provider.name}
-          </span>
+          <span className="truncate type-value font-semibold text-on-surface">{provider.name}</span>
         </div>
         {provider.configured ? (
-          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-on-surface-variant">
-            {provider.kind}
-          </span>
+          <span className="label-caps shrink-0 text-on-surface-variant">{provider.kind}</span>
         ) : (
           <StatusPill status="paused" label="Unavailable" dot={false} className="shrink-0" />
         )}
       </div>
 
-      <p className="mt-2 text-[11px] leading-relaxed text-on-surface-variant">
+      <p className="mt-2 type-meta text-on-surface-variant">
         {provider.configured
           ? segments.length > 0
             ? segments.map((c) => capabilityLabels[c]).join(" · ")

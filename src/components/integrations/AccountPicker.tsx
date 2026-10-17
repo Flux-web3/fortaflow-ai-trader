@@ -35,7 +35,7 @@ export function AccountPicker({
 }) {
   if (accounts.length === 0) {
     return (
-      <p className="text-[13px] text-on-surface-variant">
+      <p className="type-value text-on-surface-variant">
         Your credentials worked, but this provider reported no accounts on them. That usually means
         the key belongs to a sub-account with nothing enabled on it yet.
       </p>
@@ -47,7 +47,7 @@ export function AccountPicker({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[12px] text-on-surface-variant">
+        <p className="type-meta text-on-surface-variant">
           {accounts.length === 1
             ? "One account found on these credentials."
             : `${accounts.length} accounts found on these credentials.`}{" "}
@@ -60,7 +60,7 @@ export function AccountPicker({
             type="button"
             disabled={disabled}
             onClick={() => onSelectAll(!allSelected)}
-            className="shrink-0 text-[12px] font-medium text-primary hover:underline disabled:opacity-50"
+            className="-mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 type-meta font-medium text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
           >
             {allSelected ? "Clear all" : "Select all"}
           </button>
@@ -102,10 +102,18 @@ function AccountOption({
       disabled={disabled}
       onClick={() => onToggle(account.id)}
       className={cn(
-        "flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors",
+        "flex min-h-11 w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors",
+        "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        // The base surface is unconditional and one rung above the enclosing Panel, so the
+        // checked branch can only override it, never delete it via twMerge.
+        "bg-surface-container-high",
         checked
-          ? "border-primary bg-primary/10"
-          : "border-outline-variant bg-surface-container hover:border-outline",
+          ? // Solid brand border, one further rung of the ramp, and the label goes
+            // semibold. `bg-primary/10` was about a 1.1:1 lift — the row barely changed on
+            // select. Deliberately not bg-surface-raised: that is byte-identical to
+            // container-high in dark, so a checked row would have matched an unchecked one.
+            "border-primary bg-surface-container-highest"
+          : "border-outline-variant hover:border-outline",
         disabled && "cursor-not-allowed opacity-60",
       )}
     >
@@ -115,12 +123,21 @@ function AccountOption({
           checked ? "border-primary bg-primary text-on-primary" : "border-outline",
         )}
       >
-        {checked ? <Check className="h-3 w-3" /> : null}
+        {checked ? <Check className="h-3 w-3" aria-hidden /> : null}
       </span>
 
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="truncate text-[13px] font-medium text-on-surface">{account.label}</span>
+          {/* Weight is the third carrier of the checked state, after the filled box and
+              the border — so selection survives without colour vision (SC 1.4.1). */}
+          <span
+            className={cn(
+              "truncate type-value text-on-surface",
+              checked ? "font-semibold" : "font-medium",
+            )}
+          >
+            {account.label}
+          </span>
           {account.environment === "live" ? null : (
             <StatusPill
               status="paused"
@@ -130,7 +147,7 @@ function AccountOption({
             />
           )}
         </span>
-        <span className="mt-0.5 block truncate text-[11px] text-on-surface-variant">
+        <span className="mt-0.5 block truncate type-meta text-on-surface-variant">
           {[
             account.segment.replace(/_/g, " "),
             account.externalId,

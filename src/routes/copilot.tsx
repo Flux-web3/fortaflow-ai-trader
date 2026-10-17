@@ -170,10 +170,10 @@ function Copilot() {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-destructive/40 bg-surface-container px-4 py-3">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-medium text-on-surface">
+                  <p className="type-value font-medium text-on-surface">
                     Could not load your record
                   </p>
-                  <p className="text-[12px] text-on-surface-variant">
+                  <p className="type-meta text-on-surface-variant">
                     {contextError instanceof Error
                       ? contextError.message
                       : "Your strategies, backtests and journal did not come back."}{" "}
@@ -240,8 +240,9 @@ function Copilot() {
                 {suggestions.map((suggestion) => (
                   <button
                     key={suggestion}
+                    type="button"
                     onClick={() => send(suggestion)}
-                    className="rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 text-[12px] text-on-surface-variant transition-colors hover:border-primary/50 hover:text-on-surface"
+                    className="rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 type-meta text-on-surface-variant transition-colors hover:border-outline hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {suggestion}
                   </button>
@@ -281,7 +282,7 @@ function Copilot() {
                 <SendHorizonal className="h-4 w-4" />
               </Button>
             </form>
-            <p className="mt-2 text-[11px] leading-relaxed text-on-surface-variant">
+            <p className="mt-2 type-meta text-on-surface-variant">
               The coach reads statistics FortaFlow computed and is not permitted to calculate its
               own. It explains your record; it does not forecast returns or tell you what to trade.
             </p>
@@ -342,16 +343,16 @@ function Bubble({
       <Avatar role={role} failed={failed} />
       <div
         className={cn(
-          "max-w-[80%] whitespace-pre-wrap rounded-lg border px-4 py-3 text-[13px] leading-relaxed",
+          "max-w-[80%] whitespace-pre-wrap rounded-lg border px-4 py-3 type-value",
           role === "user"
-            ? "border-primary/30 bg-surface-container-high text-on-surface"
+            ? "border-outline-variant bg-surface-container-high text-on-surface"
             : failed
               ? "border-destructive/40 bg-surface-container-high text-on-surface"
               : "border-outline-variant bg-surface-container text-on-surface",
         )}
       >
         {uninterpreted ? (
-          <span className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-warning">
+          <span className="mb-2 flex items-center gap-1.5 label-caps text-warning">
             <Info className="h-3.5 w-3.5 shrink-0" /> Figures only, not interpreted
           </span>
         ) : null}

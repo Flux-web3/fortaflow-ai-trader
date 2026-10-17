@@ -109,17 +109,21 @@ function OauthCallback() {
 
       {failure ? (
         <>
-          <TriangleAlert className="h-6 w-6 text-destructive" />
-          <div className="max-w-sm">
-            <h1 className="font-display text-base font-semibold text-on-surface">
-              That connection did not finish
-            </h1>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-on-surface-variant">{failure}</p>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-on-surface-variant">
+          <TriangleAlert className="h-6 w-6 text-destructive" aria-hidden />
+          {/* role="alert" rather than a bare heading: this state appears after an async
+              redemption on a page the trader is passively watching, so it has to be
+              announced rather than silently swapped in. */}
+          <div className="max-w-sm" role="alert">
+            <h1 className="type-section-title text-on-surface">That connection did not finish</h1>
+            {/* The provider's own words. Rendered as text, never as markup, and it is the
+                rejection reason — never the authorisation code, which is redeemed
+                server-side and never reaches this render path. */}
+            <p className="mt-1.5 type-value text-on-surface-variant">{failure}</p>
+            <p className="mt-1.5 type-meta text-on-surface-variant">
               Nothing was saved, and nothing was granted. You can start again.
             </p>
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap justify-center gap-3">
             <Button asChild>
               <Link to="/accounts/connect">Try again</Link>
             </Button>
@@ -129,10 +133,12 @@ function OauthCallback() {
           </div>
         </>
       ) : (
-        <>
-          <Loader2 className="h-6 w-6 animate-spin text-primary" />
-          <p className="text-[13px] text-on-surface-variant">Finishing the connection…</p>
-        </>
+        <div className="flex flex-col items-center gap-5" role="status" aria-live="polite">
+          {/* Grey, not purple. The spinner is a decorative glyph, not the brand mark
+              above it, and purple is fills, strokes and artwork only. */}
+          <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" aria-hidden />
+          <p className="type-value text-on-surface-variant">Finishing the connection…</p>
+        </div>
       )}
     </main>
   );

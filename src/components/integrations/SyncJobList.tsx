@@ -53,7 +53,7 @@ export function SyncJobList({
   className?: string;
 }) {
   if (jobs.length === 0) {
-    return <p className={cn("text-[13px] text-on-surface-variant", className)}>{emptyMessage}</p>;
+    return <p className={cn("type-value text-on-surface-variant", className)}>{emptyMessage}</p>;
   }
 
   return (
@@ -89,26 +89,30 @@ export function SyncJobRow({
   return (
     <div
       className={cn(
-        "rounded-lg border p-3.5",
+        // One rung above the enclosing Panel, unconditionally — see ConnectionCard. Status
+        // rides on a solid border plus the StatusPill's own text, because the /5 washes
+        // this replaces were imperceptible and made a failed job render exactly like a
+        // healthy one.
+        "rounded-lg border bg-surface-container-high p-3.5",
         job.status === "failed" && !job.willRetry
-          ? "border-destructive/40 bg-destructive/5"
+          ? "border-destructive"
           : retrying
-            ? "border-warning/40 bg-warning/5"
-            : "border-outline-variant bg-surface-container",
+            ? "border-warning"
+            : "border-outline-variant",
       )}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate text-[13px] font-medium text-on-surface">
+          <p className="truncate type-value font-medium text-on-surface">
             {modeCopy[job.mode]}
             {accountLabel ? (
               <span className="text-on-surface-variant"> · {accountLabel}</span>
             ) : null}
           </p>
-          <p className="mt-0.5 text-[11px] text-on-surface-variant">
+          <p className="mt-0.5 type-meta text-on-surface-variant">
             {live ? (
               <span className="inline-flex items-center gap-1.5">
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
                 {syncPhaseLabel(job.phase)}
               </span>
             ) : job.finishedAt ? (
@@ -127,7 +131,7 @@ export function SyncJobRow({
       {live ? (
         <div className="mt-3">
           {pct === null ? <IndeterminateBar /> : <Progress value={pct} className="h-1.5" />}
-          <p className="mt-1.5 text-[11px] text-on-surface-variant">
+          <p className="mt-1.5 type-meta text-on-surface-variant">
             {pct === null
               ? `${job.progress.done.toLocaleString()} read so far — this provider cannot say how much history there is, so there is no percentage to show.`
               : `${job.progress.done.toLocaleString()} of ${total?.toLocaleString()} · ${pct}%`}
@@ -149,7 +153,10 @@ export function SyncJobRow({
  */
 function IndeterminateBar() {
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-primary/20">
+    // Neutral track, brand fill. The track was bg-primary/20 — violet on violet, which
+    // left the moving part barely distinguishable from the thing it moves along. Purple
+    // stays the fill; it just needs something neutral to read against.
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-container-highest">
       <div className="h-full w-1/3 animate-pulse rounded-full bg-primary" />
     </div>
   );
@@ -158,18 +165,13 @@ function IndeterminateBar() {
 function JobError({ job }: { job: PublicSyncJob }) {
   return (
     <div className="mt-3 border-t border-outline-variant pt-2.5">
-      <p
-        className={cn(
-          "text-[12px] leading-relaxed",
-          job.willRetry ? "text-on-surface" : "text-destructive",
-        )}
-      >
+      <p className={cn("type-meta", job.willRetry ? "text-on-surface" : "text-destructive")}>
         {job.error}
       </p>
-      <p className="mt-1 flex items-start gap-1.5 text-[11px] leading-relaxed text-on-surface-variant">
+      <p className="mt-1 flex items-start gap-1.5 type-meta text-on-surface-variant">
         {job.willRetry ? (
           <>
-            <RotateCw className="mt-0.5 h-3 w-3 shrink-0" />
+            <RotateCw className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
             <span>
               FortaFlow will try this again on its own. Nothing for you to do — anything already
               read has been kept, and the retry picks up from there.
