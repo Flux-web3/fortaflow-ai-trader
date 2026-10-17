@@ -48,6 +48,38 @@ export const compactCurrency = (value: number) =>
     maximumFractionDigits: 1,
   }).format(value);
 
+/**
+ * A money figure with no unit on it: grouped, two decimals, optionally signed.
+ *
+ * WHEN TO REACH FOR THIS INSTEAD OF `currency`
+ * Only when the denomination is genuinely unknown and the figure still has to be shown.
+ * `currency` defaults to USD, which is right for the rest of the app — almost everything
+ * here is dollar-denominated and a missing code is a missing code, not a missing currency.
+ * It is wrong for broker-reported data, where the account carries its own denomination and
+ * a dropped code means we were never told: a EUR balance stamped with `$` is a plausible
+ * number in a currency the trader does not hold, which is worse than a number with no
+ * symbol at all.
+ *
+ * So the rule the provider surfaces follow is: a lone scalar — a balance tile, a single
+ * headline figure — is WITHHELD when its code is unknown, because an amount with no unit
+ * answers nothing on its own. A figure in a row of its own kind — a table column, a stat
+ * list — is printed through this function, because its neighbours and its column heading
+ * supply the context a tile has to carry by itself, and a column of dashes would destroy
+ * the magnitude comparison that is the entire reason the table is a table.
+ *
+ * Two decimals and not `instrumentAmount`'s eight: this is a quantity of money, not a
+ * price. The sign handling matches `currency` exactly so the two can sit in one column
+ * without the leading character jumping as the code appears and disappears.
+ */
+export const amount = (value: number, opts: { sign?: boolean } = {}) => {
+  const body = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Math.abs(value));
+  if (!opts.sign) return value < 0 ? `-${body}` : body;
+  return `${value < 0 ? "-" : "+"}${body}`;
+};
+
 export const percent = (value: number, opts: { sign?: boolean; digits?: number } = {}) => {
   const digits = opts.digits ?? 1;
   const body = `${Math.abs(value).toFixed(digits)}%`;

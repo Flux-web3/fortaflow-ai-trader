@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IntegrationsSection } from "@/components/integrations/IntegrationsSection";
+import { ProviderAccountPanel } from "@/components/providers/ProviderAccountPanel";
 import {
   brokerService,
   connectablePlatforms,
@@ -413,6 +414,17 @@ function AccountsPage() {
           nothing about them.
         */}
         <IntegrationsSection />
+
+        {/*
+          §7's read surface, directly beneath the connections it describes. It replaces
+          nothing and controls nothing: `IntegrationsSection` above still owns connecting,
+          pairing and disconnecting, and this only reads — balance, equity, open positions
+          and recent executions out of the `provider_*` tables the connector writes. It
+          renders nothing until an account is actually synced, so the "you have not connected
+          anything" message on a fresh install stays the one inside `IntegrationsSection`
+          rather than becoming two of them.
+        */}
+        <ProviderAccountPanel />
 
         <Panel>
           <PanelHeader
