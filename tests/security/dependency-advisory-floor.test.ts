@@ -25,6 +25,16 @@
  * block. Setting it would make the floor above irrelevant in production. Environment values
  * live in Vercel, not in git, so this can only guard the files the repository controls;
  * the Vercel project settings still have to be checked by hand.
+ *
+ * SHELL-QUOTE (CVE-2026-102422 / GHSA-pqg4-j6r4-53mv)
+ * The same floor check also pins `shell-quote` at or above 1.11.0. It is never in the
+ * production bundle: it arrives through `@lovable.dev/vite-tanstack-config` ->
+ * `@tanstack/devtools-vite` -> `launch-editor`, which the dev server uses to open a
+ * client-supplied source path in the developer's editor. Below 1.11.0, `quote()` can be
+ * made to emit a line terminator after a comment token, which is command injection on
+ * the machine running `vite dev`. The fix was a lockfile-only re-resolution inside
+ * `launch-editor`'s existing `^1.8.4` range, so nothing in package.json would stop a
+ * future lockfile regeneration from drifting back; this check does.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -36,6 +46,8 @@ const LOCKFILE = readFileSync(join(ROOT, "bun.lock"), "utf8");
 /** Patched floors from GHSA-qx66-fv34-fjm8. */
 const REACT_START_FLOOR = "1.168.60";
 const START_SERVER_CORE_FLOOR = "1.169.39";
+/** Patched floor from GHSA-pqg4-j6r4-53mv (dev tooling only; see header). */
+const SHELL_QUOTE_FLOOR = "1.11.0";
 const PATCHED_FLOORS: ReadonlyArray<readonly [string, string]> = [
   ["@tanstack/react-start", REACT_START_FLOOR],
   ["@tanstack/start-server-core", START_SERVER_CORE_FLOOR],
@@ -80,6 +92,19 @@ describe("CVE-2026-102989 — TanStack Start patched floor", () => {
     expect(isAtLeast("1.169.17", START_SERVER_CORE_FLOOR)).toBe(false);
     expect(isAtLeast("1.168.60", REACT_START_FLOOR)).toBe(true);
     expect(isAtLeast("1.170.0", START_SERVER_CORE_FLOOR)).toBe(true);
+  });
+});
+
+describe("CVE-2026-102422 — shell-quote patched floor (dev tooling)", () => {
+  test(`shell-quote resolves at or above ${SHELL_QUOTE_FLOOR} everywhere in bun.lock`, () => {
+    const versions = resolvedVersions("shell-quote");
+    expect(versions.length).toBeGreaterThan(0);
+    expect(versions.filter((v) => !isAtLeast(v, SHELL_QUOTE_FLOOR))).toEqual([]);
+  });
+
+  test("the version comparison rejects the previously resolved shell-quote", () => {
+    expect(isAtLeast("1.10.0", SHELL_QUOTE_FLOOR)).toBe(false);
+    expect(isAtLeast("1.12.0", SHELL_QUOTE_FLOOR)).toBe(true);
   });
 });
 
