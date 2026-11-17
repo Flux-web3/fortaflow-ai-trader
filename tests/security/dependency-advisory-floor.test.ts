@@ -34,10 +34,12 @@ const ROOT = join(import.meta.dir, "..", "..");
 const LOCKFILE = readFileSync(join(ROOT, "bun.lock"), "utf8");
 
 /** Patched floors from GHSA-qx66-fv34-fjm8. */
-const PATCHED_FLOORS: Record<string, string> = {
-  "@tanstack/react-start": "1.168.60",
-  "@tanstack/start-server-core": "1.169.39",
-};
+const REACT_START_FLOOR = "1.168.60";
+const START_SERVER_CORE_FLOOR = "1.169.39";
+const PATCHED_FLOORS: ReadonlyArray<readonly [string, string]> = [
+  ["@tanstack/react-start", REACT_START_FLOOR],
+  ["@tanstack/start-server-core", START_SERVER_CORE_FLOOR],
+];
 
 function parseVersion(version: string): [number, number, number] {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
@@ -49,7 +51,9 @@ function isAtLeast(version: string, floor: string): boolean {
   const a = parseVersion(version);
   const b = parseVersion(floor);
   for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] > b[i];
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x > y;
   }
   return true;
 }
@@ -58,11 +62,11 @@ function isAtLeast(version: string, floor: string): boolean {
 function resolvedVersions(name: string): string[] {
   const escaped = name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const pattern = new RegExp(`\\["${escaped}@([^"]+)"`, "g");
-  return [...LOCKFILE.matchAll(pattern)].map((m) => m[1]);
+  return [...LOCKFILE.matchAll(pattern)].map((m) => m[1] ?? "");
 }
 
 describe("CVE-2026-102989 — TanStack Start patched floor", () => {
-  for (const [name, floor] of Object.entries(PATCHED_FLOORS)) {
+  for (const [name, floor] of PATCHED_FLOORS) {
     test(`${name} resolves at or above ${floor} everywhere in bun.lock`, () => {
       const versions = resolvedVersions(name);
       expect(versions.length).toBeGreaterThan(0);
@@ -72,10 +76,10 @@ describe("CVE-2026-102989 — TanStack Start patched floor", () => {
   }
 
   test("the version comparison itself rejects the previously shipped versions", () => {
-    expect(isAtLeast("1.168.32", PATCHED_FLOORS["@tanstack/react-start"])).toBe(false);
-    expect(isAtLeast("1.169.17", PATCHED_FLOORS["@tanstack/start-server-core"])).toBe(false);
-    expect(isAtLeast("1.168.60", PATCHED_FLOORS["@tanstack/react-start"])).toBe(true);
-    expect(isAtLeast("1.170.0", PATCHED_FLOORS["@tanstack/start-server-core"])).toBe(true);
+    expect(isAtLeast("1.168.32", REACT_START_FLOOR)).toBe(false);
+    expect(isAtLeast("1.169.17", START_SERVER_CORE_FLOOR)).toBe(false);
+    expect(isAtLeast("1.168.60", REACT_START_FLOOR)).toBe(true);
+    expect(isAtLeast("1.170.0", START_SERVER_CORE_FLOOR)).toBe(true);
   });
 });
 
