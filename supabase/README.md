@@ -1161,7 +1161,10 @@ Alongside the tables the migration creates the enum types those columns use,
 indexes, `updated_at` triggers, and two SQL functions the queue needs because they
 cannot be expressed over REST: `provider_claim_sync_jobs()` and
 `provider_count_runnable_sync_jobs()`. `EXECUTE` on both is revoked from `PUBLIC`
-and granted to `service_role` only.
+and granted to `service_role` only — fully so from migration `0017`, which also
+revokes the grants Supabase's default privileges make to `anon` and `authenticated`
+by name (a revoke from `PUBLIC` does not remove those). To see what a project
+actually has, run the read-only `supabase/checks/0017_function_privileges_check.sql`.
 
 **The unique constraints are the contract, not an afterthought.** Every synced row is
 written with `upsert`, never `insert`, because the incremental window deliberately

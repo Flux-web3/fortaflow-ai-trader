@@ -21,12 +21,11 @@
 --   6. The unauthenticated (`anon`) path sees nothing at all.
 --
 -- WHAT IT DOES NOT ASSERT
--- Referential ownership across tables. Several child tables reference their parent
--- by id alone (e.g. stress_tests.backtest_id, journal_entry_images.entry_id), so
--- the database does not stop a tenant creating a row of their own that *points at*
--- another tenant's parent. That is a data-integrity question, not a confidentiality
--- one — the parent stays invisible — and it is tracked separately rather than
--- asserted here, so this file stays green on the current schema.
+-- Referential ownership across tables — whether a tenant can create a row of their
+-- own that *points at* another tenant's parent. That is a data-integrity question,
+-- not a confidentiality one (the parent stays invisible), and it is enforced by the
+-- composite (id, user_id) foreign keys from 0009 and 0016. It is asserted in
+-- `tests/sql/parent_ownership.sql`, not here.
 --
 -- HOW TO RUN IT
 -- Same as rls.sql: against a staging project, or any Postgres carrying the Supabase
