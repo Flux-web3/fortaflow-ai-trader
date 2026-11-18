@@ -91,7 +91,7 @@ Optional:
 
 Preview target (required unless QA_SELF_TEST or QA_LOCAL_APP):
   QA_EXPECTED_BRANCH          The QA branch the Preview must be built from (never main).
-  QA_EXPECTED_SHA             The commit it must be built from (7–40 hex characters).
+  QA_EXPECTED_SHA             The full 40-character commit SHA it must be built from (exact match).
   QA_VERCEL_BIN               Vercel CLI to use (default: vercel). Must be logged in to the
                               flux-build team; its metadata decides whether the run may start.
 

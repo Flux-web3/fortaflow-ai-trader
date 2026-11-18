@@ -14,7 +14,9 @@
  *   - it belongs to this Vercel project and team;
  *   - its Git source is github.com/Flux-web3/fortaflow-ai-trader;
  *   - its branch is the expected QA branch, and that branch is not `main`;
- *   - its commit SHA is the expected one.
+ *   - its commit SHA is exactly the expected full 40-character SHA (no prefix matching);
+ *   - its team ownership is positively evidenced (`ownerId` and/or `team.id`), not merely
+ *     "not contradicted".
  *
  * If the metadata cannot be fetched, is not JSON, lacks a field, or two sources of the
  * same fact disagree, the run is refused. Unknown means no.
@@ -23,7 +25,8 @@
  * `vercel api /v13/deployments/<host>?withGitRepoInfo=true --scope <team> --raw`, which
  * calls the documented "Get a deployment by ID or URL" endpoint with the CLI's existing
  * login. The fields read below are the documented v13 deployment object: `id`, `url`,
- * `readyState`, `target`, `projectId`, `ownerId`, `alias`, `meta.githubCommit*`,
+ * `readyState`, `target`, `projectId`, `ownerId` (and `team.id` where returned), `name`,
+ * `alias`, `meta.githubCommit*`,
  * `meta.github{Org,Repo}` and, with `withGitRepoInfo`, `gitSource`. Nothing here creates,
  * uses or revokes a protection bypass.
  *
@@ -99,8 +102,10 @@ export function assertExpectedTarget({ branch, sha }) {
       `QA_EXPECTED_BRANCH is ${branch}; QA runs only on a branch Preview.`,
     );
   }
-  if (!sha || !/^[0-9a-f]{7,40}$/i.test(sha)) {
-    throw new PreviewTargetError("QA_EXPECTED_SHA must be a 7–40 character hex commit SHA.");
+  if (!sha || !/^[0-9a-f]{40}$/i.test(sha)) {
+    throw new PreviewTargetError(
+      "QA_EXPECTED_SHA must be the full 40-character commit SHA; abbreviations are refused.",
+    );
   }
 }
 
@@ -141,6 +146,9 @@ function agreed(label, values) {
  * can feed it recorded or synthetic metadata.
  */
 export function validateDeployment(deployment, { requestedHost, branch, sha }) {
+  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
+    throw new PreviewTargetError("the expected SHA must be a full 40-character commit SHA.");
+  }
   if (!deployment || typeof deployment !== "object") {
     throw new PreviewTargetError("deployment metadata is not an object.");
   }
@@ -163,11 +171,27 @@ export function validateDeployment(deployment, { requestedHost, branch, sha }) {
   if (target !== null && target !== "preview") {
     throw new PreviewTargetError(`deployment target is ${JSON.stringify(target)}, not Preview.`);
   }
+  if (typeof deployment.projectId !== "string") {
+    throw new PreviewTargetError("deployment metadata has no projectId.");
+  }
   if (deployment.projectId !== VERCEL_PROJECT_ID) {
     throw new PreviewTargetError(`deployment belongs to a different Vercel project.`);
   }
-  if (deployment.ownerId !== undefined && deployment.ownerId !== VERCEL_TEAM_ID) {
+  // Team ownership must be evidenced, not merely not contradicted. The v13 object carries
+  // `ownerId`; some responses also nest `team: { id }`. Every value present must be the
+  // FortaFlow team, and at least one must be present.
+  const team = deployment.team && typeof deployment.team === "object" ? deployment.team : {};
+  const teamIds = [deployment.ownerId, team.id].filter(
+    (value) => value !== undefined && value !== null,
+  );
+  if (teamIds.length === 0) {
+    throw new PreviewTargetError("deployment metadata does not identify its owning team.");
+  }
+  if (teamIds.some((value) => value !== VERCEL_TEAM_ID)) {
     throw new PreviewTargetError(`deployment belongs to a different Vercel team.`);
+  }
+  if (deployment.name !== undefined && deployment.name !== VERCEL_PROJECT_NAME) {
+    throw new PreviewTargetError("deployment name does not match the Vercel project.");
   }
 
   const repo = agreed("repository", [
@@ -198,7 +222,7 @@ export function validateDeployment(deployment, { requestedHost, branch, sha }) {
   if (!/^[0-9a-f]{40}$/.test(deployedSha ?? "")) {
     throw new PreviewTargetError("deployment commit SHA is not a full SHA.");
   }
-  if (!deployedSha.startsWith(sha.toLowerCase())) {
+  if (deployedSha !== sha.toLowerCase()) {
     throw new PreviewTargetError(
       `deployment commit is ${deployedSha.slice(0, 12)}, expected ${sha.slice(0, 12)}.`,
     );

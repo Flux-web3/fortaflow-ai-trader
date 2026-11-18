@@ -92,7 +92,7 @@ function productionDeployment(): Deployment {
   });
 }
 
-const expected = { requestedHost: QA_HOST, branch: QA_BRANCH, sha: "941ece6" };
+const expected = { requestedHost: QA_HOST, branch: QA_BRANCH, sha: QA_SHA };
 const cli = (result: Partial<CliResult>) => async (): Promise<CliResult> => ({
   code: 0,
   stdout: "",
@@ -224,9 +224,52 @@ describe("deployment metadata (validateDeployment)", () => {
     expect(() => validateDeployment(other, expected)).toThrow(/expected ccr-3406d4c6/);
   });
 
-  test("refuses a mismatched commit SHA", () => {
-    expect(() => validateDeployment(qaPreview(), { ...expected, sha: "a534950" })).toThrow(
-      /expected a534950/,
+  test("refuses a full-SHA mismatch", () => {
+    expect(() =>
+      validateDeployment(qaPreview(), {
+        ...expected,
+        sha: "a5349500000000000000000000000000000000aa",
+      }),
+    ).toThrow(/expected a53495000000/);
+  });
+
+  test("refuses an abbreviated expected SHA, even when it is a true prefix", () => {
+    for (const short of ["941ece6", QA_SHA.slice(0, 39), QA_SHA.slice(0, 12)]) {
+      expect(() => validateDeployment(qaPreview(), { ...expected, sha: short })).toThrow(
+        /full 40-character/,
+      );
+    }
+  });
+
+  test("refuses a deployment whose own SHA is abbreviated", () => {
+    const short = qaPreview();
+    short.meta = { ...short.meta, githubCommitSha: "941ece6" };
+    short.gitSource = { ...short.gitSource, sha: "941ece6" };
+    expect(() => validateDeployment(short, expected)).toThrow(/not a full SHA/);
+  });
+
+  test("refuses absent team identity", () => {
+    const { ownerId: _owner, ...noOwner } = qaPreview();
+    expect(() => validateDeployment(noOwner, expected)).toThrow(
+      /does not identify its owning team/,
+    );
+  });
+
+  test("accepts team identity from team.id, and refuses inconsistent team metadata", () => {
+    const { ownerId: _owner, ...nested } = qaPreview();
+    expect(validateDeployment({ ...nested, team: { id: VERCEL_TEAM_ID } }, expected).sha).toBe(
+      QA_SHA,
+    );
+    expect(() =>
+      validateDeployment(qaPreview({ team: { id: "team_someone_else" } }), expected),
+    ).toThrow(/different Vercel team/);
+  });
+
+  test("refuses absent or inconsistent project metadata", () => {
+    const { projectId: _project, ...noProject } = qaPreview();
+    expect(() => validateDeployment(noProject, expected)).toThrow(/no projectId/);
+    expect(() => validateDeployment(qaPreview({ name: "another-project" }), expected)).toThrow(
+      /name does not match/,
     );
   });
 
@@ -252,7 +295,7 @@ describe("verifyPreviewDeployment (CLI runner injected)", () => {
   test("passes the current QA Preview", async () => {
     const result = await verifyPreviewDeployment(`https://${QA_HOST}`, {
       branch: QA_BRANCH,
-      sha: "941ece6",
+      sha: QA_SHA,
       run: returning(qaPreview()),
     });
     expect(result.url).toBe(`https://${QA_HOST}`);
@@ -262,7 +305,7 @@ describe("verifyPreviewDeployment (CLI runner injected)", () => {
     let seen: string[] = [];
     await verifyPreviewDeployment(`https://${QA_HOST}`, {
       branch: QA_BRANCH,
-      sha: "941ece6",
+      sha: QA_SHA,
       run: async (args) => {
         seen = args;
         return { code: 0, stdout: JSON.stringify(qaPreview()), stderr: "" };
@@ -284,8 +327,23 @@ describe("verifyPreviewDeployment (CLI runner injected)", () => {
     ["Vercel returns an error object", returning({ error: { code: "forbidden" } }), /an error/],
   ])("refuses when %s", async (_label, run, message) => {
     await expect(
-      verifyPreviewDeployment(`https://${QA_HOST}`, { branch: QA_BRANCH, sha: "941ece6", run }),
+      verifyPreviewDeployment(`https://${QA_HOST}`, { branch: QA_BRANCH, sha: QA_SHA, run }),
     ).rejects.toThrow(message);
+  });
+
+  test("refuses an abbreviated QA_EXPECTED_SHA before calling Vercel", async () => {
+    let called = false;
+    await expect(
+      verifyPreviewDeployment(`https://${QA_HOST}`, {
+        branch: QA_BRANCH,
+        sha: "941ece6",
+        run: async () => {
+          called = true;
+          return { code: 0, stdout: JSON.stringify(qaPreview()), stderr: "" };
+        },
+      }),
+    ).rejects.toThrow(/full 40-character/);
+    expect(called).toBe(false);
   });
 
   test("refuses an expected branch of main before calling Vercel", async () => {
@@ -293,7 +351,7 @@ describe("verifyPreviewDeployment (CLI runner injected)", () => {
     await expect(
       verifyPreviewDeployment(`https://${QA_HOST}`, {
         branch: "main",
-        sha: "941ece6",
+        sha: QA_SHA,
         run: async () => {
           called = true;
           return { code: 0, stdout: "{}", stderr: "" };
@@ -349,7 +407,7 @@ describe("the harness refuses before the browser and before Supabase", () => {
         STAGING_SUPABASE_ANON_KEY: "anon-placeholder",
         STAGING_SERVICE_ROLE_KEY: "service-placeholder",
         QA_EXPECTED_BRANCH: QA_BRANCH,
-        QA_EXPECTED_SHA: "941ece6",
+        QA_EXPECTED_SHA: QA_SHA,
         ...env,
       },
     });

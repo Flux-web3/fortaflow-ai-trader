@@ -231,7 +231,7 @@ screenshots, and exits `1` on any failure, `2` when it refuses to run.
 ```sh
 export PREVIEW_URL='https://fortaflow-ai-trader-<hash>-flux-build.vercel.app'  # a Preview, never an alias
 export QA_EXPECTED_BRANCH=ccr-3406d4c6-7ca5we-qa-harness   # the branch it must be built from (never main)
-export QA_EXPECTED_SHA=<commit>                            # the commit it must be built from
+export QA_EXPECTED_SHA=<full 40-char sha>                  # exact commit (abbreviations refused)
 export STAGING_SUPABASE_URL=... STAGING_SUPABASE_ANON_KEY=... STAGING_SERVICE_ROLE_KEY=...
 export QA_STORAGE_STATE=~/vercel-preview-state.json   # or VERCEL_BYPASS_COOKIE='_vercel_jwt=...'
 export QA_OUT_DIR=./.scratch/qa-$(date +%s)
