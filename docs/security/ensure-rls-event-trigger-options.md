@@ -1,7 +1,11 @@
 # `ensure_rls` event trigger: options
 
-**Status: DECIDED — option 2 (fail closed), chosen by the owner on 18 Nov 2026,
-implemented in migration 0020.**
+**Status: AWAITING EXPLICIT OWNER SELECTION.** Option 2 (fail closed) is the
+recommendation and is implemented, reviewed and locally tested on branch
+`ccr-3406d4c6-7ca5we-ensure-rls` as `supabase/migrations/0020_ensure_rls_fail_closed.sql`.
+It must not be merged or applied to any hosted project until the owner explicitly selects
+option 2. On 18 Nov 2026 the owner recommended option 2 "subject to implementation review
+and appropriate testing"; that recommendation is not yet the selection.
 
 | File                                                                                                                   | Role                                                                         |
 | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -124,7 +128,7 @@ exists public.rls_auto_enable();` returns staging to today. On production
 - **Convergence.** Production unchanged; staging gains an identical trigger
   and function. Both end identical.
 
-### Option 2 — keep the protection, FAIL CLOSED (CHOSEN by the owner, 18 Nov 2026; migration 0020)
+### Option 2 — keep the protection, FAIL CLOSED (recommended; implemented as 0020 on its branch, pending selection)
 
 Same trigger, same tags, same SECURITY DEFINER and `search_path`, but no
 exception handler: if RLS cannot be enabled on a new table in `public`, the
