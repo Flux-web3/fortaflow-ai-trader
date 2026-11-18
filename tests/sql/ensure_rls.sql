@@ -13,7 +13,8 @@
 --   2. Behaviour: CREATE TABLE (a quoted, awkward name included), CREATE TABLE
 --      AS, SELECT INTO, a partitioned table and its partition, all in `public`,
 --      come out with RLS on; a table in another schema and a temporary table
---      are left alone.
+--      are left alone; a temporary `pg_class` shadowing the catalogue does not
+--      change the result (the body's references are qualified).
 --   3. FAIL CLOSED, by simulated failure (see THE SIMULATION below): CREATE
 --      TABLE, CREATE TABLE AS, SELECT INTO, a partitioned table and a partition
 --      each fail with the ALTER's real error, and none of them exists
@@ -51,11 +52,13 @@
 -- to production's old body (5) lets the table through with RLS off, which
 -- proves the harness really makes the ALTER fail and that the difference is
 -- the error policy alone. The verify-after-ALTER branch (relrowsecurity still
--- false although the ALTER succeeded) cannot be reached without changing
--- Postgres itself; it is not exercised here.
+-- false although the ALTER succeeded) cannot be reached by this body without
+-- changing Postgres itself, so this suite does not reach it. (A mutant whose
+-- check reads an unqualified `pg_class` reaches it under part 2's shadow, and
+-- the CREATE is refused.)
 --
 -- HOW TO RUN IT
--- From the repository root (part 6 and 7 read files with psql backticks), as
+-- From the repository root (parts 6 and 7 read files with psql backticks), as
 -- the role that applied the migrations, against a database with 0020 applied:
 -- local PostgreSQL with the Supabase shims, or a staging project — never
 -- production.
@@ -259,6 +262,19 @@ select pg_temp.assert((select relkind from pg_class where oid = 'public.ensure_r
 
 select pg_temp.assert(pg_temp.rls(t) = false, t || ' outside public got RLS ' || coalesce(pg_temp.rls(t)::text, 'MISSING'))
 from (values ('ensure_rls_probe.t_other'), ('pg_temp.ensure_rls_t_temp')) v(t);
+
+-- With only pg_catalog on the function's path, the DDL author's pg_temp is
+-- still searched first for relation names: an unqualified `pg_class` in the
+-- body would read this empty table, find no row and refuse the CREATE.
+-- DISCARD PLANS, because the body's queries were planned (and their names
+-- resolved) by the CREATEs above, and a new shadowing table does not
+-- invalidate a cached plan.
+create temporary table pg_class (oid oid, relrowsecurity boolean);
+discard plans;
+create table public.ensure_rls_t_shadowed (id int);
+drop table pg_temp.pg_class;
+select pg_temp.assert(pg_temp.rls('public.ensure_rls_t_shadowed'),
+  'with a pg_temp.pg_class shadow present the table came out without RLS');
 
 -- ---------------------------------------------------------------------------
 -- 3. FAIL CLOSED — the simulation described in the header.
