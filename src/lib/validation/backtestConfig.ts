@@ -126,37 +126,45 @@ export const configSchema = z
         "Risk per trade must be more than 0% and no more than 100%.",
       ),
   })
-  .superRefine((value, ctx) => {
-    const start = Date.parse(value.periodStart);
-    const end = Date.parse(value.periodEnd);
-    const issue = (path: "periodStart" | "periodEnd", message: string) =>
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  .superRefine(
+    (value, ctx) => {
+      const start = Date.parse(value.periodStart);
+      const end = Date.parse(value.periodEnd);
+      const issue = (path: "periodStart" | "periodEnd", message: string) =>
+        ctx.addIssue({ code: "custom", path: [path], message });
 
-    if (!Number.isFinite(start)) return issue("periodStart", "That start date is not a real date.");
-    if (!Number.isFinite(end)) return issue("periodEnd", "That end date is not a real date.");
+      if (!Number.isFinite(start))
+        return issue("periodStart", "That start date is not a real date.");
+      if (!Number.isFinite(end)) return issue("periodEnd", "That end date is not a real date.");
 
-    if (end <= start) {
-      return issue("periodEnd", "The end date has to come after the start date.");
-    }
-    if (end > Date.parse(today())) {
-      return issue(
-        "periodEnd",
-        "The end date is in the future, and no price history exists for it yet.",
-      );
-    }
+      if (end <= start) {
+        return issue("periodEnd", "The end date has to come after the start date.");
+      }
+      if (end > Date.parse(today())) {
+        return issue(
+          "periodEnd",
+          "The end date is in the future, and no price history exists for it yet.",
+        );
+      }
 
-    // Only fires when the window cannot work even for a market that never closes.
-    const spanDays = (end - start) / 86_400_000;
-    const optimisticBars = Math.floor(spanDays * BARS_PER_DAY[value.timeframe]);
-    if (optimisticBars < MIN_BARS) {
-      issue(
-        "periodEnd",
-        `On ${timeframeLabels[value.timeframe]} bars this period holds at most about ` +
-          `${optimisticBars} of them, and a backtest needs ${MIN_BARS} before it can measure ` +
-          `anything. Widen the period or pick a shorter timeframe.`,
-      );
-    }
-  });
+      // Only fires when the window cannot work even for a market that never closes.
+      const spanDays = (end - start) / 86_400_000;
+      const optimisticBars = Math.floor(spanDays * BARS_PER_DAY[value.timeframe]);
+      if (optimisticBars < MIN_BARS) {
+        issue(
+          "periodEnd",
+          `On ${timeframeLabels[value.timeframe]} bars this period holds at most about ` +
+            `${optimisticBars} of them, and a backtest needs ${MIN_BARS} before it can measure ` +
+            `anything. Widen the period or pick a shorter timeframe.`,
+        );
+      }
+    },
+    // Zod 3 ran an object-level refinement only when every field had already parsed;
+    // Zod 4 runs it after non-fatal field failures too. `when` keeps the Zod 3
+    // behaviour, so a trader with a bad starting balance does not also get date
+    // errors in the same pass. Pinned by tests/lib/validation/backtestConfig.test.ts.
+    { when: (payload) => payload.issues.length === 0 },
+  );
 
 export type FieldName =
   | "strategyId"
@@ -180,7 +188,7 @@ export const FIELD_ORDER: readonly FieldName[] = [
   "riskPerTradePct",
 ];
 
-export function collectErrors(issues: readonly z.ZodIssue[]): FieldErrors {
+export function collectErrors(issues: readonly z.core.$ZodIssue[]): FieldErrors {
   const errors: FieldErrors = {};
   for (const issue of issues) {
     const key = issue.path[0];
