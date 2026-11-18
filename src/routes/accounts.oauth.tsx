@@ -1,11 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { z } from "zod";
 import { Loader2, TriangleAlert } from "lucide-react";
 import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
 import { Button } from "@/components/ui/button";
 import { oauthRedirectUri } from "@/components/integrations/oauth";
 import { integrationService } from "@/lib/services";
+import { accountsOauthSearchSchema } from "@/lib/validation/routeSearch";
 
 /**
  * Where an OAuth provider sends the trader back to.
@@ -33,16 +33,10 @@ import { integrationService } from "@/lib/services";
  * server-side, where the state check and the trader's JWT are what actually guard the
  * exchange. Nothing on this page is trusted; it is a courier.
  */
-const searchSchema = z.object({
-  code: z.string().optional(),
-  state: z.string().optional(),
-  provider: z.string().optional(),
-  error: z.string().optional(),
-  error_description: z.string().optional(),
-});
+// The schema is accountsOauthSearchSchema in src/lib/validation/routeSearch.ts.
 
 export const Route = createFileRoute("/accounts/oauth")({
-  validateSearch: searchSchema,
+  validateSearch: accountsOauthSearchSchema,
   head: () => ({
     meta: [
       { title: "Finishing your connection — FortaFlow" },

@@ -2,7 +2,6 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowLeft, Check, ListChecks, Scissors, TriangleAlert } from "lucide-react";
-import { z } from "zod";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
@@ -19,11 +18,10 @@ import {
 import { alertService, strategyService } from "@/lib/services";
 import type { Timeframe } from "@/lib/types";
 import { toast } from "sonner";
-
-const searchSchema = z.object({ strategyId: z.string().optional() });
+import { strategyIdSearchSchema } from "@/lib/validation/routeSearch";
 
 export const Route = createFileRoute("/alerts/new")({
-  validateSearch: searchSchema,
+  validateSearch: strategyIdSearchSchema,
   head: () => ({
     meta: [
       { title: "Create an alert — FortaFlow" },

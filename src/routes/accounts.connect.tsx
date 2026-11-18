@@ -1,6 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { z } from "zod";
 import { ArrowLeft, ArrowRight, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
@@ -24,6 +23,7 @@ import {
 import { IntegrationError, historyHorizonLabel, integrationService } from "@/lib/services";
 import { cn } from "@/lib/utils";
 import type { PublicAccount, PublicDescriptor, PublicSyncJob } from "@/lib/types";
+import { accountsConnectSearchSchema } from "@/lib/validation/routeSearch";
 
 /**
  * The connection flow, end to end: provider → what it can read → credentials →
@@ -45,24 +45,10 @@ import type { PublicAccount, PublicDescriptor, PublicSyncJob } from "@/lib/types
  * accounts the server discovered, and any permission warnings.
  */
 
-const searchSchema = z.object({
-  /** Preselects a provider. Set by "Reconnect" on a broken connection. */
-  provider: z.string().optional(),
-  /**
-   * Set by the last step of onboarding, and read only to decide where the exits go.
-   *
-   * A trader who arrived here from signup has never seen /accounts, so "Back to
-   * connections" would name a page they have no memory of and send them somewhere
-   * they did not ask to be. With this set, every way out of the flow lands on the
-   * dashboard instead. A literal rather than a free string because there is exactly
-   * one caller and an unrecognised value should fail validation, not silently behave
-   * like the default.
-   */
-  from: z.literal("onboarding").optional(),
-});
+// The schema is accountsConnectSearchSchema in src/lib/validation/routeSearch.ts.
 
 export const Route = createFileRoute("/accounts/connect")({
-  validateSearch: searchSchema,
+  validateSearch: accountsConnectSearchSchema,
   head: () => ({
     meta: [
       { title: "Connect an exchange or broker — FortaFlow" },
