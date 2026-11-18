@@ -22,8 +22,10 @@
 --               keeps it as it is: not recreated, enabled state untouched.
 --   staging and a fresh database: neither exists. §1 creates the function;
 --               §2 creates the trigger with production's event and tag filter.
---   Both end with the same body, one trigger, and EXECUTE for nobody but the
---   owner and service_role. §4 reads it back and refuses to commit otherwise.
+--   Both end with the same body, one trigger, and no EXECUTE for PUBLIC, anon
+--   or authenticated. §4 reads it back and refuses to commit otherwise.
+--   Production's other event triggers (pgrst_ddl_watch, issue_pg_*, owned by
+--   supabase_admin) are not touched.
 --
 -- THE FUNCTION, AND HOW IT DIFFERS FROM PRODUCTION'S
 --   * No exception handler of any kind. A failure to enable RLS aborts the
@@ -86,7 +88,10 @@
 --     the trigger does nothing.
 --   * A table created by a role whose tables `postgres` cannot ALTER (one
 --     `postgres` is not a member of, given CREATE on `public`) now fails to
---     create instead of being born exposed. This repo creates none.
+--     create instead of being born exposed. This repo creates none. The same
+--     holds for an extension whose script creates a table in `public` while
+--     the trigger is not skipped: if `postgres` cannot ALTER that table, the
+--     CREATE EXTENSION fails rather than leaving it exposed.
 --
 -- NOT COVERED (unchanged from production's trigger)
 --   Tables moved into `public` with ALTER TABLE ... SET SCHEMA; views,
