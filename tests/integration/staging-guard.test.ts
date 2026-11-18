@@ -83,21 +83,27 @@ describe("production guard", () => {
     ).not.toThrow();
   });
 
-  test("refuses production app aliases and plain http, accepts a Preview and localhost", () => {
+  test("refuses production app aliases, other hosts and plain http; accepts a deployment host and localhost", () => {
     for (const url of [
       "https://fortaflow-ai-trader.vercel.app",
-      "https://fortaflow-ai-trader-forta-flow.vercel.app/dashboard",
-      "http://fortaflow-ai-trader-abc123-forta-flow.vercel.app",
+      "https://fortaflow-ai-trader-flux-build.vercel.app/dashboard",
+      "https://fortaflow-ai-trader-git-main-flux-build.vercel.app",
+      "http://fortaflow-ai-trader-abc123-flux-build.vercel.app",
+      "https://example.com",
+      "https://fortaflow-ai-trader-abc123-forta-flow.vercel.app",
     ]) {
       expect(() => assertNotProductionApp("PREVIEW_URL", url)).toThrow(/REFUSING TO RUN/);
     }
     expect(() =>
       assertNotProductionApp(
         "PREVIEW_URL",
-        "https://fortaflow-ai-trader-abc123-forta-flow.vercel.app",
+        "https://fortaflow-ai-trader-abc123-flux-build.vercel.app",
       ),
     ).not.toThrow();
     expect(() => assertNotProductionApp("PREVIEW_URL", "http://127.0.0.1:5397")).not.toThrow();
+    expect(() =>
+      assertNotProductionApp("PREVIEW_URL", "http://127.0.0.1:5397", { allowLocal: false }),
+    ).toThrow(/REFUSING TO RUN/);
   });
 });
 

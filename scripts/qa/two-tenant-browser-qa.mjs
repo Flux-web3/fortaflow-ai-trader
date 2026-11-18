@@ -10,19 +10,27 @@
  *
  * SAFETY, IN THE ORDER IT IS APPLIED
  *  1. Before any network call or browser launch, every URL and key is checked by
- *     scripts/qa/lib/staging-guard.mjs. A production Supabase ref, a production app
- *     alias, or a key issued for the production project stops the run (exit 2).
- *  2. Inside the browser, any request to the production ref, or to any *.supabase.co
- *     host other than STAGING_SUPABASE_URL's, is aborted and fails the run. So a Preview
- *     that was built against the wrong project cannot be written to through this tool.
- *  3. No email is ever sent to a synthetic user: they are created through the Admin API
+ *     scripts/qa/lib/staging-guard.mjs. The Supabase URL must be the staging project;
+ *     the app URL must be a fortaflow-ai-trader-*-flux-build.vercel.app deployment host
+ *     and not a production alias. Anything else stops the run (exit 2).
+ *  2. Deployment preflight (scripts/qa/lib/vercel-preflight.mjs): before Playwright is
+ *     loaded or any Supabase client exists, the deployment is read from Vercel with the
+ *     operator's CLI login and must be READY, target Preview, this project and repository,
+ *     QA_EXPECTED_BRANCH (never main) and QA_EXPECTED_SHA. Missing or ambiguous metadata
+ *     refuses (exit 2). The browser then uses the deployment's own unique URL, so a moved
+ *     alias cannot redirect the run. QA_LOCAL_APP=1 replaces this with a local build of
+ *     the checkout, and the report says it is not Preview evidence.
+ *  3. Inside the browser, any request to the production ref, or to any *.supabase.co
+ *     host other than STAGING_SUPABASE_URL's, is aborted and fails the run, and the run
+ *     fails if the app never reached the staging project.
+ *  4. No email is ever sent to a synthetic user: they are created through the Admin API
  *     with `email_confirm: true` on the reserved, undeliverable domain example.test, and
  *     sign in with a password. The only sign-up through the UI is the optional OTP check,
  *     which runs only when QA_OTP_INBOX names an inbox the operator controls.
- *  4. Fixture registry: every user, row and object this run creates carries the run id
+ *  5. Fixture registry: every user, row and object this run creates carries the run id
  *     (`qa+<runId>-…@example.test`, `qa-<runId>` in names, notes and object keys).
  *     Cleanup deletes only registered fixtures that still carry that tag when re-read.
- *  5. Tokens, cookies, keys and passwords are never logged. The report is passed through
+ *  6. Tokens, cookies, keys and passwords are never logged. The report is passed through
  *     a redactor before it is written.
  *
  * SELF-TEST MODE (QA_SELF_TEST=1) answers every Supabase request from an in-memory fake
@@ -35,6 +43,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { deflateSync } from "node:zlib";
 import {
   assertNotProductionApp,
@@ -49,6 +58,11 @@ import {
   syntheticEmail,
   SYNTHETIC_EMAIL_DOMAIN,
 } from "./lib/staging-guard.mjs";
+import {
+  assertExpectedTarget,
+  PreviewTargetError,
+  verifyPreviewDeployment,
+} from "./lib/vercel-preflight.mjs";
 
 const HELP = `
 Two-tenant browser QA (FortaFlow, staging only)
@@ -72,6 +86,14 @@ Optional:
   QA_OTP_WAIT_SECONDS         How long to wait for that file (default 300).
   QA_CONSOLE_ALLOW            Extra regex of console errors to tolerate.
   QA_SELF_TEST=1              Harness self-test against a local dev server and a fake Supabase.
+  QA_LOCAL_APP=1              Run against a LOCAL build of this checkout (PREVIEW_URL=http://localhost:…)
+                              wired to staging. Reported as a local build, never as Preview evidence.
+
+Preview target (required unless QA_SELF_TEST or QA_LOCAL_APP):
+  QA_EXPECTED_BRANCH          The QA branch the Preview must be built from (never main).
+  QA_EXPECTED_SHA             The commit it must be built from (7–40 hex characters).
+  QA_VERCEL_BIN               Vercel CLI to use (default: vercel). Must be logged in to the
+                              flux-build team; its metadata decides whether the run may start.
 
 Exit codes: 0 no failures, 1 at least one failed check, 2 refused or misconfigured.
 `;
@@ -85,6 +107,7 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
 
 const env = process.env;
 const SELF_TEST = env.QA_SELF_TEST === "1";
+const LOCAL_APP = !SELF_TEST && env.QA_LOCAL_APP === "1";
 const runId = newRunId();
 const runStartedAt = new Date();
 const fixtures = createFixtureRegistry(runId);
@@ -100,6 +123,8 @@ const config = {
   serviceKey: env.STAGING_SERVICE_ROLE_KEY ?? "",
   outDir: env.QA_OUT_DIR || path.join(os.tmpdir(), `fortaflow-qa-${runId}`),
   storageState: env.QA_STORAGE_STATE ?? "",
+  expectedBranch: env.QA_EXPECTED_BRANCH ?? "",
+  expectedSha: env.QA_EXPECTED_SHA ?? "",
   bypassCookie: env.VERCEL_BYPASS_COOKIE ?? "",
   otpInbox: env.QA_OTP_INBOX ?? "",
   otpCodeFile: env.QA_OTP_CODE_FILE ?? "",
@@ -132,10 +157,20 @@ function preflight() {
     if (!config.previewUrl) {
       throw new Error(
         "PREVIEW_URL is required. No Preview URL is documented in the repository; use the " +
-          "per-deployment URL from Vercel (https://fortaflow-ai-trader-<hash>-forta-flow.vercel.app).",
+          "per-deployment URL from Vercel (https://fortaflow-ai-trader-<hash>-flux-build.vercel.app).",
       );
     }
-    assertNotProductionApp("PREVIEW_URL", config.previewUrl);
+    assertNotProductionApp("PREVIEW_URL", config.previewUrl, {
+      allowLocal: SELF_TEST || LOCAL_APP,
+    });
+    if (LOCAL_APP) {
+      const host = new URL(config.previewUrl).hostname;
+      if (host !== "127.0.0.1" && host !== "localhost") {
+        throw new Error("QA_LOCAL_APP runs only against a local build (localhost).");
+      }
+    }
+    if (!SELF_TEST && !LOCAL_APP)
+      assertExpectedTarget({ branch: config.expectedBranch, sha: config.expectedSha });
     if (!config.supabaseUrl) throw new Error("STAGING_SUPABASE_URL is required.");
     if (SELF_TEST) {
       const host = new URL(config.previewUrl).hostname;
@@ -162,14 +197,43 @@ function preflight() {
       throw new Error("QA_STORAGE_STATE does not point at a file.");
     }
   } catch (error) {
-    const prefix = error instanceof ProductionTargetError ? "" : "Configuration error: ";
+    const prefix =
+      error instanceof ProductionTargetError || error instanceof PreviewTargetError
+        ? ""
+        : "Configuration error: ";
     refuse(`${prefix}${redact(error.message)}`);
   }
 }
 
 preflight();
 
-// Only now: nothing above this line touches the network.
+/**
+ * The deployment check. Its only network call is to Vercel, through the operator's own CLI
+ * login, and it runs before Playwright is loaded or any Supabase client exists: a refusal
+ * here means no browser started and no request reached Supabase.
+ */
+let verifiedTarget = null;
+let localBuild = null;
+if (!SELF_TEST && !LOCAL_APP) {
+  try {
+    verifiedTarget = await verifyPreviewDeployment(config.previewUrl, {
+      branch: config.expectedBranch,
+      sha: config.expectedSha,
+    });
+  } catch (error) {
+    refuse(redact(error instanceof Error ? error.message : String(error)));
+  }
+  config.previewUrl = verifiedTarget.url;
+} else if (LOCAL_APP) {
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });
+  const dirty = spawnSync("git", ["status", "--porcelain"], { encoding: "utf8" });
+  localBuild = {
+    commit: head.status === 0 ? head.stdout.trim() : null,
+    dirtyWorkingTree: dirty.status === 0 ? dirty.stdout.trim().length > 0 : null,
+  };
+}
+
+// Only now: nothing above this line touches Supabase or starts a browser.
 const require = createRequire(import.meta.url);
 let chromium;
 try {
@@ -204,7 +268,11 @@ const report = {
   tool: "scripts/qa/two-tenant-browser-qa.mjs",
   mode: SELF_TEST
     ? "SELF-TEST: local dev server + in-memory fake Supabase via Playwright route interception. NOT QA evidence."
-    : "staging",
+    : LOCAL_APP
+      ? "LOCAL BUILD against staging Supabase. Evidence about this commit's code and the staging backend, NOT about any Vercel deployment."
+      : "staging via a verified Vercel Preview",
+  deployment: verifiedTarget,
+  localBuild,
   runId,
   startedAt: runStartedAt.toISOString(),
   finishedAt: null,
@@ -1688,6 +1756,18 @@ try {
       allowed: report.console.length - hydration.length - unexpected.length,
     },
   });
+  if (!SELF_TEST) {
+    const stagingHost = new URL(config.supabaseUrl).host;
+    report.steps.push({
+      id: "app-backend",
+      title: "The app under test talked to the staging Supabase project",
+      status: report.supabaseHostsSeen.includes(stagingHost) ? "pass" : "fail",
+      notes: report.supabaseHostsSeen.includes(stagingHost)
+        ? []
+        : ["No browser request reached the staging project: this build is not wired to staging."],
+      detail: { expected: stagingHost, seen: report.supabaseHostsSeen },
+    });
+  }
   report.steps.push({
     id: "network-guard",
     title: "No request reached production or a non-staging Supabase project",

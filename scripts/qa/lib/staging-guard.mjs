@@ -20,6 +20,9 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { assertPreviewHostShape, PRODUCTION_APP_HOSTS } from "./vercel-preflight.mjs";
+
+export { PRODUCTION_APP_HOSTS };
 
 export const PRODUCTION_SUPABASE_REF = "mviixxdgkwjbkqnsozkr";
 
@@ -32,12 +35,6 @@ export const PRODUCTION_SUPABASE_REF = "mviixxdgkwjbkqnsozkr";
 export const STAGING_SUPABASE_REF = "zmcuxkxtlnxqyigsxhdk";
 
 const LOCAL_HOSTS = Object.freeze(["localhost", "127.0.0.1", "[::1]"]);
-
-/** Production app hosts: the public alias and the team-scoped production alias. */
-export const PRODUCTION_APP_HOSTS = Object.freeze([
-  "fortaflow-ai-trader.vercel.app",
-  "fortaflow-ai-trader-forta-flow.vercel.app",
-]);
 
 /** Reserved, non-routable (RFC 2606/6761): mail to it cannot be delivered anywhere. */
 export const SYNTHETIC_EMAIL_DOMAIN = "example.test";
@@ -103,16 +100,19 @@ export function assertNotProductionSupabase({ url, keys = {} }) {
   }
 }
 
-/** Throw if an app URL is a production host, or is not https outside localhost. */
-export function assertNotProductionApp(name, value) {
-  const host = hostOf(name, value);
-  if (PRODUCTION_APP_HOSTS.includes(host) || host.includes(PRODUCTION_SUPABASE_REF)) {
-    throw new ProductionTargetError(`${name} is a PRODUCTION host. Use a Preview deployment.`);
+/**
+ * Static app-host check (no network): a `fortaflow-ai-trader-*-flux-build.vercel.app`
+ * deployment host that is not a production alias, or a local dev server when
+ * `allowLocal`. This alone does not authorise a browser run against a deployment: a unique
+ * production URL has the same shape as a Preview. The harness also requires
+ * `verifyPreviewDeployment` (vercel-preflight.mjs), which reads the deployment's target,
+ * repository, branch and commit from Vercel.
+ */
+export function assertNotProductionApp(name, value, { allowLocal = true } = {}) {
+  if (String(value).toLowerCase().includes(PRODUCTION_SUPABASE_REF)) {
+    throw new ProductionTargetError(`${name} names the PRODUCTION Supabase project.`);
   }
-  const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
-  if (!local && new URL(value).protocol !== "https:") {
-    throw new ProductionTargetError(`${name} must be https (or localhost).`);
-  }
+  assertPreviewHostShape(name, value, { allowLocal });
 }
 
 /** Lowercase alphanumerics only, so it is safe in emails, keys and LIKE patterns. */

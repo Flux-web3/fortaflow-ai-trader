@@ -12,7 +12,11 @@ export declare function assertNotProductionSupabase(config: {
   url?: string | undefined;
   keys?: Record<string, string | undefined>;
 }): void;
-export declare function assertNotProductionApp(name: string, value: string): void;
+export declare function assertNotProductionApp(
+  name: string,
+  value: string,
+  options?: { allowLocal?: boolean },
+): void;
 
 export declare function newRunId(): string;
 export declare function runTag(runId: string): string;

@@ -28,6 +28,23 @@
  * `qa-<runId>`. afterAll removes only registered fixtures that still carry the run id, then
  * deletes the two users, then asserts nothing tagged with the run id is left.
  *
+ * Partial setup failure: a user is registered as a fixture the moment the Admin API
+ * returns it, before sign-in is attempted, and objects are registered before they are
+ * uploaded. So if Bob's creation or either sign-in fails, afterAll still removes Alice
+ * and anything already uploaded, and the run fails with "Cleanup incomplete" rather than
+ * passing quietly if anything is left. The one gap: an Admin API call that times out
+ * after creating a user returns no id to register; such a user is still identifiable by
+ * its `qa+<runId>-` address on the undeliverable domain and can be removed by that tag.
+ *
+ * OWNERSHIP
+ * Every check here asserts behaviour (who can read, overwrite, move or delete), never the
+ * object's ownership column: the Storage API does not return one (`list()` omits it and
+ * storage-js marks `owner` deprecated). The policies decide ownership by the first folder
+ * of the key, `<uid>/…`, which is what these tests exercise. Where ownership must be read
+ * from the database, for example in hosted post-run verification, use
+ * `storage.objects.owner_id`; the deprecated `owner` column is not the forward-looking
+ * source.
+ *
  * Run: see docs/operations/staging-first-migrations.md, "Storage ownership test".
  */
 
