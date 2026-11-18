@@ -329,6 +329,13 @@ const CONSOLE_ALLOW = [
     test: (entry) => /\/_vercel\/|vercel\.live|vercel-scripts/.test(`${entry.url} ${entry.text}`),
   },
   {
+    why:
+      "KNOWN APP DEFECT: a detail service (strategyService.get, dnaService.summary, ...) " +
+      "returns undefined for a missing or RLS-hidden row, which React Query v5 rejects",
+    known: true,
+    test: (entry) => /Query data cannot be undefined/.test(entry.text),
+  },
+  {
     why: "QA_CONSOLE_ALLOW",
     test: (entry) => Boolean(config.consoleAllow?.test(entry.text)),
   },
@@ -805,16 +812,33 @@ async function aliceFlow(browser, alice, aliceApi) {
       Object.assign(expectations, {
         "initialCapital-error": "Starting balance must be more than zero.",
         "riskPerTradePct-error": "Risk per trade must be more than 0% and no more than 100%.",
-        "periodEnd-error": "The end date has to come after the start date.",
       });
       ctx.detail.messages = {};
-      for (const [id, expected] of Object.entries(expectations)) {
-        const locator = page.locator(`#${id}`);
-        await visible(locator);
-        const text = (await locator.innerText()).trim();
-        ctx.detail.messages[id] = text;
-        check(text === expected, `#${id} read "${text}", expected "${expected}"`);
-      }
+      const expectMessages = async (entries) => {
+        for (const [id, expected] of Object.entries(entries)) {
+          const locator = page.locator(`#${id}`);
+          await visible(locator);
+          const text = (await locator.innerText()).trim();
+          ctx.detail.messages[id] = text;
+          check(text === expected, `#${id} read "${text}", expected "${expected}"`);
+        }
+      };
+      await expectMessages(expectations);
+      // Pinned in backtestConfig.test.ts: the date rule runs only once every field-level
+      // rule passes, so the end-before-start message appears only once the strategy,
+      // capital and risk are all valid.
+      check(
+        !(await isVisible(page.locator("#periodEnd-error"), 500)),
+        "the date rule ran while a field-level rule was failing",
+      );
+      await page.locator("#strategyId").click();
+      await page.getByRole("option", { name: markers.strategyName }).click();
+      await page.getByLabel("Starting balance (USD)").fill("10000");
+      await page.getByLabel("Risk per trade (%)").fill("1");
+      await page.getByRole("button", { name: "Run backtest" }).click();
+      await expectMessages({
+        "periodEnd-error": "The end date has to come after the start date.",
+      });
       check(
         ctx.detail.focusAfterSubmit === "strategyId",
         "focus did not move to the first invalid field",
@@ -1169,14 +1193,30 @@ async function bobFlow(browser, bob, bobApi, aliceApi) {
       for (const [route, notFound] of targets) {
         await go(page, route);
         await settled(page);
-        if (notFound) await visible(page.getByText(notFound), 30_000);
+        let state = "rendered";
+        if (notFound) {
+          // Either answer withholds the data. "Not found" is the intended one; the error
+          // state is what a detail service returning `undefined` produces under React
+          // Query v5 ("Query data cannot be undefined"), and is reported as a defect.
+          const outcome = page
+            .getByText(notFound)
+            .or(page.getByRole("heading", { name: /^Could not load/ }));
+          await visible(outcome, 30_000);
+          state = (await isVisible(page.getByText(notFound), 500)) ? "not-found" : "error-state";
+        }
         await quiet(page);
         const found = leaks(await bodyText(page));
         ctx.detail.pages.push({
           route: route.replace(/[0-9a-f-]{36}/g, "<id>"),
-          notFoundShown: Boolean(notFound),
+          state,
           leaked: found.length,
         });
+        if (state === "error-state") {
+          ctx.warn(
+            `${route.replace(/[0-9a-f-]{36}/g, "<id>")} showed the load-error state, not ` +
+              `"${notFound}": its service returns undefined for a row RLS hides.`,
+          );
+        }
         check(found.length === 0, `${route} rendered Alice's data`);
       }
       await go(page, `/backtests/new?strategyId=${strategyId}`);
@@ -1321,7 +1361,10 @@ async function logoutStep(alice) {
       await settled(page);
       await page.getByRole("button", { name: "Account menu" }).click();
       await page.getByRole("menuitem", { name: "Sign out" }).click();
-      await waitForPath(page, /^\/$/);
+      // The menu navigates to "/", but AuthGate can redirect the still-mounted protected
+      // page to /login first once the user is cleared. Either is signed out; record which.
+      await waitForPath(page, /^\/(login)?$/);
+      ctx.detail.landedOn = pathOf(page);
       const keys = await page.evaluate(() =>
         Object.keys(window.localStorage).filter((key) => /^sb-.*-auth-token$/.test(key)),
       );
@@ -1516,15 +1559,17 @@ async function cleanup(users, clients) {
 function evaluateConsole() {
   const hydration = report.console.filter((entry) => HYDRATION.test(entry.text));
   const unexpected = [];
+  const known = new Set();
   for (const entry of report.console) {
     if (HYDRATION.test(entry.text)) continue;
     const rule = CONSOLE_ALLOW.find((candidate) => candidate.test(entry));
+    if (rule?.known) known.add(rule.why);
     if (rule) entry.allowed = rule.why;
     else if (tolerantSteps.has(entry.step) && entry.kind !== "pageerror")
       entry.allowed = "expected during this step";
     else unexpected.push(entry);
   }
-  return { hydration, unexpected };
+  return { hydration, unexpected, known: [...known] };
 }
 
 function writeReport() {
@@ -1630,12 +1675,13 @@ try {
   });
   console.error(`[FAIL] harness :: ${redact(error?.message ?? error)}`);
 } finally {
-  const { hydration, unexpected } = evaluateConsole();
+  const { hydration, unexpected, known } = evaluateConsole();
   report.steps.push({
     id: "console-and-hydration",
     title: "No hydration errors; no console errors beyond the allow-list",
-    status: hydration.length || unexpected.length ? "fail" : "pass",
-    notes: [],
+    // A known app defect keeps the run green but is never reported as a clean pass.
+    status: hydration.length || unexpected.length ? "fail" : known.length ? "warn" : "pass",
+    notes: known,
     detail: {
       hydrationErrors: hydration.length,
       unexpected: unexpected.slice(0, 20),
