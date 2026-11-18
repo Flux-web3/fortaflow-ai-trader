@@ -564,6 +564,15 @@ public` and `grant execute ... to service_role` means the queue belongs to the E
 Function and to nobody else. The revoke is necessary because a new function grants
 EXECUTE to `PUBLIC` by default.
 
+That revoke was not sufficient on Supabase, and migration `0017` closes the rest. The
+platform's default privileges grant EXECUTE on every new function in `public` to `anon`,
+`authenticated` and `service_role` **by name**, and `revoke ... from public` does not
+touch a named grant — so until `0017` both queue functions were callable with the
+publishable key. RLS still held (a SELECT-only policy on `provider_sync_jobs` means the
+claim's UPDATE matches nothing), but that was a table property doing a function
+privilege's job. `0017` revokes from `anon` and `authenticated` explicitly, and
+`tests/sql/function_privileges.sql` asserts it.
+
 The predicate is duplicated between the two functions rather than factored into a shared
 `is_runnable(job)` helper. That is deliberate: a function call in the `where` clause is
 opaque to the planner and would cost the `(status, locked_until, created_at)` index. The

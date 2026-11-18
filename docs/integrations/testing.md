@@ -66,6 +66,10 @@ runs inside one transaction that ends in `rollback`, so the two test users and e
 seeded row disappear; it is still not safe against production, because it writes before
 it rolls back. Silence is success: each section ends with one `ok` notice.
 
+`tests/sql/rls_core.sql` (the core trading tables) and `tests/sql/function_privileges.sql`
+(who may EXECUTE the four RPC functions, from migration `0017`) are run the same way and
+under the same rules.
+
 ## The layers, and what each one catches alone
 
 The suite has five layers. They are not redundant: each catches a class of bug the others
