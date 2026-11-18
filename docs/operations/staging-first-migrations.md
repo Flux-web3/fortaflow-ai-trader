@@ -75,17 +75,29 @@ Each runs in one transaction and ends in `ROLLBACK`; with `ON_ERROR_STOP=1` a fa
 non-zero exit code. Run them from the repository root:
 
 ```sh
-for suite in rls rls_core parent_ownership function_privileges advisor_hardening fk_indexes; do
+for suite in rls parent_ownership function_privileges advisor_hardening fk_indexes; do
   psql "$STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "tests/sql/$suite.sql" || break
 done
 ```
 
-`rls`, `rls_core`, `parent_ownership` and `function_privileges` are the four policy and
-privilege suites; `advisor_hardening` covers `0018` and `fk_indexes` covers `0019`. Most of
-them write seed rows (and `advisor_hardening` DDL) before rolling back, which is why they
-are staging-only. `tests/sql/parent_ownership_migration.sql` is not in the loop: it runs
-`0016` itself and is meant for a database still at `0015` (local PostgreSQL or a staging
-branch).
+`rls`, `parent_ownership` and `function_privileges` are the policy/privilege suites in this
+loop; `advisor_hardening` covers `0018` and `fk_indexes` covers `0019`. Most write seed rows
+(and `advisor_hardening` DDL) before rolling back, which is why they are Staging-only.
+
+**Two suites are deliberately excluded and must not be run against hosted Staging yet:**
+
+- `tests/sql/rls_core.sql` currently inserts/deletes rows in Supabase-managed
+  `storage.objects` directly. It is not an HTTP Storage API test. Remove those statements
+  and move the corresponding checks to the Storage API suite before adding it back to this
+  loop.
+- `tests/sql/staging_two_tenant_probe.sql` currently also INSERTs/UPDATEs/DELETEs
+  `storage.objects` directly. It remains on HOLD until refactored to database-only grants,
+  RLS and relational ownership checks.
+
+The Storage object assertions belong in `tests/integration/storage-ownership.test.ts`
+(and the browser harness), which call the Storage HTTP API. `tests/sql/parent_ownership_migration.sql`
+is not in the loop: it runs `0016` itself and is meant for a database still at `0015`
+(local PostgreSQL or a Staging branch).
 
 **Two-tenant database probe — HOLD until the SQL is corrected.** `tests/sql/staging_two_tenant_probe.sql` currently includes direct `INSERT`, `UPDATE` and `DELETE` statements against Supabase-managed `storage.objects`. Those statements are not Storage API tests and must be removed before this SQL file is run on hosted Staging. The SQL probe should cover database grants, RLS and relational ownership only, acting as `anon`, `authenticated` (with each user's JWT claims) and `service_role`. It must not create, move, overwrite or delete Storage objects. The current Storage object checks belong exclusively in `tests/integration/storage-ownership.test.ts` and the authenticated browser harness, which call the Storage HTTP API. Until the SQL file is refactored and reviewed, do not run it against any hosted project.
 
