@@ -198,8 +198,21 @@ from expected_tables e left join core_rows c on c.tbl = e.tbl and c.uid = auth.u
 group by e.tbl having count(c.tbl) <> 1;
 
 -- broker_credentials: RLS on, no policy — nobody but the service role sees it.
-select ('RLS FAIL (alice): broker_credentials is readable; returned ' || count(*) || ' row(s)')::uuid
-from public.broker_credentials having count(*) <> 0;
+-- Before 0018 the read is allowed and RLS filters it to zero rows; from 0018 on
+-- authenticated holds no privilege on the table and the read is refused outright
+-- (tests/sql/advisor_hardening.sql asserts which). Either is a pass here; a
+-- visible row is the failure.
+do $$
+declare
+  n bigint;
+begin
+  select count(*) into n from public.broker_credentials;
+  if n <> 0 then
+    raise exception 'RLS FAIL (alice): broker_credentials is readable; returned % row(s)', n;
+  end if;
+exception when insufficient_privilege then
+  null;
+end $$;
 
 -- 2 and 3. Write boundaries. Each statement must either be refused outright by a
 -- `with check` (an exception, caught here) or touch zero rows (update/delete aimed
