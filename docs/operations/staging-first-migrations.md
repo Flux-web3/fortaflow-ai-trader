@@ -23,9 +23,11 @@ cat supabase/.temp/project-ref        # the linked ref
 ```
 
 Then refuse to go on if it is not the project you mean. The QA tools in this repository
-build that refusal in: `scripts/qa/lib/staging-guard.mjs` stops before any network call
-when a URL or key names the production ref `mviixxdgkwjbkqnsozkr` or a production app
-alias. A one-line equivalent for your shell:
+build that refusal in: `scripts/qa/lib/staging-guard.mjs` is an allow-list. It stops
+before any network call unless the Supabase URL is the staging project
+(`zmcuxkxtlnxqyigsxhdk.supabase.co`) or a local address, and when any key was issued for
+another project or the app URL is a production alias. A one-line equivalent for your
+shell:
 
 ```sh
 [ "$(cat supabase/.temp/project-ref)" = "zmcuxkxtlnxqyigsxhdk" ] || { echo "not staging"; exit 1; }
@@ -84,6 +86,30 @@ them write seed rows (and `advisor_hardening` DDL) before rolling back, which is
 are staging-only. `tests/sql/parent_ownership_migration.sql` is not in the loop: it runs
 `0016` itself and is meant for a database still at `0015` (local PostgreSQL or a staging
 branch).
+
+**Two-tenant probe.** `tests/sql/staging_two_tenant_probe.sql` is a single statement that
+creates two users (Alice, Bob) and their rows and objects, then acts as `anon`,
+`authenticated` (with each user's JWT claims) and `service_role` the way PostgREST and the
+Storage API do. It checks:
+
+- `broker_credentials`: every operation is refused (42501) for the API roles, and works
+  for `service_role`.
+- Every `user_id` table: no row of another user is visible.
+- Bob can neither read, change nor delete Alice's rows, and cannot create rows in her
+  name.
+- The `journal-images` ownership rules: read, overwrite, move and delete across tenants,
+  and anonymous access.
+- An owner's connection delete cascades to the credential.
+
+It ends with a deliberate error, `QA_PROBE_RESULT pass=N fail=M`, so everything it created
+is rolled back. The expected result is `fail=0`.
+
+It tests the database layer those services run on, not the HTTP services themselves:
+`tests/integration/storage-ownership.test.ts` and the browser harness below cover those.
+The probe is validated locally:
+
+- 66/66 checks pass.
+- With isolation deliberately broken, it reports 6 failures, one per leak.
 
 ### 3. Read-only checks
 

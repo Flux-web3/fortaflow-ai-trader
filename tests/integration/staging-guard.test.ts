@@ -14,8 +14,11 @@ import {
   newRunId,
   PRODUCTION_SUPABASE_REF,
   redact,
+  STAGING_SUPABASE_REF,
   syntheticEmail,
 } from "../../scripts/qa/lib/staging-guard.mjs";
+
+const STAGING_URL = `https://${STAGING_SUPABASE_REF}.supabase.co`;
 
 const jwt = (claims: Record<string, unknown>) =>
   [{ alg: "HS256" }, claims]
@@ -37,7 +40,7 @@ describe("production guard", () => {
     let message = "";
     try {
       assertNotProductionSupabase({
-        url: "https://staging-example.supabase.co",
+        url: STAGING_URL,
         keys: { STAGING_SERVICE_ROLE_KEY: key },
       });
     } catch (error) {
@@ -47,23 +50,37 @@ describe("production guard", () => {
     expect(message).not.toContain(key);
   });
 
-  test("refuses a key issued for a different project than the URL", () => {
+  test("refuses a key issued for any project other than staging", () => {
     expect(() =>
       assertNotProductionSupabase({
-        url: "https://staging-example.supabase.co",
+        url: STAGING_URL,
         keys: { STAGING_SUPABASE_ANON_KEY: jwt({ ref: "some-other-project" }) },
       }),
-    ).toThrow(/different project/);
+    ).toThrow(/different project than staging/);
+  });
+
+  test("is an allow-list: any Supabase URL that is not staging or local is refused", () => {
+    for (const url of [
+      "https://some-other-project.supabase.co",
+      "https://db.fortaflow.example.com",
+      `https://${STAGING_SUPABASE_REF}.supabase.co.attacker.example`,
+      "not a url",
+    ]) {
+      expect(() => assertNotProductionSupabase({ url })).toThrow(/REFUSING TO RUN/);
+    }
   });
 
   test("accepts staging and local targets", () => {
     expect(() =>
       assertNotProductionSupabase({
-        url: "https://staging-example.supabase.co",
-        keys: { STAGING_SUPABASE_ANON_KEY: jwt({ ref: "staging-example" }) },
+        url: STAGING_URL,
+        keys: { STAGING_SUPABASE_ANON_KEY: jwt({ ref: STAGING_SUPABASE_REF, role: "anon" }) },
       }),
     ).not.toThrow();
     expect(() => assertNotProductionSupabase({ url: "http://127.0.0.1:54321" })).not.toThrow();
+    expect(() =>
+      assertNotProductionSupabase({ url: "http://localhost:54329", keys: { K: "selftest" } }),
+    ).not.toThrow();
   });
 
   test("refuses production app aliases and plain http, accepts a Preview and localhost", () => {

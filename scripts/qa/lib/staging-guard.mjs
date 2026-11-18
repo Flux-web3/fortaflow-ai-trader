@@ -23,6 +23,16 @@ import { randomBytes } from "node:crypto";
 
 export const PRODUCTION_SUPABASE_REF = "mviixxdgkwjbkqnsozkr";
 
+/**
+ * The one hosted project these tools may touch. The guard is an allow-list: a Supabase URL
+ * must be this project or a local address (the self-test's fake). Refusing production by
+ * name alone would let through anything nobody thought to list — a custom domain, a new
+ * project, a typo that happens to resolve.
+ */
+export const STAGING_SUPABASE_REF = "zmcuxkxtlnxqyigsxhdk";
+
+const LOCAL_HOSTS = Object.freeze(["localhost", "127.0.0.1", "[::1]"]);
+
 /** Production app hosts: the public alias and the team-scoped production alias. */
 export const PRODUCTION_APP_HOSTS = Object.freeze([
   "fortaflow-ai-trader.vercel.app",
@@ -71,7 +81,13 @@ export function assertNotProductionSupabase({ url, keys = {} }) {
         "the Supabase URL names the PRODUCTION project ref. These tools run against staging only.",
       );
     }
-    hostOf("The Supabase URL", url);
+    const host = hostOf("The Supabase URL", url);
+    if (!LOCAL_HOSTS.includes(host) && host !== `${STAGING_SUPABASE_REF}.supabase.co`) {
+      throw new ProductionTargetError(
+        `the Supabase URL is not the staging project (${STAGING_SUPABASE_REF}) or a local ` +
+          "address. These tools run against staging only.",
+      );
+    }
   }
   for (const [name, value] of Object.entries(keys)) {
     if (!value) continue;
@@ -79,10 +95,9 @@ export function assertNotProductionSupabase({ url, keys = {} }) {
       throw new ProductionTargetError(`${name} belongs to the PRODUCTION project.`);
     }
     const ref = jwtRef(value);
-    const urlRef = url ? hostOf("The Supabase URL", url).split(".")[0] : null;
-    if (ref && urlRef && url.includes(".supabase.") && ref !== urlRef) {
+    if (ref && ref !== STAGING_SUPABASE_REF) {
       throw new ProductionTargetError(
-        `${name} was issued for a different project than the Supabase URL.`,
+        `${name} was issued for a different project than staging (${STAGING_SUPABASE_REF}).`,
       );
     }
   }

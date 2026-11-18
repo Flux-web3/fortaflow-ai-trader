@@ -2,6 +2,7 @@
 // the production guard and fixture registry instead of keeping a second one in sync.
 
 export declare const PRODUCTION_SUPABASE_REF: string;
+export declare const STAGING_SUPABASE_REF: string;
 export declare const PRODUCTION_APP_HOSTS: readonly string[];
 export declare const SYNTHETIC_EMAIL_DOMAIN: string;
 
