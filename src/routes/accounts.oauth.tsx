@@ -63,9 +63,13 @@ function OauthCallback() {
       setFailure(providerRejection);
       return;
     }
-    const { code, provider } = search;
-    if (!code || !provider) {
-      setFailure("That link was missing the code needed to finish the connection.");
+    // A missing `state` is refused here too, rather than sent as "" for the server to
+    // refuse: a code without state is never redeemable, so it has no reason to leave the
+    // page. The schema discards malformed values, so this also covers a code or state
+    // that arrived as an object or array.
+    const { code, state, provider } = search;
+    if (!code || !state || !provider) {
+      setFailure("That link was missing what is needed to finish the connection.");
       return;
     }
 
@@ -77,7 +81,7 @@ function OauthCallback() {
           // Rebuilt from the same helper the authorisation step used, so this includes
           // the `?provider=` query and matches what the provider was given.
           redirectUri: oauthRedirectUri(provider),
-          state: search.state ?? "",
+          state,
         });
         // Straight to the connection so the trader picks up at "choose what to sync"
         // rather than being dropped on a list and having to find what just happened.
