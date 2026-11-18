@@ -73,15 +73,17 @@ Each runs in one transaction and ends in `ROLLBACK`; with `ON_ERROR_STOP=1` a fa
 non-zero exit code. Run them from the repository root:
 
 ```sh
-for suite in rls rls_core parent_ownership function_privileges fk_indexes; do
+for suite in rls rls_core parent_ownership function_privileges advisor_hardening fk_indexes; do
   psql "$STAGING_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "tests/sql/$suite.sql" || break
 done
 ```
 
 `rls`, `rls_core`, `parent_ownership` and `function_privileges` are the four policy and
-privilege suites; `fk_indexes` covers `0019`. `tests/sql/parent_ownership_migration.sql`
-is not in the loop: it runs `0016` itself and is meant for a database still at `0015`
-(local PostgreSQL or a staging branch).
+privilege suites; `advisor_hardening` covers `0018` and `fk_indexes` covers `0019`. Most of
+them write seed rows (and `advisor_hardening` DDL) before rolling back, which is why they
+are staging-only. `tests/sql/parent_ownership_migration.sql` is not in the loop: it runs
+`0016` itself and is meant for a database still at `0015` (local PostgreSQL or a staging
+branch).
 
 ### 3. Read-only checks
 
@@ -119,8 +121,10 @@ Only after 1–5 are green, and in the same order:
    list only the migrations already proven on staging. Production is at `0015`, so the
    next push lists `0016` onward: apply them one at a time if the list surprises you.
 5. `supabase db push`, then `migration list` for parity.
-6. The SQL suites and checks as in steps 2–3 against `$PROD_DATABASE_URL`. They roll back,
-   so they are safe there.
+6. Verify read-only: the `supabase/checks/*` loop from step 3 and `tests/sql/fk_indexes.sql`
+   (catalog reads and `EXPLAIN` only) against `$PROD_DATABASE_URL`, in a read-only session.
+   Do **not** run the seeding suites from step 2 on production; `advisor_hardening.sql`
+   says so explicitly. Their evidence comes from staging.
 7. Re-link staging afterwards (`supabase link --project-ref zmcuxkxtlnxqyigsxhdk`) so the
    next command does not land on production by default.
 
