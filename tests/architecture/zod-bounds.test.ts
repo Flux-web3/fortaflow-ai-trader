@@ -67,13 +67,22 @@ function analyzeCases(cases: Case[]) {
   return { result, byCase };
 }
 
+/**
+ * Each analysis builds a TypeScript program over the first-party sources. Warm, that
+ * takes ~2.5 s; on a cold machine (first run after an install, a fresh CI container) it
+ * has been measured above 7 s, past bun's default 5 s per-hook/per-test timeout, which
+ * failed the run on a timeout rather than on a finding. The budget is generous because
+ * a slow guard is merely slow, while a timed-out guard reports nothing at all.
+ */
+const ANALYSIS_TIMEOUT_MS = 60_000;
+
 describe("zod collection bounds — the checker itself", () => {
   let fixtures: ReturnType<typeof analyzeCases>;
   beforeAll(() => {
     const started = performance.now();
     fixtures = analyzeCases([...BYPASSES, ...ACCEPTED]);
     timings["self-tests"] = Math.round(performance.now() - started);
-  });
+  }, ANALYSIS_TIMEOUT_MS);
 
   test("no finding lands outside the fixtures", () => {
     expect(fixtures.byCase.get("<outside>") ?? []).toEqual([]);
@@ -99,34 +108,42 @@ describe("zod collection bounds — the checker itself", () => {
 });
 
 describe("zod collection bounds — the size policy", () => {
-  test("is pinned: changing a limit is a reviewed policy change, not a constant edit", () => {
-    const { policyConstants, ceiling } = analyze({ root: ROOT, files: [] });
-    expect(ceiling).toBe(10_000);
-    expect(Object.fromEntries(policyConstants)).toEqual({
-      ZOD_COLLECTION_CEILING: 10_000,
-      MAX_BATCH_ROWS: 1000,
-    });
-  });
+  test(
+    "is pinned: changing a limit is a reviewed policy change, not a constant edit",
+    () => {
+      const { policyConstants, ceiling } = analyze({ root: ROOT, files: [] });
+      expect(ceiling).toBe(10_000);
+      expect(Object.fromEntries(policyConstants)).toEqual({
+        ZOD_COLLECTION_CEILING: 10_000,
+        MAX_BATCH_ROWS: 1000,
+      });
+    },
+    ANALYSIS_TIMEOUT_MS,
+  );
 
-  test("refuses a policy module that computes its values or exceeds its own ceiling", () => {
-    const policy = join(ROOT, POLICY_MODULE);
-    const overlay = new Map([
-      [
-        policy,
+  test(
+    "refuses a policy module that computes its values or exceeds its own ceiling",
+    () => {
+      const policy = join(ROOT, POLICY_MODULE);
+      const overlay = new Map([
         [
-          "export const ZOD_COLLECTION_CEILING = 10_000;",
-          "export const TOO_BIG = 20_000;",
-          "export const COMPUTED = 10 * 10;",
-          "",
-        ].join("\n"),
-      ],
-    ]);
-    const { findings } = analyze({ root: ROOT, files: [], overlay });
-    expect(findings.map((f) => `${f.file}:${f.line} ${f.rule}`)).toEqual([
-      `${POLICY_MODULE}:2 policy-module`,
-      `${POLICY_MODULE}:3 policy-module`,
-    ]);
-  });
+          policy,
+          [
+            "export const ZOD_COLLECTION_CEILING = 10_000;",
+            "export const TOO_BIG = 20_000;",
+            "export const COMPUTED = 10 * 10;",
+            "",
+          ].join("\n"),
+        ],
+      ]);
+      const { findings } = analyze({ root: ROOT, files: [], overlay });
+      expect(findings.map((f) => `${f.file}:${f.line} ${f.rule}`)).toEqual([
+        `${POLICY_MODULE}:2 policy-module`,
+        `${POLICY_MODULE}:3 policy-module`,
+      ]);
+    },
+    ANALYSIS_TIMEOUT_MS,
+  );
 });
 
 describe("zod collection bounds — first-party code", () => {
@@ -135,7 +152,7 @@ describe("zod collection bounds — first-party code", () => {
     const started = performance.now();
     real = analyze({ root: ROOT, files: firstPartySources(ROOT) });
     timings["first-party scan"] = Math.round(performance.now() - started);
-  });
+  }, ANALYSIS_TIMEOUT_MS);
   afterAll(() => {
     console.log(`zod-bounds timings (ms): ${JSON.stringify({ ...timings, ...real.stats })}`);
   });
@@ -158,25 +175,30 @@ describe("zod collection bounds — first-party code", () => {
     expect(real.stats.zodReachableFiles).toBeGreaterThanOrEqual(2);
   });
 
-  test("mutation: an unbounded array planted in routeSearch.ts fails with its file and line", () => {
-    const target = join(ROOT, "src/lib/validation/routeSearch.ts");
-    const original = readFileSync(target, "utf8");
-    const anchor = "export const strategyIdSearchSchema";
-    expect(original).toContain(anchor);
-    const planted = original.replace(
-      anchor,
-      "export const plantedSchema = z.object({ ids: z.array(z.string()).optional() });\n" + anchor,
-    );
-    const line = planted.split("\n").findIndex((l) => l.includes("plantedSchema")) + 1;
-    // An in-memory copy: the file on disk is never touched, so there is nothing to revert.
-    const { findings } = analyze({
-      root: ROOT,
-      files: firstPartySources(ROOT),
-      overlay: new Map([[target, planted]]),
-    });
-    expect(findings.map((f) => `${f.file}:${f.line} ${f.rule}`)).toEqual([
-      `src/lib/validation/routeSearch.ts:${line} unbounded`,
-    ]);
-    expect(readFileSync(target, "utf8")).toBe(original);
-  });
+  test(
+    "mutation: an unbounded array planted in routeSearch.ts fails with its file and line",
+    () => {
+      const target = join(ROOT, "src/lib/validation/routeSearch.ts");
+      const original = readFileSync(target, "utf8");
+      const anchor = "export const strategyIdSearchSchema";
+      expect(original).toContain(anchor);
+      const planted = original.replace(
+        anchor,
+        "export const plantedSchema = z.object({ ids: z.array(z.string()).optional() });\n" +
+          anchor,
+      );
+      const line = planted.split("\n").findIndex((l) => l.includes("plantedSchema")) + 1;
+      // An in-memory copy: the file on disk is never touched, so there is nothing to revert.
+      const { findings } = analyze({
+        root: ROOT,
+        files: firstPartySources(ROOT),
+        overlay: new Map([[target, planted]]),
+      });
+      expect(findings.map((f) => `${f.file}:${f.line} ${f.rule}`)).toEqual([
+        `src/lib/validation/routeSearch.ts:${line} unbounded`,
+      ]);
+      expect(readFileSync(target, "utf8")).toBe(original);
+    },
+    ANALYSIS_TIMEOUT_MS,
+  );
 });
