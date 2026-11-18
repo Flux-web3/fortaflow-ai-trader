@@ -1,0 +1,176 @@
+/**
+ * Safety rails shared by the staging QA tooling:
+ *   - tests/integration/storage-ownership.test.ts (Bun)
+ *   - scripts/qa/two-tenant-browser-qa.mjs (Node + Playwright)
+ *
+ * Everything here is pure and makes no network call, so it can run — and refuse —
+ * before a client is created.
+ *
+ * 1. PRODUCTION GUARD. The production Supabase ref and the production app aliases are
+ *    named below and nowhere else. Any URL or key that points at them stops the run.
+ *    A key is checked by decoding the `ref` claim of a legacy JWT key; the new
+ *    `sb_publishable_` / `sb_secret_` keys carry no ref, so for those the URL check is
+ *    the guard. Error messages name the variable, never its value.
+ *
+ * 2. FIXTURE REGISTRY. Every user, row and object a run creates carries the run id —
+ *    users as `qa+<runId>-<label>@example.test`, rows with `qa-<runId>` in a text
+ *    column, objects with `qa-<runId>` in the object key — and cleanup deletes only
+ *    what was registered AND still carries that run id when re-read. Data that does
+ *    not match is reported and left alone; cleanup never deletes by pattern alone.
+ */
+
+import { randomBytes } from "node:crypto";
+
+export const PRODUCTION_SUPABASE_REF = "mviixxdgkwjbkqnsozkr";
+
+/** Production app hosts: the public alias and the team-scoped production alias. */
+export const PRODUCTION_APP_HOSTS = Object.freeze([
+  "fortaflow-ai-trader.vercel.app",
+  "fortaflow-ai-trader-forta-flow.vercel.app",
+]);
+
+/** Reserved, non-routable (RFC 2606/6761): mail to it cannot be delivered anywhere. */
+export const SYNTHETIC_EMAIL_DOMAIN = "example.test";
+
+export class ProductionTargetError extends Error {
+  constructor(message) {
+    super(`REFUSING TO RUN: ${message}`);
+    this.name = "ProductionTargetError";
+  }
+}
+
+function jwtRef(key) {
+  const payload = typeof key === "string" ? key.split(".")[1] : undefined;
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return typeof claims.ref === "string" ? claims.ref : null;
+  } catch {
+    return null;
+  }
+}
+
+function hostOf(name, value) {
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    throw new ProductionTargetError(`${name} is not a valid URL.`);
+  }
+}
+
+/**
+ * Throw unless every Supabase setting points away from production.
+ *
+ * @param {{ url?: string, keys?: Record<string, string | undefined> }} config
+ *   `url` is the Supabase URL; `keys` maps env var NAMES to key values.
+ */
+export function assertNotProductionSupabase({ url, keys = {} }) {
+  if (url) {
+    if (url.toLowerCase().includes(PRODUCTION_SUPABASE_REF)) {
+      throw new ProductionTargetError(
+        "the Supabase URL names the PRODUCTION project ref. These tools run against staging only.",
+      );
+    }
+    hostOf("The Supabase URL", url);
+  }
+  for (const [name, value] of Object.entries(keys)) {
+    if (!value) continue;
+    if (value.includes(PRODUCTION_SUPABASE_REF) || jwtRef(value) === PRODUCTION_SUPABASE_REF) {
+      throw new ProductionTargetError(`${name} belongs to the PRODUCTION project.`);
+    }
+    const ref = jwtRef(value);
+    const urlRef = url ? hostOf("The Supabase URL", url).split(".")[0] : null;
+    if (ref && urlRef && url.includes(".supabase.") && ref !== urlRef) {
+      throw new ProductionTargetError(
+        `${name} was issued for a different project than the Supabase URL.`,
+      );
+    }
+  }
+}
+
+/** Throw if an app URL is a production host, or is not https outside localhost. */
+export function assertNotProductionApp(name, value) {
+  const host = hostOf(name, value);
+  if (PRODUCTION_APP_HOSTS.includes(host) || host.includes(PRODUCTION_SUPABASE_REF)) {
+    throw new ProductionTargetError(`${name} is a PRODUCTION host. Use a Preview deployment.`);
+  }
+  const local = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  if (!local && new URL(value).protocol !== "https:") {
+    throw new ProductionTargetError(`${name} must be https (or localhost).`);
+  }
+}
+
+/** Lowercase alphanumerics only, so it is safe in emails, keys and LIKE patterns. */
+export function newRunId() {
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:TZ.]/g, "")
+    .slice(0, 14);
+  return `r${stamp}${randomBytes(3).toString("hex")}`;
+}
+
+/** The tag every fixture of a run carries. */
+export const runTag = (runId) => `qa-${runId}`;
+
+export function syntheticEmail(runId, label) {
+  return `qa+${runId}-${label}@${SYNTHETIC_EMAIL_DOMAIN}`;
+}
+
+export function isSyntheticEmailFor(runId, email) {
+  return (
+    typeof email === "string" &&
+    email.startsWith(`qa+${runId}-`) &&
+    email.endsWith(`@${SYNTHETIC_EMAIL_DOMAIN}`)
+  );
+}
+
+/** A random password that satisfies any sensible policy. Never print it. */
+export function randomPassword() {
+  return `${randomBytes(24).toString("base64url")}aA1!`;
+}
+
+/**
+ * Collects what a run created. `kind` is free text ("user", "row:strategies",
+ * "object:journal-images"); `tag` is the string that must still contain the run tag
+ * when the fixture is re-read before deletion.
+ */
+export function createFixtureRegistry(runId) {
+  const tag = runTag(runId);
+  const entries = [];
+  return {
+    runId,
+    tag,
+    entries,
+    add(kind, id, details = {}) {
+      entries.push({ kind, id, ...details });
+    },
+    of(kind) {
+      return entries.filter((entry) => entry.kind === kind);
+    },
+    /** True only when `value` carries this run's tag (or synthetic email). */
+    owns(value) {
+      return (
+        typeof value === "string" && (value.includes(tag) || isSyntheticEmailFor(runId, value))
+      );
+    },
+  };
+}
+
+const SECRET_PATTERNS = [
+  /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g,
+  /sb_(?:secret|publishable)_[\w-]+/g,
+  /([?&](?:token|access_token|refresh_token|apikey)=)[^&\s"']+/gi,
+  /(_vercel_jwt=)[^;\s"']+/g,
+  /(x-vercel-protection-bypass[:=]\s*)[^\s,"']+/gi,
+];
+
+/** Remove anything shaped like a token, key or bypass cookie from a string. */
+export function redact(text) {
+  let out = String(text ?? "");
+  for (const pattern of SECRET_PATTERNS) {
+    out = out.replace(pattern, (match, prefix) =>
+      typeof prefix === "string" && match.startsWith(prefix) ? `${prefix}[redacted]` : "[redacted]",
+    );
+  }
+  return out;
+}
