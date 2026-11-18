@@ -7,8 +7,8 @@
  * exactly what each route validates without importing the route itself.
  *
  * Every field is a scalar. `tests/architecture/zod-bounds.test.ts` fails if a collection
- * schema (array, set, record, map, tuple) is added anywhere in src/ without an explicit
- * size bound.
+ * schema (array, set, map, open-keyed record, rest tuple, catchall) is added anywhere in
+ * first-party code without an explicit size bound from src/lib/validation/limits.ts.
  *
  * WHY NO FIELD HERE CAN FAIL THE ROUTE
  * A failed `validateSearch` is not a 400 in TanStack Router. router-core records it as the
