@@ -10,8 +10,7 @@ production with a backup check. Repeat it for every migration, in order.
 | Staging    | `zmcuxkxtlnxqyigsxhdk` | `0001`–`0019`                                              |
 | Production | `mviixxdgkwjbkqnsozkr` | `0001`–`0015`. `0016`–`0019` have **not** been applied yet |
 
-Update this table in the same PR that applies a migration to a project. Read it back with
-`supabase migration list --linked` rather than trusting it.
+Update this table in the same PR that applies a migration to a project. With Supabase CLI v3, read hosted migration state using `supabase migration list --remote`; `--linked` is deprecated. CLI v3 database commands target the local stack by default, so every hosted database operation below names `--remote` explicitly. The CLI prints the resolved target; confirm it is the intended project before proceeding.
 
 ## The guard: know which project you are linked to
 
@@ -35,9 +34,11 @@ shell:
 
 ## Never do these
 
-- **Never `supabase db reset --linked`** on a project with data in it. It drops the
+- **Never `supabase db reset --remote`** on a project with data in it. It drops the
   database and replays the migrations: every trader's strategies, journal and
-  connections are gone, and there is no undo.
+  connections are gone, and there is no undo. Do not assume an unqualified v3 database
+  command targets the hosted project; v3 defaults to the local stack unless `--remote`
+  is specified.
 - **Never `supabase db push --include-all` without reviewing the list first.** It applies
   every local migration the remote has not recorded, including ones that are out of order
   or were never meant for that project. Run the dry run, read the list, then decide.
@@ -58,12 +59,11 @@ repository.
 supabase link --project-ref zmcuxkxtlnxqyigsxhdk
 cat supabase/.temp/project-ref                          # must print the staging ref
 
-supabase migration list --linked                        # local vs remote: must match up to
-                                                        # the migration you are about to add
-supabase db push --dry-run                              # lists exactly what would run
-supabase db push                                        # only if the dry run lists only
-                                                        # the new migration(s)
-supabase migration list --linked                        # parity again
+supabase migration list --remote                        # compare local files with hosted history
+supabase db push --dry-run --remote                     # inspect exact remote changes/target
+# Verify the printed target is Staging and the dry run lists only intended migrations.
+supabase db push --remote                              # interactive owner confirmation required
+supabase migration list --remote                        # verify hosted ledger parity
 ```
 
 If the migration has a precheck in `supabase/checks/`, run it **before** `db push`, in a
@@ -87,26 +87,26 @@ are staging-only. `tests/sql/parent_ownership_migration.sql` is not in the loop:
 `0016` itself and is meant for a database still at `0015` (local PostgreSQL or a staging
 branch).
 
-**Two-tenant probe.** `tests/sql/staging_two_tenant_probe.sql` is a single statement that
-creates two users (Alice, Bob) and their rows and objects, then acts as `anon`,
-`authenticated` (with each user's JWT claims) and `service_role` the way PostgREST and the
-Storage API do. It checks:
+**Two-tenant database probe — HOLD until the SQL is corrected.** `tests/sql/staging_two_tenant_probe.sql` currently includes direct `INSERT`, `UPDATE` and `DELETE` statements against Supabase-managed `storage.objects`. Those statements are not Storage API tests and must be removed before this SQL file is run on hosted Staging. The SQL probe should cover database grants, RLS and relational ownership only, acting as `anon`, `authenticated` (with each user's JWT claims) and `service_role`. It must not create, move, overwrite or delete Storage objects. The current Storage object checks belong exclusively in `tests/integration/storage-ownership.test.ts` and the authenticated browser harness, which call the Storage HTTP API. Until the SQL file is refactored and reviewed, do not run it against any hosted project.
+
+The intended database-only probe checks:
 
 - `broker_credentials`: every operation is refused (42501) for the API roles, and works
   for `service_role`.
 - Every `user_id` table: no row of another user is visible.
 - Bob can neither read, change nor delete Alice's rows, and cannot create rows in her
   name.
-- The `journal-images` ownership rules: read, overwrite, move and delete across tenants,
-  and anonymous access.
 - An owner's connection delete cascades to the credential.
 
 It ends with a deliberate error, `QA_PROBE_RESULT pass=N fail=M`, so everything it created
 is rolled back. The expected result is `fail=0`.
 
-It tests the database layer those services run on, not the HTTP services themselves:
-`tests/integration/storage-ownership.test.ts` and the browser harness below cover those.
-The probe is validated locally:
+It is intended to test only the database layer, not the HTTP services. The separate
+Storage API suite and browser harness cover bucket/object ownership. The existing local
+66/66 result is evidence only for the probe version that was run locally; it does not make
+the current hosted SQL file safe to run or prove Storage API isolation. A modified local
+copy with Storage statements removed is not evidence that the checked-in file is corrected.
+
 
 - 66/66 checks pass.
 - With isolation deliberately broken, it reports 6 failures, one per leak.
@@ -139,20 +139,28 @@ Only after 1–5 are green, and in the same order:
 
 1. **Backup check.** Dashboard, Database, Backups: confirm a backup (or PITR window) newer
    than today exists. If none does, stop. On a plan without PITR, take a logical dump
-   first: `supabase db dump --linked -f prod-$(date +%F).sql` (schema) and
-   `--data-only` (data), stored outside the repository.
+   first: `supabase db dump -f prod-$(date +%F)-schema.sql --remote` (schema) and
+   `supabase db dump --data-only -f prod-$(date +%F)-data.sql --remote` (data), stored
+   outside the repository. Confirm the printed target is Production before accepting the
+   connection or any network-ban prompt.
 2. `supabase link --project-ref mviixxdgkwjbkqnsozkr`, and check the ref file.
 3. Run the migration's precheck from `supabase/checks/` read-only, as in step 3.
-4. `supabase migration list --linked`, then `supabase db push --dry-run`. The dry run must
-   list only the migrations already proven on staging. Production is at `0015`, so the
-   next push lists `0016` onward: apply them one at a time if the list surprises you.
-5. `supabase db push`, then `migration list` for parity.
+4. `supabase migration list --remote`, then `supabase db push --dry-run --remote`. Confirm
+   the printed target is Production and inspect the entire dry-run output. Production is
+   at `0015`, so the next push lists `0016` onward: stop if anything differs from the
+   migrations already proven on Staging.
+5. `supabase db push --remote` only after the product owner explicitly approves the exact
+   Production migration set and backup state; it prompts for hosted-mutation confirmation.
+   Do not add `--yes` to this Production workflow or run it unattended. Then run
+   `supabase migration list --remote` for parity.
 6. Verify read-only: the `supabase/checks/*` loop from step 3 and `tests/sql/fk_indexes.sql`
    (catalog reads and `EXPLAIN` only) against `$PROD_DATABASE_URL`, in a read-only session.
    Do **not** run the seeding suites from step 2 on production; `advisor_hardening.sql`
    says so explicitly. Their evidence comes from staging.
-7. Re-link staging afterwards (`supabase link --project-ref zmcuxkxtlnxqyigsxhdk`) so the
-   next command does not land on production by default.
+7. Re-link Staging afterwards (`supabase link --project-ref zmcuxkxtlnxqyigsxhdk`), then
+   run `supabase migration list --remote` and confirm the printed target and Staging ledger
+   before the next hosted database command. `link` still uses `--project-ref`; it is not a
+   database command and does not take `--remote`.
 
 ## Storage ownership test (Storage API)
 
@@ -189,13 +197,19 @@ console, hydration and client-side navigation checks. It writes `report.json` an
 screenshots, and exits `1` on any failure, `2` when it refuses to run.
 
 ```sh
-export PREVIEW_URL=https://fortaflow-ai-trader-<hash>-forta-flow.vercel.app   # a Preview, never an alias
+export PREVIEW_URL='<exact immutable deployment URL copied from Vercel metadata>'
 export STAGING_SUPABASE_URL=... STAGING_SUPABASE_ANON_KEY=... STAGING_SERVICE_ROLE_KEY=...
 export QA_STORAGE_STATE=~/vercel-preview-state.json   # or VERCEL_BYPASS_COOKIE='_vercel_jwt=...'
 export QA_OUT_DIR=./.scratch/qa-$(date +%s)
 node scripts/qa/two-tenant-browser-qa.mjs           # --help lists every variable
 ```
 
+- The current QA branch guard is not yet sufficient to establish Preview identity: it
+  accepts arbitrary non-production HTTPS hosts and its team-scoped Production alias
+  constant is misspelt. Do not run the harness against a hosted deployment until the
+  guard verifies the exact Vercel project, Preview target, expected non-main branch and
+  deployed commit SHA using trusted deployment metadata. Use an immutable deployment URL
+  from Vercel, not a project alias or a URL inferred from a naming pattern.
 - The Preview is SSO-protected. Export a signed-in Vercel session with Playwright
   (`npx playwright codegen --save-storage=state.json <PREVIEW_URL>`, sign in, close) and pass
   it as `QA_STORAGE_STATE`; only its cookies for the Preview host and vercel.com are used.
