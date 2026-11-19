@@ -15,6 +15,31 @@
  */
 import { DRAFT_TOOL, asDraft, type DraftResult } from "../chart-vision/shared.ts";
 
+/**
+ * CORS by explicit allowlist, never "*". ALLOWED_ORIGINS is a comma-separated list of exact
+ * origins (the stable Preview origin, a local dev origin). Fail closed: a browser request
+ * whose Origin is not listed, or any browser request when the list is unset, gets no
+ * Access-Control-Allow-Origin and is refused with 403. A request with no Origin header is a
+ * server-to-server call; the gateway's JWT check still applies to it.
+ */
+export function corsFor(
+  origin: string | null,
+  allowedOrigins: string | undefined,
+): { allowed: boolean; headers: Record<string, string> } {
+  const base: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin",
+  };
+  if (origin === null) return { allowed: true, headers: base };
+  const list = (allowedOrigins ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter((o) => o !== "" && o !== "*");
+  if (!list.includes(origin)) return { allowed: false, headers: base };
+  return { allowed: true, headers: { ...base, "Access-Control-Allow-Origin": origin } };
+}
+
 export const LIMITS = {
   description: 8_000,
   answers: 30,

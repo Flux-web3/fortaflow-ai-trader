@@ -8,6 +8,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  corsFor,
   asInput,
   interpret,
   InterpretError,
@@ -136,5 +137,34 @@ describe("strategy-interpret model call (MOCK responses)", () => {
     const body = { ...toolUse(modelDraft), stop_reason: "max_tokens" };
     const result = await interpret("k", "m", input, stubFetch(200, body));
     expect(result.dropped.some((d) => /cut short/.test(d))).toBe(true);
+  });
+});
+
+describe("CORS: exact-origin allowlist, never a wildcard (fail closed)", () => {
+  const PREVIEW = "https://fortaflow-ai-trader-git-feat-sprint-03-flux-build.vercel.app";
+  test("a listed origin is echoed back, with Vary: Origin", () => {
+    const r = corsFor(PREVIEW, `${PREVIEW}, http://127.0.0.1:5179`);
+    expect(r.allowed).toBe(true);
+    expect(r.headers["Access-Control-Allow-Origin"]).toBe(PREVIEW);
+    expect(r.headers.Vary).toBe("Origin");
+  });
+  test("a wrong origin is refused and gets no allow header", () => {
+    const r = corsFor("https://evil.example", PREVIEW);
+    expect(r.allowed).toBe(false);
+    expect(r.headers["Access-Control-Allow-Origin"]).toBeUndefined();
+  });
+  test("an unset allowlist refuses every browser origin", () => {
+    expect(corsFor(PREVIEW, undefined).allowed).toBe(false);
+    expect(corsFor(PREVIEW, "").allowed).toBe(false);
+  });
+  test("'*' in the list is ignored, never honoured", () => {
+    const r = corsFor("https://anything.example", "*");
+    expect(r.allowed).toBe(false);
+    expect(Object.values(r.headers)).not.toContain("*");
+  });
+  test("no Origin header (server-to-server) passes CORS; the gateway JWT check still applies", () => {
+    const r = corsFor(null, undefined);
+    expect(r.allowed).toBe(true);
+    expect(r.headers["Access-Control-Allow-Origin"]).toBeUndefined();
   });
 });
