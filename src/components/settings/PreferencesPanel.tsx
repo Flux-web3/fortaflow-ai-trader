@@ -12,6 +12,9 @@ import { MARKET_INTEREST_OPTIONS, interestCoverage } from "@/lib/markets/support
 import { cn } from "@/lib/utils";
 import type { TradingPreferences } from "@/lib/services/profileService";
 
+/** The two calls this panel makes. A prop so component tests can supply a fake. */
+type PreferencesService = Pick<typeof profileService, "readPreferences" | "savePreferences">;
+
 /** The same styles onboarding offers. */
 const STYLE_OPTIONS = ["Scalping", "Intraday", "Swing", "Position", "Hedging"] as const;
 
@@ -26,7 +29,9 @@ const STYLE_OPTIONS = ["Scalping", "Intraday", "Swing", "Position", "Hedging"] a
  * Market interest is NOT instrument support: each market chosen shows what FortaFlow can
  * actually backtest for it, and an interest in equities or futures enables nothing.
  */
-export function PreferencesPanel() {
+export function PreferencesPanel({
+  service = profileService,
+}: { service?: PreferencesService } = {}) {
   const {
     data: saved,
     isLoading,
@@ -36,7 +41,7 @@ export function PreferencesPanel() {
     isRefetching,
   } = useQuery({
     queryKey: ["preferences"],
-    queryFn: () => profileService.readPreferences(),
+    queryFn: () => service.readPreferences(),
     retry: false,
   });
 
@@ -68,7 +73,7 @@ export function PreferencesPanel() {
           </Button>
         </div>
       ) : (
-        <PreferencesForm key={JSON.stringify(saved)} saved={saved} />
+        <PreferencesForm key={JSON.stringify(saved)} saved={saved} service={service} />
       )}
     </Panel>
   );
@@ -77,7 +82,13 @@ export function PreferencesPanel() {
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((x) => b.some((y) => y.toLowerCase() === x.toLowerCase()));
 
-function PreferencesForm({ saved }: { saved: TradingPreferences }) {
+function PreferencesForm({
+  saved,
+  service,
+}: {
+  saved: TradingPreferences;
+  service: PreferencesService;
+}) {
   const queryClient = useQueryClient();
   const [markets, setMarkets] = useState<string[]>(saved.markets);
   const [styles, setStyles] = useState<string[]>(saved.styles);
@@ -103,7 +114,7 @@ function PreferencesForm({ saved }: { saved: TradingPreferences }) {
   }, [dirty]);
 
   const save = useMutation({
-    mutationFn: () => profileService.savePreferences({ markets, styles, riskPct: riskValue }),
+    mutationFn: () => service.savePreferences({ markets, styles, riskPct: riskValue }),
     onMutate: () => setFailure(null),
     onSuccess: async () => {
       toast.success("Trading preferences saved.");

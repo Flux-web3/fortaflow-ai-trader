@@ -34,7 +34,9 @@ import {
 } from "@/lib/validation/backtestConfig";
 import { strategyIdSearchSchema } from "@/lib/validation/routeSearch";
 import { toast } from "sonner";
-import { resolveRisk } from "@/lib/backtest/riskPrecedence";
+import { backtestEligibility } from "@/lib/backtest/eligibility";
+import { BacktestEligibilityNotice } from "@/components/backtest/BacktestEligibilityNotice";
+import { useRiskPrecedence } from "@/hooks/use-risk-precedence";
 
 export const Route = createFileRoute("/backtests/new")({
   validateSearch: strategyIdSearchSchema,
@@ -135,8 +137,6 @@ function NewBacktest() {
   });
 
   const [initialCapital, setInitialCapital] = useState(CAPITAL_FALLBACK);
-  /** A risk the trader typed for this run. Null = follow the precedence (riskPrecedence.ts). */
-  const [riskOverride, setRiskOverride] = useState<string | null>(null);
 
   const selectedStrategy = strategies?.find((entry) => entry.id === strategyId);
 
@@ -169,8 +169,11 @@ function NewBacktest() {
    */
   const capitalFromProfile =
     profileDefaults?.capital !== undefined && initialCapital === String(profileDefaults.capital);
-  const risk = resolveRisk({
-    override: riskOverride,
+  const {
+    risk,
+    setOverride: setRiskOverride,
+    reset: resetRisk,
+  } = useRiskPrecedence({
     strategyRisk: selectedStrategy?.risk.riskPerTradePct ?? null,
     ...(selectedStrategy ? { strategyName: selectedStrategy.name } : {}),
     profileRisk: profileDefaults?.riskPct ?? null,
@@ -190,15 +193,7 @@ function NewBacktest() {
     queryFn: () => strategyService.get(strategyId),
     enabled: strategyId !== "",
   });
-  const currentVersion = selectedDetail?.versions.find((v) => v.version === selectedDetail.version);
-  const eligibility: "none" | "checking" | "confirmed" | "unconfirmed" =
-    strategyId === ""
-      ? "none"
-      : eligibilityLoading || !selectedDetail
-        ? "checking"
-        : currentVersion?.confirmation
-          ? "confirmed"
-          : "unconfirmed";
+  const eligibility = backtestEligibility(strategyId, selectedDetail, eligibilityLoading);
 
   const [errors, setErrors] = useState<FieldErrors>({});
   const [running, setRunning] = useState(false);
@@ -385,38 +380,19 @@ function NewBacktest() {
                   </SelectContent>
                 </Select>
                 <FieldError id="strategyId-error" message={errors.strategyId} />
-                {eligibility === "unconfirmed" ? (
-                  <div
-                    id="strategy-eligibility"
-                    tabIndex={-1}
-                    role="status"
-                    data-testid="strategy-eligibility"
-                    className="flex flex-wrap items-start gap-2 rounded-md border border-warning/40 p-3 focus-visible:outline-none"
-                  >
-                    <AlertTriangle
-                      className="mt-[3px] h-3.5 w-3.5 shrink-0 text-warning"
-                      aria-hidden="true"
-                    />
-                    <p className="type-meta text-on-surface-variant">
-                      Version {selectedDetail?.version} of this strategy is not confirmed, so it
-                      cannot be backtested yet.{" "}
-                      <Link
-                        to="/strategies/$strategyId"
-                        params={{ strategyId }}
-                        className="text-primary underline underline-offset-2"
-                      >
-                        Review and confirm it
-                      </Link>
-                    </p>
-                  </div>
-                ) : eligibility === "confirmed" ? (
-                  <p
-                    className="type-meta text-on-surface-variant"
-                    data-testid="strategy-eligibility"
-                  >
-                    Version {selectedDetail?.version} is confirmed and can be backtested.
-                  </p>
-                ) : null}
+                <BacktestEligibilityNotice
+                  eligibility={eligibility}
+                  version={selectedDetail?.version}
+                  confirmLink={
+                    <Link
+                      to="/strategies/$strategyId"
+                      params={{ strategyId }}
+                      className="text-primary underline underline-offset-2"
+                    >
+                      Review and confirm it
+                    </Link>
+                  }
+                />
                 {strategiesError ? (
                   /* An empty dropdown reads as "you have no strategies", which is the
                      wrong story when the read simply broke. */
@@ -589,7 +565,7 @@ function NewBacktest() {
                     variant="outline"
                     className="self-start"
                     onClick={() => {
-                      setRiskOverride(null);
+                      resetRisk();
                       setErrors((current) => {
                         const { riskPerTradePct: _cleared, ...rest } = current;
                         return rest;
