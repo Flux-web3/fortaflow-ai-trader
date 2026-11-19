@@ -127,7 +127,7 @@ ledger_dump() {
 # of every function 0020-0022 own.
 catalog() {
   "${RO[@]}" "${PSQL[@]}" -At >"$OUT/catalog-$1.txt" 2>&1 <<'SQL' || fail "catalog read failed ($1)."
-select 'trigger|' || c.relname || '|' || t.tgname || '|' || t.tgtype || '|' || t.tgenabled || '|' || p.proname
+select 'trigger|' || c.relname || '|' || t.tgname || '|' || t.tgtype || '|' || t.tgenabled::text || '|' || p.proname
 from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_proc p on p.oid = t.tgfoid
 where not t.tgisinternal and c.relnamespace = 'public'::regnamespace
   and c.relname in ('strategy_versions','backtests','backtest_trades','strategy_version_confirmations')
@@ -140,7 +140,7 @@ where p.pronamespace = 'public'::regnamespace
                     'confirm_strategy_version','backtests_require_confirmation',
                     'confirmation_immutable','confirmation_cascade_only','confirmation_no_truncate')
 union all
-select 'event_trigger|' || evtname || '|' || evtenabled from pg_event_trigger where evtname = 'ensure_rls'
+select 'event_trigger|' || evtname || '|' || evtenabled::text from pg_event_trigger where evtname = 'ensure_rls'
 order by 1;
 SQL
   say "catalog $1: $(grep -c '' "$OUT/catalog-$1.txt") rows (catalog-$1.txt)"

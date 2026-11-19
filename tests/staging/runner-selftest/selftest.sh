@@ -21,7 +21,10 @@ export STAGING_DATABASE_URL="postgresql://postgres@127.0.0.1:${PGPORT}/${DB}"
 export PATH="$here:$PATH"
 P="psql -X -q -v ON_ERROR_STOP=1"
 pass=0; failn=0
-res() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "PASS  $1 (exit $2)"; else failn=$((failn+1)); echo "FAIL  $1 (exit $2, expected $3)"; fi; }
+# res <label> <exit> <expected exit> [summary file, required message]
+res() {
+  if [ -n "${4:-}" ] && ! grep -qF "$5" "$4" 2>/dev/null; then failn=$((failn+1)); echo "FAIL  $1 (exit $2, but '$5' not in $4)"; return; fi
+  if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "PASS  $1 (exit $2)"; else failn=$((failn+1)); echo "FAIL  $1 (exit $2, expected $3)"; fi; }
 ledger() { psql -X -At -d "$DB" -c "select max(version) from supabase_migrations.schema_migrations"; }
 build() {
   $P -d postgres -c "drop database if exists $DB" -c "create database $DB" >/dev/null
@@ -34,16 +37,16 @@ R="$repo/scripts/staging/apply-0020-0022.sh"
 cd "$repo"
 build
 echo "start ledger: $(ledger)"
-SUPABASE_YES=1 QA_OUT_DIR=$OUT/c1 "$R" </dev/null >/dev/null 2>&1; res "1 refuses when SUPABASE_YES is exported" $? 2
-QA_OUT_DIR=$OUT/c2 "$R" --yes </dev/null >/dev/null 2>&1; res "2 refuses --yes" $? 2
-STAGING_DATABASE_URL="postgresql://postgres@db.mviixxdgkwjbkqnsozkr.supabase.co/postgres" QA_OUT_DIR=$OUT/c3 "$R" </dev/null >/dev/null 2>&1; res "3 refuses a production URL" $? 2
-STAGING_DATABASE_URL="postgresql://postgres@127.0.0.1:${PGPORT}/postgres" QA_OUT_DIR=$OUT/c4 "$R" </dev/null >/dev/null 2>&1; res "4 refuses a URL that does not name staging" $? 2
+SUPABASE_YES=1 QA_OUT_DIR=$OUT/c1 "$R" </dev/null >/dev/null 2>"$OUT/c1.err"; res "1 refuses when SUPABASE_YES is exported" $? 2 "$OUT/c1.err" "SUPABASE_YES"
+QA_OUT_DIR=$OUT/c2 "$R" --yes </dev/null >/dev/null 2>"$OUT/c2.err"; res "2 refuses --yes" $? 2 "$OUT/c2.err" "--yes is never accepted"
+STAGING_DATABASE_URL="postgresql://postgres@db.mviixxdgkwjbkqnsozkr.supabase.co/postgres" QA_OUT_DIR=$OUT/c3 "$R" </dev/null >/dev/null 2>"$OUT/c3.err"; res "3 refuses a production URL" $? 2 "$OUT/c3.err" "names PRODUCTION"
+STAGING_DATABASE_URL="postgresql://postgres@127.0.0.1:${PGPORT}/postgres" QA_OUT_DIR=$OUT/c4 "$R" </dev/null >/dev/null 2>"$OUT/c4.err"; res "4 refuses a URL that does not name staging" $? 2 "$OUT/c4.err" "does not name"
 mkdir -p "$OUT/v2bin"; printf '#!/bin/sh\necho 2.115.0\n' >"$OUT/v2bin/supabase"; chmod +x "$OUT/v2bin/supabase"
-PATH="$OUT/v2bin:$PATH" QA_OUT_DIR=$OUT/c5 "$R" </dev/null >/dev/null 2>&1; res "5 refuses Supabase CLI 2.x" $? 2
+PATH="$OUT/v2bin:$PATH" QA_OUT_DIR=$OUT/c5 "$R" </dev/null >/dev/null 2>"$OUT/c5.err"; res "5 refuses Supabase CLI 2.x" $? 2 "$OUT/c5.err" "3.x is required"
 [ "$(ledger)" = "0019" ] && res "  ledger unchanged by refusals (0019)" 0 0 || res "  ledger unchanged by refusals" 1 0
-printf 'n\n' | QA_OUT_DIR=$OUT/c6a "$R" >/dev/null 2>&1; res "6a declined confirmation stops the run" $? 1
+printf 'n\n' | QA_OUT_DIR=$OUT/c6a "$R" >/dev/null 2>&1; res "6a declined confirmation stops the run" $? 1 "$OUT/c6a/summary.txt" "did not succeed (declined or error)"
 [ "$(ledger)" = "0019" ] && res "  ledger still 0019 after decline" 0 0 || res "  ledger after decline" 1 0
-printf 'y\ny\ny\n' | QA_OUT_DIR=$OUT/c6 "$R" >"$OUT/c6.log" 2>&1; res "6 strict runner stops at 0020 acceptance (local skip=1)" $? 1
+printf 'y\ny\ny\n' | QA_OUT_DIR=$OUT/c6 "$R" >"$OUT/c6.log" 2>&1; res "6 strict runner stops at 0020 acceptance (local skip=1)" $? 1 "$OUT/c6/summary.txt" "FAILED: check acceptance-0020"
 [ "$(ledger)" = "0020" ] && res "  0020 applied, 0021 NOT applied after the failed gate" 0 0 || res "  ledger after strict stop is $(ledger)" 1 0
 sed "s/'QA_0020_ACCEPTANCE pass=\[0-9\]+ fail=0 skip=0'/'QA_0020_ACCEPTANCE pass=[0-9]+ fail=0 skip=[01]'/" "$R" >"$OUT/runner-selftest-copy.sh"; chmod +x "$OUT/runner-selftest-copy.sh"
 grep -q "skip=\[01\]" "$OUT/runner-selftest-copy.sh" && echo "  (copy relaxes only the 0020 skip marker; diff below)" && diff "$R" "$OUT/runner-selftest-copy.sh" | sed 's/^/    /'
