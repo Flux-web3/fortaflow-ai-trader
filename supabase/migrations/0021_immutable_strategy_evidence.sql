@@ -22,11 +22,12 @@
 --
 -- WHAT THIS MIGRATION ENFORCES (the database is the authority, whatever the client)
 --
---   strategy_versions  append-only. API roles keep SELECT and INSERT; UPDATE and
---                      DELETE are revoked. A trigger refuses UPDATE for every role,
---                      service_role and the owner included. Rows still go away with
---                      their strategy or user (FK cascade runs as the table owner and
---                      is not a privileged statement of the caller).
+--   strategy_versions  append-only. API roles keep SELECT and INSERT; UPDATE, DELETE
+--                      and TRUNCATE are revoked. For EVERY role (service_role and the
+--                      owner included) a trigger refuses UPDATE, a trigger refuses a
+--                      DELETE unless the row's strategy or user is already gone (that
+--                      is, the FK cascade from deleting the strategy or the user), and
+--                      a statement trigger refuses TRUNCATE. Cascade-only removal.
 --
 --   backtests          lifecycle:  INSERT as `running`  ->  `complete` | `failed`.
 --                      API roles may UPDATE only the `status` column (column grant),
@@ -43,10 +44,20 @@
 --                      retention choice. Removing *part* of a run is not offered.
 --
 --   backtest_trades    written once, while their run is `running`. API roles keep
---                      SELECT and INSERT; UPDATE and DELETE are revoked. A trigger
---                      refuses UPDATE for every role, and refuses INSERT into a run
---                      that is finalized, for every role. Trades go away only with
---                      their run (cascade).
+--                      SELECT and INSERT; UPDATE, DELETE and TRUNCATE are revoked. For
+--                      every role a trigger refuses UPDATE and INSERT into a finalized
+--                      run, refuses a DELETE unless the trade's run or user is already
+--                      gone (cascade), and a statement trigger refuses TRUNCATE. Trades
+--                      go away only with their run, strategy or user.
+--
+-- THE OPERATOR-DELETE BOUNDARY (decided here, deliberately)
+--   There is no privileged "delete one version" or "delete one trade" capability, not
+--   even for service_role or the database owner. Individual evidence rows are removed
+--   only by the cascade from a whole run (the owner's retention right), a strategy or
+--   a user. A genuine repair that needs more is a reviewed migration that disables the
+--   trigger inside its own transaction and says why. The cascade-only test reads the
+--   parent tables as the function owner (SECURITY DEFINER), so it gives the same answer
+--   whichever role triggered the delete.
 --
 -- LIFECYCLE, as FFB-090 names it, mapped onto the existing `backtest_status` enum:
 --   draft      — not a stored state: nothing is written until data and computation
@@ -64,10 +75,10 @@
 --     metrics a client inserts are the ones the engine computed; it can only stop them
 --     changing afterwards. A trader can still fabricate a run of their own, visible only
 --     to themselves. Server-side computation is a separate item, not this one.
---   * service_role and the database owner are trusted operators, as they are for RLS.
---     They are held to the immutability triggers (finalized runs, versions, trades),
---     but not to the INSERT lifecycle rules, so fixtures and operator repairs can seed
---     rows in any state.
+--   * service_role and the database owner are held to every immutability and
+--     cascade-only rule above, but not to the INSERT lifecycle rules for backtests, so
+--     fixtures and operator repairs can seed rows in any state. They may also finish a
+--     stuck `running` run, and delete a whole run.
 --   * strategies create/duplicate still write the strategy and its first version in two
 --     client statements. Atomic creation needs an RPC and an app change; tracked
 --     separately (FFB-090 follow-up). Append-only history does not depend on it.
@@ -107,6 +118,55 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- 0b. Shared trigger functions: cascade-only DELETE, no TRUNCATE
+-- ---------------------------------------------------------------------------
+-- SECURITY DEFINER so the parent lookups see the parent tables regardless of the
+-- caller's RLS or grants: the answer must not depend on which role deleted. Owned by
+-- the migration role (postgres), which owns the tables. search_path is empty and every
+-- name is qualified.
+create or replace function public.evidence_cascade_only_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_parent_present boolean;
+begin
+  if tg_table_name = 'strategy_versions' then
+    v_parent_present := exists (select 1 from public.strategies s where s.id = old.strategy_id);
+  elsif tg_table_name = 'backtest_trades' then
+    v_parent_present := exists (select 1 from public.backtests b where b.id = old.backtest_id);
+  else
+    raise exception 'evidence_cascade_only_delete is not meant for %', tg_table_name;
+  end if;
+
+  -- Inside the FK cascade the parent (or the user) is already deleted and no longer
+  -- visible; a direct DELETE of one row finds both still present.
+  if v_parent_present and exists (select 1 from auth.users u where u.id = old.user_id) then
+    raise exception '% row % can only be removed with its %', tg_table_name, old.id,
+      case tg_table_name when 'strategy_versions' then 'strategy (or user)'
+                         else 'backtest run, strategy or user' end
+      using errcode = '55000',
+            hint = 'Evidence is cascade-only: delete the whole run, strategy or user instead.';
+  end if;
+  return old;
+end;
+$$;
+
+create or replace function public.evidence_no_truncate()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+begin
+  raise exception 'TRUNCATE of % is not allowed: evidence is removed only with its parent', tg_table_name
+    using errcode = '55000';
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
 -- 1. strategy_versions: append-only
 -- ---------------------------------------------------------------------------
 create or replace function public.strategy_versions_immutable()
@@ -126,6 +186,16 @@ drop trigger if exists strategy_versions_immutable on public.strategy_versions;
 create trigger strategy_versions_immutable
   before update on public.strategy_versions
   for each row execute function public.strategy_versions_immutable();
+
+drop trigger if exists strategy_versions_cascade_only on public.strategy_versions;
+create trigger strategy_versions_cascade_only
+  before delete on public.strategy_versions
+  for each row execute function public.evidence_cascade_only_delete();
+
+drop trigger if exists strategy_versions_no_truncate on public.strategy_versions;
+create trigger strategy_versions_no_truncate
+  before truncate on public.strategy_versions
+  for each statement execute function public.evidence_no_truncate();
 
 revoke update, delete, truncate on public.strategy_versions from anon, authenticated;
 
@@ -250,6 +320,16 @@ create trigger backtest_trades_immutable
   before insert or update on public.backtest_trades
   for each row execute function public.backtest_trades_immutable();
 
+drop trigger if exists backtest_trades_cascade_only on public.backtest_trades;
+create trigger backtest_trades_cascade_only
+  before delete on public.backtest_trades
+  for each row execute function public.evidence_cascade_only_delete();
+
+drop trigger if exists backtest_trades_no_truncate on public.backtest_trades;
+create trigger backtest_trades_no_truncate
+  before truncate on public.backtest_trades
+  for each statement execute function public.evidence_no_truncate();
+
 revoke update, delete, truncate on public.backtest_trades from anon, authenticated;
 
 -- ---------------------------------------------------------------------------
@@ -258,39 +338,89 @@ revoke update, delete, truncate on public.backtest_trades from anon, authenticat
 revoke execute on function public.strategy_versions_immutable() from public, anon, authenticated;
 revoke execute on function public.backtests_lifecycle()         from public, anon, authenticated;
 revoke execute on function public.backtest_trades_immutable()   from public, anon, authenticated;
+revoke execute on function public.evidence_cascade_only_delete() from public, anon, authenticated;
+revoke execute on function public.evidence_no_truncate()        from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
--- 5. Self-check: the privileges this migration promises are the ones in effect
+-- 5. Self-check: the complete privilege matrix, every trigger and every function
 -- ---------------------------------------------------------------------------
+-- Refuses to commit unless every fact below holds. The same facts are re-read by
+-- supabase/checks/0021_immutable_strategy_evidence_check.sql after the fact.
 do $$
 declare
   v_bad text;
 begin
-  select string_agg(format('%s %s %s', r.rolname, t.relname, p.privilege), ', ')
+  -- Table privileges for the two API roles: (table, privilege, expected).
+  select string_agg(format('%s %s %s (expected %s)', r.rolname, m.tbl, m.priv, m.expected), '; ')
   into v_bad
   from (values ('anon'), ('authenticated')) r(rolname)
-  cross join (values ('strategy_versions', 'UPDATE'), ('strategy_versions', 'DELETE'),
-                     ('backtest_trades', 'UPDATE'),   ('backtest_trades', 'DELETE'))
-             p(relname, privilege)
-  join pg_class t on t.relname = p.relname and t.relnamespace = 'public'::regnamespace
-  where has_table_privilege(r.rolname, t.oid, p.privilege);
+  cross join (values
+    ('strategy_versions', 'SELECT', true),  ('strategy_versions', 'INSERT', true),
+    ('strategy_versions', 'UPDATE', false), ('strategy_versions', 'DELETE', false),
+    ('strategy_versions', 'TRUNCATE', false),
+    ('backtests', 'SELECT', true),          ('backtests', 'INSERT', true),
+    ('backtests', 'UPDATE', false),         ('backtests', 'DELETE', true),
+    ('backtests', 'TRUNCATE', false),
+    ('backtest_trades', 'SELECT', true),    ('backtest_trades', 'INSERT', true),
+    ('backtest_trades', 'UPDATE', false),   ('backtest_trades', 'DELETE', false),
+    ('backtest_trades', 'TRUNCATE', false)) m(tbl, priv, expected)
+  where has_table_privilege(r.rolname, format('public.%I', m.tbl), m.priv) <> m.expected;
   if v_bad is not null then
-    raise exception '0021 self-check: privilege still granted: %', v_bad;
+    raise exception '0021 self-check: table privileges not as intended: %', v_bad;
   end if;
 
-  if has_column_privilege('authenticated', 'public.backtests', 'metrics', 'UPDATE')
-     or has_column_privilege('authenticated', 'public.backtests', 'strategy_version_id', 'UPDATE')
-     or not has_column_privilege('authenticated', 'public.backtests', 'status', 'UPDATE')
-     or not has_table_privilege('authenticated', 'public.backtests', 'DELETE')
-     or not has_table_privilege('authenticated', 'public.strategy_versions', 'INSERT')
-     or not has_table_privilege('authenticated', 'public.backtest_trades', 'INSERT') then
-    raise exception '0021 self-check: backtests/versions/trades grants are not as intended';
+  -- Column UPDATE on backtests: authenticated on `status` only; anon on nothing.
+  select string_agg(format('%s.%s', r.rolname, a.attname), ', ')
+  into v_bad
+  from (values ('anon'), ('authenticated')) r(rolname)
+  cross join pg_attribute a
+  where a.attrelid = 'public.backtests'::regclass and a.attnum > 0 and not a.attisdropped
+    and has_column_privilege(r.rolname, 'public.backtests', a.attname, 'UPDATE')
+        <> (r.rolname = 'authenticated' and a.attname = 'status');
+  if v_bad is not null then
+    raise exception '0021 self-check: backtests column UPDATE not as intended: %', v_bad;
   end if;
 
-  if (select count(*) from pg_trigger
-      where tgname in ('strategy_versions_immutable', 'backtests_lifecycle', 'backtest_trades_immutable')
-        and not tgisinternal and tgenabled = 'O') <> 3 then
-    raise exception '0021 self-check: the three evidence triggers are not all present and enabled';
+  -- Triggers: name, table, function, tgtype (ROW=1 BEFORE=2 INSERT=4 DELETE=8
+  -- UPDATE=16 TRUNCATE=32), enabled.
+  select string_agg(e.tgname, ', ')
+  into v_bad
+  from (values
+    ('strategy_versions_immutable',    'public.strategy_versions', 'public.strategy_versions_immutable()',    19),
+    ('strategy_versions_cascade_only', 'public.strategy_versions', 'public.evidence_cascade_only_delete()',   11),
+    ('strategy_versions_no_truncate',  'public.strategy_versions', 'public.evidence_no_truncate()',           34),
+    ('backtests_lifecycle',            'public.backtests',         'public.backtests_lifecycle()',            23),
+    ('backtest_trades_immutable',      'public.backtest_trades',   'public.backtest_trades_immutable()',      23),
+    ('backtest_trades_cascade_only',   'public.backtest_trades',   'public.evidence_cascade_only_delete()',   11),
+    ('backtest_trades_no_truncate',    'public.backtest_trades',   'public.evidence_no_truncate()',           34)
+  ) e(tgname, tbl, fn, tgtype)
+  where not exists (
+    select 1 from pg_trigger t
+    where t.tgname = e.tgname and t.tgrelid = e.tbl::regclass and not t.tgisinternal
+      and t.tgfoid = to_regprocedure(e.fn) and t.tgtype = e.tgtype and t.tgenabled = 'O');
+  if v_bad is not null then
+    raise exception '0021 self-check: triggers missing, disabled or wired differently: %', v_bad;
+  end if;
+
+  -- Functions: exist, pinned search_path, not executable by anon/authenticated/PUBLIC.
+  select string_agg(f.fn, ', ')
+  into v_bad
+  from (values ('public.strategy_versions_immutable()'), ('public.backtests_lifecycle()'),
+               ('public.backtest_trades_immutable()'), ('public.evidence_cascade_only_delete()'),
+               ('public.evidence_no_truncate()')) f(fn)
+  left join pg_proc p on p.oid = to_regprocedure(f.fn)
+  where p.oid is null
+     or not coalesce(p.proconfig @> array['search_path=""'], false)
+     or has_function_privilege('anon', p.oid, 'EXECUTE')
+     or has_function_privilege('authenticated', p.oid, 'EXECUTE')
+     or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
+                where x.grantee = 0 and x.privilege_type = 'EXECUTE');
+  if v_bad is not null then
+    raise exception '0021 self-check: functions missing, unpinned or executable by API roles: %', v_bad;
+  end if;
+
+  if not (select prosecdef from pg_proc where oid = to_regprocedure('public.evidence_cascade_only_delete()')) then
+    raise exception '0021 self-check: evidence_cascade_only_delete() must be SECURITY DEFINER';
   end if;
 end;
 $$;

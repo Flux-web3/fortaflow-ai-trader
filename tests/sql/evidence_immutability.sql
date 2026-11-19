@@ -25,6 +25,10 @@
 --      user cascade through finalized runs and their trades.
 --   I. Catalog: the triggers are present and enabled; the grants are exactly as 0021
 --      promises; the trigger functions are not callable by API roles.
+--   J. The delete boundary, role by role (anon, authenticated, service_role, owner):
+--      no role can DELETE one version or one trade, or TRUNCATE either table; the
+--      targets are shown to exist before and after, so no check passes on zero rows.
+--      service_role may still delete a whole run, and its trades go with it.
 --
 -- HOW TO RUN IT
 --   psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/evidence_immutability.sql
@@ -43,8 +47,8 @@ create temporary table results (
   ok     boolean not null,
   detail text not null
 );
-grant select, insert on results to authenticated, service_role;
-grant usage on sequence results_seq_seq to authenticated, service_role;
+grant select, insert on results to anon, authenticated, service_role;
+grant usage on sequence results_seq_seq to anon, authenticated, service_role;
 
 create function pg_temp.expect_error(label text, want text, stmt text)
 returns void language plpgsql as $$
@@ -86,9 +90,9 @@ returns void language sql as $$
   insert into pg_temp.results (label, ok, detail) values (label, coalesce(ok, false), detail);
 $$;
 
-grant execute on function pg_temp.expect_error(text, text, text) to authenticated, service_role;
-grant execute on function pg_temp.expect_ok(text, text, int) to authenticated, service_role;
-grant execute on function pg_temp.expect_true(text, boolean, text) to authenticated, service_role;
+grant execute on function pg_temp.expect_error(text, text, text) to anon, authenticated, service_role;
+grant execute on function pg_temp.expect_ok(text, text, int) to anon, authenticated, service_role;
+grant execute on function pg_temp.expect_true(text, boolean, text) to anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
 -- SEED (as the owning role)
@@ -356,15 +360,92 @@ $s$);
 reset role;
 
 -- ---------------------------------------------------------------------------
--- H. Deletion paths (as the owner, as the cascades run)
+-- J. The delete boundary, role by role
 -- ---------------------------------------------------------------------------
-select pg_temp.expect_ok('H delete a version a finalized run points at (SET NULL)', $s$
-  delete from public.strategy_versions where id = 'e2100000-0000-4000-8000-000000000014'
+select pg_temp.expect_true('J targets exist before the attempts (no vacuous pass)',
+  exists (select 1 from public.strategy_versions where id = 'e2100000-0000-4000-8000-000000000011')
+  and exists (select 1 from public.backtests where id = 'e2100000-0000-4000-8000-000000000021' and status = 'complete')
+  and exists (select 1 from public.backtest_trades where id = 'e2100000-0000-4000-8000-000000000031')
+  and exists (select 1 from public.backtest_trades where backtest_id = 'e2100000-0000-4000-8000-000000000023'));
+
+select set_config('request.jwt.claim.sub', '', true);
+select set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
+set local role anon;
+select pg_temp.expect_error('J anon: delete a version', '42501', $s$
+  delete from public.strategy_versions where id = 'e2100000-0000-4000-8000-000000000011'
 $s$);
-select pg_temp.expect_true('H the finalized run kept everything but the link',
-  (select status = 'complete' and strategy_version_id is null and metrics = '{"netReturnPct": 4.2}'::jsonb
-          and strategy_version = '1.0'
-   from public.backtests where id = 'e2100000-0000-4000-8000-000000000024'));
+select pg_temp.expect_error('J anon: delete a trade', '42501', $s$
+  delete from public.backtest_trades where id = 'e2100000-0000-4000-8000-000000000031'
+$s$);
+select pg_temp.expect_error('J anon: truncate trades', '42501', $s$
+  truncate public.backtest_trades
+$s$);
+select pg_temp.expect_error('J anon: update a run''s status', '42501', $s$
+  update public.backtests set status = 'failed' where id = 'e2100000-0000-4000-8000-000000000021'
+$s$);
+reset role;
+
+select set_config('request.jwt.claim.sub', :'alice', true);
+select set_config('request.jwt.claims',
+  json_build_object('sub', :'alice', 'role', 'authenticated')::text, true);
+set local role authenticated;
+select pg_temp.expect_error('J authenticated: truncate versions', '42501', $s$
+  truncate public.strategy_versions cascade
+$s$);
+select pg_temp.expect_error('J authenticated: truncate trades', '42501', $s$
+  truncate public.backtest_trades
+$s$);
+reset role;
+
+set local role service_role;
+select pg_temp.expect_error('J service_role: delete one version (strategy still exists)', '55000', $s$
+  delete from public.strategy_versions where id = 'e2100000-0000-4000-8000-000000000011'
+$s$);
+select pg_temp.expect_error('J service_role: delete one trade (run still exists)', '55000', $s$
+  delete from public.backtest_trades where id = 'e2100000-0000-4000-8000-000000000031'
+$s$);
+select pg_temp.expect_error('J service_role: truncate versions', '55000', $s$
+  truncate public.strategy_versions cascade
+$s$);
+select pg_temp.expect_error('J service_role: truncate trades', '55000', $s$
+  truncate public.backtest_trades
+$s$);
+select pg_temp.expect_ok('J service_role: delete a whole run', $s$
+  delete from public.backtests where id = 'e2100000-0000-4000-8000-000000000023'
+$s$);
+reset role;
+select pg_temp.expect_true('J the whole run''s trades went with it (cascade)',
+  not exists (select 1 from public.backtest_trades where backtest_id = 'e2100000-0000-4000-8000-000000000023'));
+
+select pg_temp.expect_error('J owner: delete one version (strategy still exists)', '55000', $s$
+  delete from public.strategy_versions where id = 'e2100000-0000-4000-8000-000000000011'
+$s$);
+select pg_temp.expect_error('J owner: delete one trade (run still exists)', '55000', $s$
+  delete from public.backtest_trades where id = 'e2100000-0000-4000-8000-000000000031'
+$s$);
+select pg_temp.expect_error('J owner: truncate versions', '55000', $s$
+  truncate public.strategy_versions cascade
+$s$);
+select pg_temp.expect_error('J owner: truncate trades', '55000', $s$
+  truncate public.backtest_trades
+$s$);
+select pg_temp.expect_true('J targets still exist after every attempt',
+  exists (select 1 from public.strategy_versions where id = 'e2100000-0000-4000-8000-000000000011')
+  and exists (select 1 from public.backtests where id = 'e2100000-0000-4000-8000-000000000021')
+  and (select count(*) = 2 from public.backtest_trades where backtest_id = 'e2100000-0000-4000-8000-000000000021'));
+
+-- ---------------------------------------------------------------------------
+-- H. Deletion paths that must keep working (the cascades)
+-- ---------------------------------------------------------------------------
+-- S3's finalized run R4 points at V4. Deleting S3 removes V4 by cascade, which fires
+-- the run's SET NULL action (allowed through the finalized-run trigger) and removes the
+-- run by cascade; whichever order Postgres takes, the delete must succeed.
+select pg_temp.expect_ok('H owner deletes strategy S3 (its version is the parent of a finalized run)', $s$
+  delete from public.strategies where id = 'e2100000-0000-4000-8000-000000000003'
+$s$);
+select pg_temp.expect_true('H S3''s version and finalized run are gone',
+  not exists (select 1 from public.strategy_versions where id = 'e2100000-0000-4000-8000-000000000014')
+  and not exists (select 1 from public.backtests where id = 'e2100000-0000-4000-8000-000000000024'));
 
 select set_config('request.jwt.claim.sub', :'alice', true);
 set local role authenticated;
@@ -432,9 +513,9 @@ select ('EVIDENCE FAIL: ' || count(*) filter (where not ok) || ' of ' || count(*
 from results
 having count(*) filter (where not ok) > 0;
 
-select ('EVIDENCE FAIL: only ' || count(*) || ' checks recorded, expected 57')::uuid
+select ('EVIDENCE FAIL: only ' || count(*) || ' checks recorded, expected 75')::uuid
 from results
-having count(*) <> 57;
+having count(*) <> 75;
 
 \echo 'Evidence immutability tests passed.'
 

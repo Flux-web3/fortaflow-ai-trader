@@ -32,9 +32,11 @@
 -- evidence: every cross-tenant and re-point check reports "succeeded (not
 -- refused)".
 --
--- SCHEMA: written for a database at 0021 or later. Three assertions (§2 null
--- version, §5 re-point by update, §7 version delete as the trader) record 0021's
--- tighter rules; on a 0016–0020 schema exactly those three fail, by design.
+-- SCHEMA: written for a database at 0021 or later. Five assertions record 0021's
+-- tighter rules (§2 null version, §5 re-point by update, §7 version delete as the
+-- trader and as the owner, §7 the run keeping its version link). On a 0016–0020
+-- schema exactly the four refusals fail, by design; the link check passes there too,
+-- because the harness rolls back a statement that unexpectedly succeeds.
 --
 -- HOW TO RUN IT
 -- Same as rls_core.sql: against a staging project after 0016, or any Postgres
@@ -491,15 +493,16 @@ select
 select pg_temp.expect_ok('7 delete own strategy (SET NULL parent of journal + alerts)', $s$
   delete from public.strategies where id = 'a1600000-0000-4000-8000-000000000002'
 $s$);
--- Changed by 0021: versions are append-only for API roles, so Alice cannot delete
--- one (42501). A version row still goes away with its strategy or user, through the
--- FK cascade, which runs as the table owner — so the SET NULL semantics are checked
--- by deleting it as the owner, which is the role the cascade acts as.
+-- Changed by 0021: versions are append-only and cascade-only. Alice cannot delete one
+-- (42501, no privilege), and nobody — not even the owner — can delete a version whose
+-- strategy and user still exist (55000). The backtests SET NULL action therefore only
+-- runs inside a strategy or user cascade, which §8 and evidence_immutability.sql (H)
+-- exercise; here the run keeps its link.
 select pg_temp.expect_error('7 delete own strategy_version as alice (append-only since 0021)', '42501', $s$
   delete from public.strategy_versions where id = 'a1600000-0000-4000-8000-000000000004'
 $s$);
 reset role;
-select pg_temp.expect_ok('7 delete a strategy_version as the owner (SET NULL parent of backtests)', $s$
+select pg_temp.expect_error('7 delete a strategy_version as the owner (cascade-only since 0021)', '55000', $s$
   delete from public.strategy_versions where id = 'a1600000-0000-4000-8000-000000000004'
 $s$);
 set local role authenticated;
@@ -520,10 +523,10 @@ select pg_temp.expect_true('7 SET NULL kept alert, nulled strategy_id only',
     where id = 'a1600000-0000-4000-8000-000000000202'
       and strategy_id is null and user_id = :'alice'::uuid));
 
-select pg_temp.expect_true('7 SET NULL kept backtest, nulled strategy_version_id only',
+select pg_temp.expect_true('7 the run on the undeletable version keeps its link (cascade-only since 0021)',
   (select count(*) = 1 from public.backtests
     where id = 'a1600000-0000-4000-8000-000000000302'
-      and strategy_version_id is null and user_id = :'alice'::uuid
+      and strategy_version_id = 'a1600000-0000-4000-8000-000000000004' and user_id = :'alice'::uuid
       and strategy_id = 'a1600000-0000-4000-8000-000000000001'));
 
 select pg_temp.expect_true('7 CASCADE removed stress test of deleted backtest',
