@@ -1,0 +1,245 @@
+/**
+ * Sprint 03 strategy authoring (FFB-005 / FFR-002 / AC-SB-*): the parser's honesty, the
+ * canonical draft, the review items, and the text-first clarification interview.
+ *
+ * Everything here runs the real parser, the real validator (detectAmbiguity, which reads
+ * the backtest compiler's vocabulary) and the engine's real exit parser. Nothing is mocked.
+ */
+import { describe, expect, test } from "bun:test";
+import { aiService, PLACEHOLDER_INSTRUMENT } from "../../../src/lib/services/index.ts";
+import { buildExitPlan } from "../../../src/lib/backtest/exits.ts";
+import {
+  dispositionsPayload,
+  limitationSummary,
+  provenanceLabel,
+  readiness,
+} from "../../../src/lib/strategy/confirmation.ts";
+import {
+  emptyDraft,
+  fromParsed,
+  reviewFor,
+  setInstrument,
+  setTimeframe,
+  toStrategyInput,
+} from "../../../src/lib/strategy/draft.ts";
+import {
+  applyAnswer,
+  openQuestions,
+  readyForReview,
+  startInterview,
+} from "../../../src/lib/strategy/interview.ts";
+import { instrumentsNamedIn, interestCoverage } from "../../../src/lib/markets/support.ts";
+
+const parse = async (text: string) => fromParsed(await aiService.parseStrategy(text), emptyDraft("text"), "keyword-parser");
+const kinds = (text: string) => parse(text).then((d) => reviewFor(d).map((i) => i.kind));
+
+const FULL_CRYPTO =
+  "Long BTC on the 1 hour when RSI(14) is above 60 during London. Stop 1.5x ATR, target 2R, risk 0.5% of equity.";
+const FULL_FOREX =
+  "Short EUR/USD on the 15 min when price breaks above the previous day high in New York. Stop 20 pips, take profit at 3R.";
+
+describe("parser: provenance and no silent defaults", () => {
+  test("a fully specified crypto strategy needs no instrument or timeframe assumption", async () => {
+    const draft = await parse(FULL_CRYPTO);
+    expect(draft.instruments).toEqual(["BTC/USD"]);
+    expect(draft.market).toBe("Crypto");
+    expect(draft.timeframe).toBe("H1");
+    expect(draft.assumptions).toEqual([]);
+    expect(draft.authoring.interpreter).toBe("keyword-parser");
+    expect(draft.authoring.originalText).toBe(FULL_CRYPTO);
+  });
+
+  test("a fully specified forex strategy maps its stop and target to the fields the engine reads", async () => {
+    const draft = await parse(FULL_FOREX);
+    expect(draft.instruments).toEqual(["EUR/USD"]);
+    expect(draft.timeframe).toBe("M15");
+    expect(draft.risk.stopLoss).toBe("20 pips");
+    expect(draft.risk.takeProfit).toBe("3R");
+    // The engine's own exit parser must read exactly what the trader said.
+    const plan = buildExitPlan(toStrategyInput({ ...draft, name: "x" }).risk);
+    expect(plan.stop).toEqual({ kind: "pips", pips: 20 });
+    expect(plan.target).toEqual({ kind: "r", multiple: 3 });
+    expect(plan.notes).toEqual([]);
+  });
+
+  test("no instrument: a placeholder is used and recorded as an assumption, never as the trader's", async () => {
+    const draft = await parse("Go long when RSI(14) is above 70 on the 4 hour.");
+    expect(draft.instruments).toEqual([PLACEHOLDER_INSTRUMENT]);
+    expect(draft.assumptions.map((a) => a.field)).toEqual(["instrument"]);
+    expect(reviewFor(draft).some((i) => i.kind === "assumed-instrument" && i.options.includes("accepted-assumption"))).toBe(true);
+  });
+
+  test("no timeframe: the placeholder is an assumption to accept or change", async () => {
+    const draft = await parse("Long EUR/USD when RSI(14) is above 70.");
+    expect(draft.assumptions.map((a) => a.field)).toEqual(["timeframe"]);
+    expect(reviewFor(draft).some((i) => i.kind === "assumed-timeframe")).toBe(true);
+  });
+
+  test("USD/JPY is read as USD/JPY (it used to fall through to EUR/USD)", async () => {
+    expect((await parse("Long USD/JPY on the 1 hour when RSI(14) is above 70")).instruments).toEqual(["USD/JPY"]);
+  });
+
+  test("conflicting instruments are reported, not silently resolved", async () => {
+    expect(await kinds("Long BTC or ETH on the 1 hour when RSI(14) is above 70")).toContain("conflicting-instruments");
+    expect(instrumentsNamedIn("Trade gold and the nasdaq")).toEqual(["XAU/USD", "US100"]);
+  });
+
+  test("an unsupported instrument is surfaced, not replaced by EUR/USD quietly", async () => {
+    const items = await kinds("Buy AAPL on the daily when RSI(14) is below 30");
+    expect(items).toContain("unsupported-instrument");
+    expect(items).toContain("assumed-instrument");
+  });
+
+  test("an instrument outside the MVP boundary is labelled as such", async () => {
+    expect(await kinds("Long XAU on the 1 hour when RSI(14) is above 70")).toContain("outside-mvp-instrument");
+  });
+
+  test("no entry condition is blocking; no exit and no stop are disclosed", async () => {
+    const items = reviewFor(await parse("I like trading EUR/USD on the 1 hour."));
+    expect(items.find((i) => i.kind === "no-entry")?.blocking).toBe(true);
+    expect(items.some((i) => i.kind === "no-exit")).toBe(true);
+    expect(items.some((i) => i.kind === "no-stop")).toBe(true);
+  });
+
+  test("subjective phrases are flagged, not converted into rules", async () => {
+    const items = await kinds("Long EUR/USD on the 1 hour on strong momentum and a clean breakout with good volatility.");
+    expect(items.filter((k) => k === "vague-term" || k === "unmeasurable-term").length).toBeGreaterThan(0);
+  });
+
+  test("multiple sessions are recorded as only partly captured", async () => {
+    const draft = await parse("Long EUR/USD on the 1 hour when RSI(14) is above 70 in London or New York.");
+    expect(draft.notes.map((n) => n.kind)).toContain("partial-session");
+  });
+
+  test("explicit risk clauses are kept as notes and as fields", async () => {
+    const draft = await parse(FULL_CRYPTO);
+    expect(draft.risk.riskPerTradePct).toBe(0.5);
+    expect(draft.riskNotes.some((n) => n.startsWith("Risk 0.5%"))).toBe(true);
+  });
+
+  test("nothing invented at save: no London-only filter, no 3% daily stop, no 3R target", async () => {
+    const input = toStrategyInput({ ...(await parse("Long EUR/USD on the 1 hour when RSI(14) is above 70")), name: "x" });
+    expect(input.sessions).toEqual([]);
+    expect(input.risk.maxDailyLossPct).toBe(0);
+    expect(input.risk.takeProfit).toBe("");
+    expect(input.risk.stopLoss).toBe("");
+  });
+
+  test("provenance labels never claim AI for the keyword parser", () => {
+    expect(provenanceLabel({ provenance: "text-parser", edited: false })).toContain("not AI");
+    expect(provenanceLabel({ provenance: "chart-model", edited: true })).toContain("then edited by you");
+  });
+});
+
+describe("guided drafts", () => {
+  test("an empty guided draft is blocked on name, instrument, timeframe and entry", () => {
+    const blocking = reviewFor(emptyDraft("guided")).filter((i) => i.blocking).map((i) => i.kind);
+    expect(blocking).toEqual(expect.arrayContaining(["no-name", "no-instrument", "no-timeframe", "no-entry"]));
+  });
+
+  test("choosing an instrument and timeframe explicitly clears the assumptions", async () => {
+    let draft = await parse("Go long when RSI(14) is above 70.");
+    draft = setTimeframe(setInstrument(draft, "BTC/USD"), "H4");
+    expect(draft.assumptions).toEqual([]);
+    expect(draft.market).toBe("Crypto");
+  });
+
+  test("toStrategyInput refuses a draft with no timeframe rather than defaulting one", () => {
+    expect(() => toStrategyInput(emptyDraft("guided"))).toThrow(/timeframe/i);
+  });
+});
+
+describe("dispositions and readiness", () => {
+  test("every open item needs a disposition and the attestation; blocking items cannot be waived", async () => {
+    const draft = await parse("Go long when RSI(14) is above 70 on strong momentum.");
+    const items = reviewFor({ ...draft, name: "x" });
+    expect(readiness(items, {}, true).ready).toBe(false);
+    const chosen = Object.fromEntries(items.filter((i) => !i.blocking).map((i) => [i.key, i.options[0]!]));
+    expect(readiness(items, chosen, false).ready).toBe(false);
+    expect(readiness(items, chosen, true).ready).toBe(items.every((i) => !i.blocking));
+    const payload = dispositionsPayload(items, chosen);
+    expect(payload.length).toBe(items.filter((i) => !i.blocking).length);
+    expect(limitationSummary(payload).every((line) => !line.includes("accepted-assumption"))).toBe(true);
+  });
+});
+
+describe("text-first clarification interview", () => {
+  test("a complete description asks only what is genuinely missing", async () => {
+    const draft = { ...(await parse(FULL_CRYPTO)), name: "Complete" };
+    const questions = openQuestions(startInterview(draft));
+    expect(questions.map((q) => q.kind)).not.toContain("instrument");
+    expect(questions.map((q) => q.kind)).not.toContain("timeframe");
+    expect(questions.map((q) => q.kind)).not.toContain("stop");
+    expect(questions.map((q) => q.kind)).not.toContain("target");
+  });
+
+  test("an incomplete description gets targeted questions with a reason and a consequence", async () => {
+    const questions = openQuestions(startInterview(await parse("Go long when RSI(14) is above 70.")));
+    const kindsAsked = questions.map((q) => q.kind);
+    expect(kindsAsked).toEqual(expect.arrayContaining(["instrument", "timeframe", "stop", "target"]));
+    for (const q of questions) {
+      expect(q.why.length).toBeGreaterThan(10);
+      expect(q.ifUnknown.length).toBeGreaterThan(10);
+    }
+  });
+
+  test("answers update the same draft and are never asked again", async () => {
+    let state = startInterview(await parse("Go long when RSI(14) is above 70."));
+    const ask = (kind: string) => openQuestions(state).find((q) => q.kind === kind)!;
+    state = applyAnswer(state, ask("instrument"), { type: "choice", value: "ETH/USD" });
+    state = applyAnswer(state, ask("timeframe"), { type: "choice", value: "H4" });
+    state = applyAnswer(state, ask("stop"), { type: "number", value: 1.5, unit: "atr" });
+    state = applyAnswer(state, ask("target"), { type: "number", value: 2, unit: "r" });
+    expect(state.draft.instruments).toEqual(["ETH/USD"]);
+    expect(state.draft.timeframe).toBe("H4");
+    expect(state.draft.assumptions).toEqual([]);
+    const plan = buildExitPlan(toStrategyInput({ ...state.draft, name: "x" }).risk);
+    expect(plan.stop).toEqual({ kind: "atr", multiple: 1.5, period: 14 });
+    expect(plan.target).toEqual({ kind: "r", multiple: 2 });
+    const remaining = openQuestions(state).map((q) => q.kind);
+    for (const kind of ["instrument", "timeframe", "stop", "target"]) expect(remaining).not.toContain(kind);
+    expect(state.draft.authoring.conversation.filter((e) => e.kind === "answer")).toHaveLength(4);
+    expect(state.draft.authoring.originalText).toBe("Go long when RSI(14) is above 70.");
+  });
+
+  test("'I don't know' is accepted, invents nothing, and states the consequence", async () => {
+    let state = startInterview({ ...(await parse("Long EUR/USD on the 1 hour when RSI(14) is above 70.")), name: "x" });
+    const stop = openQuestions(state).find((q) => q.kind === "stop")!;
+    state = applyAnswer(state, stop, { type: "unknown" });
+    expect(state.draft.risk.stopLoss).toBe("");
+    expect(state.presetDispositions[stop.reviewKey!]).toBe("acknowledged-limitation");
+    expect(state.draft.authoring.conversation.at(-1)!.text).toContain("1.5x ATR(14)");
+  });
+
+  test("a subjective term is never turned into a rule by guesswork", async () => {
+    let state = startInterview({ ...(await parse("Long EUR/USD on the 1 hour on strong momentum.")), name: "x" });
+    const term = openQuestions(state).find((q) => q.kind === "define-term")!;
+    expect(term).toBeDefined();
+    const before = state.draft.entryConditions.length;
+    state = applyAnswer(state, term, { type: "text", value: "ROC above 2%" });
+    expect(state.draft.entryConditions.length).toBe(before);
+    expect(state.presetDispositions[term.reviewKey!]).toBe("acknowledged-limitation");
+  });
+
+  test("invalid answers are refused rather than stored", async () => {
+    const state = startInterview(await parse("Go long when RSI(14) is above 70."));
+    const stop = openQuestions(state).find((q) => q.kind === "stop")!;
+    expect(() => applyAnswer(state, stop, { type: "number", value: -2, unit: "atr" })).toThrow();
+    const instrument = openQuestions(state).find((q) => q.kind === "instrument")!;
+    expect(() => applyAnswer(state, instrument, { type: "choice", value: "AAPL" })).toThrow();
+  });
+
+  test("readyForReview is never a confirmation, just the absence of open questions", async () => {
+    const state = startInterview({ ...(await parse(FULL_CRYPTO)), name: "x" });
+    const open = openQuestions(state);
+    expect(readyForReview(state)).toBe(open.length === 0);
+  });
+});
+
+describe("market interest is not instrument support", () => {
+  test("equities interest enables nothing; forex lists the MVP instruments; metals are outside MVP", () => {
+    expect(interestCoverage("Equities").mvpInstruments).toEqual([]);
+    expect(interestCoverage("Forex").mvpInstruments).toEqual(["EUR/USD", "GBP/USD", "USD/JPY"]);
+    expect(interestCoverage("Metals").outsideMvpInstruments).toEqual(["XAU/USD"]);
+  });
+});

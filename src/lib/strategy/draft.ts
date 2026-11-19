@@ -1,0 +1,421 @@
+/**
+ * The one canonical strategy draft both builder modes produce (AC-SB-08, AC-SB-19).
+ *
+ * "Build with blocks" fills it step by step; "Describe your strategy" fills it from the
+ * trader's text, attachments and answers. Everything downstream — review, dispositions,
+ * confirmation, versioning, backtest eligibility — reads only this shape, so the two modes
+ * cannot drift into two strategy products.
+ *
+ * Two rules this module exists to keep:
+ *   1. No value the trader did not give is presented as theirs. A missing timeframe is
+ *      `null`, not "H1"; a missing stop is "", which the engine reports as its own
+ *      default in the run's notes. A placeholder the parser had to use is listed in
+ *      `assumptions` and must be accepted or changed at review.
+ *   2. Stop and target live where the engine reads them. The engine takes the stop and
+ *      target only from `risk.stopLoss` / `risk.takeProfit` (src/lib/backtest/exits.ts);
+ *      an exit *condition* is a signal exit. A parsed "3R fixed target" therefore belongs
+ *      in `risk.takeProfit`, not in the exit conditions where the engine would replace it
+ *      with its 2R default.
+ */
+import type { RiskRules, Session, StrategyCondition, Timeframe } from "../types";
+import type { ParsedStrategyDraft } from "../services";
+import { detectAmbiguity, type AmbiguityReport } from "./ambiguity";
+import {
+  buildReview,
+  type DraftAssumption,
+  type DraftProvenance,
+  type ReviewItem,
+} from "./confirmation";
+import { instrumentSupport } from "../markets/support";
+
+export type AuthoringMode = "guided" | "text";
+
+export interface ConversationEntry {
+  role: "trader" | "fortaflow";
+  kind: "description" | "question" | "answer" | "note" | "attachment";
+  text: string;
+  /** For a question or its answer: which question. */
+  questionKey?: string;
+  /** Who produced a question: the deterministic validator or the model. */
+  source?: "validator" | "model";
+  at: string;
+}
+
+export interface AttachmentRecord {
+  name: string;
+  type: string;
+  bytes: number;
+  /**
+   * What actually happened to it. Only `interpreted` means its content informed the draft;
+   * every other state is shown to the trader as not interpreted.
+   */
+  status: "interpreted" | "unconfigured" | "error" | "rejected";
+  detail: string;
+  observations: string[];
+  undetermined: string[];
+}
+
+export interface AuthoringRecord {
+  /** The mode the trader started in, and every mode they used. */
+  mode: AuthoringMode;
+  modesUsed: AuthoringMode[];
+  /** What read the text, if anything: nothing, the keyword parser, or a model. */
+  interpreter: "none" | "keyword-parser" | "model";
+  modelName?: string;
+  provenance: DraftProvenance;
+  edited: boolean;
+  /** The trader's own first description, verbatim. Never rewritten. */
+  originalText: string;
+  conversation: ConversationEntry[];
+  attachments: AttachmentRecord[];
+}
+
+export interface DraftRisk {
+  /** Null when not declared: the backtest form then uses the run's own risk. */
+  riskPerTradePct: number | null;
+  /** Free text the engine's exit parser reads. "" = not stated (engine default, noted). */
+  stopLoss: string;
+  takeProfit: string;
+  /** Null when not declared: no daily loss limit is applied. */
+  maxDailyLossPct: number | null;
+  maxConcurrentPositions: number;
+}
+
+export interface StrategyDraft {
+  name: string;
+  description: string;
+  market: string;
+  instruments: string[];
+  /** Null until chosen or stated. Never silently defaulted. */
+  timeframe: Timeframe | null;
+  /** Session filter the engine applies. [] = every session. */
+  sessions: Session[];
+  entryConditions: StrategyCondition[];
+  exitConditions: StrategyCondition[];
+  risk: DraftRisk;
+  /** Risk clauses as the trader wrote them, kept even when they also became fields. */
+  riskNotes: string[];
+  assumptions: DraftAssumption[];
+  /**
+   * Fields the trader set explicitly (a choice in a step, an answer to a question). The
+   * validator flags an instrument or timeframe their text never named; once they chose it
+   * themselves that flag no longer describes anything, and is not raised again.
+   */
+  explicitFields: ("instrument" | "timeframe")[];
+  /** Things an interpreter saw but could only partly capture. */
+  notes: { kind: string; subject: string; detail: string }[];
+  authoring: AuthoringRecord;
+}
+
+const now = () => new Date().toISOString();
+
+export function emptyDraft(mode: AuthoringMode): StrategyDraft {
+  return {
+    name: "",
+    description: "",
+    market: "",
+    instruments: [],
+    timeframe: null,
+    sessions: [],
+    entryConditions: [],
+    exitConditions: [],
+    risk: {
+      riskPerTradePct: null,
+      stopLoss: "",
+      takeProfit: "",
+      maxDailyLossPct: null,
+      maxConcurrentPositions: 1,
+    },
+    riskNotes: [],
+    assumptions: [],
+    explicitFields: [],
+    notes: [],
+    authoring: {
+      mode,
+      modesUsed: [mode],
+      interpreter: "none",
+      provenance: mode === "guided" ? "structured-builder" : "text-parser",
+      edited: false,
+      originalText: "",
+      conversation: [],
+      attachments: [],
+    },
+  };
+}
+
+const TARGET_VALUE = /^(\d+(?:\.\d+)?)R fixed target$/;
+
+/**
+ * An interpreter's output, as a canonical draft. Keeps the trader's text as the original
+ * description, moves a parsed fixed-R target and stop into the risk fields the engine
+ * reads, and records how the text was read.
+ */
+export function fromParsed(
+  parsed: ParsedStrategyDraft,
+  base: StrategyDraft,
+  interpreter: AuthoringRecord["interpreter"],
+  modelName?: string,
+): StrategyDraft {
+  let takeProfit = base.risk.takeProfit;
+  const exitConditions = parsed.exitConditions.filter((condition) => {
+    const match =
+      condition.category === "risk" && condition.subject === "Target"
+        ? TARGET_VALUE.exec(condition.value)
+        : null;
+    if (match) {
+      takeProfit = `${match[1]}R`;
+      return false;
+    }
+    return true;
+  });
+  const stopNote = parsed.riskNotes.find((note) => note.startsWith("Stop "));
+  const riskNote = parsed.riskNotes
+    .map((note) => /^Risk (\d+(?:\.\d+)?)% of equity/.exec(note))
+    .find(Boolean);
+
+  return {
+    ...base,
+    name: base.name || parsed.name,
+    description: parsed.description,
+    market: parsed.market,
+    instruments: parsed.instruments,
+    // A placeholder timeframe stays visible as an assumption until accepted or changed.
+    timeframe: parsed.timeframe,
+    entryConditions: parsed.entryConditions,
+    exitConditions,
+    risk: {
+      ...base.risk,
+      stopLoss: stopNote ? stopNote.replace(/^Stop\s+/, "") : base.risk.stopLoss,
+      takeProfit,
+      riskPerTradePct: riskNote ? Number(riskNote[1]) : base.risk.riskPerTradePct,
+      maxConcurrentPositions: parsed.riskNotes.some((n) => /maximum one open position/i.test(n))
+        ? 1
+        : base.risk.maxConcurrentPositions,
+    },
+    riskNotes: parsed.riskNotes,
+    assumptions: parsed.assumptions ?? [],
+    notes: parsed.parserNotes ?? [],
+    authoring: {
+      ...base.authoring,
+      interpreter,
+      ...(modelName ? { modelName } : {}),
+      provenance: parsed.origin?.provenance ?? "text-parser",
+      originalText: base.authoring.originalText || parsed.description,
+    },
+  };
+}
+
+/** Change the instrument explicitly: clears the instrument assumption. */
+export function setInstrument(draft: StrategyDraft, instrument: string): StrategyDraft {
+  return {
+    ...draft,
+    instruments: [instrument],
+    market: instrumentSupport(instrument)?.market ?? draft.market,
+    assumptions: draft.assumptions.filter((a) => a.field !== "instrument"),
+    explicitFields: [...new Set([...draft.explicitFields, "instrument" as const])],
+  };
+}
+
+/** Change the timeframe explicitly: clears the timeframe assumption. */
+export function setTimeframe(draft: StrategyDraft, timeframe: Timeframe): StrategyDraft {
+  return {
+    ...draft,
+    timeframe,
+    assumptions: draft.assumptions.filter((a) => a.field !== "timeframe"),
+    explicitFields: [...new Set([...draft.explicitFields, "timeframe" as const])],
+  };
+}
+
+/** The ambiguity report for the draft as it stands. */
+export function reportFor(draft: StrategyDraft): AmbiguityReport {
+  return detectAmbiguity({
+    description: draft.description,
+    instruments: draft.instruments,
+    // detectAmbiguity needs a value; an unset timeframe is reported separately as blocking.
+    timeframe: draft.timeframe ?? "H1",
+    entryConditions: draft.entryConditions,
+    exitConditions: draft.exitConditions,
+  });
+}
+
+/**
+ * Everything the trader must decide before confirming, for this draft: the ambiguity
+ * findings, the assumptions, instrument checks, interpreter notes, and the gaps the
+ * engine would fill with its own defaults.
+ */
+export function reviewFor(draft: StrategyDraft): ReviewItem[] {
+  const report = reportFor(draft);
+  // Stop and target set as fields count: the finding is about the trade, not the box.
+  const filtered = {
+    ...report,
+    findings: report.findings.filter(
+      (f) =>
+        !(f.kind === "no-stop" && draft.risk.stopLoss.trim()) &&
+        !(f.kind === "no-exit" && draft.risk.takeProfit.trim()) &&
+        !(draft.timeframe === null && f.kind === "assumed-timeframe") &&
+        !(f.kind === "assumed-instrument" && draft.explicitFields.includes("instrument")) &&
+        !(f.kind === "assumed-timeframe" && draft.explicitFields.includes("timeframe")),
+    ),
+  };
+  const items = buildReview(filtered, {
+    description: draft.description,
+    instruments: draft.instruments,
+    assumptions: draft.assumptions,
+  });
+  const extra: ReviewItem[] = [];
+  if (draft.timeframe === null) {
+    extra.push({
+      key: "no-timeframe:",
+      kind: "no-timeframe",
+      subject: "No timeframe",
+      detail:
+        "Choose the chart timeframe. The same rules on another timeframe are a different strategy.",
+      blocking: true,
+      options: [],
+    });
+  }
+  // The instrument and session conditions are filters: they say where a trade may happen,
+  // not when to take it. A strategy whose only entry "rules" are filters would enter on
+  // every bar, so it is not backtestable until it has a real entry signal.
+  const signals = draft.entryConditions.filter(
+    (c) => c.category !== "instrument" && c.category !== "session",
+  );
+  if (signals.length === 0 && !items.some((i) => i.kind === "no-entry")) {
+    extra.push({
+      key: "no-entry-signal:",
+      kind: "no-entry",
+      subject: "No entry signal",
+      detail:
+        "Only filters (instrument, session) are set. Add the condition that tells the strategy when to enter.",
+      blocking: true,
+      options: [],
+    });
+  }
+  if (!draft.name.trim()) {
+    extra.push({
+      key: "no-name:",
+      kind: "no-name",
+      subject: "No name",
+      detail: "Give the strategy a name so you can find this version again.",
+      blocking: true,
+      options: [],
+    });
+  }
+  const statesStopAsRule = [...draft.entryConditions, ...draft.exitConditions].some(
+    (c) => c.category === "risk",
+  );
+  if (
+    !draft.risk.stopLoss.trim() &&
+    !statesStopAsRule &&
+    !items.some((i) => i.kind === "no-stop")
+  ) {
+    extra.push({
+      key: "engine-default-stop:",
+      kind: "engine-default-stop",
+      subject: "No stop-loss rule",
+      detail:
+        "No stop is set, so a backtest uses the engine's 1.5x ATR(14) stop and says so in its notes.",
+      blocking: false,
+      options: ["acknowledged-limitation"],
+    });
+  }
+  if (
+    !draft.risk.takeProfit.trim() &&
+    draft.exitConditions.length > 0 &&
+    !items.some((i) => i.kind === "no-exit")
+  ) {
+    extra.push({
+      key: "engine-default-target:",
+      kind: "engine-default-target",
+      subject: "No take-profit rule",
+      detail:
+        "Exit signals are set but no target, so a backtest uses the engine's 2R target and says so in its notes.",
+      blocking: false,
+      options: ["acknowledged-limitation"],
+    });
+  }
+  for (const note of draft.notes) {
+    extra.push({
+      key: `${note.kind}:${note.subject}`,
+      kind: note.kind,
+      subject: note.subject,
+      detail: note.detail,
+      blocking: false,
+      options: ["acknowledged-limitation", "excluded-from-test"],
+    });
+  }
+  const all = [...items, ...extra.filter((e) => !items.some((i) => i.key === e.key))];
+  return [...all.filter((i) => i.blocking), ...all.filter((i) => !i.blocking)];
+}
+
+/** The fields strategyService.create needs, with nothing invented. Timeframe must be set. */
+export function toStrategyInput(draft: StrategyDraft): {
+  name: string;
+  description: string;
+  market: string;
+  instruments: string[];
+  timeframe: Timeframe;
+  sessions: Session[];
+  entryConditions: StrategyCondition[];
+  exitConditions: StrategyCondition[];
+  risk: RiskRules;
+  actions: [];
+} {
+  if (draft.timeframe === null) throw new Error("Choose a timeframe before saving this strategy.");
+  return {
+    name: draft.name.trim(),
+    description: draft.description,
+    market: draft.market,
+    instruments: draft.instruments,
+    timeframe: draft.timeframe,
+    sessions: draft.sessions,
+    entryConditions: draft.entryConditions,
+    exitConditions: draft.exitConditions,
+    risk: {
+      riskPerTradePct: draft.risk.riskPerTradePct ?? 0,
+      stopLoss: draft.risk.stopLoss,
+      takeProfit: draft.risk.takeProfit,
+      maxDailyLossPct: draft.risk.maxDailyLossPct ?? 0,
+      maxConcurrentPositions: draft.risk.maxConcurrentPositions,
+      positionSizing: "",
+    },
+    actions: [],
+  };
+}
+
+/** The authoring record as stored with the version: trimmed to the 64 KB column bound. */
+export function authoringForStorage(
+  draft: StrategyDraft,
+): AuthoringRecord & { assumptions: DraftAssumption[] } {
+  const record = {
+    ...draft.authoring,
+    originalText: draft.authoring.originalText.slice(0, 20_000),
+    conversation: draft.authoring.conversation
+      .slice(-150)
+      .map((entry) => ({ ...entry, text: entry.text.slice(0, 2_000) })),
+    attachments: draft.authoring.attachments.slice(0, 10),
+    assumptions: draft.assumptions,
+  };
+  return record;
+}
+
+export function noteConversation(
+  draft: StrategyDraft,
+  entry: Omit<ConversationEntry, "at">,
+): StrategyDraft {
+  return {
+    ...draft,
+    authoring: {
+      ...draft.authoring,
+      conversation: [...draft.authoring.conversation, { ...entry, at: now() }],
+    },
+  };
+}
+
+export function markMode(draft: StrategyDraft, mode: AuthoringMode): StrategyDraft {
+  if (draft.authoring.modesUsed.includes(mode)) return draft;
+  return {
+    ...draft,
+    authoring: { ...draft.authoring, modesUsed: [...draft.authoring.modesUsed, mode] },
+  };
+}
