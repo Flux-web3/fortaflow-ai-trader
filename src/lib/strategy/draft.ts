@@ -293,6 +293,54 @@ export function reportFor(draft: StrategyDraft): AmbiguityReport {
   });
 }
 
+const NUMBER = /\d+(?:\.\d+)?/g;
+const numbersIn = (text: string) => new Set((text.match(NUMBER) ?? []).map(Number));
+
+/**
+ * The model is never the source of a number (AC-SB, "the model never supplies numbers").
+ * The prompt forbids it, and this is the check that does not rely on the prompt: for a
+ * model-read draft, every number in a rule, stop, target or risk field that the trader did
+ * not write — in their description, an answer, or a chart observation they attached — is
+ * an item they must accept as theirs or change. Computed from the draft, so it cannot go
+ * stale; a number the trader then types into the description stops being flagged.
+ */
+export function modelNumberItems(draft: StrategyDraft): ReviewItem[] {
+  if (draft.authoring.interpreter !== "model") return [];
+  const source = numbersIn(
+    [
+      draft.authoring.originalText,
+      ...draft.authoring.conversation.filter((e) => e.role === "trader").map((e) => e.text),
+      ...draft.authoring.attachments.flatMap((a) => a.observations),
+    ].join("\n"),
+  );
+  const items: ReviewItem[] = [];
+  const check = (where: string, text: string) => {
+    for (const n of numbersIn(text)) {
+      if (source.has(n)) continue;
+      items.push({
+        key: `model-number:${where}:${n}`,
+        kind: "model-number",
+        subject: `${where}: ${n}`,
+        detail:
+          `The model put ${n} in "${where}", but that number is not in anything you wrote. ` +
+          `Use it only if it is yours; otherwise edit the rule.`,
+        blocking: false,
+        options: ["accepted-assumption"],
+      });
+    }
+  };
+  for (const c of [...draft.entryConditions, ...draft.exitConditions]) {
+    check(`${c.subject} ${c.operator} ${c.value}`.trim(), `${c.subject} ${c.value}`);
+  }
+  check("Stop-loss", draft.risk.stopLoss);
+  check("Take-profit", draft.risk.takeProfit);
+  if (draft.risk.riskPerTradePct !== null)
+    check("Risk per trade", String(draft.risk.riskPerTradePct));
+  if (draft.risk.maxDailyLossPct !== null)
+    check("Daily loss limit", String(draft.risk.maxDailyLossPct));
+  return items;
+}
+
 /**
  * Everything the trader must decide before confirming, for this draft: the ambiguity
  * findings, the assumptions, instrument checks, interpreter notes, and the gaps the
@@ -405,6 +453,7 @@ export function reviewFor(draft: StrategyDraft): ReviewItem[] {
       });
     }
   }
+  for (const item of modelNumberItems(draft)) extra.push(item);
   for (const note of draft.notes) {
     extra.push({
       key: `${note.kind}:${note.subject}`,

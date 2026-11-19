@@ -21,6 +21,7 @@ import {
   setInstrument,
   authoringForStorage,
   draftFromDefinition,
+  modelNumberItems,
   setTimeframe,
   toStrategyInput,
 } from "../../../src/lib/strategy/draft.ts";
@@ -370,5 +371,77 @@ describe("defects found by the browser journeys", () => {
     draft = setInstrument(draft, "BTC/USD");
     const subjects = reviewFor(draft).map((i) => i.subject);
     expect(subjects.some((s) => /EUR\/USD/.test(s))).toBe(false);
+  });
+});
+
+describe("the model is never the source of a number", () => {
+  const modelDraft = (text: string, rsiValue: string) => {
+    const d = emptyDraft("text");
+    return {
+      ...d,
+      authoring: { ...d.authoring, interpreter: "model" as const, originalText: text },
+      entryConditions: [
+        {
+          id: "m1",
+          category: "indicator" as const,
+          subject: "RSI(14)",
+          operator: "above",
+          value: rsiValue,
+          join: "IF" as const,
+        },
+      ],
+    };
+  };
+
+  test("a number the trader wrote is not flagged", () => {
+    expect(modelNumberItems(modelDraft("Long when RSI(14) is above 60", "60"))).toEqual([]);
+  });
+
+  test("a number the model supplied is a review item to accept or edit", () => {
+    const items = modelNumberItems(modelDraft("Long when RSI(14) is strong", "60"));
+    expect(items.map((i) => i.subject)).toEqual(["RSI(14) above 60: 60"]);
+    expect(items[0]?.options).toEqual(["accepted-assumption"]);
+    expect(
+      reviewFor(modelDraft("Long when RSI(14) is strong", "60")).some(
+        (i) => i.kind === "model-number",
+      ),
+    ).toBe(true);
+  });
+
+  test("an answer the trader gave counts as their own words", () => {
+    const d = modelDraft("Long when RSI(14) is strong", "60");
+    const answered = {
+      ...d,
+      authoring: {
+        ...d.authoring,
+        conversation: [
+          { role: "trader" as const, kind: "answer" as const, text: "above 60", at: "" },
+        ],
+      },
+    };
+    expect(modelNumberItems(answered)).toEqual([]);
+  });
+
+  test("the keyword parser's drafts are not subject to it", () => {
+    const d = modelDraft("Long when RSI(14) is strong", "60");
+    expect(
+      modelNumberItems({ ...d, authoring: { ...d.authoring, interpreter: "keyword-parser" } }),
+    ).toEqual([]);
+  });
+});
+
+describe("malformed conditions are reported, never a crash", () => {
+  test("a condition with no category and an unknown operator is an untestable item", () => {
+    const d = emptyDraft("text");
+    const malformed = {
+      ...d,
+      instruments: ["BTC/USD"],
+      timeframe: "H1" as const,
+      entryConditions: [
+        { id: "x", subject: "RSI(14)", operator: "is above", value: "60", join: "IF" },
+      ] as unknown as typeof d.entryConditions,
+    };
+    expect(() => reviewFor(malformed)).not.toThrow();
+    expect(reviewFor(malformed).some((i) => i.kind === "untestable-rule")).toBe(true);
   });
 });

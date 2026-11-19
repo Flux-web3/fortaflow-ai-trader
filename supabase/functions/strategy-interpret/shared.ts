@@ -7,8 +7,9 @@
  * reported), the browser then runs the deterministic validator and compiler over it, and
  * the trader reviews, answers and explicitly confirms. Model-proposed questions are
  * labelled as such. The prompt forbids inventing numbers; the client does not trust that
- * instruction alone — a number not in the trader's text or answers is flagged by the
- * deterministic validator like any other unsupported statement.
+ * instruction alone — every number in a model-read draft that is not in the trader's
+ * text, answers or chart observations becomes a review item the trader must accept as
+ * theirs or edit (`modelNumberItems` in src/lib/strategy/draft.ts).
  *
  * Pure: no Deno, no network. index.ts supplies the API key and `fetch`.
  */
@@ -168,7 +169,17 @@ export function asInterpretation(value: unknown): InterpretResult {
   const timeframeStated =
     typeof rawTimeframe === "string" &&
     ["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1"].includes(rawTimeframe);
-  return { ...result, questions, timeframeStated };
+  // chart-vision's narrowing names an unnamed draft "Chart strategy"; for a written
+  // strategy that is a name nobody gave it. Left empty, the review asks the trader for one.
+  const rawName =
+    value && typeof value === "object" ? (value as Record<string, unknown>)["name"] : undefined;
+  const named = typeof rawName === "string" && rawName.trim().length > 0;
+  return {
+    ...result,
+    draft: named ? result.draft : { ...result.draft, name: "" },
+    questions,
+    timeframeStated,
+  };
 }
 
 interface AnthropicResponse {
