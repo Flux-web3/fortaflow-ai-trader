@@ -75,6 +75,9 @@ async function pick(page, triggerLabel, optionName) {
   await page.getByLabel("Stop-loss value").fill("1.5");
   await pick(page, "Take-profit type", "Multiple of risk (R)");
   await page.getByLabel("Take-profit value").fill("2");
+  // AC-SB-03 in the browser: the two time exits the engine supports.
+  await page.getByLabel("Close the trade after this many bars").fill("12");
+  await page.getByRole("checkbox", { name: /Close any open trade at the end of the day/ }).click();
   await page.getByRole("button", { name: /^Next/ }).click();
   // 5 risk
   await page.getByLabel("Risk per trade (%) — optional").fill("0.75");
@@ -84,7 +87,10 @@ async function pick(page, triggerLabel, optionName) {
   const review = await page.locator("main").innerText();
   L.check(
     "B5 review shows the OR group and the exits",
-    /OR/.test(review) && /1\.5x ATR\(14\)/.test(review) && /2R/.test(review),
+    /OR/.test(review) &&
+      /1\.5x ATR\(14\)/.test(review) &&
+      /2R/.test(review) &&
+      /close after 12 bars; close at the end of the UTC day/.test(review),
   );
   await L.shot(page, "B-review");
   const groups = page.locator("fieldset:has(legend.sr-only)");
@@ -127,6 +133,11 @@ async function pick(page, triggerLabel, optionName) {
       v.def.risk.stopLoss === "1.5x ATR(14)" &&
       v.def.risk.takeProfit === "2R" &&
       v.def.risk.riskPerTradePct === 0.75,
+    JSON.stringify(v.def.risk),
+  );
+  L.check(
+    "B9b stored: time stop after 12 bars and flat at the UTC day end, as typed fields",
+    v.def.risk.maxBarsInTrade === 12 && v.def.risk.flatAtUtcDayEnd === true,
     JSON.stringify(v.def.risk),
   );
   L.check("B10 exactly one confirmation", v.conf === 1);

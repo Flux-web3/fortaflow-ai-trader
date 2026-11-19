@@ -13,7 +13,21 @@ async function answerAll(page, log) {
     const block = q.locator("..");
     const prompt = (await block.locator("p").first().innerText()).trim();
     let action;
-    if (await block.getByRole("radiogroup").count()) {
+    if (/timeframe/i.test(prompt) && (await block.getByTestId("free-text-answer").count())) {
+      // AC-SB-13 in the browser: a contradictory answer is refused in place, then the
+      // trader's own words are accepted.
+      const words = block.getByTestId("free-text-answer");
+      await words.getByRole("textbox").fill("H1 or maybe the 4h");
+      await words.getByRole("button", { name: "Send" }).click();
+      const refusal = await words
+        .getByRole("alert")
+        .innerText()
+        .catch(() => "");
+      log.push({ prompt, action: `refused: ${refusal}` });
+      await words.getByRole("textbox").fill("the one hour chart");
+      await words.getByRole("button", { name: "Send" }).click();
+      action = "answered in words: the one hour chart";
+    } else if (await block.getByRole("radiogroup").count()) {
       const radios = block.getByRole("radio");
       const names = await radios.allInnerTexts();
       const pick =
@@ -87,6 +101,11 @@ async function answerAll(page, log) {
   L.check(
     "A6 answers recorded in the conversation",
     /\bYOU\b/i.test(body) && /BTC\/USD/.test(body),
+  );
+  L.check(
+    "A6b a contradictory free-text answer was refused with the reason, then words accepted",
+    answered.some((a) => /refused: .*H1 and H4/.test(a.action)) &&
+      /the one hour chart — read as: 1 hour/.test(body),
   );
 
   await page.getByLabel("Strategy name").fill("A — RSI rebound (text)");

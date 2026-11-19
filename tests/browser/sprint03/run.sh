@@ -20,5 +20,5 @@ echo "  node --experimental-strip-types $here/stack.mjs"
 echo "  VITE_SUPABASE_URL=http://127.0.0.1:54390 VITE_SUPABASE_ANON_KEY=\$(cat $here/anon.key) npx vite dev --host 127.0.0.1 --port 5179 --strictPort"
 read -r -p "Press Enter when all three are up… " _
 status=0
-for j in A B C D E F G; do node "$here/journey$j.cjs" || status=1; done
+for j in A B C D E F G H; do node "$here/journey$j.cjs" || status=1; done
 exit $status
