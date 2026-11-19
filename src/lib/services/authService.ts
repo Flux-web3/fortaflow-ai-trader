@@ -31,6 +31,22 @@ export interface AuthSession {
 export type OAuthProvider = "google";
 
 /**
+ * Whether the sign-in page should offer a provider's button at all.
+ *
+ * Hidden only when the project explicitly reports the provider as off — staging has no
+ * Google OAuth client, and a button that can only fail is worse than no button. Unknown
+ * (the settings call failed, or the key is absent) keeps the button: that diagnostic
+ * fails open by design (see getEnabledProviders), and signInWithProvider still checks
+ * again before leaving the app.
+ */
+export function isProviderOffered(
+  enabled: Readonly<Record<string, boolean>>,
+  provider: OAuthProvider,
+): boolean {
+  return enabled[provider] !== false;
+}
+
+/**
  * Signing up does not always produce a session. If the project requires email
  * confirmation the account exists but stays unusable until the emailed code is
  * entered, and there is no user to redirect yet — hence the email in this branch,

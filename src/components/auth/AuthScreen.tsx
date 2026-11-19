@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Bot, Eye, EyeOff, LineChart, Loader2, MailCheck, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import type { OAuthProvider } from "@/lib/services/authService";
-import { TooSoonError, formatWait } from "@/lib/services/authService";
+import { TooSoonError, formatWait, isProviderOffered } from "@/lib/services/authService";
+import { getEnabledProviders } from "@/lib/supabase/client";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 import { GoogleMark } from "@/components/brand/ProviderIcons";
 import { Button } from "@/components/ui/button";
@@ -110,6 +111,9 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [cooldown, setCooldown] = useState(0);
+  // Optimistic until the project's settings say otherwise, so production (where Google
+  // is on) never sees the button pop in late; staging hides it once it reports `false`.
+  const [googleOffered, setGoogleOffered] = useState(true);
 
   // One request at a time: a second sign-in racing the first can only produce a
   // confusing result, and an OAuth press is about to navigate away regardless.
@@ -120,6 +124,20 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
       navigate({ to: user.onboarded ? "/dashboard" : "/onboarding", replace: true });
     }
   }, [user, isLoading, navigate]);
+
+  useEffect(() => {
+    let live = true;
+    try {
+      void getEnabledProviders().then((enabled) => {
+        if (live) setGoogleOffered(isProviderOffered(enabled, "google"));
+      });
+    } catch {
+      // Supabase is not configured: sign-in surfaces that error itself.
+    }
+    return () => {
+      live = false;
+    };
+  }, []);
 
   // Counts the resend cooldown down to zero, one second per tick.
   useEffect(() => {
@@ -368,16 +386,20 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                 )}
               </p>
 
-              {/* The point of confirming, stated where it is relevant: from here
+              {googleOffered && (
+                <>
+                  {/* The point of confirming, stated where it is relevant: from here
                   on, Google works for this address without a password. */}
-              <div className="mt-7 flex items-start gap-3 rounded-lg border border-outline-variant bg-surface-container p-3.5">
-                <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-on-surface-variant" />
-                <p className="text-[12.5px] leading-relaxed text-on-surface-variant">
-                  Once confirmed, you can sign in either way — this password, or{" "}
-                  <span className="font-medium text-on-surface">Continue with Google</span> using
-                  the same address. Both reach the same account.
-                </p>
-              </div>
+                  <div className="mt-7 flex items-start gap-3 rounded-lg border border-outline-variant bg-surface-container p-3.5">
+                    <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-on-surface-variant" />
+                    <p className="text-[12.5px] leading-relaxed text-on-surface-variant">
+                      Once confirmed, you can sign in either way — this password, or{" "}
+                      <span className="font-medium text-on-surface">Continue with Google</span>{" "}
+                      using the same address. Both reach the same account.
+                    </p>
+                  </div>
+                </>
+              )}
 
               <p className="mt-7 text-center text-[13px] text-on-surface-variant">
                 Wrong address?{" "}
@@ -402,31 +424,35 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                   : "Start building structured, testable strategies."}
               </p>
 
-              {/* Full width because Google's own branding guidelines are written
+              {googleOffered && (
+                <>
+                  {/* Full width because Google's own branding guidelines are written
               around it, and "Continue with Google" beside its mark truncates in
               anything narrower than this column. */}
-              <div className="mt-7">
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className="w-full justify-center gap-3 border-outline-variant bg-surface-container-low text-[13.5px] font-semibold text-on-surface hover:bg-surface-container-high hover:text-on-surface"
-                  onClick={() => provider("google")}
-                  disabled={busy}
-                >
-                  {pending === "google" ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <GoogleMark className="h-[18px] w-[18px]" />
-                  )}
-                  Continue with Google
-                </Button>
-              </div>
+                  <div className="mt-7">
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      className="w-full justify-center gap-3 border-outline-variant bg-surface-container-low text-[13.5px] font-semibold text-on-surface hover:bg-surface-container-high hover:text-on-surface"
+                      onClick={() => provider("google")}
+                      disabled={busy}
+                    >
+                      {pending === "google" ? (
+                        <Loader2 className="animate-spin" />
+                      ) : (
+                        <GoogleMark className="h-[18px] w-[18px]" />
+                      )}
+                      Continue with Google
+                    </Button>
+                  </div>
 
-              <div className="my-7 flex items-center gap-3">
-                <span className="h-px flex-1 bg-outline-variant" />
-                <span className="label-caps text-on-surface-variant">or</span>
-                <span className="h-px flex-1 bg-outline-variant" />
-              </div>
+                  <div className="my-7 flex items-center gap-3">
+                    <span className="h-px flex-1 bg-outline-variant" />
+                    <span className="label-caps text-on-surface-variant">or</span>
+                    <span className="h-px flex-1 bg-outline-variant" />
+                  </div>
+                </>
+              )}
 
               <form onSubmit={submit} className="flex flex-col gap-4">
                 <div className="flex flex-col gap-2">

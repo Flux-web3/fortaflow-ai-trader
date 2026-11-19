@@ -1,0 +1,15 @@
+<!--
+  FortaFlow "Confirm signup" email. The app's sign-up screen asks for a 6-digit code and
+  verifies it with verifyOtp({ type: "email" }), so the code ({{ .Token }}) is the primary
+  content. The confirmation link is kept as a fallback; it lands on /auth/callback.
+  Hosted projects: paste this into Authentication > Emails > Confirm signup. Do NOT use
+  `supabase config push` to apply it: that would also push this repository's local-only
+  [auth] settings (for example enable_confirmations = false) to the hosted project.
+-->
+<h2>Confirm your FortaFlow account</h2>
+<p>Enter this code on the sign-up screen to confirm {{ .Email }}:</p>
+<p style="font-size: 28px; font-weight: 700; letter-spacing: 6px">{{ .Token }}</p>
+<p>The code expires in one hour. If you did not create a FortaFlow account, ignore this email.</p>
+<p style="font-size: 12px; color: #666">
+  Or confirm with this link instead: <a href="{{ .ConfirmationURL }}">confirm my email</a>
+</p>
