@@ -162,6 +162,10 @@ explained or fixed.
 
 ### 5. Application checks against staging
 
+**Owner-operated run:** see [phase0-staging-acceptance.md](./phase0-staging-acceptance.md)
+and `scripts/qa/run-staging-acceptance.sh`, which run the probe, the Storage suite and the
+browser harness from an authenticated workstation, with fixture reconciliation.
+
 The two harnesses below, against staging and a Preview deployment built against staging.
 Both must exit `0`. A `warn` in the browser report is read and recorded, not ignored.
 

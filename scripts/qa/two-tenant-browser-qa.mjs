@@ -85,6 +85,9 @@ Optional:
   QA_OTP_CODE_FILE            Where you paste the 6-digit code (default: <QA_OUT_DIR>/otp-code.txt).
   QA_OTP_WAIT_SECONDS         How long to wait for that file (default 300).
   QA_CONSOLE_ALLOW            Extra regex of console errors to tolerate.
+  QA_EDGE_FUNCTIONS           Comma list of Edge Functions deployed on staging (default: none,
+                              which is staging's state). Steps that need a missing one are
+                              reported as "blocked", never as acceptance.
   QA_SELF_TEST=1              Harness self-test against a local dev server and a fake Supabase.
   QA_LOCAL_APP=1              Run against a LOCAL build of this checkout (PREVIEW_URL=http://localhost:…)
                               wired to staging. Reported as a local build, never as Preview evidence.
@@ -1640,7 +1643,49 @@ function evaluateConsole() {
   return { hydration, unexpected, known: [...known] };
 }
 
+/**
+ * Steps whose workflow needs an Edge Function. While staging has none deployed, their
+ * outcome says nothing about the workflow: a pass may only mean an error state rendered,
+ * and a failure may only mean the function is missing. They are reported as "blocked",
+ * with the raw outcome kept in `detail.rawStatus`, and never count towards acceptance.
+ */
+const EDGE_DEPENDENCIES = {
+  "backtest-submit": ["market-data"],
+  "accounts-connect-search": ["integrations"],
+  "accounts-oauth-errors": ["integrations"],
+};
+const DEPLOYED_FUNCTIONS = new Set(
+  (env.QA_EDGE_FUNCTIONS ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean),
+);
+
+function classifyEdgeDependentSteps() {
+  const blocked = [];
+  for (const entry of report.steps) {
+    const needs = EDGE_DEPENDENCIES[entry.id];
+    if (!needs) continue;
+    const missing = needs.filter((name) => !DEPLOYED_FUNCTIONS.has(name));
+    if (missing.length === 0 || entry.status === "blocked") continue;
+    entry.detail.rawStatus = entry.status;
+    entry.status = "blocked";
+    entry.notes.push(
+      `Needs Edge Function(s) ${missing.join(", ")}, not deployed on staging: not acceptance evidence.`,
+    );
+    blocked.push({ id: entry.id, needs: missing, rawStatus: entry.detail.rawStatus });
+  }
+  report.edgeFunctionGate = {
+    deployedOnStaging: [...DEPLOYED_FUNCTIONS],
+    blockedByMissingFunctions: blocked,
+    testableNow: report.steps
+      .filter((entry) => entry.status !== "blocked")
+      .map((entry) => entry.id),
+  };
+}
+
 function writeReport() {
+  classifyEdgeDependentSteps();
   report.finishedAt = new Date().toISOString();
   const counts = {};
   for (const entry of report.steps) counts[entry.status] = (counts[entry.status] ?? 0) + 1;
