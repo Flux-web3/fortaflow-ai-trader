@@ -121,9 +121,17 @@ insert into public.strategy_versions (id, strategy_id, user_id, version, definit
 -- Since 0022 an API-role backtest needs a confirmed version. Every seeded version is
 -- confirmed here, as the owner, so this suite keeps testing what it tests; the
 -- confirmation rules themselves are tests/sql/version_confirmation.sql.
-insert into public.strategy_version_confirmations (strategy_version_id, user_id, definition_md5)
-select v.id, v.user_id, md5(v.definition::text) from public.strategy_versions v
-where not exists (select 1 from public.strategy_version_confirmations c where c.strategy_version_id = v.id);
+-- Conditional, so the suite also runs on a database at 0021 (the staging runner's level).
+do $$
+begin
+  if to_regclass('public.strategy_version_confirmations') is not null then
+    insert into public.strategy_version_confirmations (strategy_version_id, user_id, definition_md5)
+    select v.id, v.user_id, md5(v.definition::text) from public.strategy_versions v
+    where not exists (
+      select 1 from public.strategy_version_confirmations c where c.strategy_version_id = v.id
+    );
+  end if;
+end $$;
 
 -- Operators may seed any state (G): R4 and RB are born complete.
 insert into public.backtests
