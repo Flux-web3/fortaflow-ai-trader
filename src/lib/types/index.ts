@@ -146,6 +146,24 @@ export interface StrategyVersion {
    * trader has no reason to doubt it.
    */
   definitionSource?: DefinitionSource;
+  /** The version row's id. Present on reads that select it (strategyService.get). */
+  id?: string;
+  /**
+   * How this version was authored (migration 0022): mode, interpreter, the trader's
+   * original text, the clarification conversation and attachment provenance. Kept as
+   * stored; its shape is src/lib/strategy/draft.ts AuthoringRecord.
+   */
+  authoring?: Record<string, unknown>;
+  /**
+   * Present only when the trader explicitly confirmed this exact version. A version
+   * without it is saved but unconfirmed, and cannot be backtested.
+   */
+  confirmation?: {
+    id: string;
+    confirmedAt: string;
+    definitionMd5: string;
+    dispositions: { kind: string; subject: string; disposition: string }[];
+  };
 }
 
 export interface Strategy {

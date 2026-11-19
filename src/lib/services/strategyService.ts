@@ -1,5 +1,6 @@
 import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
+import type { Disposition } from "@/lib/strategy/confirmation";
 import {
   STRATEGY_COLUMNS,
   STRATEGY_VERSION_COLUMNS,
@@ -57,22 +58,32 @@ const FIRST_VERSION = "1.0";
  * that array silently changed what a new draft looked like. Stated outright
  * instead, so the defaults survive the mock catalogue being deleted.
  */
+/*
+ * Sprint 03: these no longer invent trading rules. They used to give every new strategy a
+ * London-only session filter, a 3% daily loss stop, a "3R fixed target", a structural
+ * stop and 1% risk — and the backtest engine reads sessions, maxDailyLossPct, stopLoss
+ * and takeProfit, so every run of a builder strategy silently tested rules the trader
+ * never stated. Empty / zero now means "not stated": the engine applies its own documented
+ * default for a missing stop or target and says so in the run's notes; a 0 risk or daily
+ * limit means "not declared". `timeframe` stays only because the column is not null:
+ * the builder always passes an explicitly chosen (or explicitly accepted) timeframe.
+ */
 const draftDefaults = {
   description: "",
-  market: "Forex",
-  instruments: ["EUR/USD"],
+  market: "",
+  instruments: [] as string[],
   timeframe: "H1",
-  sessions: ["London"],
+  sessions: [] as Strategy["sessions"],
   entryConditions: [] as StrategyCondition[],
   exitConditions: [] as StrategyCondition[],
   actions: [] as StrategyAction[],
   risk: {
-    riskPerTradePct: 1,
+    riskPerTradePct: 0,
     maxConcurrentPositions: 1,
-    maxDailyLossPct: 3,
-    stopLoss: "Structure-based stop below the entry candle",
-    takeProfit: "3R fixed target",
-    positionSizing: "Fixed fractional — 1% of equity per trade",
+    maxDailyLossPct: 0,
+    stopLoss: "",
+    takeProfit: "",
+    positionSizing: "",
   } satisfies RiskRules,
   stats: { trades: 0, winRate: 0, profitFactor: 0, netReturnPct: 0, expectancyR: 0 },
 } satisfies Partial<Strategy>;
@@ -104,8 +115,9 @@ async function insertVersionRow(
   // migration exists to stop. Enforcing it here means a new caller cannot
   // reintroduce it by forgetting a field.
   version: StrategyVersion & { definition: StrategyDefinition },
-): Promise<void> {
-  const { error } = await getSupabase()
+  authoring?: Record<string, unknown>,
+): Promise<string> {
+  const { data, error } = await getSupabase()
     .from("strategy_versions")
     .insert({
       strategy_id: strategyId,
@@ -119,8 +131,12 @@ async function insertVersionRow(
       // A first version written at the same moment as the strategy itself, so this
       // is the real thing and not a later reconstruction.
       definition_source: "snapshot",
-    });
+      ...(authoring ? { authoring } : {}),
+    })
+    .select("id")
+    .single();
   if (error) fail("record the version history", error);
+  return (data as { id: string }).id;
 }
 
 export const strategyService = {
@@ -185,7 +201,15 @@ export const strategyService = {
     return toStrategy(row, versions);
   },
 
-  async create(input: Partial<Strategy> & { name: string }): Promise<Strategy> {
+  /**
+   * Save a new strategy and its first version, UNCONFIRMED. Saving never confirms: the
+   * caller confirms separately (confirmVersion) after the trader's explicit review, so a
+   * failed confirmation leaves an honest saved-but-unconfirmed draft behind.
+   */
+  async create(
+    input: Partial<Strategy> & { name: string },
+    options: { changeSummary?: string; authoring?: Record<string, unknown> } = {},
+  ): Promise<Strategy> {
     const userId = await requireUserId();
     const createdAt = nowIso();
 
@@ -225,12 +249,46 @@ export const strategyService = {
       // this change keep the old wording, deliberately — version history records what
       // it recorded, and rewriting a past entry to read better is the opposite of the
       // point of having one.
-      changeSummary: "Created with the Strategy Builder",
+      changeSummary: options.changeSummary ?? "Created with the Strategy Builder",
       definition: toStrategyDefinition(row),
       definitionSource: "snapshot",
     };
-    await insertVersionRow(row.id, userId, version);
-    return toStrategy(row, [version]);
+    const versionId = await insertVersionRow(row.id, userId, version, options.authoring);
+    return toStrategy(row, [{ ...version, id: versionId }]);
+  },
+
+  /**
+   * Record the trader's explicit confirmation of one exact version (migration 0022).
+   *
+   * `reviewedDefinition` is the definition that was on the trader's screen; the database
+   * refuses if it is not the one stored for this version (a stale screen), and refuses a
+   * version the caller does not own. Idempotent: confirming twice returns the original.
+   */
+  async confirmVersion(
+    versionId: string,
+    reviewedDefinition: StrategyDefinition,
+    dispositions: Disposition[],
+  ): Promise<NonNullable<StrategyVersion["confirmation"]>> {
+    const { data, error } = await getSupabase()
+      .rpc("confirm_strategy_version", {
+        p_version_id: versionId,
+        p_reviewed_definition: reviewedDefinition,
+        p_dispositions: dispositions,
+      })
+      .single();
+    if (error) fail("confirm this version", error);
+    const row = data as {
+      id: string;
+      confirmed_at: string;
+      definition_md5: string;
+      dispositions: Disposition[] | null;
+    };
+    return {
+      id: row.id,
+      confirmedAt: row.confirmed_at,
+      definitionMd5: row.definition_md5,
+      dispositions: row.dispositions ?? [],
+    };
   },
 
   /**
