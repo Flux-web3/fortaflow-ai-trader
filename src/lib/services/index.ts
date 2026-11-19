@@ -216,7 +216,7 @@ export const aiService = {
     // word; `rules.ts` resolves any period, so passing the real one through is safe.
     const rsiPeriod = input.match(/\brsi\s*\(?\s*(\d{1,3})\s*\)?/i);
     const rsiThreshold = input.match(
-      /\brsi\b[^.!?]{0,40}?(above|over|greater than|below|under|less than|>|<)\s*(\d{1,3})/i,
+      /\brsi\b[^.!?]{0,40}?(crosses above|crosses over|crosses below|crosses under|above|over|greater than|below|under|less than|>|<)\s*(\d{1,3})/i,
     );
     if (rsiThreshold) {
       // Direction from the operator this rule actually used, not from a search of the
@@ -229,7 +229,15 @@ export const aiService = {
         id: "p3",
         category: "indicator",
         subject: `RSI(${period})`,
-        operator: /below|under|less than|</.test(comparator) ? "below" : "above",
+        // A cross is a different rule from a level: "crosses above 30" fires on the one bar
+        // RSI moves through 30, "above 30" on every bar it stays there. The compiler has both.
+        operator: /^crosses/.test(comparator)
+          ? /below|under/.test(comparator)
+            ? "crosses_below"
+            : "crosses_above"
+          : /below|under|less than|</.test(comparator)
+            ? "below"
+            : "above",
         value: rsiThreshold[2]!,
         join: "AND",
       });

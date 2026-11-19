@@ -122,7 +122,9 @@ function StrategyDetail() {
     refetch: refetchDna,
   } = useQuery({
     queryKey: ["strategy-dna", strategyId],
-    queryFn: () => dnaService.summary(strategyId),
+    // React Query treats `undefined` as an error, and `summary` returns undefined for a
+    // strategy that has never been run — every newly built strategy. Null is "no DNA yet".
+    queryFn: async () => (await dnaService.summary(strategyId)) ?? null,
   });
   const {
     data: backtests,

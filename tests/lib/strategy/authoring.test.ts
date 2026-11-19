@@ -349,3 +349,26 @@ describe("stored version → review (the strategy page's confirmation)", () => {
     expect(draftFromDefinition(stored).risk.riskPerTradePct).toBeNull();
   });
 });
+
+describe("defects found by the browser journeys", () => {
+  test("'RSI crosses above 30' is a cross, not a level, and nothing is dropped", async () => {
+    const draft = await parse("I go long when RSI(14) crosses above 30.");
+    const rsi = draft.entryConditions.find((c) => c.subject === "RSI(14)");
+    expect(rsi?.operator).toBe("crosses_above");
+    expect(
+      reviewFor(draft).some((i) => i.kind === "dropped-phrase" && i.subject === "crosses"),
+    ).toBe(false);
+    const below = await parse("Short when RSI(14) crosses below 70.");
+    expect(below.entryConditions.find((c) => c.subject === "RSI(14)")?.operator).toBe(
+      "crosses_below",
+    );
+  });
+
+  test("the placeholder instrument never becomes a rule that contradicts the chosen one", async () => {
+    let draft = await parse("I go long when RSI(14) is above 60.");
+    expect(draft.entryConditions.some((c) => c.category === "instrument")).toBe(false);
+    draft = setInstrument(draft, "BTC/USD");
+    const subjects = reviewFor(draft).map((i) => i.subject);
+    expect(subjects.some((s) => /EUR\/USD/.test(s))).toBe(false);
+  });
+});

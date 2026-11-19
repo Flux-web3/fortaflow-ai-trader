@@ -216,7 +216,10 @@ export function fromParsed(
   const append = (existing: StrategyCondition[], incoming: StrategyCondition[]) => [
     ...existing,
     ...incoming
-      .filter((c) => !(keepInstrument && c.category === "instrument"))
+      // The instrument is a field of the strategy, not a rule: a parser's "Instrument equals
+      // X" condition only duplicates it, and once the trader picks another instrument it
+      // would contradict it (and be reported as an untestable rule). It is never kept.
+      .filter((c) => c.category !== "instrument")
       .filter((c) => !existing.some((e) => sameRule(e, c)))
       .map((c, i) => ({ ...c, id: existing.length ? `${c.id}-t${i}` : c.id })),
   ];
