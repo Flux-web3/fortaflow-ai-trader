@@ -17,7 +17,11 @@
  * This module never invents a number. Every value it writes came from an answer.
  */
 import type { Session, Timeframe } from "../types";
-import { INSTRUMENT_SUPPORT } from "../markets/support";
+import {
+  INSTRUMENT_SUPPORT,
+  instrumentsNamedIn,
+  unsupportedInstrumentMentions,
+} from "../markets/support";
 import type { DispositionValue } from "./confirmation";
 import {
   noteConversation,
@@ -447,6 +451,200 @@ export function applyAnswer(
     draft,
     answered: { ...state.answered, [question.key]: answer },
     presetDispositions: presets,
+  };
+}
+
+/* ------------------------------------------------------------------ free-text answers
+ * AC-SB-13. Any validator question can be answered in the trader's own words. The words are
+ * read deterministically into the same structured Answer the controls produce — no model,
+ * no guessing. An answer that names two different values, or none, is refused with the
+ * reason and the question stays open; the attempt is kept in the conversation either way.
+ */
+
+const UNKNOWN_WORDS =
+  /\b(?:i\s*(?:do\s*not|don'?t|dont)\s*know|not\s+sure|no\s+idea|unsure|i'?m\s+not\s+sure|dunno)\b/i;
+const EXCLUDE_WORDS = /\b(?:leave (?:it )?out|exclude|not part|ignore it|drop it|don'?t test)\b/i;
+const KEEP_WORDS = /\b(?:keep (?:it)?|untested|leave it in)\b/i;
+
+const TIMEFRAME_WORDS: [Timeframe, RegExp][] = [
+  ["M1", /\b(?:m1|1\s*m|1\s*-?\s*min(?:ute)?s?)\b/i],
+  ["M5", /\b(?:m5|5\s*m|5\s*-?\s*min(?:ute)?s?)\b/i],
+  ["M15", /\b(?:m15|15\s*m|15\s*-?\s*min(?:ute)?s?)\b/i],
+  ["M30", /\b(?:m30|30\s*m|30\s*-?\s*min(?:ute)?s?)\b/i],
+  ["H1", /\b(?:h1|1\s*h|1\s*-?\s*h(?:ou)?r|one\s+hour|hourly|60\s*-?\s*min(?:ute)?s?)\b/i],
+  ["H4", /\b(?:h4|4\s*h|4\s*-?\s*h(?:ou)?rs?|four\s+hours?)\b/i],
+  ["D1", /\b(?:d1|1\s*d|daily|1\s*-?\s*day|day\s+chart)\b/i],
+  ["W1", /\b(?:w1|1\s*w|weekly|1\s*-?\s*week)\b/i],
+];
+
+function distinct<T>(xs: T[]): T[] {
+  return [...new Set(xs)];
+}
+
+function readDistance(
+  text: string,
+  kind: "stop" | "target",
+): { answer: Answer } | { refused: string } | null {
+  const found: Answer[] = [];
+  const atr = /(\d+(?:\.\d+)?)\s*(?:x|×|times)?\s*atr/i.exec(text);
+  const pips = /(\d+(?:\.\d+)?)\s*pips?\b/i.exec(text);
+  const pct = /(\d+(?:\.\d+)?)\s*%/.exec(text);
+  const r =
+    /(\d+(?:\.\d+)?)\s*(?:r\b|rr\b|x\s*risk|times\s+(?:my\s+)?risk)|1\s*:\s*(\d+(?:\.\d+)?)/i.exec(
+      text,
+    );
+  if (kind === "stop" && atr) found.push({ type: "number", value: Number(atr[1]), unit: "atr" });
+  if (pips) found.push({ type: "number", value: Number(pips[1]), unit: "pips" });
+  if (pct) found.push({ type: "number", value: Number(pct[1]), unit: "percent" });
+  if (kind === "target" && r)
+    found.push({ type: "number", value: Number(r[1] ?? r[2]), unit: "r" });
+  if (kind === "stop" && /\bswing\b/i.test(text)) found.push({ type: "swing" });
+  if (found.length > 1) {
+    return {
+      refused: `Your answer gives more than one ${kind === "stop" ? "stop" : "target"} (${found
+        .map((a) => (kind === "stop" ? stopText(a) : targetText(a)))
+        .join(" and ")}). Which one is it?`,
+    };
+  }
+  const only = found[0];
+  if (!only) return null;
+  if (only.type === "number" && !(only.value > 0))
+    return { refused: "The distance must be greater than zero." };
+  return { answer: only };
+}
+
+/** Reads the trader's own words for a question into a structured answer, or refuses. */
+export function readFreeText(
+  question: Question,
+  raw: string,
+): { answer: Answer } | { refused: string } {
+  const text = raw.trim();
+  if (!text) return { refused: "Write an answer first." };
+  if (UNKNOWN_WORDS.test(text)) return { answer: { type: "unknown" } };
+
+  const pickFrom = (values: string[], what: string): { answer: Answer } | { refused: string } => {
+    const offered = new Set((question.choices ?? []).map((c) => c.value));
+    const usable = offered.size ? values.filter((v) => offered.has(v)) : values;
+    if (usable.length === 1) return { answer: { type: "choice", value: usable[0]! } };
+    if (usable.length > 1)
+      return { refused: `Your answer names ${usable.join(" and ")}. Which ${what} is it?` };
+    const unsupported = unsupportedInstrumentMentions(text)[0];
+    if (what === "instrument" && unsupported) {
+      return {
+        refused: `${unsupported.phrase} (${unsupported.label}) is not something FortaFlow can backtest. Choose a supported instrument.`,
+      };
+    }
+    return {
+      refused: `No ${what} FortaFlow supports was found in your answer. Name it, or choose one above.`,
+    };
+  };
+  const timeframes = () =>
+    distinct(TIMEFRAME_WORDS.filter(([, re]) => re.test(text)).map(([tf]) => tf));
+
+  switch (question.kind) {
+    case "instrument":
+    case "conflict":
+      return pickFrom(distinct(instrumentsNamedIn(text)), "instrument");
+    case "timeframe":
+      return pickFrom(timeframes(), "timeframe");
+    case "source-conflict":
+      return question.subject === "instrument"
+        ? pickFrom(distinct(instrumentsNamedIn(text)), "instrument")
+        : pickFrom(timeframes(), "timeframe");
+    case "stop":
+    case "target": {
+      const read = readDistance(text, question.kind);
+      return (
+        read ?? {
+          refused:
+            question.kind === "stop"
+              ? "No stop distance was found. Say it as, for example, '1.5x ATR', '20 pips', '1%' or 'beyond the swing'."
+              : "No target was found. Say it as, for example, '2R', '1:3', '30 pips' or '1%'.",
+        }
+      );
+    }
+    case "sessions": {
+      const named = SESSION_CHOICES.filter(
+        (c) =>
+          new RegExp(`\\b${c.label.replace(/\s+/g, "\\s+")}\\b`, "i").test(text) ||
+          (c.value === "New York" && /\bny\b/i.test(text)) ||
+          (c.value === "Asia" && /\basian\b/i.test(text)),
+      ).map((c) => c.value);
+      return named.length
+        ? { answer: { type: "choices", values: named } }
+        : { refused: "No session was found. Name Asia, London, New York or Sydney." };
+    }
+    case "threshold":
+    case "define-term":
+      // Never turned into a rule: an explicit exclusion, an explicit keep, or the trader's
+      // definition recorded as their words (kept, untested).
+      if (EXCLUDE_WORDS.test(text)) return { answer: { type: "exclude" } };
+      if (KEEP_WORDS.test(text) && text.split(/\s+/).length <= 6)
+        return { answer: { type: "keep-untested" } };
+      return { answer: { type: "text", value: text } };
+    case "open":
+      return { answer: { type: "text", value: text } };
+  }
+}
+
+/**
+ * Answers a question in the trader's own words. On a refusal the question stays open and the
+ * attempt (their words and the reason) is kept in the conversation; on success the answer is
+ * applied exactly as the structured control would apply it, with their words kept beside
+ * how they were read.
+ */
+export function answerInWords(
+  state: InterviewState,
+  question: Question,
+  raw: string,
+): { state: InterviewState; refused: string | null } {
+  const text = raw.trim().slice(0, 1000);
+  const read = readFreeText(question, text);
+  if ("refused" in read) {
+    let draft = state.draft;
+    if (
+      !draft.authoring.conversation.some(
+        (e) => e.questionKey === question.key && e.kind === "question",
+      )
+    ) {
+      draft = noteConversation(draft, {
+        role: "fortaflow",
+        kind: "question",
+        text: question.prompt,
+        questionKey: question.key,
+        source: question.source,
+      });
+    }
+    if (text)
+      draft = noteConversation(draft, {
+        role: "trader",
+        kind: "answer",
+        text,
+        questionKey: question.key,
+      });
+    draft = noteConversation(draft, {
+      role: "fortaflow",
+      kind: "note",
+      text: read.refused,
+      questionKey: question.key,
+    });
+    return { state: { ...state, draft }, refused: read.refused };
+  }
+  const next = applyAnswer(state, question, read.answer);
+  const conversation = [...next.draft.authoring.conversation];
+  const last = conversation[conversation.length - 1];
+  if (last && last.role === "trader") {
+    conversation[conversation.length - 1] = {
+      ...last,
+      text: read.answer.type === "text" ? text : `${text} — read as: ${last.text}`,
+    };
+  }
+  return {
+    state: {
+      ...next,
+      draft: { ...next.draft, authoring: { ...next.draft.authoring, conversation } },
+    },
+    refused: null,
   };
 }
 

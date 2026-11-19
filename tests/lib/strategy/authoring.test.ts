@@ -27,6 +27,7 @@ import {
   type StrategyDraft,
 } from "../../../src/lib/strategy/draft.ts";
 import {
+  answerInWords,
   applyAnswer,
   openQuestions,
   readyForReview,
@@ -504,5 +505,119 @@ describe("AC-SB-03: time-based exits are typed; day and clock rules are visible,
       risk: { ...emptyDraft("guided").risk, maxBarsInTrade: 0 },
     };
     expect(reviewFor(d).some((i) => i.kind === "invalid-time-stop" && i.blocking)).toBe(true);
+  });
+});
+
+describe("AC-SB-13: answering in the trader's own words", () => {
+  const TEXT = "I go long when RSI(14) crosses above 30 on strong momentum.";
+  const q = (state: ReturnType<typeof startInterview>, kind: string) => {
+    const found = openQuestions(state).find((x) => x.kind === kind);
+    if (!found) throw new Error(`no ${kind} question`);
+    return found;
+  };
+
+  test("complete answers update the same draft and keep the trader's words", async () => {
+    let state = startInterview(await parse(TEXT));
+    let r = answerInWords(state, q(state, "instrument"), "I only trade bitcoin, BTC/USD");
+    expect(r.refused).toBeNull();
+    state = r.state;
+    expect(state.draft.instruments).toEqual(["BTC/USD"]);
+    r = answerInWords(state, q(state, "timeframe"), "the 4 hour chart");
+    state = r.state;
+    expect(state.draft.timeframe).toBe("H4");
+    r = answerInWords(state, q(state, "target"), "about 1:3");
+    state = r.state;
+    expect(state.draft.risk.takeProfit).toBe("3R");
+    const words = state.draft.authoring.conversation
+      .filter((e) => e.role === "trader")
+      .map((e) => e.text);
+    expect(
+      words.some((w) => w.startsWith("I only trade bitcoin") && w.includes("read as: BTC/USD")),
+    ).toBe(true);
+    expect(words.some((w) => w.startsWith("the 4 hour chart"))).toBe(true);
+    // The original description and the earlier answers are all still there.
+    expect(state.draft.authoring.originalText).toBe(TEXT);
+    expect(state.draft.description).toBe(TEXT);
+    expect(
+      openQuestions(state).some((x) => x.kind === "instrument" || x.kind === "timeframe"),
+    ).toBe(false);
+  });
+
+  test("a contradictory answer is refused with the reason and the question stays open", async () => {
+    const state = startInterview(await parse(TEXT));
+    const before = state.draft.timeframe;
+    const r = answerInWords(state, q(state, "timeframe"), "H1 or maybe the 4h");
+    expect(r.refused).toMatch(/H1 and H4/);
+    expect(r.state.draft.timeframe).toBe(before);
+    expect(openQuestions(r.state).some((x) => x.kind === "timeframe")).toBe(true);
+    // The attempt is history, not lost.
+    expect(r.state.draft.authoring.conversation.some((e) => e.text === "H1 or maybe the 4h")).toBe(
+      true,
+    );
+    expect(
+      r.state.draft.authoring.conversation.some(
+        (e) => e.kind === "note" && /Which timeframe/.test(e.text),
+      ),
+    ).toBe(true);
+  });
+
+  test("an ambiguous answer (nothing recognisable) is refused, never guessed", async () => {
+    const state = startInterview(await parse(TEXT));
+    const r = answerInWords(state, q(state, "stop"), "somewhere sensible");
+    expect(r.refused).toMatch(/No stop distance/);
+    expect(r.state.draft.risk.stopLoss).toBe("");
+    const t = answerInWords(state, q(state, "stop"), "20 pips or 1.5x ATR");
+    expect(t.refused).toMatch(/more than one stop/);
+  });
+
+  test("'I don't know' in words is the same as the button: consequence stated, nothing invented", async () => {
+    const state = startInterview(await parse(TEXT));
+    const r = answerInWords(state, q(state, "target"), "honestly I don't know yet");
+    expect(r.refused).toBeNull();
+    expect(r.state.draft.risk.takeProfit).toBe("");
+    expect(openQuestions(r.state).some((x) => x.kind === "target")).toBe(false);
+  });
+
+  test("an unsupported instrument named in words is refused with why", async () => {
+    const state = startInterview(await parse(TEXT));
+    const r = answerInWords(state, q(state, "instrument"), "Apple stock");
+    expect(r.refused).not.toBeNull();
+    expect(r.state.draft.instruments).toEqual(state.draft.instruments);
+  });
+
+  test("a subjective term defined in words is recorded as the trader's, kept untested, not turned into a rule", async () => {
+    const state = startInterview(await parse(TEXT));
+    const term = openQuestions(state).find(
+      (x) => x.kind === "define-term" && /strong/i.test(x.prompt),
+    );
+    expect(term).toBeDefined();
+    const rules = state.draft.entryConditions.length;
+    const r = answerInWords(state, term!, "RSI rising for three bars in a row");
+    expect(r.refused).toBeNull();
+    expect(r.state.draft.entryConditions.length).toBe(rules);
+    expect(Object.values(r.state.presetDispositions)).toContain("acknowledged-limitation");
+    expect(
+      r.state.draft.authoring.conversation.some(
+        (e) => e.text === "RSI rising for three bars in a row",
+      ),
+    ).toBe(true);
+  });
+
+  test("retry after a refusal, then a later re-edit, keeps the full history", async () => {
+    let state = startInterview(await parse(TEXT));
+    const first = answerInWords(state, q(state, "instrument"), "the usual one");
+    expect(first.refused).not.toBeNull();
+    state = first.state;
+    const second = answerInWords(state, q(state, "instrument"), "ETH");
+    expect(second.refused).toBeNull();
+    state = second.state;
+    expect(state.draft.instruments).toEqual(["ETH/USD"]);
+    // Re-edit later in the blocks: the draft changes, the conversation keeps both attempts.
+    const edited = setInstrument(state.draft, "BTC/USD");
+    expect(edited.instruments).toEqual(["BTC/USD"]);
+    const said = edited.authoring.conversation.map((e) => e.text);
+    expect(said.some((t) => t === "the usual one")).toBe(true);
+    expect(said.some((t) => t.startsWith("ETH"))).toBe(true);
+    expect(edited.authoring.originalText).toBe(TEXT);
   });
 });

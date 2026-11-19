@@ -28,6 +28,7 @@ import {
   type StrategyDraft,
 } from "@/lib/strategy/draft";
 import {
+  answerInWords,
   applyAnswer,
   modelQuestionsFrom,
   openQuestions,
@@ -48,6 +49,57 @@ import {
  * fill a gap; an attachment is never described as read unless it was.
  */
 const TOPICS: Question["topic"][] = ["Market", "Entry", "Exit", "Risk"];
+
+/**
+ * AC-SB-13: answer any question in your own words. Read deterministically into the same
+ * structured answer as the controls above; a refusal says why and keeps the question open.
+ */
+function FreeTextAnswer({
+  question,
+  onSend,
+}: {
+  question: Question;
+  onSend: (text: string) => string | null;
+}) {
+  const id = useId();
+  const [text, setText] = useState("");
+  const [refused, setRefused] = useState<string | null>(null);
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="free-text-answer">
+      <Label htmlFor={`${id}-words`} className="text-[12px] text-on-surface-variant">
+        Or answer in your own words
+      </Label>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Textarea
+          id={`${id}-words`}
+          rows={1}
+          maxLength={1000}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          aria-describedby={refused ? `${id}-refused` : undefined}
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          className="self-start"
+          disabled={!text.trim()}
+          onClick={() => {
+            const reason = onSend(text);
+            setRefused(reason);
+            if (!reason) setText("");
+          }}
+        >
+          <Send className="h-3.5 w-3.5" /> Send
+        </Button>
+      </div>
+      {refused ? (
+        <p id={`${id}-refused`} role="alert" className="text-[12.5px] text-destructive">
+          {refused}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 function AnswerControls({
   question,
@@ -598,6 +650,16 @@ export function StrategyConversation({
                       onAnswer={(answer) => onState(applyAnswer(state, q, answer))}
                       onBuildAsBlock={() => onSwitchToBlocks("entry")}
                     />
+                    {q.kind === "open" ? null : (
+                      <FreeTextAnswer
+                        question={q}
+                        onSend={(text) => {
+                          const result = answerInWords(state, q, text);
+                          onState(result.state);
+                          return result.refused;
+                        }}
+                      />
+                    )}
                   </div>
                 ))}
             </fieldset>
