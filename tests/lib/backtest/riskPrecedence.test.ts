@@ -60,4 +60,10 @@ describe("resolveRisk", () => {
     expect(b.value).toBe(1.5);
     expect(resolveRisk({ override: null, strategyRisk: 0.75 }).value).toBe(0.75);
   });
+
+  test("while the profile is loading, the placeholder says so rather than 'nothing is set'", () => {
+    const r = resolveRisk({ override: null, profilePending: true });
+    expect(r.source).toBe("fallback");
+    expect(r.explanation).toMatch(/loads/);
+  });
 });

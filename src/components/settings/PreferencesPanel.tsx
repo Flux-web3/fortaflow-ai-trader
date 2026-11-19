@@ -126,7 +126,10 @@ function PreferencesForm({ saved }: { saved: TradingPreferences }) {
   const knownChosen = MARKET_INTEREST_OPTIONS.filter((m) => markets.includes(m));
 
   return (
+    // noValidate: the form validates risk itself and says why in words. Native constraint
+    // validation would also block submit on a step mismatch the trader cannot see.
     <form
+      noValidate
       className="mt-5 flex flex-col gap-6"
       data-testid="preferences-form"
       onSubmit={(event) => {
@@ -202,7 +205,8 @@ function PreferencesForm({ saved }: { saved: TradingPreferences }) {
           inputMode="decimal"
           min="0.01"
           max="100"
-          step="0.1"
+          // "any", not 0.1: with min 0.01 a 0.1 step makes 0.5 and 1.5 invalid to the browser.
+          step="any"
           className="h-11 w-full sm:h-10 sm:w-32"
           value={risk}
           disabled={save.isPending}

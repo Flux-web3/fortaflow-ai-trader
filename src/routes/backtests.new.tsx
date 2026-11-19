@@ -119,7 +119,7 @@ function NewBacktest() {
    * therefore left at the form default when nobody has set a balance, and the hint under the
    * field only appears when the number really did come from the profile.
    */
-  const { data: profileDefaults } = useQuery({
+  const { data: profileDefaults, isPending: profilePending } = useQuery({
     queryKey: ["backtest-form-defaults"],
     queryFn: async () => {
       // Strict read: a failed read is "no profile risk", never a default dressed up as one.
@@ -174,6 +174,7 @@ function NewBacktest() {
     strategyRisk: selectedStrategy?.risk.riskPerTradePct ?? null,
     ...(selectedStrategy ? { strategyName: selectedStrategy.name } : {}),
     profileRisk: profileDefaults?.riskPct ?? null,
+    profilePending,
   });
   const riskPerTradePct = risk.display;
   const riskSource = risk.explanation;

@@ -35,6 +35,8 @@ export function resolveRisk(input: {
   strategyRisk?: number | null;
   strategyName?: string;
   profileRisk?: number | null;
+  /** The profile read has not answered yet: the placeholder must not claim nothing is set. */
+  profilePending?: boolean;
 }): RiskResolution {
   if (input.override !== null) {
     const n = Number(input.override);
@@ -65,6 +67,8 @@ export function resolveRisk(input: {
     value: RISK_FORM_FALLBACK,
     display: String(RISK_FORM_FALLBACK),
     source: "fallback",
-    explanation: "A placeholder: no strategy or profile risk is set. Change it to your own.",
+    explanation: input.profilePending
+      ? "A placeholder while your default risk loads. Anything you type is kept."
+      : "A placeholder: no strategy or profile risk is set. Change it to your own.",
   };
 }
