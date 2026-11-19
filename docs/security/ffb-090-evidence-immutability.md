@@ -47,9 +47,11 @@ says so before fetching any data and tells the trader to save the strategy once.
 
 The database is the authority, whatever client or key is used:
 
-- **strategy_versions: append-only.** API roles keep SELECT and INSERT; UPDATE and DELETE
-  are revoked. A trigger refuses UPDATE for every role, the owner and `service_role`
-  included. Rows are still removed with their strategy or user, by FK cascade.
+- **strategy_versions: append-only, cascade-only removal.** API roles keep SELECT and
+  INSERT; UPDATE, DELETE and TRUNCATE are revoked. For every role, the owner and
+  `service_role` included, triggers refuse UPDATE, refuse a DELETE while the version's
+  strategy and user still exist, and refuse TRUNCATE. Rows go away only through the FK
+  cascade from deleting the strategy or the user.
 - **backtests: a lifecycle.**
   - API roles may UPDATE only `status` (a column grant).
   - The trigger allows only `running → complete | failed`.
@@ -59,9 +61,15 @@ The database is the authority, whatever client or key is used:
     changed), not trusted.
   - A new API-role run must be `running` and must name its exact version row: same
     strategy, same label.
-- **backtest_trades: written once.** API roles keep SELECT and INSERT; UPDATE and DELETE
-  are revoked. No role may update a trade, and no role may add a trade to a finalized
-  run.
+- **backtest_trades: written once, cascade-only removal.** API roles keep SELECT and
+  INSERT; UPDATE, DELETE and TRUNCATE are revoked. For every role, triggers refuse UPDATE,
+  refuse INSERT into a finalized run, refuse a DELETE while the trade's run and user still
+  exist, and refuse TRUNCATE.
+- **Operator-delete boundary (decided).** There is no privileged "delete one version" or
+  "delete one trade" capability, not even for `service_role` or the owner. The
+  cascade-only check is `SECURITY DEFINER`, so its parent lookup gives the same answer
+  whichever role deletes. A repair that genuinely needs more is a reviewed migration that
+  disables the trigger inside its own transaction and records why.
 - **Retention.** The owner may DELETE a whole run, and its trades and stress tests go with
   it. That is an explicit user choice. Removing part of a run is not offered.
 
@@ -82,41 +90,54 @@ Lifecycle names from the backlog item, mapped to the schema:
   database cannot know that inserted metrics are the engine's real output. It can only
   stop them changing afterwards. A trader can still fabricate a run, visible only to
   themselves. Server-side computation is a separate item.
-- **Operators are trusted at INSERT.** `service_role` and the owner are held to the
-  immutability rules, but not to the INSERT lifecycle rules, so fixtures and repairs can
-  seed rows in any state. This matches how they already bypass RLS.
+- **Operators are trusted at INSERT only.** `service_role` and the owner are held to every
+  immutability and cascade-only rule, but not to the backtest INSERT lifecycle rules, so
+  fixtures and repairs can seed rows in any state. They may also finish a stuck
+  `running` run and delete a whole run.
 - **Strategy create/duplicate are not atomic.** They still write the strategy and its
   first version in two client statements. Fixing that needs an RPC and an app change; it
   is a follow-up. Append-only history does not depend on it.
 - **`stress_tests` is unchanged.** The app does not write it; stress results are derived
   on read.
 
-## 5. Verification (local PostgreSQL 17.11, Supabase role shim)
+## 5. Verification (local PostgreSQL 17.11, Supabase role shim, fresh databases)
 
-Database built from 0001–0019, then 0020 (PR #15), then 0021, in staging order.
+Order: 0001–0019, then 0020, then 0021, all from this branch, which merges PR #15. 0021
+MD5 `1eea094cfb6279c74aedb2d994c98690`, 21,729 bytes.
 
-| Suite                                                                                       | Result                                                                                                                              |
-| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/sql/evidence_immutability.sql` (new)                                                 | **57/57**: app lifecycle, refused creations, finalized and running rules, trades, versions, retention, operators, cascades, catalog |
-| `supabase/checks/0021_…_check.sql` (new, read-only)                                         | **10/10 ok**                                                                                                                        |
-| same, after `supabase/rollback/0021_rollback.sql`                                           | evidence **30/57 fail**; check **9/10 NOT OK** (proves the suite detects the holes)                                                 |
-| same, after re-applying 0021                                                                | 57/57; 10/10                                                                                                                        |
-| 0021 applied twice                                                                          | idempotent                                                                                                                          |
-| `parent_ownership.sql` (3 assertions updated, +1 check)                                     | **75/75** on 0021. On 0019, exactly the 3 updated assertions fail, by design                                                        |
-| rls, rls_core (both copies), function_privileges, fk_indexes, advisor_hardening, ensure_rls | all pass                                                                                                                            |
-| PR #12 two-tenant probe                                                                     | `pass=68 fail=0`                                                                                                                    |
-| `bun test` / typecheck / lint (touched files)                                               | 1781 pass / clean                                                                                                                   |
+| Check                                                                                           | Result                                                                                                                 |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 0020 and 0021 applied twice each                                                                | idempotent                                                                                                             |
+| `tests/sql/evidence_immutability.sql`                                                           | **75/75**, including the role-by-role delete/TRUNCATE boundary                                                         |
+| `tests/sql/evidence_rollback_parity.sql` (at 0020)                                              | **0 differences** after rollback; 0021 changes 111 items                                                               |
+| same, against a rollback without the TRUNCATE re-grants                                         | **9 differences**: it detects the original rollback defect                                                             |
+| real rollback file, then effective + raw ACL diff vs 0020                                       | **0 differing lines** of 639; 0021 itself differs on 216                                                               |
+| evidence suite after real rollback / after re-apply                                             | **44/75 fail** / 75/75                                                                                                 |
+| `supabase/checks/0021_…_check.sql`                                                              | **7/7 ok** at 0021; 0/7 at 0020                                                                                        |
+| `supabase/checks/0020_…_check.sql`; `0020_hosted_acceptance.sql`                                | 14/14; 7 pass, 0 fail, 1 skip (fail-closed is hosted-only)                                                             |
+| fail-closed proof, simulated non-superuser definer                                              | pass with fail-closed body; FAIL with the old fail-open body; FAIL (not a false pass) when the probe role lacks CREATE |
+| `parent_ownership.sql`                                                                          | 75/75                                                                                                                  |
+| rls, rls_core (main and PR #12), function_privileges, fk_indexes, advisor_hardening, ensure_rls | all pass                                                                                                               |
+| PR #12 two-tenant probe                                                                         | `pass=68 fail=0`                                                                                                       |
+| bun test / typecheck / check:edge / build / connector                                           | 1781 pass / ok / ok / ok / 251 passed, 8 skipped                                                                       |
 
 ## 6. Rollout
 
-1. **Staging (approval: the closeout milestone).**
-   - Order: after 0020.
-   - Apply through the same guarded, hash-checked, single-transaction route as 0020:
-     ledger must be at 0020, the migration MD5 is checked, and the transaction is confirmed
-     interactively, never with `--yes`.
-   - Then run the check script and `evidence_immutability.sql` against staging. The suite
-     rolls back.
-2. **Production.** Not approved. Needs a separate owner decision after staging evidence,
-   in order 0016 → 0021.
-3. **Rollback.** `supabase/rollback/0021_rollback.sql` restores the pre-0021 grants and
-   drops the triggers. It reopens the holes, so use it only to unblock a broken app path.
+1. **Staging (owner, one command).**
+   `QA_ENV_FILE=… scripts/staging/apply-0020-0021.sh` on this branch, from a clean
+   checkout equal to origin, with Supabase CLI 3.x. In order:
+   - applies 0020 from PR #15's exact commit, after a dry-run that must list only 0020;
+   - verifies 0020: 14/14 check facts, plus read-back, canary and fail-closed acceptance;
+   - runs the rollback-parity test;
+   - applies 0021, after a dry-run that must list only 0021;
+   - verifies 0021: check 7/7, the evidence suite and the parent-ownership suite.
+
+   Every push keeps the CLI's interactive confirmation; there is never a `--yes`. The
+   script stops at the first mismatch.
+
+2. **Production.** Not approved. It needs a separate owner decision after staging evidence,
+   in order 0016 → 0021. No rollback script is ever run against production.
+3. **Rollback (staging).**
+   `psql --single-transaction -f supabase/rollback/0021_rollback.sql` restores the exact
+   pre-0021 privileges. It reopens the holes, so use it only to unblock a broken app
+   path.
