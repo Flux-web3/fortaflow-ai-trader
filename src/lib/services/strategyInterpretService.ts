@@ -24,6 +24,8 @@ export type InterpretResult =
       /** What narrowing to the canonical vocabulary threw away, and why. */
       dropped: string[];
       model: string;
+      /** False when the model gave no valid timeframe and a placeholder was filled in. */
+      timeframeStated: boolean;
     }
   | { status: "unconfigured"; reason: string }
   | { status: "error"; message: string; retryable: boolean };
@@ -35,6 +37,7 @@ interface InterpretResponse {
   draft?: ParsedStrategyDraft;
   questions?: InterpretedQuestion[];
   dropped?: string[];
+  timeframeStated?: boolean;
   error?: string;
   retryable?: boolean;
 }
@@ -86,6 +89,7 @@ export const strategyInterpretService = {
       questions: (data.questions ?? []).slice(0, 8),
       dropped: data.dropped ?? [],
       model: data.model ?? "model",
+      timeframeStated: data.timeframeStated === true,
     };
   },
 };

@@ -173,16 +173,58 @@ export function fromParsed(
     .map((note) => /^Risk (\d+(?:\.\d+)?)% of equity/.exec(note))
     .find(Boolean);
 
+  // Reading text into a draft that already has rules (the trader built blocks first) adds
+  // to it; it never silently replaces what they built. Explicit choices stay; where the
+  // text disagrees, the disagreement is recorded for the trader to settle.
+  const keepInstrument = base.explicitFields.includes("instrument") && base.instruments.length > 0;
+  const keepTimeframe = base.explicitFields.includes("timeframe") && base.timeframe !== null;
+  const conflicts: StrategyDraft["notes"] = [];
+  if (
+    keepInstrument &&
+    parsed.instruments[0] &&
+    parsed.instruments[0] !== base.instruments[0] &&
+    !parsed.assumptions?.some((a) => a.field === "instrument")
+  ) {
+    conflicts.push({
+      kind: "source-conflict-instrument",
+      subject: `${base.instruments[0]} vs ${parsed.instruments[0]}`,
+      detail: `Your blocks say ${base.instruments[0]}; your text says ${parsed.instruments[0]}.`,
+    });
+  }
+  if (
+    keepTimeframe &&
+    parsed.timeframe !== base.timeframe &&
+    !parsed.assumptions?.some((a) => a.field === "timeframe")
+  ) {
+    conflicts.push({
+      kind: "source-conflict-timeframe",
+      subject: `${base.timeframe} vs ${parsed.timeframe}`,
+      detail: `Your blocks say ${base.timeframe}; your text says ${parsed.timeframe}.`,
+    });
+  }
+  const sameRule = (a: StrategyCondition, b: StrategyCondition) =>
+    a.subject === b.subject &&
+    a.operator === b.operator &&
+    a.value === b.value &&
+    a.text === b.text;
+  const append = (existing: StrategyCondition[], incoming: StrategyCondition[]) => [
+    ...existing,
+    ...incoming
+      .filter((c) => !(keepInstrument && c.category === "instrument"))
+      .filter((c) => !existing.some((e) => sameRule(e, c)))
+      .map((c, i) => ({ ...c, id: existing.length ? `${c.id}-t${i}` : c.id })),
+  ];
+
   return {
     ...base,
     name: base.name || parsed.name,
     description: parsed.description,
-    market: parsed.market,
-    instruments: parsed.instruments,
+    market: keepInstrument ? base.market : parsed.market,
+    instruments: keepInstrument ? base.instruments : parsed.instruments,
     // A placeholder timeframe stays visible as an assumption until accepted or changed.
-    timeframe: parsed.timeframe,
-    entryConditions: parsed.entryConditions,
-    exitConditions,
+    timeframe: keepTimeframe ? base.timeframe : parsed.timeframe,
+    entryConditions: append(base.entryConditions, parsed.entryConditions),
+    exitConditions: append(base.exitConditions, exitConditions),
     risk: {
       ...base.risk,
       stopLoss: stopNote ? stopNote.replace(/^Stop\s+/, "") : base.risk.stopLoss,
@@ -193,8 +235,12 @@ export function fromParsed(
         : base.risk.maxConcurrentPositions,
     },
     riskNotes: parsed.riskNotes,
-    assumptions: parsed.assumptions ?? [],
-    notes: parsed.parserNotes ?? [],
+    assumptions: (parsed.assumptions ?? []).filter(
+      (a) =>
+        !(a.field === "instrument" && keepInstrument) &&
+        !(a.field === "timeframe" && keepTimeframe),
+    ),
+    notes: [...base.notes, ...(parsed.parserNotes ?? []), ...conflicts],
     authoring: {
       ...base.authoring,
       interpreter,
@@ -334,6 +380,22 @@ export function reviewFor(draft: StrategyDraft): ReviewItem[] {
       options: ["acknowledged-limitation"],
     });
   }
+  for (const [field, text] of [
+    ["Stop-loss", draft.risk.stopLoss],
+    ["Take-profit", draft.risk.takeProfit],
+  ] as const) {
+    const amount = /^(\d+(?:\.\d+)?)/.exec(text.trim());
+    if (amount && !(Number(amount[1]) > 0)) {
+      extra.push({
+        key: `invalid-distance:${field}`,
+        kind: "invalid-distance",
+        subject: `${field}: ${text}`,
+        detail: `${field} distance must be greater than zero.`,
+        blocking: true,
+        options: [],
+      });
+    }
+  }
   for (const note of draft.notes) {
     extra.push({
       key: `${note.kind}:${note.subject}`,
@@ -418,4 +480,14 @@ export function markMode(draft: StrategyDraft, mode: AuthoringMode): StrategyDra
     ...draft,
     authoring: { ...draft.authoring, modesUsed: [...draft.authoring.modesUsed, mode] },
   };
+}
+
+/** Splits a rule list into the AND-groups the compiler builds (a new group at each OR). */
+export function andGroups(conditions: StrategyCondition[]): StrategyCondition[][] {
+  const groups: StrategyCondition[][] = [];
+  for (const condition of conditions) {
+    if (groups.length === 0 || condition.join === "OR") groups.push([]);
+    groups[groups.length - 1]!.push(condition);
+  }
+  return groups;
 }

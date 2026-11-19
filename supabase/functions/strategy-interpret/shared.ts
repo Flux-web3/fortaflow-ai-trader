@@ -51,6 +51,12 @@ export interface ModelQuestion {
 
 export interface InterpretResult extends DraftResult {
   questions: ModelQuestion[];
+  /**
+   * Whether the model actually stated a valid timeframe. chart-vision's narrowing fills a
+   * missing one with H1 (and says so in the reading); for text the browser must turn that
+   * into an explicit assumption, never present it as the trader's choice.
+   */
+  timeframeStated: boolean;
 }
 
 function text(value: unknown, limit: number): string {
@@ -155,7 +161,14 @@ export function asInterpretation(value: unknown): InterpretResult {
       why: text(q["why"], LIMITS.questionText),
     }))
     .filter((q) => q.prompt.length > 0);
-  return { ...result, questions };
+  const rawTimeframe =
+    value && typeof value === "object"
+      ? (value as Record<string, unknown>)["timeframe"]
+      : undefined;
+  const timeframeStated =
+    typeof rawTimeframe === "string" &&
+    ["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1"].includes(rawTimeframe);
+  return { ...result, questions, timeframeStated };
 }
 
 interface AnthropicResponse {

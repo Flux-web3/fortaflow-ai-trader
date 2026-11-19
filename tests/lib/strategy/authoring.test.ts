@@ -284,3 +284,35 @@ describe("market interest is not instrument support", () => {
     expect(interestCoverage("Metals").outsideMvpInstruments).toEqual(["XAU/USD"]);
   });
 });
+
+describe("switching modes loses nothing (AC-SB-19, no silent loss)", () => {
+  test("text read into a block-built draft adds rules, keeps explicit choices and records the conflict", async () => {
+    let guided = setTimeframe(
+      setInstrument({ ...emptyDraft("guided"), name: "Mine" }, "BTC/USD"),
+      "H4",
+    );
+    guided = {
+      ...guided,
+      entryConditions: [
+        {
+          id: "b1",
+          category: "indicator",
+          subject: "EMA(20)",
+          operator: "crosses_above",
+          value: "EMA(50)",
+          join: "IF",
+        },
+      ],
+    };
+    const parsed = await aiService.parseStrategy("Long ETH on the 1 hour when RSI(14) is above 70");
+    const merged = fromParsed(parsed, guided, "keyword-parser");
+    expect(merged.instruments).toEqual(["BTC/USD"]);
+    expect(merged.timeframe).toBe("H4");
+    expect(merged.entryConditions.some((c) => c.subject === "EMA(20)")).toBe(true);
+    expect(merged.entryConditions.some((c) => /^RSI/.test(c.subject))).toBe(true);
+    expect(merged.notes.map((n) => n.kind)).toEqual(
+      expect.arrayContaining(["source-conflict-instrument", "source-conflict-timeframe"]),
+    );
+    expect(merged.name).toBe("Mine");
+  });
+});

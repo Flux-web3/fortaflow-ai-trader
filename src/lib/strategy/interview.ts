@@ -36,7 +36,11 @@ export type QuestionKind =
   | "threshold"
   | "define-term"
   | "sessions"
-  | "conflict";
+  | "conflict"
+  /** A model-proposed question: answered in the trader's own words, recorded, not applied. */
+  | "open"
+  /** Text and an attachment disagree on a field; the trader decides, FortaFlow never picks. */
+  | "source-conflict";
 
 export interface Choice {
   value: string;
@@ -247,6 +251,24 @@ export function openQuestions(state: InterviewState): Question[] {
           reviewKey: item.key,
         });
         break;
+      case "source-conflict-instrument":
+      case "source-conflict-timeframe": {
+        const field = item.kind === "source-conflict-instrument" ? "instrument" : "timeframe";
+        const values = item.subject.split(" vs ").map((v) => v.trim());
+        ask({
+          key: `source-conflict:${field}`,
+          kind: "source-conflict",
+          topic: "Market",
+          prompt: `Your text and your chart disagree on the ${field}: ${values.join(" or ")}. Which is right?`,
+          why: "FortaFlow does not choose between your sources for you.",
+          ifUnknown: `The ${field} stays as your text states it, and the disagreement is recorded.`,
+          choices: values.map((v) => ({ value: v, label: v })),
+          source: "validator",
+          reviewKey: item.key,
+          subject: field,
+        });
+        break;
+      }
       default:
         break;
     }
@@ -367,6 +389,23 @@ export function applyAnswer(
         presets[question.reviewKey] = "acknowledged-limitation";
       }
       break;
+    case "source-conflict":
+      if (answer.type === "choice") {
+        draft =
+          question.subject === "instrument"
+            ? setInstrument(draft, answer.value)
+            : setTimeframe(draft, answer.value as Timeframe);
+        draft = {
+          ...draft,
+          notes: draft.notes.filter((n) => !n.kind.startsWith("source-conflict")),
+        };
+      } else if (question.reviewKey) {
+        presets[question.reviewKey] = "acknowledged-limitation";
+      }
+      break;
+    case "open":
+      // Recorded below as the trader's words. Not converted into a rule.
+      break;
     case "sessions":
       if (answer.type === "choices" && answer.values.length > 0) {
         draft = {
@@ -406,4 +445,47 @@ export function applyAnswer(
 /** No open questions: the draft can go to the shared review. Never a confirmation. */
 export function readyForReview(state: InterviewState): boolean {
   return openQuestions(state).length === 0;
+}
+
+/** Model-proposed questions, labelled as the model's and answered in the trader's words. */
+export function modelQuestionsFrom(
+  questions: readonly { topic: Question["topic"]; prompt: string; why: string }[],
+): Question[] {
+  return questions.map((q, index) => ({
+    key: `model:${index}:${q.prompt.slice(0, 60)}`,
+    kind: "open" as const,
+    topic: q.topic,
+    prompt: q.prompt,
+    why: q.why || "The interpreter could not settle this from your description.",
+    ifUnknown: "It stays unstated. Nothing is filled in for you.",
+    source: "model" as const,
+  }));
+}
+
+/**
+ * Where an interpreted chart disagrees with the text on the instrument or timeframe. Each
+ * disagreement becomes a note (and so a review item and a question); neither source wins.
+ */
+export function sourceConflicts(
+  text: { instruments: string[]; timeframe: string | null },
+  chart: { instruments: string[]; timeframe: string | null },
+): { kind: string; subject: string; detail: string }[] {
+  const notes: { kind: string; subject: string; detail: string }[] = [];
+  const textInstrument = text.instruments[0];
+  const chartInstrument = chart.instruments[0];
+  if (textInstrument && chartInstrument && textInstrument !== chartInstrument) {
+    notes.push({
+      kind: "source-conflict-instrument",
+      subject: `${textInstrument} vs ${chartInstrument}`,
+      detail: `Your text says ${textInstrument}; your chart reads as ${chartInstrument}.`,
+    });
+  }
+  if (text.timeframe && chart.timeframe && text.timeframe !== chart.timeframe) {
+    notes.push({
+      kind: "source-conflict-timeframe",
+      subject: `${text.timeframe} vs ${chart.timeframe}`,
+      detail: `Your text says ${text.timeframe}; your chart reads as ${chart.timeframe}.`,
+    });
+  }
+  return notes;
 }
