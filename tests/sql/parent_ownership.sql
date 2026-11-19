@@ -32,6 +32,12 @@
 -- evidence: every cross-tenant and re-point check reports "succeeded (not
 -- refused)".
 --
+-- SCHEMA: written for a database at 0021 or later. Five assertions record 0021's
+-- tighter rules (§2 null version, §5 re-point by update, §7 version delete as the
+-- trader and as the owner, §7 the run keeping its version link). On a 0016–0020
+-- schema exactly the four refusals fail, by design; the link check passes there too,
+-- because the harness rolls back a statement that unexpectedly succeeds.
+--
 -- HOW TO RUN IT
 -- Same as rls_core.sql: against a staging project after 0016, or any Postgres
 -- carrying the Supabase `auth` objects and roles, with ON_ERROR_STOP:
@@ -201,15 +207,18 @@ select pg_temp.expect_ok('1 own ref: alerts.strategy_id', $s$
      'a1600000-0000-4000-8000-000000000002', 'detached', 'EURUSD', 'H1')
 $s$, 2);
 
+-- Since 0021 an API-role run is inserted `running` with the label of the version
+-- row it names (backtestService.run does exactly this), so both are given here.
 select pg_temp.expect_ok('1 own ref: backtests.strategy_version_id', $s$
   insert into public.backtests
-    (id, user_id, strategy_id, strategy_version_id, instrument, timeframe, period_start, period_end)
+    (id, user_id, strategy_id, strategy_version_id, strategy_version, status,
+     instrument, timeframe, period_start, period_end)
   values
     ('a1600000-0000-4000-8000-000000000301', '11111111-1111-4111-8111-111111111111',
-     'a1600000-0000-4000-8000-000000000001', 'a1600000-0000-4000-8000-000000000003',
+     'a1600000-0000-4000-8000-000000000001', 'a1600000-0000-4000-8000-000000000003', '1.0', 'running',
      'EURUSD', 'H1', '2025-01-01', '2025-06-30'),
     ('a1600000-0000-4000-8000-000000000302', '11111111-1111-4111-8111-111111111111',
-     'a1600000-0000-4000-8000-000000000001', 'a1600000-0000-4000-8000-000000000004',
+     'a1600000-0000-4000-8000-000000000001', 'a1600000-0000-4000-8000-000000000004', '1.1', 'running',
      'EURUSD', 'H1', '2025-01-01', '2025-06-30')
 $s$, 2);
 
@@ -259,11 +268,14 @@ select pg_temp.expect_ok('2 null ref: alerts.strategy_id', $s$
   values ('11111111-1111-4111-8111-111111111111', null, 'no strategy', 'EURUSD', 'H1')
 $s$);
 
-select pg_temp.expect_ok('2 null ref: backtests.strategy_version_id', $s$
+-- Changed by 0021: a NEW run from an API role must name its exact version, so a
+-- null reference is refused (23502). The column itself stays nullable — legacy
+-- pre-0009 runs and the SET NULL path in §7 depend on it, and §7 still proves it.
+select pg_temp.expect_error('2 null ref: backtests.strategy_version_id (refused since 0021)', '23502', $s$
   insert into public.backtests
-    (user_id, strategy_id, strategy_version_id, instrument, timeframe, period_start, period_end)
+    (user_id, strategy_id, strategy_version_id, status, instrument, timeframe, period_start, period_end)
   values ('11111111-1111-4111-8111-111111111111', 'a1600000-0000-4000-8000-000000000001', null,
-          'EURUSD', 'H1', '2025-01-01', '2025-06-30')
+          'running', 'EURUSD', 'H1', '2025-01-01', '2025-06-30')
 $s$);
 
 -- 3. Another tenant's parent is refused on INSERT. The row's own user_id is
@@ -283,9 +295,9 @@ $s$);
 
 select pg_temp.expect_error('3 cross-tenant insert: backtests.strategy_version_id', '23503', $s$
   insert into public.backtests
-    (user_id, strategy_id, strategy_version_id, instrument, timeframe, period_start, period_end)
+    (user_id, strategy_id, strategy_version_id, status, instrument, timeframe, period_start, period_end)
   values ('11111111-1111-4111-8111-111111111111', 'a1600000-0000-4000-8000-000000000001',
-          'b1600000-0000-4000-8000-000000000002', 'EURUSD', 'H1', '2025-01-01', '2025-06-30')
+          'b1600000-0000-4000-8000-000000000002', 'running', 'EURUSD', 'H1', '2025-01-01', '2025-06-30')
 $s$);
 
 select pg_temp.expect_error('3 cross-tenant insert: stress_tests.backtest_id', '23503', $s$
@@ -325,9 +337,9 @@ $s$);
 
 select pg_temp.expect_error('4 missing parent: backtests.strategy_version_id', '23503', $s$
   insert into public.backtests
-    (user_id, strategy_id, strategy_version_id, instrument, timeframe, period_start, period_end)
+    (user_id, strategy_id, strategy_version_id, status, instrument, timeframe, period_start, period_end)
   values ('11111111-1111-4111-8111-111111111111', 'a1600000-0000-4000-8000-000000000001',
-          gen_random_uuid(), 'EURUSD', 'H1', '2025-01-01', '2025-06-30')
+          gen_random_uuid(), 'running', 'EURUSD', 'H1', '2025-01-01', '2025-06-30')
 $s$);
 
 select pg_temp.expect_error('4 missing parent: stress_tests.backtest_id', '23503', $s$
@@ -362,7 +374,9 @@ select pg_temp.expect_error('5 cross-tenant update: alerts.strategy_id', '23503'
   where id = 'a1600000-0000-4000-8000-000000000201'
 $s$);
 
-select pg_temp.expect_error('5 cross-tenant update: backtests.strategy_version_id', '23503', $s$
+-- Changed by 0021: API roles may UPDATE only backtests.status, so re-pointing a run
+-- is now refused by privilege (42501) before the composite key is even consulted.
+select pg_temp.expect_error('5 cross-tenant update: backtests.strategy_version_id (no column privilege since 0021)', '42501', $s$
   update public.backtests set strategy_version_id = 'b1600000-0000-4000-8000-000000000002'
   where id = 'a1600000-0000-4000-8000-000000000301'
 $s$);
@@ -479,9 +493,19 @@ select
 select pg_temp.expect_ok('7 delete own strategy (SET NULL parent of journal + alerts)', $s$
   delete from public.strategies where id = 'a1600000-0000-4000-8000-000000000002'
 $s$);
-select pg_temp.expect_ok('7 delete own strategy_version (SET NULL parent of backtests)', $s$
+-- Changed by 0021: versions are append-only and cascade-only. Alice cannot delete one
+-- (42501, no privilege), and nobody — not even the owner — can delete a version whose
+-- strategy and user still exist (55000). The backtests SET NULL action therefore only
+-- runs inside a strategy or user cascade, which §8 and evidence_immutability.sql (H)
+-- exercise; here the run keeps its link.
+select pg_temp.expect_error('7 delete own strategy_version as alice (append-only since 0021)', '42501', $s$
   delete from public.strategy_versions where id = 'a1600000-0000-4000-8000-000000000004'
 $s$);
+reset role;
+select pg_temp.expect_error('7 delete a strategy_version as the owner (cascade-only since 0021)', '55000', $s$
+  delete from public.strategy_versions where id = 'a1600000-0000-4000-8000-000000000004'
+$s$);
+set local role authenticated;
 select pg_temp.expect_ok('7 delete own backtest (CASCADE parent of stress_tests)', $s$
   delete from public.backtests where id = 'a1600000-0000-4000-8000-000000000006'
 $s$);
@@ -499,10 +523,10 @@ select pg_temp.expect_true('7 SET NULL kept alert, nulled strategy_id only',
     where id = 'a1600000-0000-4000-8000-000000000202'
       and strategy_id is null and user_id = :'alice'::uuid));
 
-select pg_temp.expect_true('7 SET NULL kept backtest, nulled strategy_version_id only',
+select pg_temp.expect_true('7 the run on the undeletable version keeps its link (cascade-only since 0021)',
   (select count(*) = 1 from public.backtests
     where id = 'a1600000-0000-4000-8000-000000000302'
-      and strategy_version_id is null and user_id = :'alice'::uuid
+      and strategy_version_id = 'a1600000-0000-4000-8000-000000000004' and user_id = :'alice'::uuid
       and strategy_id = 'a1600000-0000-4000-8000-000000000001'));
 
 select pg_temp.expect_true('7 CASCADE removed stress test of deleted backtest',
@@ -632,9 +656,9 @@ from results
 having count(*) filter (where not ok) > 0;
 
 -- Guard against a vacuous pass: the harness must actually have run every check.
-select ('PARENT-OWNERSHIP FAIL: only ' || count(*) || ' checks recorded, expected 74')::uuid
+select ('PARENT-OWNERSHIP FAIL: only ' || count(*) || ' checks recorded, expected 75')::uuid
 from results
-having count(*) <> 74;
+having count(*) <> 75;
 
 \echo 'Parent-ownership tests passed: all seven relationships accept same-tenant and'
 \echo 'null references, refuse cross-tenant and missing parents on insert and update,'
