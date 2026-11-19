@@ -65,6 +65,8 @@ export interface Question {
   reviewKey?: string;
   conditionId?: string;
   subject?: string;
+  /** False when no block can express it (day-of-week, clock time): no "build it" offer. */
+  buildable?: boolean;
 }
 
 export type Answer =
@@ -219,6 +221,7 @@ export function openQuestions(state: InterviewState): Question[] {
       case "unmeasurable-term":
       case "dropped-phrase":
       case "untestable-rule":
+      case "unsupported-time-rule":
       case "unsupported-instrument": {
         const finding = reportReadings(draft, item.subject);
         ask({
@@ -228,10 +231,15 @@ export function openQuestions(state: InterviewState): Question[] {
           prompt:
             item.kind === "unsupported-instrument"
               ? `"${item.subject}" is not something FortaFlow can backtest. Is it part of this strategy?`
-              : `What exactly do you mean by "${item.subject}"?`,
+              : item.kind === "unsupported-time-rule"
+                ? `"${item.subject}" is a day or clock-time rule, which the engine cannot test. Leave it out of the test, or keep it as an untested part of your strategy?`
+                : `What exactly do you mean by "${item.subject}"?`,
           why: item.detail,
           ifUnknown: "It stays in your strategy as a statement that is not tested.",
           ...(finding.length ? { readings: finding } : {}),
+          ...(item.kind === "unsupported-time-rule" || item.kind === "unsupported-instrument"
+            ? { buildable: false }
+            : {}),
           source: "validator",
           reviewKey: item.key,
           subject: item.subject,

@@ -196,6 +196,8 @@ function StrategyBuilder() {
       takeProfit: draft.risk.takeProfit,
       riskPerTradePct: draft.risk.riskPerTradePct,
       maxDailyLossPct: draft.risk.maxDailyLossPct,
+      maxBarsInTrade: draft.risk.maxBarsInTrade,
+      flatAtUtcDayEnd: draft.risk.flatAtUtcDayEnd,
     };
   }
 

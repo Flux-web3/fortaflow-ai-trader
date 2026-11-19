@@ -367,6 +367,54 @@ export function GuidedBuilder({
               ]}
               help="The target decides most of a backtest's result."
             />
+            <fieldset
+              className="flex flex-col gap-3 rounded-lg border border-outline-variant p-3"
+              data-testid="time-exits"
+            >
+              <legend className="px-1 text-[13px] font-medium text-on-surface">
+                Time-based exits (optional)
+              </legend>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor={`${baseId}-maxbars`}>Close the trade after this many bars</Label>
+                <Input
+                  id={`${baseId}-maxbars`}
+                  inputMode="numeric"
+                  className="sm:w-32"
+                  placeholder="No limit"
+                  value={
+                    draft.risk.maxBarsInTrade === null ? "" : String(draft.risk.maxBarsInTrade)
+                  }
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^0-9]/g, "");
+                    edit({
+                      ...draft,
+                      risk: { ...draft.risk, maxBarsInTrade: raw === "" ? null : Number(raw) },
+                    });
+                  }}
+                  aria-describedby={`${baseId}-maxbars-help`}
+                />
+                <p id={`${baseId}-maxbars-help`} className="text-[12px] text-on-surface-variant">
+                  Counted from the entry bar; the trade closes at that bar's close unless its stop
+                  or target is hit first.
+                </p>
+              </div>
+              <label className="flex items-start gap-2 text-[13px] text-on-surface">
+                <Checkbox
+                  checked={draft.risk.flatAtUtcDayEnd}
+                  onCheckedChange={(on) =>
+                    edit({ ...draft, risk: { ...draft.risk, flatAtUtcDayEnd: on === true } })
+                  }
+                />
+                <span>
+                  Close any open trade at the end of the day — the day ends at 00:00 UTC, not in
+                  your local time zone.
+                </span>
+              </label>
+              <p className="text-[12px] text-on-surface-variant">
+                Exits at a clock time or on a given weekday are not offered: the engine cannot test
+                them.
+              </p>
+            </fieldset>
             <ConditionBuilder
               label="Exit signals (optional)"
               conditions={draft.exitConditions}

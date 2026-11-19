@@ -90,6 +90,15 @@ export interface RiskRules {
   stopLoss: string;
   takeProfit: string;
   positionSizing: string;
+  /**
+   * Time-based exits as typed values (Sprint 03, AC-SB-03). Optional so every definition
+   * saved before them keeps its exact meaning: absent means "not asked for", and the
+   * engine still also reads the older free-text forms ("after 10 bars", "end of day").
+   *   maxBarsInTrade   close at the close of the Nth bar after the entry bar.
+   *   flatAtUtcDayEnd  close at the close of the last bar of each UTC calendar day.
+   */
+  maxBarsInTrade?: number;
+  flatAtUtcDayEnd?: boolean;
 }
 
 /**

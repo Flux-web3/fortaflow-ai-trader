@@ -38,6 +38,8 @@ export interface ReviewDefinition {
   takeProfit: string;
   riskPerTradePct: number | null;
   maxDailyLossPct: number | null;
+  maxBarsInTrade: number | null;
+  flatAtUtcDayEnd: boolean;
 }
 
 function RuleGroups({ conditions, empty }: { conditions: StrategyCondition[]; empty: string }) {
@@ -135,6 +137,18 @@ export function StrategyReview({
             [
               "Take-profit",
               definition.takeProfit || "Not set — the engine's 2R would be used",
+              "exit",
+            ],
+            [
+              "Time-based exits",
+              [
+                definition.maxBarsInTrade !== null
+                  ? `close after ${definition.maxBarsInTrade} bars`
+                  : null,
+                definition.flatAtUtcDayEnd ? "close at the end of the UTC day" : null,
+              ]
+                .filter(Boolean)
+                .join("; ") || "None",
               "exit",
             ],
             [

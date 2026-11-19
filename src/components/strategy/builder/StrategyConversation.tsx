@@ -256,9 +256,11 @@ function AnswerControls({
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={onBuildAsBlock}>
-          <Blocks className="h-3.5 w-3.5" /> Build it as a rule
-        </Button>
+        {question.buildable === false ? null : (
+          <Button size="sm" onClick={onBuildAsBlock}>
+            <Blocks className="h-3.5 w-3.5" /> Build it as a rule
+          </Button>
+        )}
         <Button size="sm" variant="outline" onClick={() => submit({ type: "exclude" })}>
           Not part of what I test
         </Button>

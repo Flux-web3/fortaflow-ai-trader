@@ -75,6 +75,8 @@ export function VersionConfirmation({ strategy }: { strategy: Strategy }) {
               takeProfit: draft.risk.takeProfit,
               riskPerTradePct: draft.risk.riskPerTradePct,
               maxDailyLossPct: draft.risk.maxDailyLossPct,
+              maxBarsInTrade: draft.risk.maxBarsInTrade,
+              flatAtUtcDayEnd: draft.risk.flatAtUtcDayEnd,
             }}
             items={items}
             busy={busy}

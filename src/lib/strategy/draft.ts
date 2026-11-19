@@ -17,6 +17,7 @@
  *      in `risk.takeProfit`, not in the exit conditions where the engine would replace it
  *      with its 2R default.
  */
+import { DAY_END_TEXT, TIME_STOP_TEXT } from "../backtest/exits";
 import type {
   RiskRules,
   Session,
@@ -85,6 +86,10 @@ export interface DraftRisk {
   /** Null when not declared: no daily loss limit is applied. */
   maxDailyLossPct: number | null;
   maxConcurrentPositions: number;
+  /** Time stop: close after this many bars. Null = none. (AC-SB-03) */
+  maxBarsInTrade: number | null;
+  /** Close any open trade at the end of the UTC day. */
+  flatAtUtcDayEnd: boolean;
 }
 
 export interface StrategyDraft {
@@ -131,6 +136,8 @@ export function emptyDraft(mode: AuthoringMode): StrategyDraft {
       takeProfit: "",
       maxDailyLossPct: null,
       maxConcurrentPositions: 1,
+      maxBarsInTrade: null,
+      flatAtUtcDayEnd: false,
     },
     riskNotes: [],
     assumptions: [],
@@ -242,6 +249,13 @@ export function fromParsed(
       maxConcurrentPositions: parsed.riskNotes.some((n) => /maximum one open position/i.test(n))
         ? 1
         : base.risk.maxConcurrentPositions,
+      // Read with the engine's own text rules, so the typed value is what the words meant.
+      maxBarsInTrade:
+        base.risk.maxBarsInTrade ??
+        (TIME_STOP_TEXT.exec(parsed.description)
+          ? Number(TIME_STOP_TEXT.exec(parsed.description)![1])
+          : null),
+      flatAtUtcDayEnd: base.risk.flatAtUtcDayEnd || DAY_END_TEXT.test(parsed.description),
     },
     riskNotes: parsed.riskNotes,
     assumptions: (parsed.assumptions ?? []).filter(
@@ -454,6 +468,17 @@ export function reviewFor(draft: StrategyDraft): ReviewItem[] {
     }
   }
   for (const item of modelNumberItems(draft)) extra.push(item);
+  const bars = draft.risk.maxBarsInTrade;
+  if (bars !== null && !(Number.isInteger(bars) && bars > 0)) {
+    extra.push({
+      key: "invalid-time-stop:",
+      kind: "invalid-time-stop",
+      subject: `Time stop: ${String(bars)} bars`,
+      detail: "A time stop must be a whole number of bars greater than zero.",
+      blocking: true,
+      options: [],
+    });
+  }
   for (const note of draft.notes) {
     extra.push({
       key: `${note.kind}:${note.subject}`,
@@ -498,6 +523,10 @@ export function toStrategyInput(draft: StrategyDraft): {
       maxDailyLossPct: draft.risk.maxDailyLossPct ?? 0,
       maxConcurrentPositions: draft.risk.maxConcurrentPositions,
       positionSizing: "",
+      // Only written when set, so a definition without time exits is byte-identical to one
+      // saved before the fields existed.
+      ...(draft.risk.maxBarsInTrade !== null ? { maxBarsInTrade: draft.risk.maxBarsInTrade } : {}),
+      ...(draft.risk.flatAtUtcDayEnd ? { flatAtUtcDayEnd: true } : {}),
     },
     actions: [],
   };
@@ -580,6 +609,8 @@ export function draftFromDefinition(
       takeProfit: definition.risk.takeProfit ?? "",
       maxDailyLossPct: definition.risk.maxDailyLossPct > 0 ? definition.risk.maxDailyLossPct : null,
       maxConcurrentPositions: definition.risk.maxConcurrentPositions,
+      maxBarsInTrade: definition.risk.maxBarsInTrade ?? null,
+      flatAtUtcDayEnd: definition.risk.flatAtUtcDayEnd === true,
     },
     assumptions,
     explicitFields: (["instrument", "timeframe"] as const).filter(

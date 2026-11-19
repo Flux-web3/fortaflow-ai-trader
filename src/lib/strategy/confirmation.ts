@@ -109,6 +109,7 @@ const STATEMENT_KINDS = new Set([
   "vague-term",
   "missing-threshold",
   "dropped-phrase",
+  "unsupported-time-rule",
 ]);
 
 function optionsFor(finding: AmbiguityFinding): DispositionValue[] {

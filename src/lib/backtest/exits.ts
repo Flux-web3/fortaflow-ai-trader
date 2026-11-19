@@ -67,6 +67,11 @@ export interface ExitPlan {
   notes: string[];
 }
 
+/** The text forms of the two time exits, shared with the draft reader so both agree. */
+export const TIME_STOP_TEXT = /(?:after|within|max(?:imum)?)\s*(\d+)\s*(?:bars?|candles?)/i;
+export const DAY_END_TEXT =
+  /end of (?:the )?day|day end|close before|eod|no overnight|intraday only/i;
+
 const DEFAULT_STOP: StopPlan = { kind: "atr", multiple: 1.5, period: 14 };
 const DEFAULT_TARGET: TargetPlan = { kind: "r", multiple: 2 };
 
@@ -196,11 +201,20 @@ export function buildExitPlan(risk: RiskRules): ExitPlan {
     );
   }
 
-  const barsMatch = /(?:after|within|max(?:imum)?)\s*(\d+)\s*(?:bars?|candles?)/i.exec(combined);
-  const maxBars = barsMatch ? Number(barsMatch[1]) : null;
+  const barsMatch = TIME_STOP_TEXT.exec(combined);
+  // The typed field wins over the text form when both are present; a non-integer or
+  // non-positive typed value is ignored (and said so) rather than guessed at.
+  const typedBars = risk.maxBarsInTrade;
+  const typedBarsValid =
+    typeof typedBars === "number" && Number.isInteger(typedBars) && typedBars > 0;
+  if (typedBars !== undefined && !typedBarsValid) {
+    notes.push(
+      `A time stop of "${String(typedBars)}" bars is not a positive whole number, so it was not applied.`,
+    );
+  }
+  const maxBars = typedBarsValid ? typedBars : barsMatch ? Number(barsMatch[1]) : null;
 
-  const exitAtDayEnd =
-    /end of (?:the )?day|day end|close before|eod|no overnight|intraday only/i.test(combined);
+  const exitAtDayEnd = risk.flatAtUtcDayEnd === true || DAY_END_TEXT.test(combined);
 
   return { stop, target, breakEvenAtR: breakEven, trailAtr: trail, maxBars, exitAtDayEnd, notes };
 }

@@ -446,3 +446,63 @@ describe("malformed conditions are reported, never a crash", () => {
     expect(reviewFor(malformed).some((i) => i.kind === "untestable-rule")).toBe(true);
   });
 });
+
+describe("AC-SB-03: time-based exits are typed; day and clock rules are visible, never dropped", () => {
+  test("time exits round-trip through the stored definition and reach the engine's plan", async () => {
+    const draft = {
+      ...(await parse(FULL_FOREX)),
+      name: "t",
+      risk: { ...(await parse(FULL_FOREX)).risk, maxBarsInTrade: 12, flatAtUtcDayEnd: true },
+    };
+    const stored = { ...toStrategyInput(draft), actions: [] };
+    expect(stored.risk.maxBarsInTrade).toBe(12);
+    expect(stored.risk.flatAtUtcDayEnd).toBe(true);
+    const plan = buildExitPlan(stored.risk);
+    expect(plan.maxBars).toBe(12);
+    expect(plan.exitAtDayEnd).toBe(true);
+    const back = draftFromDefinition(stored);
+    expect(back.risk.maxBarsInTrade).toBe(12);
+    expect(back.risk.flatAtUtcDayEnd).toBe(true);
+  });
+
+  test("a definition with no time exits is stored without the fields (unchanged shape)", async () => {
+    const stored = toStrategyInput({ ...(await parse(FULL_FOREX)), name: "t" });
+    expect("maxBarsInTrade" in stored.risk).toBe(false);
+    expect("flatAtUtcDayEnd" in stored.risk).toBe(false);
+  });
+
+  test("text mode reads 'close after 8 bars' and 'no overnight' with the engine's own rules", async () => {
+    const d = await parse(
+      "Long EUR/USD on the 1 hour when RSI(14) crosses above 30. Close after 8 bars, no overnight.",
+    );
+    expect(d.risk.maxBarsInTrade).toBe(8);
+    expect(d.risk.flatAtUtcDayEnd).toBe(true);
+  });
+
+  test("day-of-week and clock-time rules are reported as untestable, with dispositions", async () => {
+    const d = await parse(
+      "Long EUR/USD on the 1 hour when RSI(14) crosses above 30, only on Fridays, and exit at 16:00.",
+    );
+    const items = reviewFor(d).filter((i) => i.kind === "unsupported-time-rule");
+    expect(items.map((i) => i.subject.toLowerCase()).sort()).toEqual(["16:00", "fridays"]);
+    for (const item of items) {
+      expect(item.blocking).toBe(false);
+      expect(item.options).toEqual(["acknowledged-limitation", "excluded-from-test"]);
+    }
+  });
+
+  test("the interview asks about them without offering to build a block", async () => {
+    const d = await parse("Long EUR/USD on the 1 hour when RSI(14) crosses above 30 on Mondays.");
+    const q = openQuestions(startInterview(d)).find((x) => /Mondays/i.test(x.prompt));
+    expect(q?.buildable).toBe(false);
+    expect(q?.prompt).toMatch(/cannot test/);
+  });
+
+  test("an invalid time stop blocks confirmation", () => {
+    const d = {
+      ...emptyDraft("guided"),
+      risk: { ...emptyDraft("guided").risk, maxBarsInTrade: 0 },
+    };
+    expect(reviewFor(d).some((i) => i.kind === "invalid-time-stop" && i.blocking)).toBe(true);
+  });
+});
