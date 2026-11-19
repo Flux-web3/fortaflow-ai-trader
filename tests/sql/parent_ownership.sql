@@ -138,6 +138,13 @@ insert into public.strategy_versions (id, strategy_id, user_id, version, definit
   ('b1600000-0000-4000-8000-000000000002', 'b1600000-0000-4000-8000-000000000001', :'bob',   '1.0', '{}'),
   ('c1600000-0000-4000-8000-000000000002', 'c1600000-0000-4000-8000-000000000001', :'carol', '1.0', '{}');
 
+-- Since 0022 an API-role backtest needs a confirmed version. Every seeded version is
+-- confirmed here, as the owner, so this suite keeps testing what it tests; the
+-- confirmation rules themselves are tests/sql/version_confirmation.sql.
+insert into public.strategy_version_confirmations (strategy_version_id, user_id, definition_md5)
+select v.id, v.user_id, md5(v.definition::text) from public.strategy_versions v
+where not exists (select 1 from public.strategy_version_confirmations c where c.strategy_version_id = v.id);
+
 insert into public.backtests
   (id, user_id, strategy_id, strategy_version_id, instrument, timeframe, period_start, period_end)
 values
