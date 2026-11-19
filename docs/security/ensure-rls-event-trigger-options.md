@@ -18,8 +18,9 @@ pointer to 0020 (kept because 0018's header names that path). Migration 0018
 still only revokes EXECUTE on `public.rls_auto_enable()` where the function
 exists (FFB-089); 0020 makes the same revokes itself.
 
-The rest of this document is the record the decision was made on, as written
-on 18 Nov 2026, with corrections marked. [What 0020 changes](#what-0020-changes)
+The rest of this document is the record the decision was made on. It was
+written on 18 Nov 2026 (the option analysis), and the selection followed on
+19 Nov 2026; corrections are marked. [What 0020 changes](#what-0020-changes)
 at the end replaces the former "until the owner decides" section.
 
 ## What exists today (read-only catalogue queries, 2026-11-18)

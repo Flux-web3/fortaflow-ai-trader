@@ -10,10 +10,12 @@
 -- Staging and every database built from this repo have neither the trigger nor
 -- the function.
 --
--- DECISION. The owner chose option 2 of
--- docs/security/ensure-rls-event-trigger-options.md on 18 Nov 2026: keep the
--- protection, and make it fail closed. This file is that option; it replaces
--- the draft that lived in supabase/proposals/.
+-- DECISION. The owner explicitly selected option 2 of
+-- docs/security/ensure-rls-event-trigger-options.md on 19 Nov 2026, after
+-- reviewing this implementation (recommended on 18 Nov, selected on 19 Nov):
+-- keep the protection, and make it fail closed. This file is that option; it
+-- replaces the draft that lived in supabase/proposals/. The selection covers
+-- staging only; production promotion is a separate, explicit approval.
 --
 -- WHAT IT DOES TO EACH PROJECT (as read, read-only, on 18 Nov 2026)
 --   production  ensure_rls -> public.rls_auto_enable(), enabled 'O', owner

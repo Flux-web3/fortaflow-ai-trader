@@ -2,8 +2,8 @@
 -- SUPERSEDED. NOTHING TO APPLY HERE.
 --
 -- This was the draft of option 2 (fail closed) of
--- docs/security/ensure-rls-event-trigger-options.md. The owner chose option 2
--- on 18 Nov 2026 and it is now a migration:
+-- docs/security/ensure-rls-event-trigger-options.md. The owner explicitly
+-- selected option 2 on 19 Nov 2026 and it is now a migration:
 --
 --   supabase/migrations/0020_ensure_rls_fail_closed.sql
 --   supabase/checks/0020_ensure_rls_fail_closed_check.sql   (read-only)
