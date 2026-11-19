@@ -17,7 +17,13 @@
  *      in `risk.takeProfit`, not in the exit conditions where the engine would replace it
  *      with its 2R default.
  */
-import type { RiskRules, Session, StrategyCondition, Timeframe } from "../types";
+import type {
+  RiskRules,
+  Session,
+  StrategyCondition,
+  StrategyDefinition,
+  Timeframe,
+} from "../types";
 import type { ParsedStrategyDraft } from "../services";
 import { detectAmbiguity, type AmbiguityReport } from "./ambiguity";
 import {
@@ -490,4 +496,43 @@ export function andGroups(conditions: StrategyCondition[]): StrategyCondition[][
     groups[groups.length - 1]!.push(condition);
   }
   return groups;
+}
+
+/**
+ * A stored version, back in the canonical draft shape, so an unconfirmed saved version is
+ * reviewed by exactly the same rules as a new draft. Instrument and timeframe were saved,
+ * so they count as chosen — except where the version's authoring record still lists them
+ * as unaccepted assumptions, which are presented again.
+ */
+export function draftFromDefinition(
+  definition: StrategyDefinition,
+  authoring?: Record<string, unknown>,
+): StrategyDraft {
+  const record = authoring as
+    (Partial<AuthoringRecord> & { assumptions?: DraftAssumption[] }) | undefined;
+  const assumptions = Array.isArray(record?.assumptions) ? record.assumptions : [];
+  const base = emptyDraft(record?.mode === "guided" ? "guided" : "text");
+  return {
+    ...base,
+    name: definition.name,
+    description: definition.description,
+    market: definition.market,
+    instruments: definition.instruments,
+    timeframe: definition.timeframe,
+    sessions: definition.sessions,
+    entryConditions: definition.entryConditions,
+    exitConditions: definition.exitConditions,
+    risk: {
+      riskPerTradePct: definition.risk.riskPerTradePct > 0 ? definition.risk.riskPerTradePct : null,
+      stopLoss: definition.risk.stopLoss ?? "",
+      takeProfit: definition.risk.takeProfit ?? "",
+      maxDailyLossPct: definition.risk.maxDailyLossPct > 0 ? definition.risk.maxDailyLossPct : null,
+      maxConcurrentPositions: definition.risk.maxConcurrentPositions,
+    },
+    assumptions,
+    explicitFields: (["instrument", "timeframe"] as const).filter(
+      (f) => !assumptions.some((a) => a.field === f),
+    ),
+    authoring: { ...base.authoring, ...(record ?? {}) } as AuthoringRecord,
+  };
 }

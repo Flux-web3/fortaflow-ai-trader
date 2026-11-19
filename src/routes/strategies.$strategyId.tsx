@@ -30,6 +30,7 @@ import { phraseActionKind, sameConditions } from "@/lib/strategy";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { StrategyCondition } from "@/lib/types";
 import { toast } from "sonner";
+import { VersionConfirmation } from "@/components/strategy/builder/VersionConfirmation";
 
 /*
  * `actionKindLabel` used to live here. It is now `phraseActionKind` in
@@ -351,6 +352,8 @@ function StrategyDetail() {
             </p>
           </div>
         ) : null}
+
+        <VersionConfirmation strategy={strategy} />
 
         <Tabs defaultValue="logic">
           <TabsList>
@@ -702,7 +705,14 @@ function StrategyDetail() {
                     <div className="min-w-0">
                       <p className="truncate type-value text-on-surface">{version.changeSummary}</p>
                       <p className="type-meta text-on-surface-variant">
-                        {shortDate(version.createdAt)}
+                        {shortDate(version.createdAt)} ·{" "}
+                        {version.confirmation ? (
+                          <span className="text-success">
+                            Confirmed {shortDate(version.confirmation.confirmedAt)}
+                          </span>
+                        ) : (
+                          <span className="text-warning">Not confirmed — not backtestable</span>
+                        )}
                       </p>
                       {/*
                         The one caveat this list must not swallow. A `reconstructed`

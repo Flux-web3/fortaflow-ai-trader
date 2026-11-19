@@ -19,6 +19,8 @@ import {
   fromParsed,
   reviewFor,
   setInstrument,
+  authoringForStorage,
+  draftFromDefinition,
   setTimeframe,
   toStrategyInput,
 } from "../../../src/lib/strategy/draft.ts";
@@ -314,5 +316,36 @@ describe("switching modes loses nothing (AC-SB-19, no silent loss)", () => {
       expect.arrayContaining(["source-conflict-instrument", "source-conflict-timeframe"]),
     );
     expect(merged.name).toBe("Mine");
+  });
+});
+
+describe("stored version → review (the strategy page's confirmation)", () => {
+  test("a saved definition reads back into the same review, assumptions included", async () => {
+    const draft = { ...(await parse(FULL_FOREX)), name: "NY breakout" };
+    const stored = { ...toStrategyInput(draft), actions: [] };
+    const authoring = authoringForStorage(draft) as Record<string, unknown>;
+    const back = draftFromDefinition(stored, authoring);
+    expect(back.instruments).toEqual(draft.instruments);
+    expect(back.timeframe).toBe(draft.timeframe);
+    expect(back.risk.stopLoss).toBe(draft.risk.stopLoss);
+    expect(back.risk.takeProfit).toBe(draft.risk.takeProfit);
+    expect(
+      reviewFor(back)
+        .map((i) => i.kind)
+        .sort(),
+    ).toEqual(
+      reviewFor(draft)
+        .map((i) => i.kind)
+        .sort(),
+    );
+  });
+
+  test("a stored 0 risk is read as 'not declared', not as 0%", async () => {
+    const draft = { ...(await parse(FULL_FOREX)), name: "x" };
+    const stored = {
+      ...toStrategyInput({ ...draft, risk: { ...draft.risk, riskPerTradePct: null } }),
+      actions: [],
+    };
+    expect(draftFromDefinition(stored).risk.riskPerTradePct).toBeNull();
   });
 });
