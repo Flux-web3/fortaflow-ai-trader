@@ -122,6 +122,17 @@ export const backtestService = {
 
     if (versionError) fail("resolve the strategy version", versionError);
     const versionRowId = (versionRow as { id: string } | null)?.id ?? null;
+    // Since migration 0021 a run must name the exact version row it replays, and the
+    // database refuses one that does not. Only a strategy written before 0009 whose
+    // backfill matched no label can get here; saving it once mints a version on file.
+    // Said before any data is fetched, so nothing is written and nothing is wasted.
+    if (!versionRowId) {
+      throw new Error(
+        `Version ${strategy.version} of this strategy has no saved definition, so a backtest ` +
+          `of it could not be reproduced. Save the strategy once to record its rules as a ` +
+          `new version, then run the backtest again.`,
+      );
+    }
 
     const series = await marketDataService.candles({
       instrument: config.instrument,
@@ -156,9 +167,8 @@ export const backtestService = {
     const draft = {
       strategyId: strategy.id,
       strategyVersion: strategy.version,
-      // The version row whose stored definition this run replayed — resolved above from
-      // the unique (strategy_id, version) pair; null for a pre-0009 strategy the backfill
-      // could not match to a label.
+      // The version row whose stored definition this run replayed, resolved above from
+      // the unique (strategy_id, version) pair. Never null here (see the guard above).
       strategyVersionId: versionRowId,
       instrument: config.instrument,
       timeframe: config.timeframe,
