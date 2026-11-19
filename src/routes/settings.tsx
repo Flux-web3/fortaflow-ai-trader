@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PreferencesPanel } from "@/components/settings/PreferencesPanel";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { profileService } from "@/lib/services";
 import { currency } from "@/lib/format";
@@ -45,8 +46,12 @@ function StartingBalancePanel() {
     error,
     refetch,
   } = useQuery({
-    queryKey: ["starting-equity"],
-    queryFn: () => profileService.startingEquity(),
+    // The state, not the bare number: `startingEquity()` substitutes a placeholder for a
+    // balance nobody entered, and this is the one screen where the trader would read that
+    // placeholder as their own figure and might save it. Under the "starting-equity" prefix
+    // so the existing invalidations reach it.
+    queryKey: ["starting-equity", "state"],
+    queryFn: () => profileService.startingEquityState(),
   });
 
   return (
@@ -60,7 +65,7 @@ function StartingBalancePanel() {
           <span className="sr-only">Loading your starting balance…</span>
           <Skeleton className="h-10 rounded-md" />
         </div>
-      ) : isError || saved === undefined ? (
+      ) : isError || !saved ? (
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <p className="type-value text-on-surface-variant">
             {error instanceof Error ? error.message : "Could not load your starting balance."}
@@ -91,15 +96,19 @@ function StartingBalancePanel() {
          * the field actually moved, and losing an unsaved keystroke is cheaper
          * than silently overwriting a value the user never saw.
          */
-        <BalanceForm key={saved} saved={saved} />
+        <BalanceForm
+          key={saved.isSet ? saved.value : "unset"}
+          saved={saved.isSet ? saved.value : null}
+        />
       )}
     </Panel>
   );
 }
 
-function BalanceForm({ saved }: { saved: number }) {
+function BalanceForm({ saved }: { saved: number | null }) {
   const queryClient = useQueryClient();
-  const [value, setValue] = useState(() => String(saved));
+  // Unset opens empty: a balance is only ever shown when the trader supplied one.
+  const [value, setValue] = useState(() => (saved === null ? "" : String(saved)));
 
   const save = useMutation({
     mutationFn: (equity: number) => profileService.setStartingEquity(equity),
@@ -135,7 +144,9 @@ function BalanceForm({ saved }: { saved: number }) {
   const problem = valid
     ? null
     : value.trim() === ""
-      ? "Enter your starting balance."
+      ? saved === null
+        ? null
+        : "Enter your starting balance."
       : Number.isFinite(parsed)
         ? "Starting balance must be greater than zero."
         : "Enter a number, without currency symbols or letters.";
@@ -213,6 +224,11 @@ function BalanceForm({ saved }: { saved: number }) {
           </p>
         ) : null}
       </div>
+      {saved === null ? (
+        <p className="type-meta text-on-surface" data-testid="starting-equity-unset">
+          Not set yet. Until you enter one, equity figures use a placeholder and say so.
+        </p>
+      ) : null}
       <p id="starting-equity-hint" className="type-meta text-on-surface-variant">
         Account equity is this figure plus the P&L of every trade in your journal. Drawdown and
         monthly return are percentages of it, so an inaccurate number here makes all three wrong —
@@ -249,6 +265,8 @@ function SettingsPage() {
             </p>
           </div>
         </Panel>
+
+        <PreferencesPanel />
 
         <StartingBalancePanel />
 

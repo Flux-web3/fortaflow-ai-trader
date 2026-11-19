@@ -323,7 +323,7 @@ describe("stored version → review (the strategy page's confirmation)", () => {
   test("a saved definition reads back into the same review, assumptions included", async () => {
     const draft = { ...(await parse(FULL_FOREX)), name: "NY breakout" };
     const stored = { ...toStrategyInput(draft), actions: [] };
-    const authoring = authoringForStorage(draft) as Record<string, unknown>;
+    const authoring = authoringForStorage(draft) as unknown as Record<string, unknown>;
     const back = draftFromDefinition(stored, authoring);
     expect(back.instruments).toEqual(draft.instruments);
     expect(back.timeframe).toBe(draft.timeframe);
