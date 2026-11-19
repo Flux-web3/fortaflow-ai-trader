@@ -24,6 +24,7 @@ import {
   modelNumberItems,
   setTimeframe,
   toStrategyInput,
+  type StrategyDraft,
 } from "../../../src/lib/strategy/draft.ts";
 import {
   applyAnswer,
@@ -375,7 +376,7 @@ describe("defects found by the browser journeys", () => {
 });
 
 describe("the model is never the source of a number", () => {
-  const modelDraft = (text: string, rsiValue: string) => {
+  const modelDraft = (text: string, rsiValue: string): StrategyDraft => {
     const d = emptyDraft("text");
     return {
       ...d,
