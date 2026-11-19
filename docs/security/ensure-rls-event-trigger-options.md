@@ -162,14 +162,15 @@ and its body's md5 is `d6b07cc13b5928474108e2104dd39788` (the draft's
   statement, trigger untouched). To staging's current state: drop trigger and
   function as in option 1. Both are in `supabase/rollback/0020_rollback.sql`
   (§1 live, §2 commented out).
-- **Convergence.** Production: function body replaced in place, existing
-  trigger reused (not recreated). Staging: function and trigger created. Both
-  end byte-identical (body md5 `0386e89988f6299274d76b4c32612bfe`, one trigger,
-  enabled, EXECUTE only for `postgres` and `service_role`), verified locally
-  from both starting shapes. All SQL suites pass afterwards. _For 0020: the
-  same convergence, with body md5 `d6b07cc13b5928474108e2104dd39788`, is
-  asserted by `tests/sql/ensure_rls.sql` (local PostgreSQL 17 + Supabase
-  shims)._
+- **Convergence.** Migration 0020: Production's existing function is
+  replaced in place and its trigger is reused; Staging's function and trigger
+  are created. Both end byte-identical (body md5
+  `d6b07cc13b5928474108e2104dd39788`, one enabled trigger, EXECUTE only for
+  `postgres` and `service_role`). This exact 0020 convergence is asserted by
+  `tests/sql/ensure_rls.sql` on staging-shaped and production-shaped databases
+  (local PostgreSQL 17 + Supabase shims). The earlier proposal draft's body
+  md5 `0386e89988f6299274d76b4c32612bfe` is historical only; it is not the
+  function body installed by migration 0020.
 
 **Why this one.** The trigger exists to catch the mistake where a table is
 exposed. Option 1 detects that mistake and then lets it through; option 2 turns
