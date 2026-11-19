@@ -51,6 +51,9 @@ const highlights = [
 /** Which request is in flight, so the button that was pressed is the one that spins. */
 type Pending = OAuthProvider | "email" | "code" | "resend" | null;
 
+/** How long the sign-in page waits for the provider settings before failing open. */
+const GOOGLE_CHECK_MS = 2_500;
+
 /**
  * Which screen the form column is showing. Signing up does not finish on the
  * first submit any more: the account exists but cannot be used until the emailed
@@ -111,9 +114,12 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [cooldown, setCooldown] = useState(0);
-  // Optimistic until the project's settings say otherwise, so production (where Google
-  // is on) never sees the button pop in late; staging hides it once it reports `false`.
-  const [googleOffered, setGoogleOffered] = useState(true);
+  // Whether to offer Google, from the project's own settings. While the answer is not in
+  // yet the button keeps its place but is invisible, disabled and hidden from assistive
+  // technology: no layout shift where Google is on (production), and no "Continue with
+  // Google" flashing up where it is off (staging). No answer within GOOGLE_CHECK_MS
+  // fails open to "shown" (see isProviderOffered), as does a failed settings call.
+  const [googleOffer, setGoogleOffer] = useState<"checking" | "shown" | "hidden">("checking");
 
   // One request at a time: a second sign-in racing the first can only produce a
   // confusing result, and an OAuth press is about to navigate away regardless.
@@ -127,15 +133,21 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
 
   useEffect(() => {
     let live = true;
+    const decide = (offer: "shown" | "hidden") => {
+      if (live) setGoogleOffer((current) => (current === "checking" ? offer : current));
+    };
+    const timer = setTimeout(() => decide("shown"), GOOGLE_CHECK_MS);
     try {
-      void getEnabledProviders().then((enabled) => {
-        if (live) setGoogleOffered(isProviderOffered(enabled, "google"));
-      });
+      void getEnabledProviders().then((enabled) =>
+        decide(isProviderOffered(enabled, "google") ? "shown" : "hidden"),
+      );
     } catch {
       // Supabase is not configured: sign-in surfaces that error itself.
+      decide("shown");
     }
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, []);
 
@@ -386,7 +398,7 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                 )}
               </p>
 
-              {googleOffered && (
+              {googleOffer === "shown" && (
                 <>
                   {/* The point of confirming, stated where it is relevant: from here
                   on, Google works for this address without a password. */}
@@ -424,8 +436,13 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                   : "Start building structured, testable strategies."}
               </p>
 
-              {googleOffered && (
-                <>
+              {googleOffer !== "hidden" && (
+                <div
+                  data-testid="google-signin"
+                  data-state={googleOffer}
+                  aria-hidden={googleOffer === "checking" || undefined}
+                  className={googleOffer === "checking" ? "invisible" : undefined}
+                >
                   {/* Full width because Google's own branding guidelines are written
               around it, and "Continue with Google" beside its mark truncates in
               anything narrower than this column. */}
@@ -435,7 +452,7 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                       size="lg"
                       className="w-full justify-center gap-3 border-outline-variant bg-surface-container-low text-[13.5px] font-semibold text-on-surface hover:bg-surface-container-high hover:text-on-surface"
                       onClick={() => provider("google")}
-                      disabled={busy}
+                      disabled={busy || googleOffer === "checking"}
                     >
                       {pending === "google" ? (
                         <Loader2 className="animate-spin" />
@@ -451,10 +468,14 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                     <span className="label-caps text-on-surface-variant">or</span>
                     <span className="h-px flex-1 bg-outline-variant" />
                   </div>
-                </>
+                </div>
               )}
 
-              <form onSubmit={submit} className="flex flex-col gap-4">
+              <form
+                onSubmit={submit}
+                // The Google block carries the top margin; without it the form takes it.
+                className={`flex flex-col gap-4 ${googleOffer === "hidden" ? "mt-7" : ""}`}
+              >
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="email">Email</Label>
                   <Input
