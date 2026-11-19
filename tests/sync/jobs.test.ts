@@ -21,11 +21,9 @@ import {
   deadLetterAttempts,
   nextDelayMs,
 } from "../../supabase/functions/integrations/sync/backoff.ts";
+import type { Repo } from "../../supabase/functions/integrations/repo/port.ts";
 import { JOB_COLUMNS, TABLES } from "../../supabase/functions/integrations/repo/tables.ts";
-import type {
-  RunSync,
-  SyncReport,
-} from "../../supabase/functions/integrations/sync/jobs.ts";
+import type { RunSync, SyncReport } from "../../supabase/functions/integrations/sync/jobs.ts";
 import {
   LEASE_MS,
   enqueueSync,
@@ -35,9 +33,12 @@ import {
   toPublicJob,
 } from "../../supabase/functions/integrations/sync/jobs.ts";
 
-/** A repo cast to the port's shape. The double implements it structurally. */
-// deno-lint-ignore no-explicit-any
-const asRepo = (repo: unknown): any => repo;
+/**
+ * The double, checked against the port it stands in for. An identity with a declared
+ * type rather than a cast: if `InMemoryRepo` ever stops implementing `Repo`, this is a
+ * type error under `check:tests` instead of a silent mismatch.
+ */
+const asRepo = (repo: Repo): Repo => repo;
 
 const report = (over: Partial<SyncReport> = {}): SyncReport => ({
   accountId: "acct-a",
@@ -52,14 +53,12 @@ const report = (over: Partial<SyncReport> = {}): SyncReport => ({
 });
 
 /** A run that always succeeds, recording which jobs it was asked for. */
-const recordingRun = (
-  seen: string[],
-  over: Partial<SyncReport> = {},
-): RunSync =>
-(request) => {
-  seen.push(request.jobId ?? "");
-  return Promise.resolve(report({ accountId: request.accountId, ...over }));
-};
+const recordingRun =
+  (seen: string[], over: Partial<SyncReport> = {}): RunSync =>
+  (request) => {
+    seen.push(request.jobId ?? "");
+    return Promise.resolve(report({ accountId: request.accountId, ...over }));
+  };
 
 /**
  * Arrange one queue row.
@@ -69,29 +68,28 @@ const recordingRun = (
  * `repo/db.ts` sends over the wire, and now what the double reads. A number here throws
  * rather than being coerced, so the representation cannot drift back apart unnoticed.
  */
-function seedJob(
-  repo: ReturnType<typeof inMemoryRepo>,
-  over: Partial<Row> = {},
-): string {
+function seedJob(repo: ReturnType<typeof inMemoryRepo>, over: Partial<Row> = {}): string {
   const id = (over[JOB_COLUMNS.id] as string | undefined) ?? crypto.randomUUID();
-  repo.seed(TABLES.jobs, [{
-    [JOB_COLUMNS.id]: id,
-    [JOB_COLUMNS.userId]: "alice",
-    [JOB_COLUMNS.connectionId]: "conn-a",
-    [JOB_COLUMNS.accountId]: "acct-a",
-    [JOB_COLUMNS.mode]: "incremental",
-    [JOB_COLUMNS.scope]: ["executions"],
-    [JOB_COLUMNS.status]: "queued",
-    [JOB_COLUMNS.phase]: "Waiting to start",
-    [JOB_COLUMNS.progressDone]: 0,
-    [JOB_COLUMNS.progressTotal]: null,
-    [JOB_COLUMNS.attempts]: 0,
-    [JOB_COLUMNS.lockedUntil]: null,
-    [JOB_COLUMNS.error]: null,
-    [JOB_COLUMNS.startedAt]: null,
-    [JOB_COLUMNS.finishedAt]: null,
-    ...over,
-  }]);
+  repo.seed(TABLES.jobs, [
+    {
+      [JOB_COLUMNS.id]: id,
+      [JOB_COLUMNS.userId]: "alice",
+      [JOB_COLUMNS.connectionId]: "conn-a",
+      [JOB_COLUMNS.accountId]: "acct-a",
+      [JOB_COLUMNS.mode]: "incremental",
+      [JOB_COLUMNS.scope]: ["executions"],
+      [JOB_COLUMNS.status]: "queued",
+      [JOB_COLUMNS.phase]: "Waiting to start",
+      [JOB_COLUMNS.progressDone]: 0,
+      [JOB_COLUMNS.progressTotal]: null,
+      [JOB_COLUMNS.attempts]: 0,
+      [JOB_COLUMNS.lockedUntil]: null,
+      [JOB_COLUMNS.error]: null,
+      [JOB_COLUMNS.startedAt]: null,
+      [JOB_COLUMNS.finishedAt]: null,
+      ...over,
+    },
+  ]);
   return id;
 }
 
@@ -237,7 +235,10 @@ describe("a lease expires", () => {
 });
 
 describe("job-level retry and the dead-letter boundary", () => {
-  const throwing = (thrown: unknown): RunSync => () => Promise.reject(thrown);
+  const throwing =
+    (thrown: unknown): RunSync =>
+    () =>
+      Promise.reject(thrown);
   const noJitter = () => 0;
 
   test("a retryable failure increments attempts and waits the ladder's delay", async () => {
@@ -335,7 +336,10 @@ describe("job-level retry and the dead-letter boundary", () => {
     const repo = inMemoryRepo();
     const clock = fakeClock();
     const seen: string[] = [];
-    seedJob(repo, { [JOB_COLUMNS.attempts]: JOB_BACKOFF.maxAttempts, [JOB_COLUMNS.status]: "failed" });
+    seedJob(repo, {
+      [JOB_COLUMNS.attempts]: JOB_BACKOFF.maxAttempts,
+      [JOB_COLUMNS.status]: "failed",
+    });
 
     const tick = await runJobs({ repo: asRepo(repo), clock, runSync: recordingRun(seen) });
 
@@ -440,8 +444,18 @@ describe("the rest of the queue's contract", () => {
     expect(raw.message).not.toContain("signature");
 
     // The common path is a pass-through: `IntegrationError` already has this shape.
-    const shaped = toFailure({ kind: "rateLimit", retryable: true, message: "Slow down.", retryAfterMs: 5000 });
-    expect(shaped).toEqual({ kind: "rateLimit", retryable: true, message: "Slow down.", retryAfterMs: 5000 });
+    const shaped = toFailure({
+      kind: "rateLimit",
+      retryable: true,
+      message: "Slow down.",
+      retryAfterMs: 5000,
+    });
+    expect(shaped).toEqual({
+      kind: "rateLimit",
+      retryable: true,
+      message: "Slow down.",
+      retryAfterMs: 5000,
+    });
   });
 
   test("a job poisoned with a thrown string still dead-letters and does not leak it", async () => {
@@ -477,7 +491,8 @@ describe("the rest of the queue's contract", () => {
     const tick = await runJobs({
       repo: asRepo(repo),
       clock,
-      runSync: () => Promise.resolve(report({ complete: false, rows: 500, phase: "Backfilling executions" })),
+      runSync: () =>
+        Promise.resolve(report({ complete: false, rows: 500, phase: "Backfilling executions" })),
     });
 
     const row = jobRow(repo, id);
@@ -566,11 +581,3 @@ describe("the rest of the queue's contract", () => {
     expect(seen).toEqual([id]);
   });
 });
-
-
-
-
-
-
-
-

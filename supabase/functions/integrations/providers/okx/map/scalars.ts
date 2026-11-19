@@ -48,8 +48,7 @@ export const numOr = (value: unknown, fallback: number): number => num(value) ??
 export const magnitude = (value: unknown): number => Math.abs(num(value) ?? 0);
 
 /** A trimmed string, or `""` — the shape `Transaction.description` is specified as. */
-export const text = (value: unknown): string =>
-  typeof value === "string" ? value.trim() : "";
+export const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
 /**
  * `"1597026383085"` → `"2020-08-10T02:26:23.085Z"`, or null.

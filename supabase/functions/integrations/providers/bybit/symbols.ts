@@ -286,8 +286,7 @@ export function parseSymbolShape(symbol: string, category: BybitCategory): Symbo
 export class BybitSymbolTable {
   private readonly byCategorySymbol = new Map<string, Instrument>();
 
-  private static key = (category: BybitCategory, symbol: string): string =>
-    `${category}:${symbol}`;
+  private static key = (category: BybitCategory, symbol: string): string => `${category}:${symbol}`;
 
   add(rows: readonly BybitInstrumentRow[], category: BybitCategory): this {
     for (const row of rows) {

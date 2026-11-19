@@ -16,10 +16,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import type {
-  BackoffPolicy,
-  Failure,
-} from "../../supabase/functions/integrations/sync/backoff.ts";
+import type { BackoffPolicy, Failure } from "../../supabase/functions/integrations/sync/backoff.ts";
 import {
   JOB_BACKOFF,
   deadLetterAttempts,
@@ -218,7 +215,13 @@ describe("the ladder itself", () => {
   });
 
   test("no rung exceeds the ceiling, however many attempts have failed", () => {
-    const steep: BackoffPolicy = { baseMs: 1_000, factor: 10, maxMs: 5_000, jitter: 0.25, maxAttempts: 8 };
+    const steep: BackoffPolicy = {
+      baseMs: 1_000,
+      factor: 10,
+      maxMs: 5_000,
+      jitter: 0.25,
+      maxAttempts: 8,
+    };
     expect(nextDelayMs(1, steep, { random: () => 1 })).toBe(1_000);
     // The second rung would be 10s uncapped; the cap holds and every later rung sits
     // on it rather than growing past it.

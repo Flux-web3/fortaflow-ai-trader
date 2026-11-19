@@ -1213,10 +1213,15 @@ async function checkPartialSync(
   const name = CHECK_NAMES.partialSync;
   const external = audit.input.account.externalId;
   const inScope = CURSORED_CAPABILITIES.filter((capability) =>
-    canServe(audit.input.adapter, capability));
+    canServe(audit.input.adapter, capability),
+  );
 
   if (inScope.length === 0) {
-    return skipped(name, "historicalBackfill", "this provider serves no paged history, so there is no sync progress to audit");
+    return skipped(
+      name,
+      "historicalBackfill",
+      "this provider serves no paged history, so there is no sync progress to audit",
+    );
   }
 
   const cursors = await readCursors(audit.input.repo, audit.input.accountId);
@@ -1264,18 +1269,32 @@ async function checkPartialSync(
     const coversWindow = claimedTo !== null && claimedTo >= audit.windowToMs;
     const providerHadRows = fills.state === "read" && fills.items.length > 0;
     if (coversWindow && state.rows === 0 && providerHadRows && capability === "executions") {
-      overreaching.push(`${capability} (cursor reached ${state.windowTo ?? "?"} with 0 rows written, provider has ${fills.items.length})`);
+      overreaching.push(
+        `${capability} (cursor reached ${state.windowTo ?? "?"} with 0 rows written, provider has ${fills.items.length})`,
+      );
     }
   }
 
   const parts: string[] = [];
-  if (overreaching.length > 0) parts.push(`progress recorded past a window whose rows never landed: ${nameSome(overreaching)}`);
-  if (evidence.abandoned.length > 0) parts.push(`${evidence.abandoned.length} sync job(s) stopped mid-window and will not resume on their own: ${nameSome(evidence.abandoned)}`);
-  if (unfinished.length > 0) parts.push(`backfill not yet at its horizon for ${nameSome(unfinished)}`);
+  if (overreaching.length > 0)
+    parts.push(
+      `progress recorded past a window whose rows never landed: ${nameSome(overreaching)}`,
+    );
+  if (evidence.abandoned.length > 0)
+    parts.push(
+      `${evidence.abandoned.length} sync job(s) stopped mid-window and will not resume on their own: ${nameSome(evidence.abandoned)}`,
+    );
+  if (unfinished.length > 0)
+    parts.push(`backfill not yet at its horizon for ${nameSome(unfinished)}`);
   if (never.length > 0) parts.push(`never synced: ${nameSome(never)}`);
 
   if (parts.length === 0) {
-    return ok(name, `All ${inScope.length} synchronised capability(ies) for account ${external} have been backfilled to their horizon, and no sync job ended mid-window.`, inScope.length, complete);
+    return ok(
+      name,
+      `All ${inScope.length} synchronised capability(ies) for account ${external} have been backfilled to their horizon, and no sync job ended mid-window.`,
+      inScope.length,
+      complete,
+    );
   }
 
   const detail = `Account ${external} synchronisation is incomplete: ${parts.join("; ")}. Expected all ${inScope.length} capability(ies) backfilled to the horizon; ${complete} are.`;
@@ -1286,7 +1305,12 @@ async function checkPartialSync(
   // because then nothing is going to finish it.
   const stalled = unfinished.length > 0 && !evidence.inFlight;
   return stalled
-    ? mismatch(name, `${detail} No sync job is holding this account, so nothing is going to resume it.`, inScope.length, complete)
+    ? mismatch(
+        name,
+        `${detail} No sync job is holding this account, so nothing is going to resume it.`,
+        inScope.length,
+        complete,
+      )
     : warning(name, detail, inScope.length, complete);
 }
 
@@ -1310,7 +1334,10 @@ export function summarise(checks: readonly ReconciliationCheck[]): string {
   const skips = count("skipped");
   const passes = count("ok");
 
-  const tail = skips > 0 ? ` ${skips} check(s) could not run because the provider does not expose the data.` : "";
+  const tail =
+    skips > 0
+      ? ` ${skips} check(s) could not run because the provider does not expose the data.`
+      : "";
   if (mismatches > 0) {
     return `${mismatches} discrepancy(ies) found between stored data and the provider${warnings > 0 ? `, plus ${warnings} thing(s) worth a look` : ""}. Nothing has been changed — re-syncing this window is the usual fix.${tail}`;
   }
@@ -1339,7 +1366,9 @@ export function summarise(checks: readonly ReconciliationCheck[]): string {
  */
 export async function reconcileAccount(input: ReconcileInput): Promise<ReconciliationReport> {
   if (input.accountId === "" || input.account.externalId === "") {
-    throw badRequest("Reconciliation needs both our account id and the provider's id for it, and one of them was empty.");
+    throw badRequest(
+      "Reconciliation needs both our account id and the provider's id for it, and one of them was empty.",
+    );
   }
 
   const log = input.log ?? silentLogger;
@@ -1394,10 +1423,12 @@ export async function reconcileAccount(input: ReconcileInput): Promise<Reconcili
       const extra = await adapterReconcile.call(input.adapter, input.account, input.window);
       checks.push(...extra.checks);
     } catch (thrown) {
-      checks.push(warning(
-        "provider-reconciliation",
-        `This provider's own reconciliation could not be completed for account ${input.account.externalId}: ${describeFailure(thrown)}. The six generic checks above were unaffected.`,
-      ));
+      checks.push(
+        warning(
+          "provider-reconciliation",
+          `This provider's own reconciliation could not be completed for account ${input.account.externalId}: ${describeFailure(thrown)}. The six generic checks above were unaffected.`,
+        ),
+      );
     }
   }
 

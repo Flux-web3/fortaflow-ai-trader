@@ -47,10 +47,7 @@ import { isIntegrationError } from "../../supabase/functions/integrations/core/e
 import { TABLES } from "../../supabase/functions/integrations/repo/tables.ts";
 import type { Repo, Row, ScopedRepo } from "../../supabase/functions/integrations/repo/port.ts";
 import type { RuntimeContext } from "../../supabase/functions/integrations/runtime.ts";
-import {
-  loadAccount,
-  loadConnection,
-} from "../../supabase/functions/integrations/runtime.ts";
+import { loadAccount, loadConnection } from "../../supabase/functions/integrations/runtime.ts";
 import {
   readConnections,
   readPulled,
@@ -105,6 +102,9 @@ interface Recorded {
  * `unwrap()` expects — `{ data, error, count }` — with no error, because these tests are
  * about the query that was built rather than about failure handling.
  */
+/** What awaiting a recorded query resolves to: the shape `unwrap()` reads. */
+type Settled = { data: unknown; error: null; count: number };
+
 class RecordingBuilder {
   readonly #record: Recorded;
   #single = false;
@@ -166,12 +166,15 @@ class RecordingBuilder {
     return this;
   }
 
-  then<T>(resolve: (value: { data: unknown; error: null; count: number }) => T): Promise<T> {
-    return Promise.resolve({
+  then<TResult1 = Settled, TResult2 = never>(
+    onfulfilled?: ((value: Settled) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): Promise<TResult1 | TResult2> {
+    return Promise.resolve<Settled>({
       data: this.#single ? ({} as Row) : ([] as Row[]),
       error: null,
       count: 0,
-    }).then(resolve);
+    }).then(onfulfilled, onrejected);
   }
 }
 
@@ -322,9 +325,9 @@ describe("a cross-tenant write is refused", () => {
       await expect(alice.insert(table, { id: "planted", user_id: BOB })).rejects.toThrow(
         /not this handle's owner/,
       );
-      await expect(
-        alice.upsert(table, [{ id: "planted", user_id: BOB }], ["id"]),
-      ).rejects.toThrow(/not this handle's owner/);
+      await expect(alice.upsert(table, [{ id: "planted", user_id: BOB }], ["id"])).rejects.toThrow(
+        /not this handle's owner/,
+      );
       await expect(alice.update(table, { id: "mine" }, { user_id: BOB })).rejects.toThrow(
         /not this handle's owner/,
       );
@@ -408,7 +411,9 @@ const contextFor = (repo: ReturnType<typeof inMemoryRepo>, userId: string): Runt
   ({ caller: { userId }, repo: repo as unknown as Repo }) as unknown as RuntimeContext;
 
 /** The kind and message of whatever a call threw, or a failure if it threw nothing. */
-const failureOf = async (call: () => Promise<unknown>): Promise<{
+const failureOf = async (
+  call: () => Promise<unknown>,
+): Promise<{
   kind: string;
   message: string;
 }> => {

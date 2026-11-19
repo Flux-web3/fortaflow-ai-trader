@@ -1,5 +1,0 @@
-{
-  "_comment": "Counts measured on main ce6fd36125d022d1e1c6ec2525bda1a80f0ac949 (18 Nov 2026). Only ever lower these. Raising one is a reviewed change, not a fix.",
-  "lint": { "errors": 264, "warnings": 11 },
-  "check:tests": { "errors": 46 }
-}

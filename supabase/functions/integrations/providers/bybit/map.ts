@@ -245,7 +245,8 @@ const ORDER_STATUS: Record<string, OrderStatus> = {
 const orderTypeOf = (row: BybitOrderRow): OrderType => {
   const limit = row.orderType === "Limit";
   const stop = row.stopOrderType ?? "";
-  if (stop === "" || stop === "UNKNOWN") return limit ? "limit" : row.orderType === "Market" ? "market" : "other";
+  if (stop === "" || stop === "UNKNOWN")
+    return limit ? "limit" : row.orderType === "Market" ? "market" : "other";
   if (stop === "TrailingStop") return "trailingStop";
   if (stop.includes("TakeProfit")) return limit ? "takeProfitLimit" : "takeProfit";
   if (stop === "Stop" || stop.includes("StopLoss")) return limit ? "stopLimit" : "stop";
@@ -577,8 +578,7 @@ export function toTransaction(
   // when it is one we read and the row is treated as symbol-less when it is not — an
   // option or a spot-margin row must not be parsed against the linear instrument table.
   const category = asCategory(row.category);
-  const ref =
-    row.symbol && category ? symbolRefOf(row.symbol, category, symbols) : undefined;
+  const ref = row.symbol && category ? symbolRefOf(row.symbol, category, symbols) : undefined;
 
   if (TRANSFER_TYPES.has(type)) {
     // Bybit's log says a transfer happened and not between which wallets, so both ends
@@ -598,7 +598,13 @@ export function toTransaction(
     // The perpetual funding settlement. `fundingRate` is null because the rate is not a
     // field on this payload — `feeRate` is present but is documented as the trading fee
     // rate, and reusing it as a funding rate would put a wrong percentage on the card.
-    return { ...base, kind: "funding", providerSymbol: ref.providerSymbol, symbol: ref.symbol, fundingRate: null };
+    return {
+      ...base,
+      kind: "funding",
+      providerSymbol: ref.providerSymbol,
+      symbol: ref.symbol,
+      fundingRate: null,
+    };
   }
   if (REALISED_TYPES.has(type) && ref) {
     return {

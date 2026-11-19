@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Bot, Eye, EyeOff, LineChart, Loader2, MailCheck, ShieldCheck } from "lucide-react";
-import { useAuth } from "@/lib/auth/AuthProvider";
+import { useAuth } from "@/lib/auth/context";
 import type { OAuthProvider } from "@/lib/services/authService";
 import { TooSoonError, formatWait } from "@/lib/services/authService";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";

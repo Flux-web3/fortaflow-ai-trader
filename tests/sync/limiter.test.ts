@@ -385,9 +385,9 @@ describe("construction", () => {
     ).toThrow(/never refills/);
 
     for (const headroom of [0, -0.5, 1.5]) {
-      expect(
-        () => new TokenBucketLimiter({ budgets: tenPerSecond(), clock, headroom }),
-      ).toThrow(/not a fraction/);
+      expect(() => new TokenBucketLimiter({ budgets: tenPerSecond(), clock, headroom })).toThrow(
+        /not a fraction/,
+      );
     }
   });
 

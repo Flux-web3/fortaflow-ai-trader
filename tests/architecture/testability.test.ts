@@ -281,16 +281,19 @@ describe("rule 4 — read only", () => {
     // tree that passes is a gate nobody has seen work.
     const offenders = walk(INTEGRATIONS).flatMap((file) => {
       const source = file.text.split(/\r?\n/);
-      return stripComments(file.text)
-        .split(/\r?\n/)
-        .map((code, index) => ({ code, number: index + 1 }))
-        // `code` has every comment blanked out, so prose cannot trip this. That is what
-        // lets a Kraken adapter carry a header explaining why its authenticated reads
-        // are POST and listing the endpoints it deliberately does not implement.
-        .filter(({ code }) => isMutatingRequest(code))
-        .map(
-          ({ number }) => `  ${file.relative}:${number}  ${trimmedLine(source[number - 1] ?? "")}`,
-        );
+      return (
+        stripComments(file.text)
+          .split(/\r?\n/)
+          .map((code, index) => ({ code, number: index + 1 }))
+          // `code` has every comment blanked out, so prose cannot trip this. That is what
+          // lets a Kraken adapter carry a header explaining why its authenticated reads
+          // are POST and listing the endpoints it deliberately does not implement.
+          .filter(({ code }) => isMutatingRequest(code))
+          .map(
+            ({ number }) =>
+              `  ${file.relative}:${number}  ${trimmedLine(source[number - 1] ?? "")}`,
+          )
+      );
     });
 
     expectNoOffenders(
@@ -357,7 +360,7 @@ describe("the read-only checker itself", () => {
   });
 
   test("stripping preserves line numbering across a block comment", () => {
-    const source = ['const a = 1;', '/* two', '   three */', 'const b = "POST";'].join("\n");
+    const source = ["const a = 1;", "/* two", "   three */", 'const b = "POST";'].join("\n");
     const stripped = stripComments(source).split("\n");
     expect(stripped).toHaveLength(4);
     // The offending line must still be line 4, or every reported line number is wrong.

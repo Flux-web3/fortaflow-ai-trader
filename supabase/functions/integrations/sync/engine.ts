@@ -64,7 +64,13 @@ import {
   transactionRow,
   type RowOwner,
 } from "../repo/rows.ts";
-import { commitCursor, planWindow, readCursors, type CursorState, type SyncWindow } from "./cursor.ts";
+import {
+  commitCursor,
+  planWindow,
+  readCursors,
+  type CursorState,
+  type SyncWindow,
+} from "./cursor.ts";
 import type { ClockLike, LoggerLike } from "./ports.ts";
 import { silentLogger } from "./ports.ts";
 import type { RunSync, SyncReport, SyncRequest } from "./jobs.ts";
@@ -742,4 +748,3 @@ export function createEngine(deps: EngineDeps): RunSync {
     }
   };
 }
-

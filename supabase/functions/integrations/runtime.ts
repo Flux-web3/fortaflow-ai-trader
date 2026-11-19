@@ -150,14 +150,16 @@ export function keyring(): Promise<Keyring> {
  * what it means to the trader: the connection exists, its key does not, and the fix is
  * to reconnect. Retryable is false — waiting will not create the row.
  */
-export async function credentialsFor(ctx: RuntimeContext, connectionId: string): Promise<CredentialFields> {
+export async function credentialsFor(
+  ctx: RuntimeContext,
+  connectionId: string,
+): Promise<CredentialFields> {
   const repo = ctx.repo.scoped(ctx.caller.userId);
   const row = await repo.selectOne(TABLES.credentials, { connection_id: connectionId });
   if (row === undefined) {
-    throw authError(
-      "This connection has no stored credential. Reconnect the account to add one.",
-      { retryable: false },
-    );
+    throw authError("This connection has no stored credential. Reconnect the account to add one.", {
+      retryable: false,
+    });
   }
   const sealed: SealedCredential = {
     ciphertext: String(row["ciphertext"] ?? ""),
@@ -470,4 +472,3 @@ export function engineFor(ctx: RuntimeContext): RunSync {
     log: ctx.log,
   });
 }
-

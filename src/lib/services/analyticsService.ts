@@ -33,7 +33,10 @@ export const analyticsService = {
     // buildDashboard still takes a plain positive number: it needs a divisor, not a
     // provenance. The flag rides alongside so the view can suppress the figures that
     // depend on the balance instead of asking the maths to return holes.
-    return { ...buildDashboard(entries, strategies, equity.value), startingEquitySet: equity.isSet };
+    return {
+      ...buildDashboard(entries, strategies, equity.value),
+      startingEquitySet: equity.isSet,
+    };
   },
 
   async analytics(): Promise<AnalyticsView> {

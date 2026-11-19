@@ -113,7 +113,8 @@ export function krakenError(
   if (first.startsWith("EAPI:Invalid nonce")) {
     return authError(
       "Kraken rejected the request's nonce, which happens when two syncs for the same " +
-        "key overlap. The next attempt will use a fresh one." + detail,
+        "key overlap. The next attempt will use a fresh one." +
+        detail,
       { ...options, retryable: true },
     );
   }
@@ -126,11 +127,15 @@ export function krakenError(
     return authError(
       "Kraken rejected this API key. Check the key and the private key were pasted in " +
         "full — Kraken shows the private key once — and that the key still exists on " +
-        "the API page." + detail,
+        "the API page." +
+        detail,
       { ...options, retryable: false },
     );
   }
-  if (first.startsWith("EAPI:Rate limit exceeded") || first.startsWith("EGeneral:Too many requests")) {
+  if (
+    first.startsWith("EAPI:Rate limit exceeded") ||
+    first.startsWith("EGeneral:Too many requests")
+  ) {
     // No timestamp on this form, so the wait comes from the tier's decay: the slowest
     // published rate is 0.33 counter units per second, so a 15-unit counter drains in
     // about 45 seconds. Waiting a fraction of that and letting the limiter's own budget
@@ -146,7 +151,8 @@ export function krakenError(
       : authError(
           "This Kraken key is missing a query permission for something the sync needs. " +
             "It needs Query Funds, Query Open Orders & Trades, Query Closed Orders & " +
-            "Trades and Query Ledger Entries, and nothing else." + detail,
+            "Trades and Query Ledger Entries, and nothing else." +
+            detail,
           { ...options, retryable: false },
         );
   }
@@ -169,4 +175,3 @@ export function krakenError(
   }
   return unknownError(`Kraken answered ${context.path} with: ${first}.${detail}`, options);
 }
-

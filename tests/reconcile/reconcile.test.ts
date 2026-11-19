@@ -74,9 +74,12 @@ const BEFORE = "2025-12-20T12:00:00.000Z";
 /** After the window closes. */
 const AFTER = "2026-01-09T12:00:00.000Z";
 
-/** The port's shape, satisfied structurally by the doubles. Same trick as jobs.test.ts. */
-// deno-lint-ignore no-explicit-any
-const asPort = (value: unknown): any => value;
+/**
+ * A double, checked against the port it stands in for. An identity with a declared type
+ * rather than a cast: a double that stops matching its port is a type error under
+ * `check:tests` instead of a silent mismatch.
+ */
+const asPort = <Port>(value: Port): Port => value;
 
 /**
  * The capability list every test starts from: a futures exchange that serves
@@ -265,75 +268,85 @@ function harness(options: ProviderOptions = {}) {
     log,
     provider,
     seedExecution(over: Row = {}): void {
-      store.seed(TABLES.executions, [{
-        ...scope,
-        external_id: "f-1",
-        order_external_id: "o-1",
-        provider_symbol: "BTCUSDT",
-        side: "buy",
-        quantity: "0.5",
-        price: "60000",
-        executed_at: INSIDE,
-        ...over,
-      }]);
+      store.seed(TABLES.executions, [
+        {
+          ...scope,
+          external_id: "f-1",
+          order_external_id: "o-1",
+          provider_symbol: "BTCUSDT",
+          side: "buy",
+          quantity: "0.5",
+          price: "60000",
+          executed_at: INSIDE,
+          ...over,
+        },
+      ]);
     },
     seedOrder(over: Row = {}): void {
-      store.seed(TABLES.orders, [{
-        ...scope,
-        external_id: "o-1",
-        status: "filled",
-        quantity: "0.5",
-        filled_quantity: "0.5",
-        provider_symbol: "BTCUSDT",
-        placed_at: INSIDE,
-        provider_updated_at: INSIDE,
-        ...over,
-      }]);
+      store.seed(TABLES.orders, [
+        {
+          ...scope,
+          external_id: "o-1",
+          status: "filled",
+          quantity: "0.5",
+          filled_quantity: "0.5",
+          provider_symbol: "BTCUSDT",
+          placed_at: INSIDE,
+          provider_updated_at: INSIDE,
+          ...over,
+        },
+      ]);
     },
     seedPosition(over: Row = {}): void {
-      store.seed(TABLES.positions, [{
-        ...scope,
-        provider_symbol: "BTCUSDT",
-        side: "long",
-        quantity: "1.25",
-        entry_price: "59000",
-        ...over,
-      }]);
+      store.seed(TABLES.positions, [
+        {
+          ...scope,
+          provider_symbol: "BTCUSDT",
+          side: "long",
+          quantity: "1.25",
+          entry_price: "59000",
+          ...over,
+        },
+      ]);
     },
     seedBalance(asset: string, total: string | null): void {
       store.seed(TABLES.balances, [{ ...scope, asset, total }]);
     },
     /** A cursor row. `completed_at` null is a backfill that has not reached its horizon. */
     seedCursor(capability: Capability, over: Row = {}): void {
-      store.seed(TABLES.cursors, [{
-        ...scope,
-        [CURSOR_COLUMNS.capability]: capability,
-        [CURSOR_COLUMNS.cursor]: "page-7",
-        [CURSOR_COLUMNS.reachedAt]: INSIDE,
-        [CURSOR_COLUMNS.completedAt]: WINDOW.to,
-        [CURSOR_COLUMNS.windowFrom]: WINDOW.from,
-        [CURSOR_COLUMNS.windowTo]: WINDOW.to,
-        [CURSOR_COLUMNS.rows]: 12,
-        ...over,
-      }]);
+      store.seed(TABLES.cursors, [
+        {
+          ...scope,
+          [CURSOR_COLUMNS.capability]: capability,
+          [CURSOR_COLUMNS.cursor]: "page-7",
+          [CURSOR_COLUMNS.reachedAt]: INSIDE,
+          [CURSOR_COLUMNS.completedAt]: WINDOW.to,
+          [CURSOR_COLUMNS.windowFrom]: WINDOW.from,
+          [CURSOR_COLUMNS.windowTo]: WINDOW.to,
+          [CURSOR_COLUMNS.rows]: 12,
+          ...over,
+        },
+      ]);
     },
     /**
      * A queue row. `locked_until` is an ISO string, matching `sync/jobs.ts` and the
      * `timestamptz` column — the double rejects a number here.
      */
     seedJob(over: Row = {}): void {
-      store.seed(TABLES.jobs, [{
-        [JOB_COLUMNS.id]: "job-1",
-        [JOB_COLUMNS.userId]: OWNER,
-        [JOB_COLUMNS.accountId]: ACCOUNT_ID,
-        [JOB_COLUMNS.connectionId]: "conn-a",
-        [JOB_COLUMNS.status]: "succeeded",
-        [JOB_COLUMNS.attempts]: 1,
-        [JOB_COLUMNS.lockedUntil]: null,
-        [JOB_COLUMNS.startedAt]: INSIDE,
-        [JOB_COLUMNS.finishedAt]: INSIDE,
-        ...over,
-      }]);
+      store.seed(TABLES.jobs, [
+        {
+          [JOB_COLUMNS.id]: "job-1",
+          [JOB_COLUMNS.userId]: OWNER,
+          [JOB_COLUMNS.accountId]: ACCOUNT_ID,
+          [JOB_COLUMNS.connectionId]: "conn-a",
+          [JOB_COLUMNS.status]: "succeeded",
+          [JOB_COLUMNS.attempts]: 1,
+          [JOB_COLUMNS.lockedUntil]: null,
+          [JOB_COLUMNS.startedAt]: INSIDE,
+          [JOB_COLUMNS.finishedAt]: INSIDE,
+          ...over,
+        },
+      ]);
     },
     /** Every check, from one audit. */
     run(over: Partial<ReconcileInput> = {}) {
@@ -443,7 +456,7 @@ describe("toDecimal", () => {
     // reported as a mismatch. See the balance test that pins the consequence.
     const huge = "123456789012345678901234.123456789012345678";
     expect(toDecimal(huge)).not.toBeNull();
-    expect(withinTolerance(toDecimal(huge) as number, 1.2345678901234568e23, 0, 1e-15)).toBe(true);
+    expect(withinTolerance(toDecimal(huge) as number, 1.2345678901234569e23, 0, 1e-15)).toBe(true);
     // The precision that is genuinely lost, stated rather than hidden: two distinct
     // decimals eighteen places apart at this magnitude parse to the same float.
     expect(toDecimal("1e30")).toBe(toDecimal("1000000000000000000000000000000.000000000000000001"));
@@ -497,8 +510,9 @@ describe("withinTolerance", () => {
     // infinite relative error, so a relative-only rule flags every dust balance.
     expect(withinTolerance(0, 0, 0, 0)).toBe(true);
     expect(withinTolerance(0, 1e-9, 1e-8, 1e-6)).toBe(true);
-    expect(withinTolerance(0, 0.005, DEFAULT_TOLERANCES.balance, DEFAULT_TOLERANCES.relative))
-      .toBe(true);
+    expect(withinTolerance(0, 0.005, DEFAULT_TOLERANCES.balance, DEFAULT_TOLERANCES.relative)).toBe(
+      true,
+    );
     expect(withinTolerance(0, 5, 0.01, 0.5)).toBe(false);
   });
 
@@ -1085,7 +1099,7 @@ describe("check 5: balance discrepancies", () => {
     // string being rejected: a null total is treated as "no balance stored", which is
     // reported as a mismatch against a real provider figure — a finding manufactured by
     // the parser on the most ordinary column shape in the schema.
-    const kit = harness({ balances: [wallet("USDT", 1234.567890123456789)] });
+    const kit = harness({ balances: [wallet("USDT", 1234.567890123457)] });
     kit.seedBalance("USDT", "1234.567890123456789000");
     const report = await kit.run();
     expect(only(report.checks, CHECK_NAMES.balances).status).toBe("ok");
@@ -1415,10 +1429,13 @@ describe("check 6: partially completed synchronisation", () => {
 /* summarise                                                           */
 /* ------------------------------------------------------------------ */
 
-const stub = (
-  status: ReconciliationCheck["status"],
-  name = "x",
-): ReconciliationCheck => ({ name, status, detail: "", expected: null, actual: null });
+const stub = (status: ReconciliationCheck["status"], name = "x"): ReconciliationCheck => ({
+  name,
+  status,
+  detail: "",
+  expected: null,
+  actual: null,
+});
 
 describe("summarise", () => {
   test("its counts are the array's counts, always", () => {
@@ -1441,7 +1458,8 @@ describe("summarise", () => {
             const actual = checks.filter((check) => check.status === status).length;
             // Every number the sentence prints has to be a count of the array it was
             // handed. Where the sentence names a figure, it names this one.
-            if (status === "mismatch" && actual > 0) expect(line).toContain(`${actual} discrepancy`);
+            if (status === "mismatch" && actual > 0)
+              expect(line).toContain(`${actual} discrepancy`);
             if (status === "warning" && actual > 0) {
               // The warning count surfaces in two different clauses depending on whether
               // discrepancies crowded it out, and both have to carry the real number.
@@ -1463,7 +1481,9 @@ describe("summarise", () => {
     // skips positions; if that read as "matches the provider" the trader would be told
     // their position state was verified when it was never looked at.
     const line = summarise([stub("ok"), stub("skipped"), stub("skipped")]);
-    expect(line).toContain("2 check(s) could not run because the provider does not expose the data");
+    expect(line).toContain(
+      "2 check(s) could not run because the provider does not expose the data",
+    );
     // And the passes count is the passes, not the array length: 1 here, not 3.
     expect(line).toContain("all 1 check(s)");
   });

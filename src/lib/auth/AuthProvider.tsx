@@ -1,31 +1,9 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { authService, type OAuthProvider, type SignUpResult } from "@/lib/services/authService";
 import { seedService } from "@/lib/services/seedService";
 import { isSupabaseConfigured } from "@/lib/supabase/client";
 import type { AuthUser } from "@/lib/types";
-
-interface AuthContextValue {
-  user: AuthUser | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  signInWithEmail: (email: string, password: string) => Promise<AuthUser>;
-  signUpWithEmail: (email: string, password: string) => Promise<SignUpResult>;
-  confirmSignUpCode: (email: string, token: string) => Promise<AuthUser>;
-  resendSignUpCode: (email: string) => Promise<void>;
-  signInWithProvider: (provider: OAuthProvider) => Promise<void>;
-  completeOnboarding: () => Promise<void>;
-  signOut: () => Promise<void>;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
+import { AuthContext, type AuthContextValue } from "./context";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -139,10 +117,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
-  return ctx;
 }

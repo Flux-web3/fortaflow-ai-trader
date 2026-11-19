@@ -287,9 +287,7 @@ export const syncAction = async (ctx: ActionContext): Promise<SyncEnqueued> => {
  * Both filters are optional and may both be absent, which asks for every job the caller
  * owns. That is the trader's own data, so there is nothing to refuse.
  */
-export const syncStatusAction = async (
-  ctx: ActionContext,
-): Promise<{ jobs: PublicSyncJob[] }> => {
+export const syncStatusAction = async (ctx: ActionContext): Promise<{ jobs: PublicSyncJob[] }> => {
   const connectionId = optionalString(ctx.body, "connectionId");
   const jobId = optionalString(ctx.body, "jobId");
 
@@ -593,10 +591,7 @@ function reconcileWindow(historyHorizonDays: number): SyncWindow {
  * payments. `mismatch` is the only status that becomes `problem`, matching the engine's own
  * rule that warnings do not fail a report.
  */
-const SEVERITY: Record<
-  ReconciliationCheck["status"],
-  PublicReconciliationFinding["severity"]
-> = {
+const SEVERITY: Record<ReconciliationCheck["status"], PublicReconciliationFinding["severity"]> = {
   ok: "info",
   skipped: "info",
   warning: "warning",

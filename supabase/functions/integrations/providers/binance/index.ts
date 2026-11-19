@@ -13,7 +13,12 @@ import { binanceModule } from "./adapter.ts";
 export { binanceModule };
 export const descriptor: ProviderModule["descriptor"] = BINANCE_DESCRIPTOR;
 
-export { API_KEY_CREDENTIAL, API_SECRET_CREDENTIAL, BINANCE_DESCRIPTOR, PROVIDER_ID } from "./descriptor.ts";
+export {
+  API_KEY_CREDENTIAL,
+  API_SECRET_CREDENTIAL,
+  BINANCE_DESCRIPTOR,
+  PROVIDER_ID,
+} from "./descriptor.ts";
 export { BinanceAdapter, createBinanceAdapter } from "./adapter.ts";
 export { BINANCE_HOSTS, BINANCE_TESTNET_HOSTS, toIntegrationError } from "./client.ts";
 export { canonicalQuery, hmacSha256Hex, signQuery } from "./sign.ts";

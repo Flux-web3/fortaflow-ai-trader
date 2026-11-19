@@ -138,7 +138,7 @@
  * `MAX_RATIO`; do not change the meaning of the value here.
  *
  * THE TWO SENTINELS MUST NOT BE COLLAPSED BY CALLERS EITHER, because `profitFactorTone`
- * (`src/components/ui/metric-card.tsx:62-66`) reads any non-finite factor as "no losing trades
+ * (`src/components/ui/metric-tone.ts`) reads any non-finite factor as "no losing trades
  * yet" — right for the unbounded case and a lie for an empty account, where it claims an
  * unbroken run of winners. `routes/dashboard.tsx:150-158` gates on `hasTrades` ahead of the
  * helper for exactly that reason, and a caller here should gate on `totalTrades === 0` the
@@ -327,7 +327,7 @@ export interface ProviderExecutionStats {
    *
    * The two sentinels are opposite claims and must not be collapsed by a caller either. `∞`
    * says every measured trade won; `—` says nothing is known. `profitFactorTone`
-   * (`src/components/ui/metric-card.tsx:62-66`) reads any non-finite value as "no losing trades
+   * (`src/components/ui/metric-tone.ts`) reads any non-finite value as "no losing trades
    * yet", which is right for the first and a lie for the second, so gate the empty state on the
    * counts — `winningTrades === 0 && losingTrades === 0 && breakEvenTrades === 0` — before
    * calling it, exactly as `dashboard.tsx:150-158` gates on `hasTrades`.
@@ -513,7 +513,7 @@ export function computeProviderExecutionStats(
     pnlBeforeFees += trade.pnlBeforeFees ?? 0;
 
     // Strictly greater and strictly less, with a flat zero falling through to neither, which
-    // is the branching `signTone` at `src/components/ui/metric-card.tsx:42-43` calls
+    // is the branching `signTone` at `src/components/ui/metric-tone.ts` calls
     // "deliberately identical to `toneFor`'s".
     if (trade.pnl > 0) {
       winningTrades += 1;

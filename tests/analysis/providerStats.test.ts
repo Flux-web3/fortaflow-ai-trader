@@ -202,7 +202,7 @@ describe("computeProviderExecutionStats", () => {
      * `NaN !== NaN`, so any memo, query-cache comparison or equality check on this field
      * misbehaves silently; `JSON.stringify` turns both sentinels into `null` at any loader
      * boundary, undoing the distinction they exist to preserve; and `profitFactorTone`
-     * (`src/components/ui/metric-card.tsx:62-66`) reads the NaN as "no losing trades yet",
+     * (`src/components/ui/metric-tone.ts`) reads the NaN as "no losing trades yet",
      * which on an empty account claims an unbroken run of winners — see the break-even case
      * below, which pins that landmine too. A `number | null` would let the type checker force
      * the gate instead of asking each caller to remember it, and the counts returned beside

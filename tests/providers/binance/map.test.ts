@@ -112,7 +112,11 @@ describe("the income ledger", () => {
   });
 
   test("an income type nobody has seen becomes an adjustment rather than being dropped", () => {
-    const row = toIncomeTransaction({ ...funding, incomeType: "SOMETHING_NEW" }, "usdm", resolver());
+    const row = toIncomeTransaction(
+      { ...funding, incomeType: "SOMETHING_NEW" },
+      "usdm",
+      resolver(),
+    );
     expect(row.kind).toBe("adjustment");
     expect(row.amount).toBe(-0.00842);
   });

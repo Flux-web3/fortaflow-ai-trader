@@ -111,9 +111,8 @@ function nextPage<T>(
   count: number | null,
   returned: number = items.length,
 ): Page<T> {
-  const exhausted = returned === 0 ||
-    returned < PAGE_SIZE ||
-    (count !== null && offset + returned >= count);
+  const exhausted =
+    returned === 0 || returned < PAGE_SIZE || (count !== null && offset + returned >= count);
   if (exhausted) return { items, done: true };
   return { items, cursor: String(offset + returned), done: false };
 }
@@ -281,7 +280,7 @@ export class KrakenAdapter implements ProviderAdapter {
         "Query Closed Orders & Trades",
         () =>
           this.probe(() =>
-            client.private("closedOrders", { params: second, capability: "orders" })
+            client.private("closedOrders", { params: second, capability: "orders" }),
           ),
       ],
       [
@@ -291,7 +290,7 @@ export class KrakenAdapter implements ProviderAdapter {
             client.private("ledgers", {
               params: { ...second, without_count: true },
               capability: "transactions",
-            })
+            }),
           ),
       ],
     ];
@@ -338,10 +337,10 @@ export class KrakenAdapter implements ProviderAdapter {
   async serverTime(): Promise<number> {
     const remote = await this.remoteTimeMs();
     if (remote === null) {
-      throw dataIntegrityError(
-        "Kraken's Time endpoint returned no usable unixtime.",
-        { providerId: "kraken", capability: "serverTime" },
-      );
+      throw dataIntegrityError("Kraken's Time endpoint returned no usable unixtime.", {
+        providerId: "kraken",
+        capability: "serverTime",
+      });
     }
     return remote;
   }
@@ -408,11 +407,7 @@ export class KrakenAdapter implements ProviderAdapter {
       params: { asset: VALUATION_ASSET },
       capability: "balances",
     });
-    return toAccountSnapshot(
-      result,
-      normaliseAsset(VALUATION_ASSET),
-      this.context.clock.iso(),
-    );
+    return toAccountSnapshot(result, normaliseAsset(VALUATION_ASSET), this.context.clock.iso());
   }
 
   /**
@@ -439,10 +434,10 @@ export class KrakenAdapter implements ProviderAdapter {
    * lookup; the ids ride along in `raw`.
    */
   async fetchOpenOrders(_account: AccountRef): Promise<Order[]> {
-    const result = await this.api().private<{ open?: Record<string, KrakenOrder> }>(
-      "openOrders",
-      { params: { trades: true }, capability: "openOrders" },
-    );
+    const result = await this.api().private<{ open?: Record<string, KrakenOrder> }>("openOrders", {
+      params: { trades: true },
+      capability: "openOrders",
+    });
     return toOrders(result.open ?? {}, await this.symbols());
   }
 

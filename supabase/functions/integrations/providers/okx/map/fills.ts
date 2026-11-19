@@ -34,7 +34,13 @@
  * than filled with something wrong.
  */
 
-import type { Execution, InstrumentKind, IsoInstant, Liquidity, Side } from "../../../core/types.ts";
+import type {
+  Execution,
+  InstrumentKind,
+  IsoInstant,
+  Liquidity,
+  Side,
+} from "../../../core/types.ts";
 import { dataIntegrityError } from "../../../core/errors.ts";
 import type { OkxSymbolTable } from "../symbols.ts";
 import { isoFromMsOr, magnitude, num, numOr, text } from "./scalars.ts";
@@ -160,11 +166,7 @@ export function toExecution(
 }
 
 /** The notional, for the instrument kinds where `fillSz` is denominated in the base asset. */
-function quoteQuantityOf(
-  kind: InstrumentKind,
-  quantity: number,
-  price: number,
-): number | null {
+function quoteQuantityOf(kind: InstrumentKind, quantity: number, price: number): number | null {
   if (!BASE_DENOMINATED.has(kind)) return null;
   if (quantity <= 0 || price <= 0) return null;
   return quantity * price;

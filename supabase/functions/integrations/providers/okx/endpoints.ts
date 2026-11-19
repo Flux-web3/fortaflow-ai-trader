@@ -39,8 +39,7 @@ export const LIMITER_WINDOW_MS = 2_000;
 export const LIMITER_BUDGET_PER_WINDOW = 10;
 
 /** `ceil(budget / the endpoint's own per-2s allowance)`, floored at 1. */
-const cost = (per2s: number): number =>
-  Math.max(1, Math.ceil(LIMITER_BUDGET_PER_WINDOW / per2s));
+const cost = (per2s: number): number => Math.max(1, Math.ceil(LIMITER_BUDGET_PER_WINDOW / per2s));
 
 /** One confirmed endpoint: its path, its limiter cost, and whether it needs signing. */
 export interface OkxEndpoint {

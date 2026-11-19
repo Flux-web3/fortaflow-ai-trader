@@ -53,7 +53,12 @@
     // `bun:test` and the Bun globals. Note this pulls in Bun's DOM-adjacent globals
     // too, which is why `Deno` still has to be absent by omission above rather than
     // by strictness here.
-    "types": ["bun"]
+    "types": ["bun"],
+
+    // Mirror of the root tsconfig.json alias; see the note above "include".
+    "paths": {
+      "@/*": ["./src/*"]
+    }
   },
   // Only the tests are roots. Everything they import is pulled in and checked by
   // following the imports, which is exactly the reach we want: the modules under
@@ -61,9 +66,15 @@
   // in `broker/index.ts` and the other Deno entry points, which legitimately do use
   // `Deno` and `npm:` specifiers and would fail this config by design.
   //
-  // No `paths` aliases, deliberately. Bun resolves aliases from the root
-  // `tsconfig.json` rather than from whichever config tsc was pointed at, so an
-  // alias declared here would typecheck and then fail to resolve at runtime. Tests
-  // import the code under test by relative path, which both tools agree on.
-  "include": ["tests/**/*.ts", "edge-globals.d.ts"]
+  // Tests import the code under test by relative path. The one alias below is not
+  // for tests: it is the app's own `@/*` -> `./src/*`, copied exactly from the root
+  // `tsconfig.json`, because the `src/` modules that tests import (services,
+  // analysis) use it internally. Bun resolves aliases from the root `tsconfig.json`,
+  // so tsc and Bun agree only while the two entries are identical; an alias that
+  // existed only here would typecheck and then fail at runtime. Do not add others.
+  //
+  // `src/env.d.ts` is listed for the same reason: it is the app's declaration of
+  // `import.meta.env` (the Vite variables `src/lib/supabase/client.ts` reads), and
+  // without it those reads fail `noPropertyAccessFromIndexSignature` here only.
+  "include": ["tests/**/*.ts", "edge-globals.d.ts", "src/env.d.ts"]
 }

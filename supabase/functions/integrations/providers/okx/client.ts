@@ -46,11 +46,7 @@ import { ENDPOINTS, MAX_PAGE_LIMIT, OKX_BASE_URL } from "./endpoints.ts";
 import { OKX_PROVIDER_ID, RATE_LIMIT_BACKOFF_MS, mapOkxError, unwrap } from "./errors.ts";
 import type { QueryValue } from "./sign.ts";
 import { canonicalQuery, publicHeaders, signRequest } from "./sign.ts";
-import {
-  API_KEY_CREDENTIAL,
-  API_SECRET_CREDENTIAL,
-  PASSPHRASE_CREDENTIAL,
-} from "./descriptor.ts";
+import { API_KEY_CREDENTIAL, API_SECRET_CREDENTIAL, PASSPHRASE_CREDENTIAL } from "./descriptor.ts";
 import type { OkxAccountConfig } from "./payloads.ts";
 import type { OkxInstType, OkxInstrumentRow } from "./symbols.ts";
 import type { OkxBalanceRow } from "./map/balances.ts";
@@ -156,11 +152,7 @@ export class OkxClient {
    * Returns the unwrapped `data` array. Every V5 endpoint returns one, including the
    * single-object reads, so there is no branch here for shape.
    */
-  async #signed<T>(
-    endpoint: OkxEndpoint,
-    params: Params,
-    capability?: Capability,
-  ): Promise<T[]> {
+  async #signed<T>(endpoint: OkxEndpoint, params: Params, capability?: Capability): Promise<T[]> {
     const simulated = this.simulated;
     const signed = await signRequest("GET", endpoint.path, params, {
       apiKey: requireCredential(this.context, API_KEY_CREDENTIAL),
@@ -368,11 +360,7 @@ export class OkxClient {
    * *earlier* than the one given, so the walk runs backwards from the newest.
    */
   async ordersHistory(query: HistoryQuery): Promise<OkxOrderRow[]> {
-    return await this.#signed<OkxOrderRow>(
-      ENDPOINTS.ordersHistory,
-      windowParams(query),
-      "orders",
-    );
+    return await this.#signed<OkxOrderRow>(ENDPOINTS.ordersHistory, windowParams(query), "orders");
   }
 
   /**
@@ -382,7 +370,11 @@ export class OkxClient {
    * back a first sync can reach. See `HISTORY_HORIZON_DAYS` in `endpoints.ts`.
    */
   async fills(query: HistoryQuery): Promise<OkxFillRow[]> {
-    return await this.#signed<OkxFillRow>(ENDPOINTS.fillsHistory, windowParams(query), "executions");
+    return await this.#signed<OkxFillRow>(
+      ENDPOINTS.fillsHistory,
+      windowParams(query),
+      "executions",
+    );
   }
 
   /**
@@ -474,6 +466,3 @@ export interface AssetQuery {
   before?: string;
   limit?: number;
 }
-
-
-

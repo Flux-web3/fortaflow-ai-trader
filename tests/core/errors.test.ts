@@ -288,7 +288,9 @@ describe("no error can carry a secret", () => {
   });
 
   test("a credential passed as a message by mistake is still redacted in the log", () => {
-    const error = new IntegrationError("auth", `key=${HMAC} was rejected.`, { providerId: "kraken" });
+    const error = new IntegrationError("auth", `key=${HMAC} was rejected.`, {
+      providerId: "kraken",
+    });
     expect(error.toLog()["message"]).not.toContain(HMAC);
   });
 });

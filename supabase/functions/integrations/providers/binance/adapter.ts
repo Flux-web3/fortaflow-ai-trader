@@ -47,7 +47,12 @@ import type {
   Transaction,
   VerifyResult,
 } from "../../core/types.ts";
-import type { AccountRef, AdapterContext, ProviderAdapter, ProviderModule } from "../../core/adapter.ts";
+import type {
+  AccountRef,
+  AdapterContext,
+  ProviderAdapter,
+  ProviderModule,
+} from "../../core/adapter.ts";
 import type { Capability, ProviderDescriptor } from "../../core/capabilities.ts";
 import { environmentOf, requireCredential } from "../../core/adapter.ts";
 import {
@@ -302,7 +307,8 @@ export class BinanceAdapter implements ProviderAdapter {
     const restrictions = await this.#restrictions();
     const permissions = permissionsOf(restrictions);
     if (restrictions) warnings.push(...permissionWarnings(permissions, restrictions));
-    else      warnings.push(
+    else
+      warnings.push(
         "Binance would not say what this key is permitted to do, so its permissions could " +
           "not be checked. Confirm at Binance that it has Enable Reading and does not have " +
           "Enable Withdrawals.",

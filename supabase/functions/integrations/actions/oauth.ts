@@ -105,7 +105,9 @@ function refuse(providerId: string): never {
  * OAuth provider lands, a caller with a genuine mistake gets a message that sends them
  * looking in the wrong place entirely.
  */
-export function oauthUrlAction(ctx: RuntimeContext & { body: Record<string, unknown> }): Promise<never> {
+export function oauthUrlAction(
+  ctx: RuntimeContext & { body: Record<string, unknown> },
+): Promise<never> {
   const providerId = requireString(ctx.body, "providerId");
   requireString(ctx.body, "redirectUri");
   ctx.log.info("oauth authorize requested for a provider that does not use it", { providerId });
