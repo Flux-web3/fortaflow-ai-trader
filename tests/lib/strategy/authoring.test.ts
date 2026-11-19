@@ -30,7 +30,8 @@ import {
 } from "../../../src/lib/strategy/interview.ts";
 import { instrumentsNamedIn, interestCoverage } from "../../../src/lib/markets/support.ts";
 
-const parse = async (text: string) => fromParsed(await aiService.parseStrategy(text), emptyDraft("text"), "keyword-parser");
+const parse = async (text: string) =>
+  fromParsed(await aiService.parseStrategy(text), emptyDraft("text"), "keyword-parser");
 const kinds = (text: string) => parse(text).then((d) => reviewFor(d).map((i) => i.kind));
 
 const FULL_CRYPTO =
@@ -66,7 +67,11 @@ describe("parser: provenance and no silent defaults", () => {
     const draft = await parse("Go long when RSI(14) is above 70 on the 4 hour.");
     expect(draft.instruments).toEqual([PLACEHOLDER_INSTRUMENT]);
     expect(draft.assumptions.map((a) => a.field)).toEqual(["instrument"]);
-    expect(reviewFor(draft).some((i) => i.kind === "assumed-instrument" && i.options.includes("accepted-assumption"))).toBe(true);
+    expect(
+      reviewFor(draft).some(
+        (i) => i.kind === "assumed-instrument" && i.options.includes("accepted-assumption"),
+      ),
+    ).toBe(true);
   });
 
   test("no timeframe: the placeholder is an assumption to accept or change", async () => {
@@ -76,11 +81,15 @@ describe("parser: provenance and no silent defaults", () => {
   });
 
   test("USD/JPY is read as USD/JPY (it used to fall through to EUR/USD)", async () => {
-    expect((await parse("Long USD/JPY on the 1 hour when RSI(14) is above 70")).instruments).toEqual(["USD/JPY"]);
+    expect(
+      (await parse("Long USD/JPY on the 1 hour when RSI(14) is above 70")).instruments,
+    ).toEqual(["USD/JPY"]);
   });
 
   test("conflicting instruments are reported, not silently resolved", async () => {
-    expect(await kinds("Long BTC or ETH on the 1 hour when RSI(14) is above 70")).toContain("conflicting-instruments");
+    expect(await kinds("Long BTC or ETH on the 1 hour when RSI(14) is above 70")).toContain(
+      "conflicting-instruments",
+    );
     expect(instrumentsNamedIn("Trade gold and the nasdaq")).toEqual(["XAU/USD", "US100"]);
   });
 
@@ -91,7 +100,9 @@ describe("parser: provenance and no silent defaults", () => {
   });
 
   test("an instrument outside the MVP boundary is labelled as such", async () => {
-    expect(await kinds("Long XAU on the 1 hour when RSI(14) is above 70")).toContain("outside-mvp-instrument");
+    expect(await kinds("Long XAU on the 1 hour when RSI(14) is above 70")).toContain(
+      "outside-mvp-instrument",
+    );
   });
 
   test("no entry condition is blocking; no exit and no stop are disclosed", async () => {
@@ -102,12 +113,18 @@ describe("parser: provenance and no silent defaults", () => {
   });
 
   test("subjective phrases are flagged, not converted into rules", async () => {
-    const items = await kinds("Long EUR/USD on the 1 hour on strong momentum and a clean breakout with good volatility.");
-    expect(items.filter((k) => k === "vague-term" || k === "unmeasurable-term").length).toBeGreaterThan(0);
+    const items = await kinds(
+      "Long EUR/USD on the 1 hour on strong momentum and a clean breakout with good volatility.",
+    );
+    expect(
+      items.filter((k) => k === "vague-term" || k === "unmeasurable-term").length,
+    ).toBeGreaterThan(0);
   });
 
   test("multiple sessions are recorded as only partly captured", async () => {
-    const draft = await parse("Long EUR/USD on the 1 hour when RSI(14) is above 70 in London or New York.");
+    const draft = await parse(
+      "Long EUR/USD on the 1 hour when RSI(14) is above 70 in London or New York.",
+    );
     expect(draft.notes.map((n) => n.kind)).toContain("partial-session");
   });
 
@@ -118,7 +135,10 @@ describe("parser: provenance and no silent defaults", () => {
   });
 
   test("nothing invented at save: no London-only filter, no 3% daily stop, no 3R target", async () => {
-    const input = toStrategyInput({ ...(await parse("Long EUR/USD on the 1 hour when RSI(14) is above 70")), name: "x" });
+    const input = toStrategyInput({
+      ...(await parse("Long EUR/USD on the 1 hour when RSI(14) is above 70")),
+      name: "x",
+    });
     expect(input.sessions).toEqual([]);
     expect(input.risk.maxDailyLossPct).toBe(0);
     expect(input.risk.takeProfit).toBe("");
@@ -127,14 +147,20 @@ describe("parser: provenance and no silent defaults", () => {
 
   test("provenance labels never claim AI for the keyword parser", () => {
     expect(provenanceLabel({ provenance: "text-parser", edited: false })).toContain("not AI");
-    expect(provenanceLabel({ provenance: "chart-model", edited: true })).toContain("then edited by you");
+    expect(provenanceLabel({ provenance: "chart-model", edited: true })).toContain(
+      "then edited by you",
+    );
   });
 });
 
 describe("guided drafts", () => {
   test("an empty guided draft is blocked on name, instrument, timeframe and entry", () => {
-    const blocking = reviewFor(emptyDraft("guided")).filter((i) => i.blocking).map((i) => i.kind);
-    expect(blocking).toEqual(expect.arrayContaining(["no-name", "no-instrument", "no-timeframe", "no-entry"]));
+    const blocking = reviewFor(emptyDraft("guided"))
+      .filter((i) => i.blocking)
+      .map((i) => i.kind);
+    expect(blocking).toEqual(
+      expect.arrayContaining(["no-name", "no-instrument", "no-timeframe", "no-entry"]),
+    );
   });
 
   test("choosing an instrument and timeframe explicitly clears the assumptions", async () => {
@@ -154,12 +180,16 @@ describe("dispositions and readiness", () => {
     const draft = await parse("Go long when RSI(14) is above 70 on strong momentum.");
     const items = reviewFor({ ...draft, name: "x" });
     expect(readiness(items, {}, true).ready).toBe(false);
-    const chosen = Object.fromEntries(items.filter((i) => !i.blocking).map((i) => [i.key, i.options[0]!]));
+    const chosen = Object.fromEntries(
+      items.filter((i) => !i.blocking).map((i) => [i.key, i.options[0]!]),
+    );
     expect(readiness(items, chosen, false).ready).toBe(false);
     expect(readiness(items, chosen, true).ready).toBe(items.every((i) => !i.blocking));
     const payload = dispositionsPayload(items, chosen);
     expect(payload.length).toBe(items.filter((i) => !i.blocking).length);
-    expect(limitationSummary(payload).every((line) => !line.includes("accepted-assumption"))).toBe(true);
+    expect(limitationSummary(payload).every((line) => !line.includes("accepted-assumption"))).toBe(
+      true,
+    );
   });
 });
 
@@ -174,9 +204,13 @@ describe("text-first clarification interview", () => {
   });
 
   test("an incomplete description gets targeted questions with a reason and a consequence", async () => {
-    const questions = openQuestions(startInterview(await parse("Go long when RSI(14) is above 70.")));
+    const questions = openQuestions(
+      startInterview(await parse("Go long when RSI(14) is above 70.")),
+    );
     const kindsAsked = questions.map((q) => q.kind);
-    expect(kindsAsked).toEqual(expect.arrayContaining(["instrument", "timeframe", "stop", "target"]));
+    expect(kindsAsked).toEqual(
+      expect.arrayContaining(["instrument", "timeframe", "stop", "target"]),
+    );
     for (const q of questions) {
       expect(q.why.length).toBeGreaterThan(10);
       expect(q.ifUnknown.length).toBeGreaterThan(10);
@@ -197,13 +231,17 @@ describe("text-first clarification interview", () => {
     expect(plan.stop).toEqual({ kind: "atr", multiple: 1.5, period: 14 });
     expect(plan.target).toEqual({ kind: "r", multiple: 2 });
     const remaining = openQuestions(state).map((q) => q.kind);
-    for (const kind of ["instrument", "timeframe", "stop", "target"]) expect(remaining).not.toContain(kind);
+    for (const kind of ["instrument", "timeframe", "stop", "target"])
+      expect(remaining).not.toContain(kind);
     expect(state.draft.authoring.conversation.filter((e) => e.kind === "answer")).toHaveLength(4);
     expect(state.draft.authoring.originalText).toBe("Go long when RSI(14) is above 70.");
   });
 
   test("'I don't know' is accepted, invents nothing, and states the consequence", async () => {
-    let state = startInterview({ ...(await parse("Long EUR/USD on the 1 hour when RSI(14) is above 70.")), name: "x" });
+    let state = startInterview({
+      ...(await parse("Long EUR/USD on the 1 hour when RSI(14) is above 70.")),
+      name: "x",
+    });
     const stop = openQuestions(state).find((q) => q.kind === "stop")!;
     state = applyAnswer(state, stop, { type: "unknown" });
     expect(state.draft.risk.stopLoss).toBe("");
@@ -212,7 +250,10 @@ describe("text-first clarification interview", () => {
   });
 
   test("a subjective term is never turned into a rule by guesswork", async () => {
-    let state = startInterview({ ...(await parse("Long EUR/USD on the 1 hour on strong momentum.")), name: "x" });
+    let state = startInterview({
+      ...(await parse("Long EUR/USD on the 1 hour on strong momentum.")),
+      name: "x",
+    });
     const term = openQuestions(state).find((q) => q.kind === "define-term")!;
     expect(term).toBeDefined();
     const before = state.draft.entryConditions.length;

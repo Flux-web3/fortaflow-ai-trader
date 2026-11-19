@@ -56,6 +56,11 @@ with checks(check_name, ok) as (
                                               to_regprocedure('public.confirmation_immutable()'),
                                               to_regprocedure('public.backtests_require_confirmation()'))), false)
   union all
+  select 'strategy_versions.authoring exists (jsonb) with its 64 KB shape check',
+         exists (select 1 from pg_attribute where attrelid = 'public.strategy_versions'::regclass
+                 and attname = 'authoring' and atttypid = 'jsonb'::regtype and not attisdropped)
+         and exists (select 1 from pg_constraint where conname = 'strategy_versions_authoring_shape')
+  union all
   select 'one confirmation per version, bound to its owner (unique + composite FK with cascade)',
          exists (select 1 from pg_constraint where conname = 'strategy_version_confirmations_one_per_version')
          and exists (select 1 from pg_constraint where conname = 'strategy_version_confirmations_version_owner_fkey'

@@ -1,7 +1,7 @@
 -- Rollback for 0022 (strategy version confirmations). STAGING OR LOCAL ONLY; never
 -- production without a separate owner decision.
 --
--- Removes the backtest gate, the confirm function, the confirmations table (and with
+-- Removes the versions' authoring column (and every authoring record in it), the backtest gate, the confirm function, the confirmations table (and with
 -- it every recorded confirmation — that history is lost) and its trigger functions,
 -- then the 0022 ledger row where a Supabase ledger exists. 0021 and every earlier
 -- object are untouched; tests/sql/confirmation_rollback_parity.sql proves the
@@ -18,6 +18,8 @@ drop table if exists public.strategy_version_confirmations;
 drop function if exists public.confirmation_immutable();
 drop function if exists public.confirmation_cascade_only_delete();
 drop function if exists public.confirmation_no_truncate();
+alter table public.strategy_versions drop constraint if exists strategy_versions_authoring_shape;
+alter table public.strategy_versions drop column if exists authoring;
 
 do $$
 begin

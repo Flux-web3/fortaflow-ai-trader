@@ -81,6 +81,25 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- 0b. How each version was authored (AC-SB-23)
+-- ---------------------------------------------------------------------------
+-- Both builder modes (guided blocks, text-first conversation) produce the same
+-- definition. What differs is how it was arrived at: the trader's original text, the
+-- questions FortaFlow asked and the answers given, the attachments and whether each was
+-- actually interpreted, which interpreter read the text, and the assumptions made. That
+-- record is written with the version and, like the version, never changes afterwards
+-- (0021's trigger refuses every UPDATE of strategy_versions). It is NOT part of the
+-- definition, so it does not move the confirmation hash. Bounded to 64 KB.
+alter table public.strategy_versions add column if not exists authoring jsonb;
+alter table public.strategy_versions drop constraint if exists strategy_versions_authoring_shape;
+alter table public.strategy_versions add constraint strategy_versions_authoring_shape
+  check (authoring is null
+         or (jsonb_typeof(authoring) = 'object' and octet_length(authoring::text) <= 65536));
+comment on column public.strategy_versions.authoring is
+  'Authoring record for this version (migration 0022): mode, interpreter, original text, '
+  'clarification conversation, attachment provenance and assumptions. Immutable with the row.';
+
+-- ---------------------------------------------------------------------------
 -- 1. The table
 -- ---------------------------------------------------------------------------
 create table if not exists public.strategy_version_confirmations (
