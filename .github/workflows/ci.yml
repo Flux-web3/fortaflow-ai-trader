@@ -5,9 +5,8 @@
 # Hosted staging acceptance (SQL probe, Storage API, browser harness) stays a separate,
 # operator-run step; see docs/operations/staging-first-migrations.md.
 #
-# lint and check:tests are NOT clean on main. They run through
-# scripts/ci/baseline-check.mjs, which fails only on findings above the recorded baseline
-# and prints the counts, so a green job is never read as "clean".
+# Every step is a hard gate: lint and check:tests are clean (0 errors, 0 warnings) and
+# must stay that way. There is no baseline or allow-list.
 
 name: CI
 
@@ -30,11 +29,11 @@ env:
 
 jobs:
   web:
-    name: web (tests, types, edge, build, lint/test-typing baselines)
+    name: web (tests, types, edge, build, lint, test typing)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
 
@@ -69,11 +68,11 @@ jobs:
       - name: Production build
         run: bun run build
 
-      - name: Lint (baseline ratchet — not clean)
-        run: node scripts/ci/baseline-check.mjs lint
+      - name: Lint (errors and warnings both fail)
+        run: bun run lint -- --max-warnings=0
 
-      - name: Test typing (baseline ratchet — not clean)
-        run: node scripts/ci/baseline-check.mjs check:tests
+      - name: Test typing
+        run: bun run check:tests
 
   connector:
     name: connector (pytest)
@@ -83,7 +82,7 @@ jobs:
       run:
         working-directory: connector
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
