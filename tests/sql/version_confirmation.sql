@@ -61,6 +61,24 @@ grant execute on function pg_temp.expect_error(text, text, text) to anon, authen
 grant execute on function pg_temp.expect_ok(text, text, int) to anon, authenticated, service_role;
 grant execute on function pg_temp.expect_true(text, boolean, text) to anon, authenticated, service_role;
 
+-- Saves a new version with whichever save_strategy_version this database has: the 0023
+-- form (edited-from version + request id) or the 0009 form. So the suite runs at
+-- 0021, 0022 and 0023.
+create function pg_temp.save_version(p_strategy uuid, p_patch jsonb, p_summary text)
+returns void language plpgsql as $f$
+begin
+  if to_regprocedure('public.create_strategy(jsonb,text,jsonb,uuid)') is not null then
+    perform public.save_strategy_version(p_strategy, p_patch, p_summary,
+      (select v.id from public.strategy_versions v join public.strategies s on s.id = v.strategy_id
+       where s.id = p_strategy and ltrim(v.version, 'v') = ltrim(s.version, 'v')
+       order by v.created_at desc limit 1),
+      gen_random_uuid(), null::jsonb);
+  else
+    perform public.save_strategy_version(p_strategy, p_patch, p_summary);
+  end if;
+end; $f$;
+grant execute on function pg_temp.save_version(uuid, jsonb, text) to anon, authenticated, service_role;
+
 -- A version's definition, for the statements below. Read as the owner so the value is
 -- the exact stored jsonb.
 create temporary table defs (id uuid primary key, def jsonb);
@@ -175,7 +193,7 @@ select pg_temp.expect_ok('C backtest the confirmed version', $s$
     'c2200000-0000-4000-8000-000000000011', '1.0', 'running', 'EURUSD', 'H1', '2025-01-01', '2025-06-30')
 $s$);
 select pg_temp.expect_ok('C an edit mints a new version (save_strategy_version)', $s$
-  select public.save_strategy_version('c2200000-0000-4000-8000-000000000001'::uuid,
+  select pg_temp.save_version('c2200000-0000-4000-8000-000000000001'::uuid,
     '{"name": "S1 edited"}'::jsonb, 'renamed')
 $s$);
 select pg_temp.expect_error('C the new version does not inherit the previous confirmation', '55000', $s$

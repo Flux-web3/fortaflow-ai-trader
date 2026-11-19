@@ -252,8 +252,20 @@ declare
   refused boolean;
 begin
   -- Authorised: her own strategy.
-  saved := public.save_strategy_version(
-    'a0000000-0000-4000-8000-000000000001'::uuid, '{"name":"Alice renamed"}'::jsonb, 'priv test');
+  -- 0023 replaced the save with a form that names the edited-from version and a request
+  -- id; the 0009 form now refuses. Either way the privilege contract is the same.
+  if to_regprocedure('public.create_strategy(jsonb,text,jsonb,uuid)') is not null then
+    saved := jsonb_populate_record(null::public.strategies, public.save_strategy_version(
+      'a0000000-0000-4000-8000-000000000001'::uuid, '{"name":"Alice renamed"}'::jsonb, 'priv test',
+      (select v.id from public.strategy_versions v
+       where v.strategy_id = 'a0000000-0000-4000-8000-000000000001'
+         and ltrim(v.version, 'v') = '1.0'
+       order by v.created_at desc limit 1),
+      gen_random_uuid(), null::jsonb) -> 'strategy');
+  else
+    saved := public.save_strategy_version(
+      'a0000000-0000-4000-8000-000000000001'::uuid, '{"name":"Alice renamed"}'::jsonb, 'priv test');
+  end if;
   if saved.version <> 'v1.1' or saved.name <> 'Alice renamed' then
     raise exception 'PRIV FAIL (alice): own save returned version % name %', saved.version, saved.name;
   end if;
