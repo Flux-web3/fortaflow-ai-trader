@@ -179,7 +179,9 @@ check_count() {
   local file=$1 want=$2 tag=$3 rc n
   "${RO[@]}" "${PSQL[@]}" -At -f "$file" >"$OUT/$tag.txt" 2>&1
   rc=$?
-  n=$(grep -cE '^ok\||\| ok$' "$OUT/$tag.txt")
+  # Unaligned output: the 0020 check prints 'label|expected|actual|ok', the 0021/0022 checks
+  # print 'ok|label'.
+  n=$(grep -cE '^ok\||\|ok$' "$OUT/$tag.txt")
   if [ "$rc" -eq 0 ] && [ "$n" = "$want" ] && ! grep -q 'NOT OK' "$OUT/$tag.txt"; then
     say "check $tag: psql -f $file exit=$rc PASS ($n/$want ok)"
   else

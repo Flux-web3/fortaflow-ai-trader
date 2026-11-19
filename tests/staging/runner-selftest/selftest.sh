@@ -23,7 +23,7 @@ P="psql -X -q -v ON_ERROR_STOP=1"
 pass=0; failn=0
 # res <label> <exit> <expected exit> [summary file, required message]
 res() {
-  if [ -n "${4:-}" ] && ! grep -qF "$5" "$4" 2>/dev/null; then failn=$((failn+1)); echo "FAIL  $1 (exit $2, but '$5' not in $4)"; return; fi
+  if [ -n "${4:-}" ] && ! grep -qF -- "$5" "$4" 2>/dev/null; then failn=$((failn+1)); echo "FAIL  $1 (exit $2, but '$5' not in $4)"; return; fi
   if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "PASS  $1 (exit $2)"; else failn=$((failn+1)); echo "FAIL  $1 (exit $2, expected $3)"; fi; }
 ledger() { psql -X -At -d "$DB" -c "select max(version) from supabase_migrations.schema_migrations"; }
 build() {
