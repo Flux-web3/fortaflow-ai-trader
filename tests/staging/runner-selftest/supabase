@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# LOCAL SELF-TEST FAKE of the Supabase CLI 3.x surface that scripts/staging/apply-0020-0022.sh
+# uses. NOT the real CLI and never contacts Supabase. It applies migration files with psql to
+# $STAGING_DATABASE_URL, which in the self-test is a LOCAL database. Behaviour mirrored from
+# the real 3.2.0 --help: db push targets local unless --remote is given; hosted pushes ask for
+# confirmation unless --yes / SUPABASE_YES.
+set -uo pipefail
+case "${1:-}" in
+  --version) echo "3.0.0-LOCAL-SELFTEST-FAKE-CLI"; exit 0 ;;
+esac
+cmd="$1 ${2:-}"; shift 2 || true
+remote=""; dry=0; yes=0
+for a in "$@"; do
+  case "$a" in
+    --remote=*) remote="${a#--remote=}" ;;
+    --remote) remote="linked" ;;
+    --dry-run) dry=1 ;;
+    --yes) yes=1 ;;
+    --skip-vault) ;;
+  esac
+done
+[ -n "${SUPABASE_YES+x}" ] && yes=1
+P=(psql "$STAGING_DATABASE_URL" -X -q -v ON_ERROR_STOP=1)
+case "$cmd" in
+  "db push")
+    [ -n "$remote" ] || { echo "FAKE CLI: no --remote given; would target the LOCAL stack. Refusing." >&2; exit 3; }
+    applied=$("${P[@]}" -At -c "select string_agg(version, ' ') from supabase_migrations.schema_migrations")
+    pending=()
+    for f in supabase/migrations/*.sql; do
+      v=$(basename "$f" | cut -c1-4)
+      case " $applied " in *" $v "*) ;; *) pending+=("$f") ;; esac
+    done
+    if [ "$dry" = 1 ]; then
+      echo "DRY RUN: migrations will *not* be pushed to the database."
+      echo "Would push these migrations:"; for f in "${pending[@]}"; do echo " • $(basename "$f")"; done; exit 0
+    fi
+    echo "Do you want to push these migrations to the remote database ($remote)?"
+    for f in "${pending[@]}"; do echo " • $(basename "$f")"; done
+    if [ "$yes" != 1 ]; then
+      printf "[Y/n] "; read -r ans || ans=""
+      case "$ans" in y|Y|yes) ;; *) echo "Declined."; exit 1 ;; esac
+    fi
+    for f in "${pending[@]}"; do
+      b=$(basename "$f" .sql); v=${b:0:4}; n=${b:5}
+      "${P[@]}" --single-transaction -f "$f" >/dev/null || { echo "apply failed: $f" >&2; exit 1; }
+      "${P[@]}" -c "insert into supabase_migrations.schema_migrations(version, name) values ('$v', '$n')"
+      echo "Applying migration $b.sql..."
+    done
+    echo "Finished supabase db push."; exit 0 ;;
+  "db advisors")
+    [ -n "$remote" ] || exit 3
+    echo "LOCAL SELF-TEST FAKE CLI: no Security Advisor locally (hosted runs read the real one)."; exit 0 ;;
+  *) echo "FAKE CLI: unsupported '$cmd'" >&2; exit 4 ;;
+esac

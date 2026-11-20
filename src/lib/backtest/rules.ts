@@ -1031,7 +1031,14 @@ export function compileRules(
       groups.push(current);
       started = true;
     }
-    const compiled = compileCondition(condition, cache, options);
+    // Stored definitions and interpreter output are data, not types: a condition with a
+    // missing category or an operator outside the vocabulary must be reported as a rule
+    // that was not applied, never crash the builder or a run.
+    const compiled: CompiledCondition | { reason: string } = compileCondition(
+      condition,
+      cache,
+      options,
+    ) ?? { reason: "This rule is not in a form the engine can read." };
     if ("reason" in compiled) {
       // The label is what the results screen prints under "rules that were not applied", so
       // it has to be the rule as the trader knows it. For a written row that is the sentence

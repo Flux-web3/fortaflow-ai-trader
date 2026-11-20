@@ -79,7 +79,13 @@ export type AmbiguityKind =
   | "no-exit"
   | "no-stop"
   /** Nothing testable to enter on. */
-  | "no-entry";
+  | "no-entry"
+  /**
+   * A day-of-week or clock-time rule. The engine has no day filter and no clock-time exit
+   * (its only clock-based rule is flat at the end of the UTC day), so the run would trade
+   * every day and every hour regardless. Reported, never dropped (AC-SB-03).
+   */
+  | "unsupported-time-rule";
 
 export interface AmbiguityFinding {
   kind: AmbiguityKind;
@@ -236,6 +242,35 @@ interface TermCheck {
  * write and decidable from what the engine produced.
  */
 const TERM_CHECKS: TermCheck[] = [
+  {
+    terms: [
+      "monday",
+      "mondays",
+      "tuesday",
+      "tuesdays",
+      "wednesday",
+      "wednesdays",
+      "thursday",
+      "thursdays",
+      "friday",
+      "fridays",
+      "saturday",
+      "saturdays",
+      "sunday",
+      "sundays",
+      "weekend",
+      "weekends",
+      "weekday",
+      "weekdays",
+      "day of the week",
+    ],
+    mode: "never",
+    kind: "unsupported-time-rule",
+    detail:
+      "Day-of-week rules cannot be tested: the engine has no day filter, so a backtest takes trades on every day.",
+    question:
+      "Should %s be left out of the test, or kept in the strategy knowing it is not tested?",
+  },
   /* --- comparisons the engine has, that the parser may not have produced --- */
   {
     terms: ["break", "breaks", "breakout", "breaks above", "breaks below", "breaks out"],
@@ -772,6 +807,20 @@ export function detectAmbiguity(sketch: StrategySketch): AmbiguityReport {
       ...(check.options ? { options: check.options } : {}),
     });
     reportedSubjects.push(lowered);
+  }
+
+  /* --- clock times: the engine has no clock-time filter or exit --- */
+  const clock = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:1[0-2]|0?[1-9])\s?(?:am|pm)\b/i.exec(text);
+  if (clock && !reportedSubjects.some((s) => s === clock[0].toLowerCase())) {
+    findings.push({
+      kind: "unsupported-time-rule",
+      subject: clock[0],
+      detail:
+        "A rule at a clock time cannot be tested: the engine has no time-of-day filter or exit. Its only clock-based exit is flat at the end of the UTC day, which you can choose in the exit step.",
+      question: `Should "${clock[0]}" be left out of the test, or kept knowing it is not tested?`,
+      severity: "warning",
+    });
+    reportedSubjects.push(clock[0].toLowerCase());
   }
 
   /* --- comparisons with nothing to compare against --- */

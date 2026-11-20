@@ -11,6 +11,7 @@ import { runBacktest } from "@/lib/backtest/engine";
 import { buildBacktestSummary } from "@/lib/backtest/summary";
 import { marketDataService } from "@/lib/services/marketDataService";
 import { strategyService } from "@/lib/services/strategyService";
+import { limitationSummary, type Disposition } from "@/lib/strategy/confirmation";
 import type { Backtest, BacktestDiagnostics, Timeframe } from "@/lib/types";
 
 /**
@@ -115,13 +116,20 @@ export const backtestService = {
     // that has a version on file. RLS scopes the read to the caller, so no user_id filter.
     const { data: versionRow, error: versionError } = await getSupabase()
       .from("strategy_versions")
-      .select("id")
+      .select("id, strategy_version_confirmations ( dispositions )")
       .eq("strategy_id", strategy.id)
       .eq("version", strategy.version)
       .maybeSingle();
 
     if (versionError) fail("resolve the strategy version", versionError);
-    const versionRowId = (versionRow as { id: string } | null)?.id ?? null;
+    const resolved = versionRow as {
+      id: string;
+      strategy_version_confirmations?:
+        { dispositions: Disposition[] | null } | { dispositions: Disposition[] | null }[] | null;
+    } | null;
+    const versionRowId = resolved?.id ?? null;
+    const embedded = resolved?.strategy_version_confirmations;
+    const confirmation = Array.isArray(embedded) ? embedded[0] : embedded;
     // Since migration 0021 a run must name the exact version row it replays, and the
     // database refuses one that does not. Only a strategy written before 0009 whose
     // backfill matched no label can get here; saving it once mints a version on file.
@@ -133,6 +141,16 @@ export const backtestService = {
           `new version, then run the backtest again.`,
       );
     }
+    // Only a version the trader explicitly confirmed can be backtested (migration 0022).
+    // Checked here so nothing is fetched or computed for a run the database would refuse
+    // anyway; the database check stays the authority (a direct request meets it too).
+    if (!confirmation) {
+      throw new Error(
+        `Version ${strategy.version} of this strategy has not been confirmed. Review it and ` +
+          `confirm it on the strategy page, then run the backtest.`,
+      );
+    }
+    const limitations = limitationSummary(confirmation.dispositions ?? []);
 
     const series = await marketDataService.candles({
       instrument: config.instrument,
@@ -160,6 +178,9 @@ export const backtestService = {
 
     const diagnostics: BacktestDiagnostics = {
       ...result.diagnostics,
+      // What the trader acknowledged or excluded when they confirmed this version travels
+      // with every run of it, so a partial test is never shown as the whole strategy.
+      notes: [...limitations, ...result.diagnostics.notes],
       sourceLabel: series.sourceLabel,
       dataNotice: series.notice,
     };

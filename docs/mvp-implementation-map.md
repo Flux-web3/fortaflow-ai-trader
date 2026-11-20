@@ -436,6 +436,12 @@ layout the gate reads.
 
 ## 5. Strategy layer
 
+> **Update 19 November 2026 (Sprint 03, local only):** strategy authoring is now dual-mode
+> (guided blocks and text-first conversation) with an explicit, database-enforced
+> confirmation of the exact version before any backtest (migration 0022). Design,
+> acceptance matrix and evidence: [`docs/sprint-03-strategy-authoring.md`](sprint-03-strategy-authoring.md).
+> Not applied to any hosted environment yet.
+
 **The condition builder does not exist.** §18/§19 specify a visual no-code builder;
 the app has a textarea and a read-only logic tree. This is one of the three hard
 blocks in the §2 flow and the largest net-new UI in the MVP.

@@ -188,6 +188,33 @@ export const profileService = {
   },
 
   /**
+   * The stored preferences, or an error. Unlike `preferences()`, which degrades to defaults
+   * so a screen still renders, this never presents a default as the trader's saved answer:
+   * Settings and the backtest form need to know whether what they show was actually stored.
+   */
+  async readPreferences(): Promise<TradingPreferences> {
+    const { data, error } = await getSupabase()
+      .from("profiles")
+      .select("markets, styles, risk_pct")
+      .maybeSingle();
+    if (error) throw new Error(`Could not load your trading preferences: ${error.message}`);
+    if (!data)
+      throw new Error("Your profile could not be found, so no preferences are stored yet.");
+    const row = data as PreferencesRow;
+    const risk = Number(row.risk_pct);
+    if (!(Number.isFinite(risk) && risk > 0 && risk <= 100)) {
+      throw new Error(
+        "Your stored default risk is not a valid percentage. Set it again in Settings.",
+      );
+    }
+    return {
+      markets: normalizeList(row.markets ?? []),
+      styles: normalizeList(row.styles ?? []),
+      riskPct: risk,
+    };
+  },
+
+  /**
    * Writes all three answers in one statement, because they are collected in one
    * flow and a partial save would leave the account half-configured with nothing
    * on screen to say which half.
@@ -206,13 +233,25 @@ export const profileService = {
     }
 
     const userId = await requireUserId();
-    const { error } = await getSupabase()
+    // `.select()` so an update that matched no row (a missing profile, or one RLS hides)
+    // is reported instead of being taken for success: PostgREST returns 200 and an empty
+    // list for that. What is returned is what the database now holds.
+    const { data, error } = await getSupabase()
       .from("profiles")
       .update({ markets, styles, risk_pct: riskPct })
-      .eq("id", userId);
+      .eq("id", userId)
+      .select("markets, styles, risk_pct");
 
     if (error) throw new Error(`Could not save your trading preferences: ${error.message}`);
-    return { markets, styles, riskPct };
+    const row = (data as PreferencesRow[] | null)?.[0];
+    if (!row) {
+      throw new Error("Could not save your trading preferences: your profile was not found.");
+    }
+    return {
+      markets: normalizeList(row.markets ?? []),
+      styles: normalizeList(row.styles ?? []),
+      riskPct: Number(row.risk_pct),
+    };
   },
 
   /**

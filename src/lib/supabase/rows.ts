@@ -30,6 +30,7 @@ import type {
   TradeOutcome,
 } from "../types";
 import { summariseStoredFailure } from "../services/brokerFailure";
+import type { Disposition } from "../strategy/confirmation";
 
 /**
  * Translation layer between Postgres rows and the domain types in @/lib/types.
@@ -88,6 +89,11 @@ export interface StrategyVersionRow {
   created_at: string;
   definition: StrategyDefinition;
   definition_source: DefinitionSource;
+  /** Selected by STRATEGY_VERSION_COLUMNS; absent from narrower reads. */
+  id?: string;
+  authoring?: StrategyVersion["authoring"] | null;
+  strategy_version_confirmations?:
+    StrategyVersionConfirmationRow | StrategyVersionConfirmationRow[] | null;
 }
 
 /** The columns every strategy read needs. Spelled out so a later `select("*")` */
@@ -97,8 +103,17 @@ export const STRATEGY_COLUMNS =
   "entry_conditions, exit_conditions, actions, risk, version, stats, created_at, updated_at";
 
 export const STRATEGY_VERSION_COLUMNS =
-  "version, change_summary, win_rate_snapshot, net_return_snapshot, created_at, " +
-  "definition, definition_source";
+  "id, version, change_summary, win_rate_snapshot, net_return_snapshot, created_at, " +
+  "definition, definition_source, authoring, " +
+  "strategy_version_confirmations ( id, confirmed_at, definition_md5, dispositions )";
+
+/** One confirmation row as PostgREST returns it (migration 0022). */
+export interface StrategyVersionConfirmationRow {
+  id: string;
+  confirmed_at: string;
+  definition_md5: string;
+  dispositions: Disposition[] | null;
+}
 
 /**
  * The frozen definition to store on a version row.
@@ -149,6 +164,28 @@ export function toStrategyVersion(row: StrategyVersionRow): StrategyVersion {
     // false claim.
     ...(row.definition ? { definition: row.definition } : {}),
     ...(row.definition_source ? { definitionSource: row.definition_source } : {}),
+    ...(row.id ? { id: row.id } : {}),
+    ...(row.authoring ? { authoring: row.authoring } : {}),
+    ...confirmationOf(row.strategy_version_confirmations),
+  };
+}
+
+/**
+ * PostgREST may embed the confirmation as an object (one-to-one) or as a one-element
+ * array, depending on how it reads the composite key. Either way there is at most one.
+ */
+function confirmationOf(
+  embedded: StrategyVersionConfirmationRow | StrategyVersionConfirmationRow[] | null | undefined,
+): Pick<StrategyVersion, "confirmation"> {
+  const row = Array.isArray(embedded) ? embedded[0] : embedded;
+  if (!row) return {};
+  return {
+    confirmation: {
+      id: row.id,
+      confirmedAt: row.confirmed_at,
+      definitionMd5: row.definition_md5,
+      dispositions: row.dispositions ?? [],
+    },
   };
 }
 

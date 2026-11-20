@@ -75,6 +75,8 @@ checks(check_name, ok) as (
   select 'no other trigger on the evidence tables would bypass or duplicate these (informational: user triggers = 7)',
          (select count(*) from pg_trigger
           where not tgisinternal
+            -- 0022's confirmation gate is a later, known trigger with its own check.
+            and tgname <> 'backtests_require_confirmation'
             and tgrelid in ('public.strategy_versions'::regclass, 'public.backtests'::regclass,
                             'public.backtest_trades'::regclass)) = 7
 )

@@ -1,7 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type KeyboardEvent } from "react";
-import { Check, Loader2, Plus, ShieldCheck, X } from "lucide-react";
-import { toast } from "sonner";
+import { AlertTriangle, Check, Loader2, Plus, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 import { ProviderPicker } from "@/components/integrations/ProviderPicker";
@@ -118,6 +117,14 @@ function Onboarding() {
   const providers = useProviders();
   const [stepIndex, setStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
+  /**
+   * Why the last attempt to finish did not complete, and which ending it was, so "Try
+   * again" repeats exactly that. The answers stay in state; nothing is reset on failure.
+   */
+  const [saveFailure, setSaveFailure] = useState<{
+    message: string;
+    ending: "connect" | "skip";
+  } | null>(null);
 
   const [selected, setSelected] = useState<Record<StepKey, string[]>>({
     markets: [],
@@ -233,27 +240,37 @@ function Onboarding() {
    * any signed-in user whose profile is not `onboarded` back to /onboarding, so leaving
    * for /accounts/connect first would bounce the trader straight back here with the
    * provider they picked thrown away — a loop, not a slow page.
+   *
+   * A FAILED PREFERENCES SAVE IS A FAILURE (FFB-053, Sprint 03)
+   * It used to be swallowed with a toast and onboarding was completed anyway, so a trader
+   * whose answers never reached the database was told setup had finished and then shown
+   * defaults as if they were theirs. Now the save must succeed before `onboarded` is set:
+   * on failure the answers stay on screen, the reason is shown in place, and "Try again"
+   * repeats the same ending. Onboarding is never marked complete on a failed save.
    */
-  async function finishSetup(pendingMarket: string): Promise<boolean> {
+  async function finishSetup(pendingMarket: string, ending: "connect" | "skip"): Promise<boolean> {
     setSaving(true);
+    setSaveFailure(null);
     try {
-      try {
-        await profileService.savePreferences(resolvePreferences(pendingMarket));
-      } catch (error) {
-        // Deliberately not fatal. `onboarded` has to be set or AuthGate sends the
-        // user straight back here forever, so a preferences column that is missing
-        // or unreachable costs them three prefilled fields in Settings — not the
-        // account they just created. Says so out loud rather than failing silently.
-        toast.error(
-          error instanceof Error
-            ? `Saved your account, but not your preferences: ${error.message}`
-            : "Saved your account, but not your preferences. Set them in Settings.",
-        );
-      }
+      await profileService.savePreferences(resolvePreferences(pendingMarket));
+    } catch (error) {
+      setSaveFailure({
+        message: error instanceof Error ? error.message : "Your preferences could not be saved.",
+        ending,
+      });
+      setSaving(false);
+      return false;
+    }
+    try {
       await completeOnboarding();
       return true;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not finish setting up");
+      setSaveFailure({
+        message:
+          "Your preferences were saved, but setup could not be finished: " +
+          (error instanceof Error ? error.message : "unknown error"),
+        ending,
+      });
       setSaving(false);
       return false;
     }
@@ -270,7 +287,7 @@ function Onboarding() {
       return;
     }
 
-    if (!(await finishSetup(pendingMarket))) return;
+    if (!(await finishSetup(pendingMarket, "connect"))) return;
     // Carries the provider so /accounts/connect opens on it, and `from` so that
     // route's exits lead to the dashboard instead of /accounts — a page this trader
     // has never seen.
@@ -286,7 +303,7 @@ function Onboarding() {
 
   /** The other ending of the connect step: same save, straight to the dashboard. */
   async function skipConnect() {
-    if (!(await finishSetup(""))) return;
+    if (!(await finishSetup("", "skip"))) return;
     navigate({ to: "/dashboard", replace: true });
   }
 
@@ -452,6 +469,34 @@ function Onboarding() {
                 Enter a percentage above 0 and no higher than 100.
               </p>
             ) : null}
+          </div>
+        ) : null}
+
+        {saveFailure ? (
+          <div
+            role="alert"
+            data-testid="onboarding-save-failure"
+            className="mt-8 rounded-lg border border-destructive/40 bg-surface-container-low p-4"
+          >
+            <p className="flex items-start gap-2 text-[13.5px] text-on-surface">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
+              <span>
+                <strong>Setup is not finished.</strong> {saveFailure.message}
+              </span>
+            </p>
+            <p className="mt-2 text-[12.5px] text-on-surface-variant">
+              Your answers are still here. Nothing was marked complete.
+            </p>
+            <Button
+              className="mt-3"
+              size="sm"
+              variant="outline"
+              disabled={saving}
+              onClick={() => void (saveFailure.ending === "skip" ? skipConnect() : next())}
+            >
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+              Try again
+            </Button>
           </div>
         ) : null}
 

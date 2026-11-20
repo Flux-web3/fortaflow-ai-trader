@@ -118,6 +118,21 @@ insert into public.strategy_versions (id, strategy_id, user_id, version, definit
   ('e2100000-0000-4000-8000-000000000014', 'e2100000-0000-4000-8000-000000000003', :'alice', '1.0', '{}'),
   ('e2100000-0000-4000-8000-0000000000b2', 'e2100000-0000-4000-8000-0000000000b1', :'bob',   '1.0', '{}');
 
+-- Since 0022 an API-role backtest needs a confirmed version. Every seeded version is
+-- confirmed here, as the owner, so this suite keeps testing what it tests; the
+-- confirmation rules themselves are tests/sql/version_confirmation.sql.
+-- Conditional, so the suite also runs on a database at 0021 (the staging runner's level).
+do $$
+begin
+  if to_regclass('public.strategy_version_confirmations') is not null then
+    insert into public.strategy_version_confirmations (strategy_version_id, user_id, definition_md5)
+    select v.id, v.user_id, md5(v.definition::text) from public.strategy_versions v
+    where not exists (
+      select 1 from public.strategy_version_confirmations c where c.strategy_version_id = v.id
+    );
+  end if;
+end $$;
+
 -- Operators may seed any state (G): R4 and RB are born complete.
 insert into public.backtests
   (id, user_id, strategy_id, strategy_version_id, strategy_version, instrument, timeframe,
