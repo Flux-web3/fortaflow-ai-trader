@@ -40,7 +40,7 @@ Do not turn `verify_jwt` off for any other function.
 
 `connector` imports `../integrations/core/errors.ts`, so it must be deployed from the repository tree, not as an isolated folder.
 
-## 3. Secret inventory (derived from the source on main `4baf583`)
+## 3. Secret inventory (current owner-gate branch, 22 Nov 2026)
 
 Every secret is read **per request**, not at module load (see the comment on `readConfig` in `supabase/functions/integrations/config.ts`). A missing secret therefore produces a readable error or a degraded response for that feature; it never takes down the function.
 
@@ -65,7 +65,7 @@ Every secret is read **per request**, not at module load (see the comment on `re
 Use `scripts/staging/deploy-staging-functions.sh` (supersedes PR #17's `deploy-edge-functions.sh`, which deploys `origin/main`'s six functions only, cannot deploy `strategy-interpret`, and checks CORS on `integrations` alone). It refuses production, `--yes`/`SUPABASE_YES` and a dirty or unpushed checkout, and never passes `--no-verify-jwt`.
 
 ```bash
-git switch ccr-3406d4c6-7ca5we-market-data-owner-gate && git pull --ff-only   # set RUNNER_BRANCH to this branch when running the script
+git switch ccr-3406d4c6-7ca5we-market-data-owner-gate && git pull --ff-only
 supabase --version                                         # 3.x
 supabase login
 # Env file outside the repo, chmod 600: STAGING_SUPABASE_ANON_KEY, STAGING_ALLOWED_ORIGIN,
@@ -123,3 +123,5 @@ Facts from the code (main `4baf583`):
 | 8   | Rate limits                                 | Record "minimum interval per user" (production is documented as 420 s in `authService.ts`) and the email-send rate                      | —                                                                             |
 
 Until SMTP is configured, run authenticated QA with users pre-confirmed through the Admin API (the harness does this). Signup, delivery and OTP can only be accepted once rows 1–3 are done, and **only to approved test inboxes**.
+
+For owner-only market-data QA, create a dedicated Staging Auth owner user after rows 1–3 are configured and record its Auth UID. Put that UUID in `STAGING_MARKET_DATA_OWNER_USER_ID` in the chmod-600 QA env file. Create a separate non-owner Staging test user for the 403 check. The runner refuses a missing or malformed owner UUID; never copy the Production user's UID.
