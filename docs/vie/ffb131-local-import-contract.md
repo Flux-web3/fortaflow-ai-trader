@@ -58,7 +58,7 @@ The SHA-256 value is an integrity fingerprint of the uploaded file, not proof of
 
 The importer validates canonical instrument identity, timestamp, decimal OHLC values, non-negative volume and volume semantics. It reports rejected rows, duplicates, out-of-order events and gaps. It does not repair, interpolate or fabricate bars. The VIE bridge authorises provider × venue × product × channel and admits only final bars with usable quality to the existing Quant Engine.
 
-Limits in this slice: 50 MiB per file and 3,000,000 data rows.
+Limits in this slice: 50 MiB per file and 250,000 data rows.
 
 ## 5. Local storage and source-specific permissions
 
