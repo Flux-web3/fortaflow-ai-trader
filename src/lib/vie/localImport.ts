@@ -28,7 +28,6 @@ export interface LocalImportInput {
   userId: string;
   instrument: CanonicalInstrument;
   intervalMs: number;
-  sourceName: string;
   attestation: Omit<UserRightsAttestation, "userId">;
   receiveTimeMs?: number;
   /** Required for CSV; JSON carries volume semantics per row. */
@@ -194,6 +193,7 @@ function makeEvent(input: {
   schema: string;
 }): CandleEvent {
   const sourceTimeMs = input.openTimeMs + input.intervalMs;
+  if (!Number.isSafeInteger(sourceTimeMs)) throw new LocalImportError("Candle end timestamp is outside the supported range");
   const volume = input.baseVolume ?? input.quoteVolume;
   const quality = candleViolations(input)
     .length > 0
@@ -208,7 +208,7 @@ function makeEvent(input: {
     openTimeMs: input.openTimeMs,
     sourceTimeMs,
     receiveTimeMs: input.receiveTimeMs,
-    final: input.final ?? sourceTimeMs <= input.receiveTimeMs,
+    final: input.final === false ? false : sourceTimeMs <= input.receiveTimeMs,
     sequence: null,
     quality,
     provenance: {
@@ -238,7 +238,7 @@ function parseCsvEvents(input: LocalImportInput, text: string, receiveTimeMs: nu
   }
   const rows = parseCsv(text);
   if (rows.length < 2) throw new LocalImportError("CSV needs a header and at least one data row");
-  const header = (rows[0] ?? []).map((cell) => cell.trim().toLowerCase());
+  const header = (rows[0] ?? []).map((cell, index) => (index === 0 ? cell.replace(/^\\uFEFF/, "") : cell).trim().toLowerCase());
   const indexes = new Map<string, number>();
   header.forEach((name, index) => {
     if (!name) return;
@@ -417,6 +417,8 @@ export async function importUserSuppliedFile(input: LocalImportInput): Promise<L
     throw new LocalImportError(`File size must be between 1 byte and ${MAX_LOCAL_FILE_BYTES} bytes`);
   }
   const fileName = safeFileName(input.fileName);
+  const expectedExtension = input.format === "ohlcv_csv_v1" ? ".csv" : ".json";
+  if (!fileName.toLowerCase().endsWith(expectedExtension)) throw new LocalImportError(`Expected a ${expectedExtension} file`);
   const importedAt = new Date(input.receiveTimeMs ?? Date.now()).toISOString();
   const receiveTimeMs = input.receiveTimeMs ?? Date.parse(importedAt);
   const fileSha256 = await sha256Hex(input.bytes);
@@ -478,7 +480,7 @@ export async function importUserSuppliedFile(input: LocalImportInput): Promise<L
     instrumentId: input.instrument.id,
     intervalMs: input.intervalMs,
     attestation,
-    sourceName: input.sourceName,
+    sourceName: attestation.sourceName,
     format: input.format,
   };
 }
