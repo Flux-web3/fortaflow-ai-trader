@@ -11,16 +11,16 @@ Status: **Draft branch `ccr-3406d4c6-7ca5we-vie-ffb092`. Synthetic and personal-
 | Module                                                        | Purpose                                                                                                                                                                                |
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/lib/vie/decimal.ts`                                      | Exact decimal strings. BigInt equality, comparison and product. A single, explicit `toEngineNumber` boundary.                                                                          |
-| `src/lib/vie/instrument.ts`                                   | Venue- and product-qualified identity. `defineInstrument` enforces the §2 rules. `quoteNotional` is exact and throws for inverse. `InstrumentCatalog` never guesses (`UnknownSymbol`). |
+| `src/lib/vie/instrument.ts`                                   | Venue- and product-qualified identity. `parseInstrumentId` validates all three identity dimensions; `quoteNotional` is exact and throws for inverse. |
 | `src/lib/vie/quality.ts`                                      | The 13 data-quality states, with severity order (`unlicensed` most severe).                                                                                                            |
 | `src/lib/vie/events.ts`                                       | Trade, candle, book and perpetual event types, plus OHLC invariants.                                                                                                                   |
-| `src/lib/vie/entitlements.ts`                                 | Deny-by-default `authorise()` across the personal, commercial and synthetic tracks. Registry invariants are validated on load. Every decision is auditable.                            |
+| `src/lib/vie/entitlements.ts`                                 | Deny-by-default `authorise()`; omitted venue/product/channel dimensions cannot broaden a scoped row. Registry invariants are validated on load.                            |
 | `src/lib/vie/registry.ts`                                     | Default rows P0–P5 from the rights matrix. **No `approved_commercial` row.**                                                                                                           |
 | `src/lib/vie/series.ts`                                       | Flags duplicates and out-of-order bars; reports gaps without fabricating bars.                                                                                                         |
 | `src/lib/vie/book.ts`                                         | Order-book state that is valid only after a snapshot; a gap means desynchronised until resync.                                                                                         |
 | `src/lib/vie/adapters/binance.ts`                             | Product-scoped kline layouts (spot, USDⓈ-M, COIN-M), µs/ms timestamp normalisation, aggTrade aggressor mapping, Vision CSV parsing (header skip, 3M-row bound).                        |
 | `src/lib/vie/adapters/synthetic.ts`                           | Deterministic, seeded candles under P0.                                                                                                                                                |
-| `src/lib/vie/bridge.ts`                                       | The only door into the unchanged `runBacktest`. It checks entitlement, admits only final and usable bars, takes one instrument at one interval, and is honest about volume semantics.  |
+| `src/lib/vie/bridge.ts`                                       | The only door into `runBacktest`; it checks provider × venue × product × channel, validates provenance, assesses source order before sorting accepted bars, and admits only final/usable bars.  |
 | `src/lib/vie/personal.ts`, `scripts/vie-personal-backtest.ts` | The personal profile: a local backtest on a Binance Vision file the owner downloaded.                                                                                                  |
 
 The existing `Candle` contract, the `market-data` function and the backtest engine are **unchanged**.
@@ -40,7 +40,7 @@ The existing `Candle` contract, the `market-data` function and the backtest engi
   | Binance REST (P4)        | Pending until the Binance Terms of Use are read.                                 |
   | Yahoo (P5)               | Denied.                                                                          |
 
-- **Operations granted by P1:** ingest, process, store, replay, derive, backtest, personal display.
+- **Operations granted by P1 in the current local path:** ingest, process, derive, backtest and personal display. No FortaFlow-managed storage or replay path is implemented.
 - **Not granted by P1:** export, AI processing, customer display, redistribution.
 - **Obligations:**
   - Attribution "Binance Vision (data.binance.vision), CC BY-NC-SA 4.0" is returned with every run.
@@ -49,14 +49,14 @@ The existing `Candle` contract, the `market-data` function and the backtest engi
 
   ```
   bun scripts/vie-personal-backtest.ts --file BTCUSDT-1h-2025-01.csv --symbol BTCUSDT \
-    --base BTC --quote USDT --interval 1h --strategy strategy.json --owner <your-user-id>
+    --base BTC --quote USDT --interval 1h --strategy strategy.json
   ```
 
-  It reads the file, makes no network request, writes nothing and prints metrics. Unzip the Vision `.zip` first, and verify it against its `.CHECKSUM`.
+  It reads the file, makes no network request, writes nothing and prints metrics. The script does **not** verify source identity or checksums: before use, verify the original Vision ZIP with its `.CHECKSUM` (SHA-256) using the official Binance instructions, then use the extracted CSV. Treat the source label as an operator assertion until the FFB-131 importer records verifiable provenance.
 
 ## Tests (bun, run 22 Nov 2026)
 
-`tests/vie/*.test.ts`: 48 tests across 4 files, all passing. They cover conformance items 1–25 of proposal §7, registry invariants, the audit trail, the personal profile end to end, and the FFB-092 verification-plan items (a non-USDT quote product; no credential fields on public events).
+`tests/vie/*.test.ts`: the previous head had 48 passing tests across 4 files. This review adds regression cases for omitted entitlement dimensions, OKX pending status, inverse-product denial at the bridge, out-of-order source events, provenance mismatch, numeric overflow and Binance layout/product mismatch. **The new head has not been executed in this environment; its test result is unverified.**
 
 The fixtures are synthetic or Binance's published documentation example rows. They are **contract conformance, not real-adapter conformance**: no live provider was called.
 
@@ -68,7 +68,7 @@ The fixtures are synthetic or Binance's published documentation example rows. Th
 - **Candle `final`:** taken from receive time. For historical files that is always true.
 - **Gap reporting:** capped at 100,000 gaps per series.
 
-## Next stage (proposed): personal data layer, part 2
+## Next stage: FFB-131 personal data layer
 
 **Entry criteria**
 
