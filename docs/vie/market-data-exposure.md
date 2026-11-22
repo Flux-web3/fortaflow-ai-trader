@@ -1,6 +1,6 @@
 # R-16: existing `market-data` exposure and containment proposal (22 Nov 2026)
 
-Status: **finding plus proposal. Nothing has been changed, deployed or disabled.** Every containment step below needs owner approval and the normal release process (Staging first). Production has not been touched.
+Status (22 Nov 2026): **finding plus prepared remediation.** The owner accepted D-1 (Yahoo off) and D-2 (Binance REST owner-only containment). The code is prepared in Draft PR #23, stacked on Draft PR #20; it has not been merged or deployed. Production has not been touched.
 
 ## What was checked, and how
 
@@ -33,7 +33,7 @@ The exposure is **live capability with limited actual use**:
 - The Production function is reachable by every signed-in account, displays raw third-party bars, and performs prohibited automated Yahoo collection whenever a non-crypto backtest or chart is requested.
 - There is no evidence of real customer use: 0 saved backtests across 5 accounts. Invocation counts were not checked.
 
-## Smallest safe containment (proposed, not applied)
+## Containment prepared in Draft PR #23 (not deployed)
 
 1. **Yahoo (D-1): disable automated retrieval.**
    - Hard-disable the Yahoo provider path in `market-data`; do not leave an environment override that can silently re-enable it.
