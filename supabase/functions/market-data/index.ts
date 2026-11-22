@@ -30,7 +30,7 @@ import {
   MarketDataError,
   type Timeframe,
 } from "./shared.ts";
-import { type ProviderId, resolveSymbol } from "./symbols.ts";
+import { resolveSymbol } from "./symbols.ts";
 import * as binance from "./binance.ts";
 
 interface CandlesResponse {
