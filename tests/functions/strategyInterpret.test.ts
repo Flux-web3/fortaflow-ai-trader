@@ -146,7 +146,7 @@ describe("CORS: exact-origin allowlist, never a wildcard (fail closed)", () => {
     const r = corsFor(PREVIEW, `${PREVIEW}, http://127.0.0.1:5179`);
     expect(r.allowed).toBe(true);
     expect(r.headers["Access-Control-Allow-Origin"]).toBe(PREVIEW);
-    expect(r.headers.Vary).toBe("Origin");
+    expect(r.headers["Vary"]).toBe("Origin");
   });
   test("a wrong origin is refused and gets no allow header", () => {
     const r = corsFor("https://evil.example", PREVIEW);
