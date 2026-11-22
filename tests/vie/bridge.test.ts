@@ -105,6 +105,32 @@ describe("engine bridge", () => {
     expect(a.every((e) => e.provenance.provider === "synthetic")).toBe(true);
   });
 
+  test("out-of-order source events are flagged before accepted bars are sorted", () => {
+    const bars = series(12, 4);
+    const out = toEngineCandles([bars[1] as CandleEvent, bars[0] as CandleEvent, ...bars.slice(2)], devReq);
+    expect(out.excluded.flagged).toBe(1);
+    expect(out.candles.map((c) => c[0])).toEqual([START + HOUR, START + 2 * HOUR, START + 3 * HOUR]);
+  });
+
+  test("inverse products cannot borrow a Spot entitlement through the bridge", () => {
+    const { events } = mapKlineCsv(README_SPOT_KLINE_US, HOUR, ctx());
+    const inverse = events.map((e) => ({ ...e, instrumentId: "binance:inverse_perpetual:BTCUSD" }));
+    expect(() => toEngineCandles(inverse, {
+      ...devReq,
+      dataset: "klines",
+      profile: "personal",
+      userId: OWNER,
+    })).toThrow(EntitlementDenied);
+  });
+
+  test("event provenance venue must match its canonical instrument", () => {
+    const malformed = series(13, 2).map((e) => ({
+      ...e,
+      provenance: { ...e.provenance, venue: "okx" },
+    }));
+    expect(() => toEngineCandles(malformed, devReq)).toThrow(/provenance venue/);
+  });
+
   test("volume that is not traded volume is not passed off as volume", () => {
     const fx = series(4, 60).map((e) => ({ ...e, volumeSemantics: "quoted_size" as const }));
     const out = toEngineCandles(fx, devReq);
