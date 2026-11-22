@@ -65,8 +65,8 @@ const CHANNEL: Record<LocalFileFormat, string> = {
 };
 
 function safeFileName(name: string): string {
-  const base = name.split(/[\\/]/).pop()?.trim() ?? "";
-  if (!base || base.length > 255 || /[\u0000-\u001f]/.test(base)) {
+  const base = name.trim();
+  if (!base || base.includes("/") || base.includes("\\") || base.length > 255 || /[\u0000-\u001f]/.test(base)) {
     throw new LocalImportError("File name is empty, too long or contains control characters");
   }
   return base;
