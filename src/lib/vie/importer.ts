@@ -121,6 +121,9 @@ function parseCsv(text: string): Array<Record<string, string>> {
   if (new Set(headers).size !== headers.length) throw new ImportError("CSV contains duplicate column names.");
   const unknown = headers.filter((header) => !CSV_COLUMNS.has(header));
   if (unknown.length) throw new ImportError(`Unsupported CSV column(s): ${unknown.join(", ")}.`);
+  if (headers.includes("timestamp") && headers.includes("open_time")) {
+    throw new ImportError("CSV must contain only one timestamp column: timestamp or open_time.");
+  }
   const timestampHeader = headers.includes("timestamp") ? "timestamp" : "open_time";
   for (const required of [timestampHeader, "open", "high", "low", "close"]) {
     if (!headers.includes(required)) throw new ImportError(`CSV is missing required column '${required}'.`);
@@ -131,7 +134,7 @@ function parseCsv(text: string): Array<Record<string, string>> {
     if (values.length !== headers.length) {
       return { __row_error: `Row has ${values.length} fields; expected ${headers.length}.`, __row: String(index + 2) };
     }
-    return Object.fromEntries(headers.map((header, i) => [header, values[i] ?? ""]));
+    return { ...Object.fromEntries(headers.map((header, i) => [header, values[i] ?? ""])), __row: String(index + 2) };
   });
 }
 
@@ -205,7 +208,12 @@ export async function importCandleFile(request: ImportRequest): Promise<ImportRe
   }
   if (!Number.isSafeInteger(receivedAtMs) || receivedAtMs <= 0) throw new ImportError("Receive time must be a positive millisecond timestamp.");
   const parsedInstrument = parseInstrumentId(instrument.id);
-  if (!parsedInstrument || parsedInstrument.venue !== instrument.venue || parsedInstrument.productType !== instrument.productType) {
+  if (
+    !parsedInstrument ||
+    parsedInstrument.venue !== instrument.venue ||
+    parsedInstrument.productType !== instrument.productType ||
+    parsedInstrument.venueInstrumentId !== instrument.venueInstrumentId
+  ) {
     throw new ImportError("Instrument identity is not canonical or its dimensions do not match.");
   }
   if (source.provider === "user_supplied" && !source.attestation) throw new ImportError("User-supplied data requires a per-file rights attestation.");
@@ -266,6 +274,7 @@ export async function importCandleFile(request: ImportRequest): Promise<ImportRe
       const quoteVolume = nullableDecimal(row["quote_volume"]);
       if (volumeSemantics === "traded" && baseVolume === null) reasons.push("Traded volume requires base_volume.");
       if (volumeSemantics === "quoted_size" && quoteVolume === null) reasons.push("Quoted-size volume requires quote_volume.");
+      if (volumeSemantics === "quoted_size" && baseVolume !== null) reasons.push("Quoted-size volume must not populate base_volume.");
       if (volumeSemantics === "none" && (baseVolume !== null || quoteVolume !== null)) reasons.push("Volume fields must be empty when semantics are none.");
       if (reasons.length) throw new Error(reasons.join(" "));
       const final = parseBoolean(row["final"], source.assumeFinal);
