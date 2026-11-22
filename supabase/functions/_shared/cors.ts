@@ -28,7 +28,7 @@
 
 export const ALLOWED_REQUEST_HEADERS = "authorization, x-client-info, apikey, content-type";
 
-const EXACT_ORIGIN = /^https?:\\/\\/[A-Za-z0-9.-]+(:\\d{1,5})?$/;
+const EXACT_ORIGIN = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/;
 
 /** The configured allowlist: exact origins only; "*" and malformed entries dropped. */
 export function parseAllowedOrigins(raw: string | undefined | null): string[] {
