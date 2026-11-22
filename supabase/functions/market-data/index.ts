@@ -16,8 +16,8 @@
  * that takes candles and returns a result, deliberately holding no reference to
  * Supabase, the DOM or this function — so it runs unchanged in the browser today
  * and inside a job worker when the queue the PRD asks for gets built. Splitting it
- * that way means the slow part (fetching two years of bars) is cached and shared,
- * and the part that will move (execution) has no wiring to unpick.
+ * that way keeps the engine independent. The owner-scoped response is private/no-store,
+ * so no shared cache is used, and execution has no provider wiring to unpick.
  */
 
 import { withCors } from "../_shared/cors.ts";
