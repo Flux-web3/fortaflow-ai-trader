@@ -229,7 +229,14 @@ rpc() { curl -s -m 15 -o "$OUT/rpc-$1.json" -w '%{http_code} %{time_total}' -X P
   -H "apikey: $STAGING_SUPABASE_ANON_KEY" -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d "$3"; }
 rid() { openssl rand -hex 16 | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-4\3-a\4-\5/' | cut -c1-36; }
 R1=$(rid); R2=$(rid); R3=$(rid)
-read -r c t < <(rpc create create_strategy "{\"p_strategy\":{\"name\":\"probe\",\"timeframe\":\"H1\"},\"p_change_summary\":\"probe\",\"p_authoring\":null,\"p_request_id\":\"$R1\"}")
+# PostgREST serves from a schema cache. Ask it to reload (documented: NOTIFY pgrst) and wait,
+# bounded, until the new RPC is visible; hosted projects usually reload on DDL by themselves.
+"${PSQL[@]}" -q -c "notify pgrst, 'reload schema'" >/dev/null 2>&1 || say "note: could not NOTIFY pgrst (relying on the project's own reload)"
+for _ in $(seq 1 30); do
+  read -r c t < <(rpc create create_strategy "{\"p_strategy\":{\"name\":\"probe\",\"timeframe\":\"H1\"},\"p_change_summary\":\"probe\",\"p_authoring\":null,\"p_request_id\":\"$R1\"}")
+  grep -q PGRST202 "$OUT/rpc-create.json" || break
+  sleep 2
+done
 SID=$(grep -oE '"strategy" *: *\{[^}]*"id" *: *"[0-9a-f-]{36}"' "$OUT/rpc-create.json" | grep -oE '[0-9a-f-]{36}' | tail -1)
 V10=$(grep -oE '"version_id" *: *"[0-9a-f-]{36}"' "$OUT/rpc-create.json" | grep -oE '[0-9a-f-]{36}')
 [ "$c" = 200 ] && [ -n "$SID" ] && [ -n "$V10" ] && say "PASS  create_strategy as a real user (HTTP $c, ${t}s)" || fail "create_strategy HTTP $c"
