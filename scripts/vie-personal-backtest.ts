@@ -2,13 +2,13 @@
  * Personal, local backtest on a downloaded Binance Vision kline CSV (VIE P1 entitlement).
  *
  *   bun scripts/vie-personal-backtest.ts --file BTCUSDT-1h-2025-01.csv --symbol BTCUSDT \
- *     --base BTC --quote USDT --interval 1h --strategy strategy.json --owner <your-user-id>
+ *     --base BTC --quote USDT --interval 1h --strategy strategy.json
  *
  * Makes no network request and writes nothing. Results are for your own research only
  * (Binance Vision Dataset Terms §4.1–4.2): no live execution, no signals to others.
  */
 import { readFileSync } from "node:fs";
-import { runPersonalVisionBacktest } from "../src/lib/vie/personal";
+import { LOCAL_OWNER_SCOPE_ID, runPersonalVisionBacktest } from "../src/lib/vie/personal";
 
 const args = new Map<string, string>();
 for (let i = 2; i < process.argv.length; i += 2) {
@@ -19,10 +19,9 @@ const need = (k: string) => {
   if (!v) throw new Error(`--${k} is required`);
   return v;
 };
-const owner = need("owner");
 const out = runPersonalVisionBacktest({
-  ownerUserId: owner,
-  userId: owner,
+  ownerUserId: LOCAL_OWNER_SCOPE_ID,
+  userId: LOCAL_OWNER_SCOPE_ID,
   csvText: readFileSync(need("file"), "utf8"),
   symbol: need("symbol"),
   baseAsset: need("base"),
