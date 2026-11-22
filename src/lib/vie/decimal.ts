@@ -91,4 +91,8 @@ export const isZero = (d: Decimal): boolean => scaled(d).units === 0n;
 export const isPositive = (d: Decimal): boolean => scaled(d).units > 0n;
 
 /** The single, explicit place a contract decimal becomes a float (engine boundary only). */
-export const toEngineNumber = (d: Decimal): number => Number(d);
+export const toEngineNumber = (d: Decimal): number => {
+  const value = Number(d);
+  if (!Number.isFinite(value)) throw new DecimalError(d);
+  return value;
+};
