@@ -172,6 +172,16 @@ describe("FFB-131 local candle importer", () => {
     ))).rejects.toThrow(/No valid candle rows/);
   });
 
+  test("preserves measured-zero semantics and rejects conflicting zero turnover", async () => {
+    const zero = await importCandleFile(request(
+      HEADER + "1799999820000,100,102,99,101,0\n",
+    ));
+    expect(zero.events[0]?.quality).toBe("measured_zero");
+    await expect(importCandleFile(request(
+      "timestamp,open,high,low,close,base_volume,quote_volume\n1799999820000,100,102,99,101,0,25\n",
+    ))).rejects.toThrow(/No valid candle rows/);
+  });
+
   test("ISO timestamps require an explicit timezone", async () => {
     await expect(importCandleFile(request(
       HEADER + "2026-11-22T10:00:00,100,102,99,101,2.5\n",
@@ -182,6 +192,16 @@ describe("FFB-131 local candle importer", () => {
       { timestampUnit: "iso8601" },
     ));
     expect(result.events[0]?.openTimeMs).toBe(Date.parse("2026-11-22T10:00:00Z"));
+  });
+
+  test("JSON prices and quantities must be strings to preserve exact decimal values", async () => {
+    await expect(importCandleFile(request("", {
+      bytes: bytes(JSON.stringify({
+        schemaVersion: "vie-candles-v1",
+        candles: [{ timestamp: 1_799_999_820_000, open: 100.1, high: 102, low: 99, close: 101, base_volume: "2.5" }],
+      })),
+      format: "vie-json",
+    }))).rejects.toThrow(/No valid candle rows/);
   });
 
   test("imports VIE JSON with the declared schema version", async () => {
