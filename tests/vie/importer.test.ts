@@ -224,6 +224,45 @@ describe("FFB-131 local candle importer", () => {
     ))).rejects.toThrow(/duplicate column/);
   });
 
+  test("rejects quotes in unquoted CSV fields and characters after a closing quote", async () => {
+    await expect(importCandleFile(request(
+      'timestamp,open,high,low,close,base_volume\\n1799999820000,10"0,102,99,101,2.5\\n',
+    ))).rejects.toThrow(/quote inside an unquoted field/);
+    await expect(importCandleFile(request(
+      'timestamp,open,high,low,close,base_volume\\n1799999820000,"100"x,102,99,101,2.5\\n',
+    ))).rejects.toThrow(/after a closing quote/);
+  });
+
+  test("requires every candle to be final and the series to have no gaps", async () => {
+    const unfinished = await importCandleFile(request(
+      "timestamp,open,high,low,close,base_volume,final\\n1799999820000,100,102,99,101,2.5,true\\n1799999880000,101,103,100,102,3,false\\n",
+    ));
+    expect(unfinished.backtestEligible).toBe(false);
+
+    const gap = await importCandleFile(request(
+      HEADER + "1799999820000,100,102,99,101,2.5\\n1799999940000,101,103,100,102,3\\n",
+    ));
+    expect(gap.gaps).toContain(1_799_999_880_000);
+    expect(gap.backtestEligible).toBe(false);
+  });
+
+  test("rejects JSON rows with ambiguous timestamp fields", async () => {
+    const result = await importCandleFile(request("", {
+      bytes: bytes(JSON.stringify({
+        schemaVersion: "vie-candles-v1",
+        candles: [{
+          timestamp: 1_799_999_820_000,
+          open_time: 1_799_999_820_000,
+          open: "100", high: "102", low: "99", close: "101", base_volume: "2.5",
+        }],
+      })),
+      format: "vie-json",
+    }));
+    expect(result.rejected).toHaveLength(1);
+    expect(result.rejected[0]?.reasons[0]).toMatch(/only one timestamp field/);
+    expect(result.backtestEligible).toBe(false);
+  });
+
   test("user-supplied import is bound to the exact file hash and owner", async () => {
     const attestation = {
       id: "rights-001",
