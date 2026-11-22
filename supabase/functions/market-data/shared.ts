@@ -59,13 +59,13 @@ export class MarketDataError extends Error {
   }
 }
 
-// CORS is applied by `withCors` (../_shared/cors.ts) around the whole handler: exact
-// origins from ALLOWED_ORIGINS, never "*". Responses built here carry none themselves.
+// CORS is applied by `withCors` (../_shared/cors.ts). Every JSON response is also
+// private and non-cacheable because access is restricted to one authenticated owner.
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
   });
 }
 
