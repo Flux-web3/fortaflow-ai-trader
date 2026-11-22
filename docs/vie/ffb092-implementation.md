@@ -73,7 +73,7 @@ The fixtures are synthetic or Binance's published documentation example rows. Th
 
 **Rights boundaries**
 - User attestation is not independent verification of provider rights; it is tied to the exact file hash and one user, personal profile and local environment.
-- Do not add Bybit, OKX or Tardis live adapters or FX/metals/index sources until exact personal-use rights are verified.
+- Do not add a direct Bybit API adapter, OKX or Tardis adapters. P3C permits only Bybit linear-perpetual historical bars through Market History; that adapter is not built yet. Add P3A–P3C Market History adapters after the local core. Keep FX/commodities/indices in MAVI until its instrument and volume contracts are qualified.
 - No raw data upload to Supabase in this MVP slice; keep imported events local. Hosted Staging/Production remains blocked by Phase 0.
 
 **Acceptance**
