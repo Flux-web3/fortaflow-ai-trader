@@ -92,8 +92,8 @@ test("all JSON responses are private and non-cacheable", () => {
 });
 
 describe("market-data source policy", () => {
-  test("Binance REST is the only enabled source", () => {
-    expect(isMarketDataProviderEnabled("binance")).toBe(true);
+  test("all live providers remain disabled until their exact rights are approved", () => {
+    expect(isMarketDataProviderEnabled("binance")).toBe(false);
     expect(isMarketDataProviderEnabled("yahoo")).toBe(false);
   });
 });
