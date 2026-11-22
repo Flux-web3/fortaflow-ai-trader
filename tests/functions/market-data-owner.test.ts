@@ -28,6 +28,7 @@ describe("market-data owner authentication", () => {
   test("resolves the user through Supabase Auth, not request JSON", async () => {
     let requestedUrl = "";
     let requestedHeaders: Headers | undefined;
+    let requestedInit: RequestInit | undefined;
     const request = new Request("https://local.test/market-data", {
       method: "POST",
       headers: { Authorization: "Bearer signed-user-jwt" },
@@ -35,6 +36,7 @@ describe("market-data owner authentication", () => {
     });
     const result = await resolveSupabaseUserId(request, CONFIG, async (input, init) => {
       requestedUrl = String(input);
+      requestedInit = init;
       requestedHeaders = new Headers(init?.headers);
       return new Response(JSON.stringify({ id: OWNER }), { status: 200 });
     });
@@ -42,6 +44,8 @@ describe("market-data owner authentication", () => {
     expect(requestedUrl).toBe("https://staging-project.supabase.co/auth/v1/user");
     expect(requestedHeaders?.get("apikey")).toBe(CONFIG.anonKey);
     expect(requestedHeaders?.get("Authorization")).toBe("Bearer signed-user-jwt");
+    expect(requestedInit?.cache).toBe("no-store");
+    expect(requestedInit?.redirect).toBe("error");
   });
 
   test("invalid JWT is unauthenticated", async () => {
