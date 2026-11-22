@@ -4,19 +4,20 @@
 -- Every row should read "ok". Behaviour is proven by tests/sql/version_lineage.sql and
 -- tests/sql/version_lineage_concurrency.sh.
 with checks(check_name, ok) as (
-  select 'strategy_versions has parent_version_id, lineage, request_id and a generated definition_md5',
-         count(*) = 4
+  select 'strategy_versions has parent_version_id, lineage, request_id, request_operation, request_md5 and a generated definition_md5',
+         count(*) = 6
   from pg_attribute a
   where a.attrelid = 'public.strategy_versions'::regclass and not a.attisdropped
-    and (a.attname in ('parent_version_id', 'lineage', 'request_id')
+    and (a.attname in ('parent_version_id', 'lineage', 'request_id', 'request_operation', 'request_md5')
          or (a.attname = 'definition_md5' and a.attgenerated = 's'))
   union all
-  select 'the 4 lineage constraints exist (same-strategy parent FK, lineage shape, per-user request key, (id, strategy_id))',
-         count(*) = 4
+  select 'the 6 lineage constraints exist (same-strategy parent FK, lineage shape, per-user request key, request shape, canonical label, (id, strategy_id))',
+         count(*) = 6
   from pg_constraint
   where conrelid = 'public.strategy_versions'::regclass
     and conname in ('strategy_versions_parent_same_strategy_fkey', 'strategy_versions_lineage_shape',
-                    'strategy_versions_user_request_key', 'strategy_versions_id_strategy_id_key')
+                    'strategy_versions_user_request_key', 'strategy_versions_id_strategy_id_key',
+                    'strategy_versions_request_shape', 'strategy_versions_version_canonical')
   union all
   select 'both write guards exist, are enabled and fire BEFORE INSERT (versions) / INSERT OR UPDATE (strategies)',
          count(*) = 2
@@ -55,5 +56,23 @@ with checks(check_name, ok) as (
          and not exists (select 1 from public.strategy_version_confirmations c
                          join public.strategy_versions v on v.id = c.strategy_version_id
                          where c.definition_md5 is distinct from md5(v.definition::text))
+  union all
+  select 'version label rule: strategy_version_label() is IMMUTABLE, STRICT, empty search_path, accepts exactly N.N and vN.N (no leading zeros); strategies label constraint present; strategies.version defaults to 1.0',
+         coalesce((select p.provolatile = 'i' and p.proisstrict and p.proconfig @> array['search_path=""']
+                          and position($r$'^(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$'$r$ in p.prosrc) > 0
+                          and position($r$'^v(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$'$r$ in p.prosrc) > 0
+                   from pg_proc p where p.oid = to_regprocedure('public.strategy_version_label(text)')), false)
+         and exists (select 1 from pg_constraint where conname = 'strategies_version_label'
+                     and conrelid = 'public.strategies'::regclass)
+         and (select pg_get_expr(d.adbin, d.adrelid) from pg_attrdef d join pg_attribute a
+                on a.attrelid = d.adrelid and a.attnum = d.adnum
+              where d.adrelid = 'public.strategies'::regclass and a.attname = 'version') = '''1.0''::text'
+  union all
+  select 'label data: every version row is canonical and every strategy label is N.N or vN.N (if not, the constraints stay NOT VALID and this names it)',
+         to_regprocedure('public.strategy_version_label(text)') is not null
+         and not exists (select 1 from public.strategy_versions
+                         where version !~ '^(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$')
+         and not exists (select 1 from public.strategies
+                         where version !~ '^v?(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$')
 )
 select case when ok then 'ok' else 'NOT OK' end || '|' || check_name from checks;

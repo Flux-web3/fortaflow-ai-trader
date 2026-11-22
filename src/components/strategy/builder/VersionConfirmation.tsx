@@ -8,6 +8,7 @@ import { StrategyReview } from "@/components/strategy/builder/StrategyReview";
 import { strategyService } from "@/lib/services";
 import { draftFromDefinition, reviewFor } from "@/lib/strategy/draft";
 import type { Strategy } from "@/lib/types";
+import { currentVersionRow } from "@/lib/strategy/versionLabel";
 
 /**
  * The strategy page's view of the confirmation lifecycle for the CURRENT version.
@@ -20,8 +21,11 @@ import type { Strategy } from "@/lib/types";
  */
 export function VersionConfirmation({ strategy }: { strategy: Strategy }) {
   const queryClient = useQueryClient();
-  const current =
-    strategy.versions.find((v) => v.version === strategy.version) ?? strategy.versions.at(-1);
+  // The row the strategy is AT, by label under the one rule. No positional fallback: if
+  // there is no single current row, nothing is offered for confirmation (it would be the
+  // wrong snapshot), and the strategy page explains the missing version instead.
+  const resolved = currentVersionRow(strategy);
+  const current = resolved.ok ? resolved.row : undefined;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

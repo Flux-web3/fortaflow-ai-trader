@@ -1,3 +1,4 @@
+import { canonicalVersion } from "../strategy/versionLabel";
 import type {
   Alert,
   AlertConditionState,
@@ -154,7 +155,9 @@ export function toStrategyVersion(row: StrategyVersionRow): StrategyVersion {
   // exactOptionalPropertyTypes on, `winRateSnapshot: undefined` is a type error —
   // the key has to be absent, hence the conditional spreads.
   return {
-    version: row.version,
+    // Canonical label (versionLabel.ts): a legacy "v1.0" reads as "1.0"; a malformed
+    // label is kept as stored so it is visible, never silently turned into a valid one.
+    version: canonicalVersion(row.version) ?? row.version,
     createdAt: row.created_at,
     changeSummary: row.change_summary,
     ...(row.win_rate_snapshot === null ? {} : { winRateSnapshot: num(row.win_rate_snapshot) }),
@@ -218,7 +221,7 @@ export function toStrategy(row: StrategyRow, versions: StrategyVersion[] = []): 
     risk: row.risk,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    version: row.version,
+    version: canonicalVersion(row.version) ?? row.version,
     versions,
     // Deliberately empty. The schema has no backtest_ids/alert_ids columns on
     // purpose — they would be a second copy of foreign keys that is free to drift.
@@ -365,7 +368,7 @@ export function toBacktest(row: BacktestRow): Backtest {
     // the empty string is unreachable in practice — it is here because the embed
     // is typed as nullable, not because the data can be.
     strategyName: row.strategies?.name ?? "",
-    strategyVersion: row.strategy_version,
+    strategyVersion: canonicalVersion(row.strategy_version) ?? row.strategy_version,
     // `?? null` rather than trusting the type: a caller selecting a narrower column
     // list gets undefined here, and the domain type promises null for "no version
     // row on file". Collapsing both to null keeps the UI's one check honest.

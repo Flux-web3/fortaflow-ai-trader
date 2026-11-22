@@ -23,6 +23,12 @@
 --   J. Cascades: deleting the strategy removes the whole chain; a single version cannot be
 --      deleted.
 --   K. Catalog: grants and triggers.
+--   L. Legacy version prefix (G9): a strategy at 'v1.0' whose reconstructed row is '1.0'
+--      resolves, confirms, backtests, and saves canonical '1.1' with the right parent;
+--      old snapshot and old run untouched; the new version resolves for a new run.
+--   M. Request-id scope (G10): a request id never replays a different operation or a
+--      different request; identical retries still replay.
+--   N. The label rule: accepted and refused spellings; new rows canonical; constraints.
 -- Concurrency (two sessions) is tests/sql/version_lineage_concurrency.sh.
 --
 --   psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/sql/version_lineage.sql
@@ -69,6 +75,20 @@ insert into public.strategies (id, user_id, name, timeframe, version) values
 insert into public.strategy_versions (id, strategy_id, user_id, version, definition, definition_source) values
   ('d2300000-0000-4000-8000-0000000000ab', 'd2300000-0000-4000-8000-0000000000aa', :'alice', '1.0',
    '{"name": "Legacy"}', 'reconstructed');
+-- The legacy PREFIX case (G9), as a pre-0023 database really holds it: the strategy took
+-- the 0001 column default 'v1.0'; 0009's backfill stored its version row as '1.0' with a
+-- RECONSTRUCTED definition built from the row; no ancestry was ever recorded.
+insert into public.strategies (id, user_id, name, timeframe, instruments, version,
+    entry_conditions, risk) values
+  ('d2300000-0000-4000-8000-0000000000ba', :'alice', 'Prefixed', 'H1', '{EUR/USD}', 'v1.0',
+   '[{"id": "p", "category": "indicator", "subject": "RSI(14)", "operator": "above", "value": "55", "join": "IF"}]',
+   '{"stopLoss": "20 pips", "takeProfit": "2R"}');
+insert into public.strategy_versions (id, strategy_id, user_id, version, definition, definition_source)
+select 'd2300000-0000-4000-8000-0000000000bb', s.id, s.user_id, '1.0', public.strategy_definition_of(s), 'reconstructed'
+from public.strategies s where s.id = 'd2300000-0000-4000-8000-0000000000ba';
+create temporary table prefixed_v10 as
+  select definition, definition_md5 from public.strategy_versions where id = 'd2300000-0000-4000-8000-0000000000bb';
+grant select on prefixed_v10 to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- AS ALICE
@@ -161,14 +181,18 @@ select pg_temp.expect_error('C a run naming no version is refused (0021)', '2350
 $s$);
 
 -- D. Retry idempotency.
-select pg_temp.expect_true('D a retried save (same request id) returns the same version and writes nothing',
-  (select (public.save_strategy_version((select v from ids where k = 'strategy'), '{"name": "ignored"}'::jsonb, 'retry',
-      (select v from ids where k = 'save1'), 'aaaaaaaa-0000-4000-8000-000000000003') ->> 'version_id')::uuid
+-- A retry is the IDENTICAL request (same arguments, same id). The same id with different
+-- arguments is a different request and is refused (section M).
+select pg_temp.expect_true('D a retried save (identical request, same id) returns the same version and writes nothing',
+  (select (public.save_strategy_version((select v from ids where k = 'strategy'), '{"risk": {"stopLoss": "25 pips", "takeProfit": "2R"}}'::jsonb,
+      'wider stop', (select v from ids where k = 'save1'), 'aaaaaaaa-0000-4000-8000-000000000003') ->> 'version_id')::uuid
      = (select v from ids where k = 'save2'))
   and (select count(*) = 3 from public.strategy_versions where strategy_id = (select v from ids where k = 'strategy'))
   and (select name = 'Lineage' from public.strategies where id = (select v from ids where k = 'strategy')));
-select pg_temp.expect_true('D a retried create returns the same strategy, no second one',
-  ((public.create_strategy('{"name": "Lineage", "timeframe": "H1"}'::jsonb, 'created', null,
+select pg_temp.expect_true('D a retried create (identical request) returns the same strategy, no second one',
+  ((public.create_strategy('{"name": "Lineage", "timeframe": "H1", "instruments": ["EUR/USD"],
+    "entry_conditions": [{"id": "a", "category": "indicator", "subject": "RSI(14)", "operator": "above", "value": "60", "join": "IF"}],
+    "risk": {"stopLoss": "20 pips", "takeProfit": "2R"}}'::jsonb, 'created', '{"mode": "guided"}'::jsonb,
      'aaaaaaaa-0000-4000-8000-000000000001') ->> 'replayed')::boolean)
   and (select count(*) = 1 from public.strategies where name = 'Lineage'));
 select pg_temp.expect_error('D a request id reused for a different strategy is refused', '22023', $s$
@@ -248,6 +272,112 @@ select pg_temp.expect_true('I the first save of a legacy strategy is a child of 
   (select parent_version_id = 'd2300000-0000-4000-8000-0000000000ab' and lineage = 'child' and definition_source = 'snapshot'
        from public.strategy_versions where strategy_id = 'd2300000-0000-4000-8000-0000000000aa' and version = '1.1'));
 
+-- L. Legacy version prefix (G9).
+select pg_temp.expect_true('L fixture is real: strategy labelled v1.0, its only row 1.0, reconstructed, no lineage',
+  (select s.version = 'v1.0' and v.version = '1.0' and v.definition_source = 'reconstructed'
+          and v.lineage is null and v.parent_version_id is null
+   from public.strategies s join public.strategy_versions v on v.strategy_id = s.id
+   where s.id = 'd2300000-0000-4000-8000-0000000000ba'));
+select pg_temp.expect_true('L the label rule resolves the legacy strategy to its 1.0 row',
+  (select count(*) = 1 from public.strategies s join public.strategy_versions v on v.strategy_id = s.id
+   where s.id = 'd2300000-0000-4000-8000-0000000000ba'
+     and public.strategy_version_label(v.version) = public.strategy_version_label(s.version)));
+select public.confirm_strategy_version('d2300000-0000-4000-8000-0000000000bb'::uuid,
+  (select definition from prefixed_v10), '[]'::jsonb);
+select pg_temp.expect_true('L the reconstructed 1.0 row is confirmed, bound to its exact hash',
+  (select c.definition_md5 = (select definition_md5 from prefixed_v10) from public.strategy_version_confirmations c
+   where c.strategy_version_id = 'd2300000-0000-4000-8000-0000000000bb'));
+with r as (
+  insert into public.backtests (user_id, strategy_id, strategy_version_id, strategy_version, status,
+    instrument, timeframe, period_start, period_end)
+  values (:'alice', 'd2300000-0000-4000-8000-0000000000ba', 'd2300000-0000-4000-8000-0000000000bb', '1.0',
+          'running', 'EURUSD', 'H1', '2025-01-01', '2025-06-30')
+  returning id)
+insert into ids select 'prefixed_run', id from r;
+select pg_temp.expect_true('L a run of the legacy strategy is attributed to the exact 1.0 row',
+  (select strategy_version_id = 'd2300000-0000-4000-8000-0000000000bb' and strategy_version = '1.0'
+   from public.backtests where id = (select v from ids where k = 'prefixed_run')));
+insert into ids select 'prefixed_save', (public.save_strategy_version('d2300000-0000-4000-8000-0000000000ba'::uuid,
+  '{"entry_conditions": [{"id": "p", "category": "indicator", "subject": "RSI(14)", "operator": "above", "value": "60", "join": "IF"}]}'::jsonb,
+  'raised RSI', 'd2300000-0000-4000-8000-0000000000bb'::uuid, 'bbbbbbbb-0000-4000-8000-0000000000b1') ->> 'version_id')::uuid;
+select pg_temp.expect_true('L saving an edit creates canonical 1.1 (not v1.1) on both the strategy and the new row',
+  (select s.version = '1.1' and v.version = '1.1'
+   from public.strategies s join public.strategy_versions v on v.id = (select v from ids where k = 'prefixed_save')
+   where s.id = 'd2300000-0000-4000-8000-0000000000ba'));
+select pg_temp.expect_true('L the new 1.1 is a child of the legacy 1.0 row; the legacy row keeps lineage NULL',
+  (select parent_version_id = 'd2300000-0000-4000-8000-0000000000bb' and lineage = 'child' and definition_source = 'snapshot'
+   from public.strategy_versions where id = (select v from ids where k = 'prefixed_save'))
+  and (select lineage is null and parent_version_id is null from public.strategy_versions
+       where id = 'd2300000-0000-4000-8000-0000000000bb'));
+select pg_temp.expect_true('L the legacy 1.0 snapshot is byte-identical and still reconstructed after the save',
+  (select v.definition = p.definition and v.definition_md5 = p.definition_md5 and v.definition_source = 'reconstructed'
+   from public.strategy_versions v, prefixed_v10 p where v.id = 'd2300000-0000-4000-8000-0000000000bb'));
+select pg_temp.expect_true('L the old run still names the legacy 1.0 row',
+  (select strategy_version_id = 'd2300000-0000-4000-8000-0000000000bb' and strategy_version = '1.0'
+   from public.backtests where id = (select v from ids where k = 'prefixed_run')));
+select pg_temp.expect_true('L the label rule now resolves the strategy to the new 1.1 row, exactly one',
+  (select count(*) = 1 and bool_and(v.id = (select v from ids where k = 'prefixed_save'))
+   from public.strategies s join public.strategy_versions v on v.strategy_id = s.id
+   where s.id = 'd2300000-0000-4000-8000-0000000000ba'
+     and public.strategy_version_label(v.version) = public.strategy_version_label(s.version)));
+select pg_temp.expect_error('L the new 1.1 is unconfirmed, so a run of it is refused (0022)', '55000', $s$
+  insert into public.backtests (user_id, strategy_id, strategy_version_id, strategy_version, status,
+    instrument, timeframe, period_start, period_end)
+  values ('11111111-1111-4111-8111-111111111111', 'd2300000-0000-4000-8000-0000000000ba',
+          (select v from pg_temp.ids where k = 'prefixed_save'), '1.1', 'running', 'EURUSD', 'H1', '2025-01-01', '2025-06-30')
+$s$);
+select public.confirm_strategy_version((select v from ids where k = 'prefixed_save'),
+  (select definition from public.strategy_versions where id = (select v from ids where k = 'prefixed_save')), '[]'::jsonb);
+with r as (
+  insert into public.backtests (user_id, strategy_id, strategy_version_id, strategy_version, status,
+    instrument, timeframe, period_start, period_end)
+  values (:'alice', 'd2300000-0000-4000-8000-0000000000ba', (select v from ids where k = 'prefixed_save'), '1.1',
+          'running', 'EURUSD', 'H1', '2025-01-01', '2025-06-30') returning id)
+insert into ids select 'prefixed_run2', id from r;
+select pg_temp.expect_true('L once confirmed, a run of 1.1 is attributed to the 1.1 row',
+  (select strategy_version_id = (select v from ids where k = 'prefixed_save') and strategy_version = '1.1'
+   from public.backtests where id = (select v from ids where k = 'prefixed_run2')));
+
+-- M. Request-id scope (G10).
+select pg_temp.expect_error('M a save''s request id sent to create is refused, not replayed as a create', '22023', $s$
+  select public.create_strategy('{"name": "Hijack", "timeframe": "H1"}'::jsonb, 'c', null,
+    'aaaaaaaa-0000-4000-8000-000000000002')
+$s$);
+select pg_temp.expect_error('M a create''s request id sent to save (same strategy) is refused, not replayed as a save', '22023', $s$
+  select public.save_strategy_version((select v from pg_temp.ids where k = 'strategy'), '{"name": "x"}'::jsonb, 'x',
+    (select v from pg_temp.ids where k = 'save2'), 'aaaaaaaa-0000-4000-8000-000000000001')
+$s$);
+select pg_temp.expect_error('M a save retried with the same id but a DIFFERENT patch is refused', '22023', $s$
+  select public.save_strategy_version('d2300000-0000-4000-8000-0000000000ba'::uuid,
+    '{"entry_conditions": [{"id": "p", "category": "indicator", "subject": "RSI(14)", "operator": "above", "value": "70", "join": "IF"}]}'::jsonb,
+    'raised RSI', 'd2300000-0000-4000-8000-0000000000bb'::uuid, 'bbbbbbbb-0000-4000-8000-0000000000b1')
+$s$);
+select pg_temp.expect_error('M a create retried with the same id but a DIFFERENT payload is refused', '22023', $s$
+  select public.create_strategy('{"name": "Lineage (renamed)", "timeframe": "H1"}'::jsonb, 'created',
+    '{"mode": "guided"}'::jsonb, 'aaaaaaaa-0000-4000-8000-000000000001')
+$s$);
+select pg_temp.expect_true('M the identical save retried replays the original version',
+  (select (r ->> 'replayed')::boolean and (r ->> 'version_id')::uuid = (select v from ids where k = 'prefixed_save')
+   from public.save_strategy_version('d2300000-0000-4000-8000-0000000000ba'::uuid,
+     '{"entry_conditions": [{"id": "p", "category": "indicator", "subject": "RSI(14)", "operator": "above", "value": "60", "join": "IF"}]}'::jsonb,
+     'raised RSI', 'd2300000-0000-4000-8000-0000000000bb'::uuid, 'bbbbbbbb-0000-4000-8000-0000000000b1') r));
+select pg_temp.expect_true('M every RPC-written row records its operation and request fingerprint',
+  (select bool_and(request_operation in ('create', 'save') and request_md5 is not null)
+   from public.strategy_versions where request_id is not null));
+
+-- N. The label rule.
+select pg_temp.expect_true('N accepted: 1.0, 1.10, 12.3, 0.1, v1.0 -> 1.0; refused: vv1.0, V1.0, 1.01, 01.0, 1, 1.0.0, v, empty, " 1.0"',
+  public.strategy_version_label('1.0') = '1.0' and public.strategy_version_label('1.10') = '1.10'
+  and public.strategy_version_label('12.3') = '12.3' and public.strategy_version_label('0.1') = '0.1'
+  and public.strategy_version_label('v1.0') = '1.0'
+  and public.strategy_version_label('vv1.0') is null and public.strategy_version_label('V1.0') is null
+  and public.strategy_version_label('1.01') is null and public.strategy_version_label('01.0') is null
+  and public.strategy_version_label('1') is null and public.strategy_version_label('1.0.0') is null
+  and public.strategy_version_label('v') is null and public.strategy_version_label('') is null
+  and public.strategy_version_label(' 1.0') is null and public.strategy_version_label(null) is null);
+select pg_temp.expect_true('N every version row this suite created through the RPCs is canonical',
+  (select bool_and(public.strategy_version_label(version) = version) from public.strategy_versions where request_id is not null));
+
 reset role;
 
 -- H. Tenancy (as Bob).
@@ -270,6 +400,38 @@ select pg_temp.expect_true('H Bob replaying Alice''s request id creates his own 
   (select (r ->> 'replayed')::boolean = false and (r -> 'strategy' ->> 'user_id') = '22222222-2222-4222-8222-222222222222'
    from public.create_strategy('{"name": "Bob''s", "timeframe": "H1"}'::jsonb, 'c', null,
      'aaaaaaaa-0000-4000-8000-000000000001') r));
+reset role;
+
+-- N (owner). The constraints hold for operators too; the next-version guard refuses.
+select pg_temp.expect_error('N a version row labelled v1.0 is refused (versions are canonical)', '23514', $s$
+  insert into public.strategy_versions (strategy_id, user_id, version, definition, definition_source)
+  values ('d2300000-0000-4000-8000-0000000000aa', '11111111-1111-4111-8111-111111111111', 'v9.0', '{}', 'reconstructed')
+$s$);
+select pg_temp.expect_error('N a strategy label that is not N.N / vN.N is refused', '23514', $s$
+  update public.strategies set version = 'vv1.1' where id = 'd2300000-0000-4000-8000-0000000000aa'
+$s$);
+select pg_temp.expect_error('N a request id without its operation and fingerprint is refused', '23514', $s$
+  insert into public.strategy_versions (strategy_id, user_id, version, definition, definition_source, request_id)
+  values ('d2300000-0000-4000-8000-0000000000aa', '11111111-1111-4111-8111-111111111111', '9.9', '{}', 'reconstructed', gen_random_uuid())
+$s$);
+select pg_temp.expect_true('N the column defaults are canonical 1.0 now',
+  (select pg_get_expr(d.adbin, d.adrelid) = '''1.0''::text' from pg_attrdef d join pg_attribute a
+     on a.attrelid = d.adrelid and a.attnum = d.adnum
+   where d.adrelid = 'public.strategies'::regclass and a.attname = 'version')
+  and (select pg_get_expr(d.adbin, d.adrelid) = '''1.0''::text' from pg_attrdef d join pg_attribute a
+     on a.attrelid = d.adrelid and a.attnum = d.adnum
+   where d.adrelid = 'public.backtests'::regclass and a.attname = 'strategy_version'));
+-- A pre-existing row for the NEXT label (operator-made) blocks the save instead of a duplicate.
+insert into public.strategy_versions (strategy_id, user_id, version, definition, definition_source)
+values ('d2300000-0000-4000-8000-0000000000aa', '11111111-1111-4111-8111-111111111111', '1.2', '{"name": "operator"}', 'reconstructed');
+select set_config('request.jwt.claim.sub', :'alice', true);
+select set_config('request.jwt.claims', json_build_object('sub', :'alice', 'role', 'authenticated')::text, true);
+set local role authenticated;
+select pg_temp.expect_error('N a save whose next label already exists is refused (no second 1.2)', '55000', $s$
+  select public.save_strategy_version('d2300000-0000-4000-8000-0000000000aa'::uuid, '{"name": "Legacy again"}'::jsonb, 'x',
+    (select id from public.strategy_versions where strategy_id = 'd2300000-0000-4000-8000-0000000000aa' and version = '1.1'),
+    gen_random_uuid())
+$s$);
 reset role;
 
 -- J. Cascades (owner, as the platform's account deletion would be).
@@ -308,8 +470,8 @@ select label, detail from results where not ok order by seq;
 
 select ('LINEAGE FAIL: ' || count(*) filter (where not ok) || ' of ' || count(*) || ' checks failed')::uuid
 from results having count(*) filter (where not ok) > 0;
-select ('LINEAGE FAIL: only ' || count(*) || ' checks recorded, expected 43')::uuid
-from results having count(*) <> 43;
+select ('LINEAGE FAIL: only ' || count(*) || ' checks recorded, expected 67')::uuid
+from results having count(*) <> 67;
 
 \echo 'Version lineage tests passed.'
 rollback;

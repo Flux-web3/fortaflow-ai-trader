@@ -4,7 +4,9 @@
 -- Removes the write guards, create_strategy, the 0023 save signature and the definition
 -- helper, restores 0009's save_strategy_version(uuid, jsonb, text) body exactly (its
 -- grants from 0017 are untouched by CREATE OR REPLACE), and drops the lineage columns:
--- parent_version_id, lineage, request_id and definition_md5. Every version row, its
+-- parent_version_id, lineage, request_id, request_operation, request_md5 and
+-- definition_md5, the label-rule constraints and function, and puts the 0001 'v1.0'
+-- column defaults back. Every version row, its
 -- definition and every confirmation and backtest stay; the recorded ancestry and
 -- idempotency keys of saves made after 0023 are lost. Then the 0023 ledger row is
 -- removed where a Supabase ledger exists. tests/sql/lineage_rollback_parity.sql proves
@@ -162,12 +164,22 @@ end;
 $$;
 
 drop index if exists public.strategy_versions_parent_version_id_idx;
+-- The label rule (G9): constraints first, then the function they call; defaults back to
+-- 0001's 'v1.0'.
+alter table public.strategy_versions drop constraint if exists strategy_versions_version_canonical;
+alter table public.strategies drop constraint if exists strategies_version_label;
+drop function if exists public.strategy_version_label(text);
+alter table public.strategies alter column version set default 'v1.0';
+alter table public.backtests alter column strategy_version set default 'v1.0';
+alter table public.strategy_versions drop constraint if exists strategy_versions_request_shape;
 alter table public.strategy_versions drop constraint if exists strategy_versions_lineage_shape;
 alter table public.strategy_versions drop constraint if exists strategy_versions_parent_same_strategy_fkey;
 alter table public.strategy_versions drop constraint if exists strategy_versions_user_request_key;
 alter table public.strategy_versions drop constraint if exists strategy_versions_id_strategy_id_key;
 alter table public.strategy_versions
   drop column if exists definition_md5,
+  drop column if exists request_md5,
+  drop column if exists request_operation,
   drop column if exists request_id,
   drop column if exists lineage,
   drop column if exists parent_version_id;

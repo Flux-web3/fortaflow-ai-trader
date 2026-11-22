@@ -32,6 +32,7 @@ import type { Strategy, StrategyCondition } from "@/lib/types";
 import { StaleVersionError } from "@/lib/services/strategyService";
 import { toast } from "sonner";
 import { VersionConfirmation } from "@/components/strategy/builder/VersionConfirmation";
+import { currentVersionRow } from "@/lib/strategy/versionLabel";
 
 /*
  * `actionKindLabel` used to live here. It is now `phraseActionKind` in
@@ -61,8 +62,10 @@ const metricTone = (value: number): MetricTone =>
 
 /** The id of the strategy's current version row, or null when none is on file. */
 function currentVersionId(strategy: Strategy): string | null {
-  const strip = (v: string) => v.replace(/^v/, "");
-  return strategy.versions.find((v) => strip(v.version) === strip(strategy.version))?.id ?? null;
+  // By label under the one rule (versionLabel.ts). No single current row -> null, which
+  // the save RPC accepts only for a strategy with no version on file at all.
+  const current = currentVersionRow(strategy);
+  return current.ok ? (current.row.id ?? null) : null;
 }
 
 /** Rules being edited on this page, before the save that turns them into a version. */
@@ -171,7 +174,12 @@ function StrategyDetail() {
       ),
     onSuccess: async (updated) => {
       setEditing(null);
-      const previous = updated.versions[updated.versions.length - 2]?.version;
+      // The version this one was edited from, by its recorded parent — not by position.
+      const savedRow = currentVersionRow(updated);
+      const parentId = savedRow.ok ? savedRow.row.parentVersionId : undefined;
+      const previous = parentId
+        ? updated.versions.find((v) => v.id === parentId)?.version
+        : undefined;
       setSaved({ version: updated.version, ...(previous ? { previous } : {}) });
       toast.success(`Saved as v${updated.version}`);
       /*

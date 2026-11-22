@@ -8,7 +8,8 @@
 --     backtest_trades, plus their raw ACLs;
 --   * user triggers on those tables; constraints and columns of strategy_versions;
 --   * the full definition (md5 of pg_get_functiondef) and ACL of the 0009
---     save_strategy_version(uuid, jsonb, text), and which 0023 functions exist.
+--     save_strategy_version(uuid, jsonb, text), and which 0023 functions exist;
+--   * constraints of strategies and the version-label column defaults (0023 G9).
 --
 -- Run from the repository root against a database AT 0022 (before 0023). One transaction
 -- ending in ROLLBACK.
@@ -63,10 +64,22 @@ create function pg_temp.snapshot(p_phase text) returns void language sql as $$
          coalesce((select string_agg(x::text, ' ' order by x::text) from pg_proc p, unnest(p.proacl) x
                    where p.oid = 'public.save_strategy_version(uuid, jsonb, text)'::regprocedure), '<null>')
   union all
+  select p_phase, 'strategies constraints',
+         (select string_agg(conname || '=' || pg_get_constraintdef(oid), ' | ' order by conname)
+          from pg_constraint where conrelid = 'public.strategies'::regclass)
+  union all
+  select p_phase, format('default %s.%s', c.relname, a.attname),
+         coalesce(pg_get_expr(d.adbin, d.adrelid), '<none>')
+  from pg_attribute a join pg_class c on c.oid = a.attrelid
+  left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+  where (c.oid, a.attname) in (('public.strategies'::regclass, 'version'),
+                               ('public.backtests'::regclass, 'strategy_version'))
+  union all
   select p_phase, 'functions from 0023',
          coalesce((select string_agg(p.oid::regprocedure::text, ',' order by 1) from pg_proc p
                    where p.pronamespace = 'public'::regnamespace
-                     and (p.proname in ('create_strategy', 'version_write_guard', 'strategy_definition_of')
+                     and (p.proname in ('create_strategy', 'version_write_guard', 'strategy_definition_of',
+                                        'strategy_version_label')
                           or p.oid::regprocedure::text = 'save_strategy_version(uuid,jsonb,text,uuid,uuid,jsonb)')), '<none>');
 $$;
 

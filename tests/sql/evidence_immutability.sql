@@ -103,8 +103,8 @@ begin
   if to_regprocedure('public.create_strategy(jsonb,text,jsonb,uuid)') is not null then
     perform public.save_strategy_version(p_strategy, p_patch, p_summary,
       (select v.id from public.strategy_versions v join public.strategies s on s.id = v.strategy_id
-       where s.id = p_strategy and ltrim(v.version, 'v') = ltrim(s.version, 'v')
-       order by v.created_at desc limit 1),
+       where s.id = p_strategy
+         and public.strategy_version_label(v.version) = public.strategy_version_label(s.version)),
       gen_random_uuid(), null::jsonb);
   else
     perform public.save_strategy_version(p_strategy, p_patch, p_summary);
@@ -123,8 +123,13 @@ insert into auth.users (id, email)
 values (:'alice', 'alice@evidence.test'), (:'bob', 'bob@evidence.test')
 on conflict (id) do nothing;
 
+-- S1 is AT 1.1, its latest row (V2): a strategy's label names its current version. It
+-- used to take the column default, so it claimed 1.0 while holding a 1.1 row, and the
+-- pre-0023 raw bump of 'v1.0' then wrote a divergent third row 'v1.1'.
+insert into public.strategies (id, user_id, name, timeframe, version) values
+  ('e2100000-0000-4000-8000-000000000001', :'alice', 'S1', 'H1', '1.1')
+;
 insert into public.strategies (id, user_id, name, timeframe) values
-  ('e2100000-0000-4000-8000-000000000001', :'alice', 'S1', 'H1'),
   ('e2100000-0000-4000-8000-000000000002', :'alice', 'S2', 'H1'),
   ('e2100000-0000-4000-8000-000000000003', :'alice', 'S3', 'H1'),
   ('e2100000-0000-4000-8000-0000000000b1', :'bob',   'SB', 'H1');

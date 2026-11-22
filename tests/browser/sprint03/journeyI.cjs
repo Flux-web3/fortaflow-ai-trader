@@ -226,7 +226,9 @@ async function runBacktest(page, sid) {
   );
 
   // 5. Replays and direct writes, with the trader's own JWT.
-  const replay = await rest(tab1.page, "POST", "rpc/save_strategy_version", token, {
+  // A request id names ONE request (0023 G10): reusing v1.2's id for a different save, or
+  // for a create, is refused rather than "replayed" as if it had succeeded.
+  const reuse = await rest(tab1.page, "POST", "rpc/save_strategy_version", token, {
     p_strategy_id: sid,
     p_patch: { name: "anything" },
     p_change_summary: "replayed",
@@ -234,13 +236,21 @@ async function runBacktest(page, sid) {
     p_request_id: v12.rid,
     p_authoring: null,
   });
+  const crossOp = await rest(tab1.page, "POST", "rpc/create_strategy", token, {
+    p_strategy: { name: "Lineage I hijack", timeframe: "H1" },
+    p_change_summary: "x",
+    p_authoring: null,
+    p_request_id: v12.rid,
+  });
   L.check(
-    "I11 replaying v1.2's save (same request id) returns v1.2 and creates nothing",
-    replay.status === 200 &&
-      replay.body?.version_id === v12.id &&
-      replay.body?.replayed === true &&
-      versions(sid).length === 3,
-    JSON.stringify({ s: replay.status, b: replay.body && replay.body.replayed }),
+    "I11 v1.2's request id reused for a different save or for a create is refused (22023); nothing created",
+    reuse.status === 400 &&
+      reuse.body?.code === "22023" &&
+      crossOp.status === 400 &&
+      crossOp.body?.code === "22023" &&
+      versions(sid).length === 3 &&
+      L.sql(`select count(*) from strategies where name='Lineage I hijack'`) === "0",
+    JSON.stringify([reuse.status, reuse.body?.code, crossOp.status, crossOp.body?.code]),
   );
   const stale = await rest(tab1.page, "POST", "rpc/save_strategy_version", token, {
     p_strategy_id: sid,
@@ -336,6 +346,135 @@ async function runBacktest(page, sid) {
     ran
       ? `trades=${ran.trades} (live row has no entry rules, so any trade came from the snapshot)`
       : "no run",
+  );
+
+  // 8. The legacy PREFIX case (0023 G9), as a pre-0023 database holds it: the strategy took
+  // the 0001 default 'v1.0', its version row is '1.0' with a RECONSTRUCTED definition, and
+  // no ancestry was recorded. Written as the database owner, as the pre-0023 app could.
+  const prefixed = L.sql(`
+    with s as (
+      insert into strategies (user_id, name, description, market, instruments, timeframe, sessions,
+        tags, entry_conditions, exit_conditions, actions, risk, status, version)
+      values ('${ID}', 'Lineage I prefixed', '', 'Forex', '{EUR/USD}', 'H1', '{}', '{}',
+        '${JSON.stringify([cond("p1", "RSI(14)", "above", "50", "IF"), cond("p2", "EMA(20)", "above", "EMA(50)")])}'::jsonb,
+        '${JSON.stringify([cond("px", "RSI(14)", "below", "50", "IF")])}'::jsonb, '[]'::jsonb,
+        '${JSON.stringify(RISK)}'::jsonb, 'draft', 'v1.0')
+      returning *)
+    insert into strategy_versions (strategy_id, user_id, version, change_summary, definition, definition_source)
+    select s.id, s.user_id, '1.0', 'version history began', strategy_definition_of(s), 'reconstructed'
+    from s returning strategy_id || '|' || id`);
+  const [psid, pv10] = prefixed.split("\n")[0].trim().split("|");
+  L.check(
+    "I16 fixture: strategy labelled v1.0, its only row 1.0, reconstructed, no lineage",
+    L.sql(
+      `select s.version || '|' || v.version || '|' || v.definition_source || '|' || coalesce(v.lineage,'null') from strategies s join strategy_versions v on v.strategy_id=s.id where s.id='${psid}'`,
+    ) === "v1.0|1.0|reconstructed|null",
+  );
+  const pdef = JSON.parse(L.sql(`select definition from strategy_versions where id='${pv10}'`));
+  const pmd5 = L.sql(`select definition_md5 from strategy_versions where id='${pv10}'`);
+  await rest(tab1.page, "POST", "rpc/confirm_strategy_version", token, {
+    p_version_id: pv10,
+    p_reviewed_definition: pdef,
+    p_dispositions: [],
+  });
+  const noDoubleV = async (label) => {
+    const text = await tab1.page.locator("main").innerText();
+    return { ok: !/vv\d/.test(text), sample: (text.match(/v+\d+\.\d+/g) ?? []).slice(0, 6) };
+  };
+  await tab1.page.goto(`${L.APP}/strategies/${psid}`, { waitUntil: "networkidle" });
+  await tab1.page.getByTestId("version-status").waitFor({ timeout: 10000 });
+  const statusText = await tab1.page.getByTestId("version-status").innerText();
+  const page10 = await noDoubleV();
+  L.check(
+    "I17 the app resolves the legacy strategy's 1.0 row and respects its confirmation; shown as v1.0, never vv1.0",
+    /Version 1\.0 confirmed/.test(statusText) && page10.ok && page10.sample.includes("v1.0"),
+    `${statusText.slice(0, 60)} | ${JSON.stringify(page10.sample)}`,
+  );
+  const pbt10 = await runBacktest(tab1.page, psid);
+  const prun = () =>
+    L.sql(
+      `select strategy_version || '|' || strategy_version_id from backtests where id='${pbt10}'`,
+    );
+  L.check(
+    "I18 a run of the legacy strategy is attributed to the exact 1.0 row (label 1.0, not v1.0)",
+    pbt10 && prun() === `1.0|${pv10}`,
+    String(pbt10 && prun()),
+  );
+  await tab1.page.goto(`${L.APP}/strategies/${psid}`, { waitUntil: "networkidle" });
+  await tab1.page.getByRole("button", { name: "Edit rules" }).click();
+  await tab1.page.getByRole("button", { name: "Delete rule 2" }).first().click();
+  await tab1.page.locator("#change-summary").fill("dropped the EMA filter");
+  await tab1.page.getByRole("button", { name: "Save as a new version" }).click();
+  const savedBanner = await tab1.page
+    .getByText(/^Saved as v[\w.]+\.$/)
+    .first()
+    .innerText({ timeout: 15000 })
+    .catch(() => "");
+  const prow = JSON.parse(
+    L.sql(
+      `select json_build_object('s', s.version, 'v', v.version, 'parent', v.parent_version_id, 'lineage', v.lineage, 'src', v.definition_source) from strategies s join strategy_versions v on v.strategy_id = s.id and v.id <> '${pv10}' where s.id='${psid}'`,
+    ),
+  );
+  L.check(
+    "I19 saving an edit creates canonical 1.1 (not v1.1) on the strategy and the new row; banner says 'Saved as v1.1.'",
+    savedBanner === "Saved as v1.1." && prow.s === "1.1" && prow.v === "1.1",
+    `${savedBanner} | ${JSON.stringify(prow)}`,
+  );
+  L.check(
+    "I20 the new 1.1 is a child of the legacy 1.0 row, a snapshot; the legacy row keeps lineage NULL",
+    prow.parent === pv10 &&
+      prow.lineage === "child" &&
+      prow.src === "snapshot" &&
+      L.sql(`select coalesce(lineage,'null') from strategy_versions where id='${pv10}'`) === "null",
+  );
+  L.check(
+    "I21 the legacy 1.0 snapshot is byte-identical, still reconstructed; the old run still names it",
+    L.sql(
+      `select definition_md5 || '|' || definition_source from strategy_versions where id='${pv10}'`,
+    ) === `${pmd5}|reconstructed` && prun() === `1.0|${pv10}`,
+  );
+  await tab1.page.reload({ waitUntil: "networkidle" });
+  await tab1.page.getByRole("tab", { name: "Versions" }).click();
+  const page11 = await noDoubleV();
+  const plines = await tab1.page.getByTestId("version-lineage").allInnerTexts();
+  L.check(
+    "I22 history shows v1.1 'Edited from v1.0' and v1.0 'Ancestry not recorded'; no vv anywhere",
+    page11.ok &&
+      page11.sample.includes("v1.1") &&
+      page11.sample.includes("v1.0") &&
+      JSON.stringify(plines) ===
+        JSON.stringify([
+          "Edited from v1.0",
+          "Ancestry not recorded (saved before lineage tracking)",
+        ]),
+    `${JSON.stringify(page11.sample)} | ${JSON.stringify(plines)}`,
+  );
+  await L.shot(tab1.page, "I-prefixed-history");
+  const pv11 = L.sql(
+    `select id from strategy_versions where strategy_id='${psid}' and version='1.1'`,
+  );
+  await rest(tab1.page, "POST", "rpc/confirm_strategy_version", token, {
+    p_version_id: pv11,
+    p_reviewed_definition: JSON.parse(
+      L.sql(`select definition from strategy_versions where id='${pv11}'`),
+    ),
+    p_dispositions: [],
+  });
+  const pbt11 = await runBacktest(tab1.page, psid);
+  L.check(
+    "I23 a new run resolves the newly saved 1.1 row; the old run keeps 1.0",
+    pbt11 &&
+      L.sql(
+        `select strategy_version || '|' || strategy_version_id from backtests where id='${pbt11}'`,
+      ) === `1.1|${pv11}` &&
+      prun() === `1.0|${pv10}`,
+  );
+  await tab1.page.goto(`${L.APP}/backtests/${pbt10}`, { waitUntil: "networkidle" });
+  const oldRunPage = await noDoubleV();
+  L.check(
+    "I24 the old run's page shows v1.0, never vv1.0",
+    oldRunPage.ok && oldRunPage.sample.includes("v1.0"),
+    JSON.stringify(oldRunPage.sample),
   );
 
   console.log(

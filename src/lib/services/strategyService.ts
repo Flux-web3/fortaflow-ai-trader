@@ -1,3 +1,4 @@
+import { compareVersions, formatVersion } from "../strategy/versionLabel";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
 import type { Disposition } from "@/lib/strategy/confirmation";
@@ -235,7 +236,10 @@ export const strategyService = {
     };
     const versions = (row.strategy_versions ?? [])
       .map(toStrategyVersion)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      // Oldest first; equal timestamps fall back to NUMERIC label order (1.9 < 1.10).
+      .sort(
+        (a, b) => a.createdAt.localeCompare(b.createdAt) || compareVersions(a.version, b.version),
+      );
 
     return toStrategy(row, versions);
   },
@@ -427,7 +431,7 @@ export const strategyService = {
     if (!source) throw new Error("Strategy not found");
 
     const createdAt = nowIso();
-    const changeSummary = `Duplicated from ${source.name} v${source.version}`;
+    const changeSummary = `Duplicated from ${source.name} ${formatVersion(source.version)}`;
     // A genuine snapshot even though the rules came from elsewhere: this row is the copy's
     // v1.0. It is a ROOT: the copy has no ancestry of its own (the source's history stays
     // the source's), and the summary names where it came from.

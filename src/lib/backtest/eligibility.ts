@@ -1,4 +1,5 @@
-import type { Strategy } from "@/lib/types";
+import type { Strategy } from "../types";
+import { currentVersionRow } from "../strategy/versionLabel";
 
 /**
  * Whether the selected strategy's CURRENT version may be backtested (migration 0022):
@@ -15,6 +16,7 @@ export function backtestEligibility(
 ): BacktestEligibility {
   if (strategyId === "") return "none";
   if (loading || !detail) return "checking";
-  const current = detail.versions.find((v) => v.version === detail.version);
-  return current?.confirmation ? "confirmed" : "unconfirmed";
+  // By label under the one rule, never by position; no single current row = not eligible.
+  const current = currentVersionRow(detail);
+  return current.ok && current.row.confirmation ? "confirmed" : "unconfirmed";
 }

@@ -70,8 +70,8 @@ begin
   if to_regprocedure('public.create_strategy(jsonb,text,jsonb,uuid)') is not null then
     perform public.save_strategy_version(p_strategy, p_patch, p_summary,
       (select v.id from public.strategy_versions v join public.strategies s on s.id = v.strategy_id
-       where s.id = p_strategy and ltrim(v.version, 'v') = ltrim(s.version, 'v')
-       order by v.created_at desc limit 1),
+       where s.id = p_strategy
+         and public.strategy_version_label(v.version) = public.strategy_version_label(s.version)),
       gen_random_uuid(), null::jsonb);
   else
     perform public.save_strategy_version(p_strategy, p_patch, p_summary);

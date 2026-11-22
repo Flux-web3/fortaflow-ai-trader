@@ -16,7 +16,14 @@ const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url),
 describe("backtests replay the version they name", () => {
   const src = read("src/lib/services/backtestService.ts");
   test("the version row's definition is selected and turned into the engine's rules", () => {
-    expect(src).toMatch(/\.select\("id, definition, strategy_version_confirmations/);
+    expect(src).toMatch(/\.select\("id, version, definition, strategy_version_confirmations/);
+    // Found by label under the one rule, then read by id: never by position, never by a
+    // raw label equality that a legacy "v1.0" strategy would miss.
+    expect(src).toMatch(/const pick = currentVersionRow\(strategy\)/);
+    expect(src).toMatch(/\.eq\("id", pickedId\)/);
+    expect(src).not.toMatch(/\.eq\("version", strategy\.version\)/);
+    // The run is attributed to the resolved row's own label.
+    expect(src).toMatch(/strategyVersion: resolved\.version,/);
     expect(src).toMatch(/const rules = rulesOfVersion\(resolved\.definition\)/);
   });
   test("runBacktest is given those rules, never the live strategy row", () => {
@@ -49,5 +56,37 @@ describe("versions are written only through the 0023 RPCs", () => {
     expect(src).toMatch(/p_expected_version_id: options\.expectedVersionId/);
     expect(src).toMatch(/p_request_id: options\.requestId/);
     expect(src).toMatch(/rpc\("create_strategy"/);
+  });
+});
+
+describe("version labels follow one rule (0023 G9)", () => {
+  test("rows are canonicalised where they become domain objects", () => {
+    const rows = read("src/lib/supabase/rows.ts");
+    expect(
+      rows.match(/canonicalVersion\(row\.(version|strategy_version)\) \?\? row\./g)?.length,
+    ).toBe(3);
+  });
+  test("no code strips a 'v' prefix or compares two labels by itself", () => {
+    // Label-vs-label equality (`x.version === y.version`) or a hand-rolled "v" strip would
+    // be a second rule. `version === 1` (the builder's localStorage schema) is not a label.
+    const hits = execSync(
+      "grep -rnE 'replace\\(/\\^v/|ltrim|[vV]ersion === [A-Za-z_]' src --include=*.ts --include=*.tsx || true",
+      { cwd: new URL("../../", import.meta.url).pathname },
+    )
+      .toString()
+      .trim();
+    expect(hits).toBe("");
+  });
+  test("no positional fallback picks the 'current' version", () => {
+    for (const file of [
+      "src/components/strategy/builder/VersionConfirmation.tsx",
+      "src/lib/backtest/eligibility.ts",
+      "src/routes/strategies.$strategyId.tsx",
+    ]) {
+      const src = read(file);
+      expect(src).not.toMatch(/versions\.at\(-1\)/);
+      expect(src).not.toMatch(/versions\[[^\]]*length - 2\]/);
+      expect(src).toMatch(/currentVersionRow\(/);
+    }
   });
 });
