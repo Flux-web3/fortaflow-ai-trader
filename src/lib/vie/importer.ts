@@ -95,28 +95,53 @@ function parseCsv(text: string): Array<Record<string, string>> {
   let row: string[] = [];
   let field = "";
   let quoted = false;
+  let afterQuote = false;
+
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i]!;
     if (quoted) {
       if (ch === '"') {
-        if (text[i + 1] === '"') { field += '"'; i += 1; }
-        else quoted = false;
-      } else field += ch;
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          quoted = false;
+          afterQuote = true;
+        }
+      } else {
+        field += ch;
+      }
       continue;
     }
-    if (ch === '"' && field.length === 0) quoted = true;
-    else if (ch === ",") { row.push(field); field = ""; }
-    else if (ch === "\n" || ch === "\r") {
+
+    if (afterQuote && ch !== "," && ch !== "\n" && ch !== "\r") {
+      throw new ImportError("CSV contains characters after a closing quote.");
+    }
+    if (ch === '"' && field.length === 0 && !afterQuote) {
+      quoted = true;
+    } else if (ch === '"') {
+      throw new ImportError("CSV contains a quote inside an unquoted field.");
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+      afterQuote = false;
+    } else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i += 1;
-      row.push(field); field = "";
+      row.push(field);
+      field = "";
+      afterQuote = false;
       if (row.some((value) => value.length > 0)) rows.push(row);
       row = [];
-    } else field += ch;
+    } else {
+      field += ch;
+    }
   }
+
   if (quoted) throw new ImportError("CSV contains an unterminated quoted field.");
   row.push(field);
   if (row.some((value) => value.length > 0)) rows.push(row);
   if (!rows.length) throw new ImportError("CSV file is empty.");
+
   const headers = rows[0]!.map((value) => value.trim().toLowerCase());
   if (new Set(headers).size !== headers.length) throw new ImportError("CSV contains duplicate column names.");
   const unknown = headers.filter((header) => !CSV_COLUMNS.has(header));
@@ -128,6 +153,7 @@ function parseCsv(text: string): Array<Record<string, string>> {
   for (const required of [timestampHeader, "open", "high", "low", "close"]) {
     if (!headers.includes(required)) throw new ImportError(`CSV is missing required column '${required}'.`);
   }
+
   const data = rows.slice(1);
   if (data.length > MAX_ROWS) throw new ImportError(`CSV exceeds the ${MAX_ROWS.toLocaleString()} row limit.`);
   return data.map((values, index) => {
@@ -155,6 +181,9 @@ function parseJson(text: string): Array<Record<string, unknown>> {
     }
     const allowed = new Set(["timestamp", "open_time", "open", "high", "low", "close", "base_volume", "quote_volume", "final", "source_event_id"]);
     const record = row as Record<string, unknown>;
+    if ("timestamp" in record && "open_time" in record) {
+      return { __row_error: "Row must contain only one timestamp field: timestamp or open_time.", __row: String(index + 1) };
+    }
     const unknown = Object.keys(record).filter((key) => !allowed.has(key));
     if (unknown.length) return { __row_error: `Unsupported field(s): ${unknown.join(", ")}.`, __row: String(index + 1) };
     return record;
@@ -329,10 +358,14 @@ export async function importCandleFile(request: ImportRequest): Promise<ImportRe
   if (!events.length) throw new ImportError("No valid candle rows were found; no import was created.");
   const report = assessCandleSeries(events);
   const backtestEligible =
+    events.length > 0 &&
     rejected.length === 0 &&
     report.duplicates === 0 &&
     report.outOfOrder === 0 &&
-    report.events.some((event) => event.final && (event.quality === "ok" || event.quality === "measured_zero"));
+    report.gaps.length === 0 &&
+    report.events.every(
+      (event) => event.final && (event.quality === "ok" || event.quality === "measured_zero"),
+    );
 
   return {
     fileSha256,
