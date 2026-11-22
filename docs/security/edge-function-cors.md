@@ -21,12 +21,12 @@ So **four** functions on `main` used a wildcard (an earlier note said five; `con
 - Browser origin in `ALLOWED_ORIGINS` → that exact origin is echoed; never `*`.
 - Browser origin not listed, or the list missing/empty → **403 before any work**, no allow-origin header.
 - No `Origin` header (server-to-server) → handled as before, no CORS headers.
-- `Vary: Origin` on every response. Entries that are not exact origins (`*`, paths, trailing slashes) are ignored. The list is read per request. Preflights are answered before the handler. A handler cannot reintroduce a wildcard.
+- `Vary` includes `Origin` on every response while preserving existing handler cache keys (and avoiding duplicate `Origin` entries). Entries that are not exact origins (`*`, paths, trailing slashes) are ignored. The list is read per request. Preflights are answered before the handler. A handler cannot reintroduce a wildcard.
 - Allowed request headers keep `authorization`; JWT and in-function identity checks are untouched.
 
 ## Evidence (local)
 
-- `tests/functions/cors.test.ts` — 22 tests (approved / foreign / missing list / preflight / authenticated pass-through / handler 401 pass-through / no-Origin / wiring of all six functions / no wildcard anywhere / only `connector` disables JWT). Negative control: restoring the original `coach` code fails the wiring and wildcard tests.
+- `tests/functions/cors.test.ts` — 25 tests (approved / foreign / missing list / preflight / authenticated pass-through / handler 401 pass-through / no-Origin / preservation and deduplication of `Vary` / wildcard `Vary` / wiring of all six functions / no wildcard anywhere / only `connector` disables JWT). Negative control: restoring the original `coach` code fails the wiring and wildcard tests.
 - `deno check` of the four functions under Deno 2.9.6, and each served by Deno and probed over HTTP: approved origin → exact echo; foreign → 403; no `Origin` → unchanged; no `ALLOWED_ORIGINS` → every browser origin 403.
 
 ## Deploy
