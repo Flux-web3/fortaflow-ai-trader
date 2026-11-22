@@ -106,11 +106,12 @@ export function personalEntitlements({ ownerUserId }: OwnerOptions): Entitlement
         ref: "https://www.okx.com/en-us/help/okx-api-agreement §9.3–9.4",
         checkedAt: CHECKED,
       },
-      status: "pending_review",
+      status: "restricted",
       restrictions: [
-        "The terms permit personal, non-commercial trading/account-management use, but §9.4(b) also restricts use to build or operate a competing analytics platform.",
-        "FortaFlow integration is not approved until OKX clarifies in writing whether the owner's private, local use is permitted.",
-        "No adapter or data use may be activated while this row is pending_review.",
+        "OKX API Agreement §9.4(b) expressly prohibits using Market Data to build, operate or contribute to an analytics platform, aggregator, data service or price feed.",
+        "This prohibition applies to public unauthenticated endpoints as well as authenticated API access.",
+        "FortaFlow is an analytics/backtesting platform; therefore OKX Market Data is excluded even from personal local FortaFlow use unless OKX grants a written exception.",
+        "The general personal trading/account-management permission does not override the specific analytics-platform restriction. No adapter or data use is authorised.",
       ],
     },
     {
