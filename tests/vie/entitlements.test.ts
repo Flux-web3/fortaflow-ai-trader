@@ -28,6 +28,7 @@ const req = (over: Partial<AccessRequest> = {}): AccessRequest => ({
   environment: "local",
   venue: "binance",
   productType: "spot",
+  channel: "binance-vision:spot:klines",
   userId: OWNER,
   at: AT,
   ...over,
@@ -83,6 +84,20 @@ describe("personal track (P1 Binance Vision, published terms)", () => {
     expect(registry.authorise(req({ productType: "inverse_perpetual" })).reason).toBe(
       "no_entitlement",
     );
+  });
+
+  test("a scoped entitlement denies when a required dimension is omitted", () => {
+    expect(registry.authorise(req({ venue: undefined })).reason).toBe("no_entitlement");
+    expect(registry.authorise(req({ productType: undefined })).reason).toBe("no_entitlement");
+    const channelScoped = new EntitlementRegistry([{ ...P1, channels: ["binance-vision:spot:klines"] }]);
+    expect(channelScoped.authorise(req({ channel: undefined })).reason).toBe("no_entitlement");
+  });
+
+  test("OKX remains pending until §9.4(b) platform-use ambiguity is clarified", () => {
+    const d = registry.authorise(req({ provider: "okx_public", venue: "okx" }));
+    expect(d.allowed).toBe(false);
+    expect(d.reason).toBe("status_denies");
+    expect(d.status).toBe("pending_review");
   });
 });
 
