@@ -13,15 +13,15 @@ ok() { if [ "$2" = 1 ]; then pass=$((pass+1)); echo "PASS  $1"; else failn=$((fa
 git -C "$repo" fetch -q origin b20452c802403ee96742beff8274ab9a6f531b51 2>/dev/null || true
 git init -q --bare "$T/origin.git"
 git -C "$T/origin.git" config receive.shallowUpdate true  # this checkout may be shallow
-git -C "$repo" push -q "$T/origin.git" "HEAD:refs/heads/ccr-3406d4c6-7ca5we-cors" 2>/dev/null
+git -C "$repo" push -q "$T/origin.git" "HEAD:refs/heads/ccr-3406d4c6-7ca5we-market-data-owner-gate" 2>/dev/null
 git -C "$repo" push -q "$T/origin.git" b20452c802403ee96742beff8274ab9a6f531b51:refs/heads/pr18 2>/dev/null
 git -C "$T/origin.git" cat-file -e "b20452c802403ee96742beff8274ab9a6f531b51^{commit}" || { echo "setup: PR #18 commit not in the test origin"; exit 1; }
-git clone -q --no-local -b ccr-3406d4c6-7ca5we-cors "file://$T/origin.git" "$T/clone"
+git clone -q --no-local -b ccr-3406d4c6-7ca5we-market-data-owner-gate "file://$T/origin.git" "$T/clone"
 mkdir -p "$T/clone/scripts/staging"
 cp "$repo/scripts/staging/deploy-staging-functions.sh" "$T/clone/scripts/staging/"
 git -C "$T/clone" -c user.email=t@t -c user.name=t add -A >/dev/null
 git -C "$T/clone" -c user.email=t@t -c user.name=t commit -q -m "runner under test" --allow-empty
-git -C "$T/clone" push -q origin HEAD:ccr-3406d4c6-7ca5we-cors
+git -C "$T/clone" push -q origin HEAD:ccr-3406d4c6-7ca5we-market-data-owner-gate
 SHA=$(git -C "$T/clone" rev-parse HEAD)
 mkdir -p "$T/bin" "$T/cfg"; cp "$here/supabase" "$here/curl" "$T/bin/"
 ENV="$T/cfg/staging.env"
