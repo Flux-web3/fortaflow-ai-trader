@@ -5,7 +5,7 @@
  * nothing, and is not wired into any route or Edge Function. The P1 entitlement grants
  * exactly this: the named owner, the personal profile, the local environment (Binance Vision
  * Dataset Terms §4.1, "algorithmic historical backtesting for purely personal non-production
- * research"). Any other user, profile or environment is denied before a bar is mapped.
+ * research"). The local profile uses a fixed local scope label, not a verified account identity. It is not an authentication boundary; hosted callers must derive identity from a verified Supabase session.
  */
 import { type BacktestRunResult, runBacktest, type StrategyRules } from "../backtest/engine";
 import { mapKlineCsv } from "./adapters/binance";
@@ -14,6 +14,8 @@ import { decimal } from "./decimal";
 import { requireEntitlement } from "./entitlements";
 import { defineInstrument } from "./instrument";
 import { defaultRegistry } from "./registry";
+
+export const LOCAL_OWNER_SCOPE_ID = "local-owner";
 
 export const INTERVAL_MS: Record<string, number> = {
   "1m": 60_000,
@@ -61,7 +63,7 @@ export function runPersonalVisionBacktest(o: PersonalVisionBacktest): PersonalVi
     userId: o.userId,
     at,
   };
-  // Denied before any parsing: the file is not even read for an unentitled request.
+  // Entitlement is checked before CSV parsing/mapping. The caller may already have read the local file.
   const ingest = requireEntitlement(registry, { ...base, operation: "ingest" });
 
   const instrument = defineInstrument({
@@ -85,7 +87,7 @@ export function runPersonalVisionBacktest(o: PersonalVisionBacktest): PersonalVi
     instrument,
     product: "spot",
     provider: "binance_vision",
-    channel: `binance-vision:spot:klines:${o.interval}`,
+    channel: "binance-vision:spot:klines",
     receiveTimeMs: at.getTime(),
     entitlementId: ingest.entitlementId,
   });
