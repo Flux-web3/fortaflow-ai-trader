@@ -5,7 +5,7 @@
  * call providers, infer source rights, or run a backtest. Rights are checked before the
  * first event is emitted, and every event carries the exact entitlement/provenance used.
  */
-import { decimal, type Decimal } from "./decimal";
+import { decimal, isZero, type Decimal } from "./decimal";
 import type { CandleEvent, VolumeSemantics } from "./events";
 import { candleViolations } from "./events";
 import type { EntitlementRegistry, Profile } from "./entitlements";
@@ -206,7 +206,8 @@ export async function importCandleFile(request: ImportRequest): Promise<ImportRe
   if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0 || intervalMs > 7 * 86_400_000) {
     throw new ImportError("Interval must be a positive integer no longer than seven days.");
   }
-  if (!Number.isSafeInteger(receivedAtMs) || receivedAtMs <= 0) throw new ImportError("Receive time must be a positive millisecond timestamp.");
+  if (!Number.isSafeInteger(receivedAtMs) || receivedAtMs <= 0 || !Number.isFinite(new Date(receivedAtMs).getTime())) throw new ImportError("Receive time must be a valid positive millisecond timestamp.");
+  if (typeof source.assumeFinal !== "boolean") throw new ImportError("Historical bar finality must be explicitly declared.");
   const parsedInstrument = parseInstrumentId(instrument.id);
   if (
     !parsedInstrument ||
@@ -287,7 +288,7 @@ export async function importCandleFile(request: ImportRequest): Promise<ImportRe
         receiveTimeMs: receivedAtMs,
         final,
         sequence: null,
-        quality: "ok",
+        quality: baseVolume !== null && isZero(baseVolume) ? "measured_zero" : "ok",
         provenance: {
           provider: source.provider,
           venue: instrument.venue,
