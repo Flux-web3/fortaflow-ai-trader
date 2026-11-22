@@ -402,6 +402,18 @@ select pg_temp.expect_true('H Bob replaying Alice''s request id creates his own 
      'aaaaaaaa-0000-4000-8000-000000000001') r));
 reset role;
 
+-- B (owner). A parent must belong to the SAME strategy: tested as an operator, who is not
+-- subject to the API write guard, so only the composite FK can refuse it.
+select pg_temp.expect_error('B a parent from another strategy is refused by the same-strategy FK', '23503', $s$
+  insert into public.strategy_versions (strategy_id, user_id, version, definition, definition_source, lineage, parent_version_id)
+  values ('d2300000-0000-4000-8000-0000000000aa', '11111111-1111-4111-8111-111111111111', '7.0', '{}', 'snapshot',
+          'child', (select v from pg_temp.ids where k = 'create1'))
+$s$);
+select pg_temp.expect_error('B a child without a parent (or a root with one) is refused by the lineage shape', '23514', $s$
+  insert into public.strategy_versions (strategy_id, user_id, version, definition, definition_source, lineage)
+  values ('d2300000-0000-4000-8000-0000000000aa', '11111111-1111-4111-8111-111111111111', '7.1', '{}', 'snapshot', 'child')
+$s$);
+
 -- N (owner). The constraints hold for operators too; the next-version guard refuses.
 select pg_temp.expect_error('N a version row labelled v1.0 is refused (versions are canonical)', '23514', $s$
   insert into public.strategy_versions (strategy_id, user_id, version, definition, definition_source)
@@ -470,8 +482,8 @@ select label, detail from results where not ok order by seq;
 
 select ('LINEAGE FAIL: ' || count(*) filter (where not ok) || ' of ' || count(*) || ' checks failed')::uuid
 from results having count(*) filter (where not ok) > 0;
-select ('LINEAGE FAIL: only ' || count(*) || ' checks recorded, expected 67')::uuid
-from results having count(*) <> 67;
+select ('LINEAGE FAIL: only ' || count(*) || ' checks recorded, expected 69')::uuid
+from results having count(*) <> 69;
 
 \echo 'Version lineage tests passed.'
 rollback;

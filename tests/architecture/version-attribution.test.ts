@@ -90,3 +90,18 @@ describe("version labels follow one rule (0023 G9)", () => {
     }
   });
 });
+
+describe("starter seeding is idempotent across concurrent sign-ins", () => {
+  test("every starter create sends a request id derived from the user and the template", () => {
+    const src = read("src/lib/services/seedService.ts");
+    expect(src).toMatch(/requestId: await starterRequestId\(userId, index, strategy\.name\)/);
+  });
+  test("the derived id is stable, distinct per template and per user, and UUID-shaped", async () => {
+    const { starterRequestId } = await import("../../src/lib/strategy/requestId.ts");
+    const a = await starterRequestId("u1", 0, "Breakout");
+    expect(a).toBe(await starterRequestId("u1", 0, "Breakout"));
+    expect(a).not.toBe(await starterRequestId("u1", 1, "Breakout"));
+    expect(a).not.toBe(await starterRequestId("u2", 0, "Breakout"));
+    expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+});

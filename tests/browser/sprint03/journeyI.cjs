@@ -449,6 +449,12 @@ async function runBacktest(page, sid) {
         ]),
     `${JSON.stringify(page11.sample)} | ${JSON.stringify(plines)}`,
   );
+  const caveat = await tab1.page.getByText(/Rules reconstructed/).count();
+  L.check(
+    "I25 the reconstructed v1.0 is shown as reconstructed (not as an original snapshot); v1.1 is not",
+    caveat === 1,
+    `caveats=${caveat}`,
+  );
   await L.shot(tab1.page, "I-prefixed-history");
   const pv11 = L.sql(
     `select id from strategy_versions where strategy_id='${psid}' and version='1.1'`,

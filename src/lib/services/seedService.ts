@@ -2,6 +2,7 @@ import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
 import { strategyService } from "@/lib/services/strategyService";
 import { starterStrategies } from "@/lib/templates/strategies";
+import { starterRequestId } from "@/lib/strategy/requestId";
 
 /**
  * Puts a starter library into a brand-new account.
@@ -25,10 +26,10 @@ import { starterStrategies } from "@/lib/templates/strategies";
  * account is one the user produced by pressing Run Backtest, and the engine measured
  * it over real bars. An empty backtest list is honest and takes one click to fill.
  *
- * Ids are generated here rather than by the database. gen_random_uuid() would mean
- * inserting the strategies and then reading back which id landed on which row before
- * the version-history rows that reference them could be written. Minting the uuids up
- * front turns that into two writes with no read-back at all.
+ * Each starter strategy and its first version are written in one call to
+ * `create_strategy` (migration 0023). Its request id is DERIVED from the user and the
+ * template rather than random, so two sign-ins racing past the `hasLibrary` check (two
+ * tabs, a retried request) replay the same creates instead of seeding the library twice.
  */
 
 function fail(action: string, error: PostgrestError): never {
@@ -52,14 +53,14 @@ export const seedService = {
    * @returns the number of strategies written — 0 when the library was left alone.
    */
   async seedStarterLibrary(): Promise<number> {
-    await requireUserId();
+    const userId = await requireUserId();
     if (await hasLibrary()) return 0;
 
     // Each starter strategy is written with its first version in ONE transaction
     // (create_strategy, migration 0023), so a failure part-way can never leave a strategy
     // without its rules on file. Sequential on purpose: the library is a handful of rows.
     let written = 0;
-    for (const template of starterStrategies) {
+    for (const [index, template] of starterStrategies.entries()) {
       const { changeSummary, ...strategy } = template;
       const created = await strategyService.create(
         {
@@ -68,7 +69,7 @@ export const seedService = {
           // backtested, at which point backtestService writes the measured figures here.
           stats: { trades: 0, winRate: 0, profitFactor: 0, netReturnPct: 0, expectancyR: 0 },
         },
-        { changeSummary },
+        { changeSummary, requestId: await starterRequestId(userId, index, strategy.name) },
       );
       // create_strategy always starts a draft; the template's library status is filing,
       // not rules, so it is set directly (allowed by 0023's write guard) without a version.
