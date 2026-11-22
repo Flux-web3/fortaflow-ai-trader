@@ -28,6 +28,8 @@ export async function resolveSupabaseUserId(
   try {
     const response = await fetcher(new URL("/auth/v1/user", config.supabaseUrl), {
       method: "GET",
+      cache: "no-store",
+      redirect: "error",
       headers: {
         apikey: config.anonKey,
         Authorization: `Bearer ${token}`,
