@@ -46,5 +46,5 @@ export async function resolveSupabaseUserId(
 }
 
 export function isOwnerUser(userId: unknown, ownerUserId: unknown): boolean {
-  return isUuid(userId) && isUuid(ownerUserId) && userId === ownerUserId;
+  return isUuid(userId) && isUuid(ownerUserId) && userId.toLowerCase() === ownerUserId.toLowerCase();
 }
