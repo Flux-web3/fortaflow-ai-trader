@@ -15,7 +15,7 @@ Status: **finding plus proposal. Nothing has been changed, deployed or disabled.
 | Persistence                | `backtestService`, migrations                              | Raw candles are **not** written to the database. Only backtest results and trades are stored. In the browser, an in-memory LRU cache holds 8 series. The response sends `Cache-Control: public, max-age=300`.                                               |
 | Production usage           | read-only SQL aggregate on Production                      | 5 auth users; **0 saved backtests ever**. Function invocations were not counted: the logs were not queried.                                                                                                                                                 |
 | Entitlement enforcement    | code read                                                  | **None.** Any signed-in user can fetch any supported instrument. There is no source-rights gate.                                                                                                                                                            |
-| CORS                       | `shared.ts`                                                | `Access-Control-Allow-Origin: *`. This is outside R-76/PR #20's four-function scope, so it is still open here.                                                                                                                                              |
+| CORS                       | `shared.ts` / PR #20                                       | Production v8 still sends `Access-Control-Allow-Origin: *`. PR #20 already includes `market-data` in the exact-origin helper; the live risk remains until that Draft PR is reviewed and deployed to Staging/Production. No separate CORS follow-up is needed. |
 
 ## Rights position
 
@@ -35,25 +35,20 @@ The exposure is **live capability with limited actual use**:
 
 ## Smallest safe containment (proposed, not applied)
 
-1. **Yahoo (recommended now, owner approval needed):**
-   - Add a server-side source allowlist to `market-data`, `MARKET_DATA_SOURCES`, defaulting to `binance` only.
-   - Requests that resolve to Yahoo then get the existing typed `MarketDataError` sentence ("No licensed price source is configured for …") instead of a fetch.
-   - This is a reversible configuration, not a code removal, and touches no customer data.
-   - The non-crypto backtest flow stops working until a replacement source is approved, because no saved backtests depend on it.
-   - Release path: PR → Staging deploy with the PR #20 runner → smoke check → Production.
-2. **Binance REST (decision needed):** pick one.
-   - (a) Keep it for the owner's personal account only, gated by an allowlisted user id in the function. This is a single-user personal profile.
-   - (b) Keep it as-is until the Binance terms are read.
-   - Recommended: **(a)**. It caps exposure to the single legitimate personal user without removing the owner's own capability.
-3. **Cache header:** change `public` to `private` so no shared cache treats third-party bars as redistributable. This is a one-line change shipped with step 1.
-4. **Replacement for non-crypto:**
-   - Personal: Market History's standard licence, once its licence text is read and entitlement P3 is promoted.
-   - Commercial: a display licence from Market History or Twelve Data.
-   - Migration notes: the engine's `Candle` tuple is unchanged; adapters map into it.
-     - FX volume semantics differ: Market History reports quoted size or 0, and Yahoo already reports about 0, so no strategy that reads FX volume changes meaning.
-     - Gold and silver move from COMEX futures to spot CFD, which removes the existing futures caveat.
-     - Yahoo's lookback clamps go away.
-     - No saved backtests need migration.
-5. **CORS:** add `market-data` to the exact-origin helper from PR #20 in a follow-up. Do not widen PR #20 itself.
+1. **Yahoo (D-1): disable automated retrieval.**
+   - Hard-disable the Yahoo provider path in `market-data`; do not leave an environment override that can silently re-enable it.
+   - Non-crypto backtests/charts must return a typed "No licensed price source is configured" response; no Yahoo request may be made.
+   - This does not grant rights to a replacement source. FX/metals/indices remain unavailable until a permitted source is verified.
+2. **Binance REST (D-2): owner-only containment, not a licence.**
+   - Require a verified Supabase Auth user and compare its immutable user ID to server-side `MARKET_DATA_OWNER_USER_ID`.
+   - If the owner ID is missing/malformed, deny access. Never trust a user ID supplied in the request body.
+   - "Owner" means the FortaFlow Auth account, not a Binance exchange account; this endpoint reads public market data and does not use Binance account credentials.
+   - The owner-only gate reduces exposure but does **not** establish that Binance REST is licensed for this use. P4 remains `pending_review`.
+3. **Cache header:** change `public` to `private, no-store` for every market-data response, including errors.
+4. **Replacement for non-crypto: not selected yet.**
+   - Market History is only a candidate for personal internal research after the full Data License is read; its email reply is not a contract.
+   - Twelve Data Venture's email describes customer display with attribution, but exact written terms, price and personal-use scope still need confirmation.
+   - Do not silently replace COMEX futures with a spot CFD. A source migration must preserve the instrument/product definition or be approved as an explicit product change. Zero saved backtests reduces migration work; it does not make different contracts equivalent.
+5. **CORS:** already included for `market-data` in PR #20. The D-1/D-2 change should be stacked on PR #20 so its exact-origin CORS fix is retained.
 
 Owner: product owner. Decisions D-1 (Yahoo allowlist) and D-2 (Binance option) are listed in the final report.
