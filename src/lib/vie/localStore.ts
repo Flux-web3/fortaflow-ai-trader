@@ -33,7 +33,7 @@ export interface LocalSeriesRecord {
   provider: string;
   dataset: "klines";
   channel: string;
-  sourceKind: "user_supplied" | "synthetic" | "market_history";
+  sourceKind: "user_supplied" | "synthetic" | "market_history" | "binance_vision";
   sourceName: string;
   fileName: string | null;
   fileSha256: string | null;
