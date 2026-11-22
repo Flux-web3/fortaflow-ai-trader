@@ -227,7 +227,7 @@ TOKEN=$(curl -s -m 30 -X POST "$API/auth/v1/token?grant_type=password" -H "apike
 [ -n "$TOKEN" ] || fail "could not sign the probe user in."
 rpc() { curl -s -m 15 -o "$OUT/rpc-$1.json" -w '%{http_code} %{time_total}' -X POST "$API/rest/v1/rpc/$2" \
   -H "apikey: $STAGING_SUPABASE_ANON_KEY" -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d "$3"; }
-rid() { openssl rand -hex 16 | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-4\3-a\4-\5/' | cut -c1-36; }
+rid() { local h; h=$(openssl rand -hex 16); printf '%s-%s-4%s-a%s-%s' "${h:0:8}" "${h:8:4}" "${h:13:3}" "${h:17:3}" "${h:20:12}"; }
 R1=$(rid); R2=$(rid); R3=$(rid)
 # PostgREST serves from a schema cache. Ask it to reload (documented: NOTIFY pgrst) and wait,
 # bounded, until the new RPC is visible; hosted projects usually reload on DDL by themselves.
