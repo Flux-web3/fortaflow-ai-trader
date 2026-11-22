@@ -30,6 +30,9 @@ export function userSuppliedEntitlement(input: {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(attestation.userId)) {
     throw new Error("A valid signed-in user UUID is required");
   }
+  if (!["owned", "licensed", "public_domain", "other_permission"].includes(attestation.basis)) {
+    throw new Error("A supported rights basis must be selected");
+  }
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(attestation.id)) {
     throw new Error("Attestation ID must be 1–80 safe characters");
   }
