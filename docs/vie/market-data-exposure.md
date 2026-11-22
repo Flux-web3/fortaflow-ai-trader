@@ -45,10 +45,11 @@ The exposure is **live capability with limited actual use**:
    - "Owner" means the FortaFlow Auth account, not a Binance exchange account; this endpoint reads public market data and does not use Binance account credentials.
    - The owner-only gate reduces exposure but does **not** establish that Binance REST is licensed for this use. P4 remains `pending_review`.
 3. **Cache header:** change `public` to `private, no-store` for every market-data response, including errors.
-4. **Replacement for non-crypto: not selected yet.**
-   - Market History is only a candidate for personal internal research after the full Data License is read; its email reply is not a contract.
-   - Twelve Data Venture's email describes customer display with attribution, but exact written terms, price and personal-use scope still need confirmation.
-   - Do not silently replace COMEX futures with a spot CFD. A source migration must preserve the instrument/product definition or be approved as an explicit product change. Zero saved backtests reduces migration work; it does not make different contracts equivalent.
+4. **Replacement and next source path.**
+   - Market History's published Terms effective 21 Nov 2026 permit storage, processing and historical backtesting for eligible datasets for the owner's internal personal use. P3A–P3C now scope VIE personal historical bars to Binance Spot, Binance USD-margined perpetuals and Bybit USD-margined perpetuals. The adapter is not built yet.
+   - Market History also lists Dukascopy FX, commodities and indices CFD quotes. Those datasets belong to the separate MAVI scope, not VIE's crypto instrument model. MAVI needs its own venue/product/volume contract and source-specific qualification before use.
+   - Customer-facing display of Market History bars/charts requires a separate written display agreement. Twelve Data Venture's email describes customer display with attribution, but the actual plan terms, exchange-level rights and price still need confirmation.
+   - Do not silently replace COMEX futures with a spot CFD or a Dukascopy CFD quote. A source migration must preserve the instrument/product definition or be approved as an explicit product change. Zero saved backtests reduces migration work; it does not make different contracts equivalent.
 5. **CORS:** already included for `market-data` in PR #20. The D-1/D-2 change should be stacked on PR #20 so its exact-origin CORS fix is retained.
 
 Owner: product owner. Decisions D-1 (Yahoo allowlist) and D-2 (Binance option) are listed in the final report.
