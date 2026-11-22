@@ -55,7 +55,7 @@ export async function persistImportedSeries(
   }
   const record = localRecordFromImport(result, userId, newSeriesId());
   const decision = await saveLocalSeries(record, new IndexedDbLocalSeriesStore());
-  return { id: record.id, entitlementId: decision.entitlementId };
+  return { id: record.id, entitlementId: decision.entitlementId ?? record.entitlementId };
 }
 
 export async function listSavedLocalSeries() {
