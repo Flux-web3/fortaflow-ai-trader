@@ -106,35 +106,71 @@ describe("personal track (P1 Binance Vision, published terms)", () => {
     expect(d.reason).toBe("status_denies");
     expect(d.status).toBe("pending_review");
   });
-  test("Market History permits eligible personal historical bars but not customer display or other datasets", () => {
-    const allowed = registry.authorise(
-      req({
-        provider: "market_history",
-        dataset: "klines",
-        channel: "market-history:historical-bars",
-      }),
-    );
-    expect(allowed.allowed).toBe(true);
-    expect(allowed.entitlementId).toBe("P3-market-history-standard");
+  test("Market History permits only the three qualified VIE historical-bar scopes", () => {
+    const cases = [
+      {
+        venue: "binance",
+        productType: "spot",
+        channel: "market-history:crypto/spot:binance:bars",
+        entitlementId: "P3A-market-history-binance-spot",
+      },
+      {
+        venue: "binance",
+        productType: "linear_perpetual",
+        channel: "market-history:crypto/perps:binance:bars",
+        entitlementId: "P3B-market-history-binance-linear",
+      },
+      {
+        venue: "bybit",
+        productType: "linear_perpetual",
+        channel: "market-history:crypto/perps:bybit:bars",
+        entitlementId: "P3C-market-history-bybit-linear",
+      },
+    ] as const;
+    for (const item of cases) {
+      const decision = registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "klines",
+          venue: item.venue,
+          productType: item.productType,
+          channel: item.channel,
+        }),
+      );
+      expect(decision.allowed).toBe(true);
+      expect(decision.entitlementId).toBe(item.entitlementId);
+    }
 
-    const customerDisplay = registry.authorise(
-      req({
-        provider: "market_history",
-        dataset: "klines",
-        channel: "market-history:historical-bars",
-        operation: "display_customer",
-      }),
-    );
-    expect(customerDisplay.allowed).toBe(false);
-
-    const funding = registry.authorise(
-      req({
-        provider: "market_history",
-        dataset: "funding",
-        channel: "market-history:historical-bars",
-      }),
-    );
-    expect(funding.allowed).toBe(false);
+    expect(
+      registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "klines",
+          venue: "okx",
+          channel: "market-history:crypto/spot:binance:bars",
+        }),
+      ).allowed,
+    ).toBe(false);
+    expect(
+      registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "klines",
+          channel: "market-history:crypto/spot:binance:bars",
+          operation: "display_customer",
+        }),
+      ).allowed,
+    ).toBe(false);
+    expect(
+      registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "funding",
+          channel: "market-history:crypto/perps:binance:bars",
+          productType: "linear_perpetual",
+        }),
+      ).allowed,
+    ).toBe(false);
   });
 
 });
