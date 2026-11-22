@@ -49,7 +49,7 @@ Every route listed was checked on a provider-owned page in this session unless m
   - Building an analytics or data product needs that consent as well.
   - Commercial or institutional use "must obtain a separate data licensing agreement".
   - Public endpoints are subject to the same restrictions.
-  - **Personal use within those limits is permitted by the published terms. Commercial use is not.**
+  - **FortaFlow personal integration is not cleared.** Section 9.4(b) also restricts using the data to build, operate or contribute to a competing analytics platform. It is unclear whether the owner's private local FortaFlow use falls within the personal trading exception or is caught by that platform restriction. Keep P2 at `pending_review` until OKX confirms the exact use in writing.
 - **Verified routes (okx.com):**
   1. The Institutional page contact form ("Connect with our team"; okx.com/en-us/institutional).
   2. Contact us (okx.com/en-us/contact-us): "Chat with us", "My tickets" in the support centre, and a US toll-free voicemail (1-888-201-8380, answered by email).
@@ -58,7 +58,7 @@ Every route listed was checked on a provider-owned page in this session unless m
 - **Prerequisites:** the form asks for name, company, email, country, preferred contact method and business needs.
 - **Recommendation:**
   - Commercial: **defer, and exclude OKX from the initial commercial venue scope**. Binance and Bybit, through a licensed vendor, cover the minimum two venues.
-  - Personal: **pursue** under the published personal-use terms (entitlement `approved_personal`, restricted).
+  - Personal FortaFlow integration: **pending review**. Do not activate P2 or build an OKX adapter until OKX clarifies in writing whether private local analytics/backtesting is permitted.
 
 ### Yahoo Finance
 
