@@ -106,14 +106,51 @@ describe("personal track (P1 Binance Vision, published terms)", () => {
     expect(d.reason).toBe("status_denies");
     expect(d.status).toBe("pending_review");
   });
+  test("Market History permits eligible personal historical bars but not customer display or other datasets", () => {
+    const allowed = registry.authorise(
+      req({
+        provider: "market_history",
+        dataset: "klines",
+        channel: "market-history:historical-bars",
+      }),
+    );
+    expect(allowed.allowed).toBe(true);
+    expect(allowed.entitlementId).toBe("P3-market-history-standard");
+
+    const customerDisplay = registry.authorise(
+      req({
+        provider: "market_history",
+        dataset: "klines",
+        channel: "market-history:historical-bars",
+        operation: "display_customer",
+      }),
+    );
+    expect(customerDisplay.allowed).toBe(false);
+
+    const funding = registry.authorise(
+      req({
+        provider: "market_history",
+        dataset: "funding",
+        channel: "market-history:historical-bars",
+      }),
+    );
+    expect(funding.allowed).toBe(false);
+  });
+
 });
 
 describe("statuses that deny", () => {
   test("12: unapproved (pending_review, restricted) and expired entitlements deny", () => {
     expect(registry.authorise(req({ provider: "binance_rest" })).reason).toBe("status_denies");
-    expect(registry.authorise(req({ provider: "market_history", venue: "binance" })).reason).toBe(
-      "status_denies",
-    );
+    expect(
+      registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "funding",
+          channel: "market-history:historical-bars",
+        }),
+      ).allowed,
+    ).toBe(false);
     expect(
       registry.authorise(req({ provider: "yahoo_chart", venue: undefined, productType: undefined }))
         .status,
