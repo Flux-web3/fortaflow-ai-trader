@@ -73,6 +73,8 @@ rc=$(run broken FAKE_CORS_BROKEN=coach bash $R --expect "$SHA")
 ok "a deployed wildcard CORS answer fails the run" "$([ "$rc" = 1 ] && grep -q 'FAIL  CORS coach: approved origin echoed exactly' "$T/broken.out" && echo 1 || echo 0)" "rc=$rc"
 rc=$(run badjwt FAKE_BAD_JWT=connector bash $R --expect "$SHA")
 ok "connector deployed WITH gateway JWT fails the inventory check" "$([ "$rc" = 1 ] && grep -q 'FAIL  inventory: connector' "$T/badjwt.out" && echo 1 || echo 0)" "rc=$rc"
+rc=$(run conn500 FAKE_CONNECTOR_500=1 bash $R --expect "$SHA")
+ok "connector HTTP 500 is not mistaken for successful device-token refusal" "$([ "$rc" = 1 ] && grep -q 'FAIL  connector refuses a missing device token' "$T/conn500.out" && echo 1 || echo 0)" "rc=$rc"
 rc=$(run extra FAKE_EXTRA_FN=hello bash $R --expect "$SHA")
 ok "an unexpected extra function fails the inventory check" "$([ "$rc" = 1 ] && grep -q 'FAIL  inventory: no function beyond the seven' "$T/extra.out" && echo 1 || echo 0)" "rc=$rc"
 rc=$(run depfail FAKE_FAIL_DEPLOY=broker bash $R --expect "$SHA")
