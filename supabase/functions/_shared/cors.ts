@@ -12,8 +12,8 @@
  *     header, and the function does no work (fail closed for browsers).
  *   - No Origin header (server-to-server, curl, the queue) -> handled as before, with
  *     no CORS headers: CORS is a browser mechanism and does not apply.
- *   - `Vary: Origin` on every response, so a cache never serves one origin's answer
- *     to another.
+ *   - `Vary: Origin` on every response, without discarding any Vary fields set by a
+ *     handler, so caches distinguish the origin as well as the other request fields.
  *
  * ALLOWED_ORIGINS is a comma-separated list of exact origins (scheme://host[:port], no
  * path, no trailing slash). "*" and anything that is not an exact origin are ignored,
@@ -28,7 +28,7 @@
 
 export const ALLOWED_REQUEST_HEADERS = "authorization, x-client-info, apikey, content-type";
 
-const EXACT_ORIGIN = /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/;
+const EXACT_ORIGIN = /^https?:\\/\\/[A-Za-z0-9.-]+(:\\d{1,5})?$/;
 
 /** The configured allowlist: exact origins only; "*" and malformed entries dropped. */
 export function parseAllowedOrigins(raw: string | undefined | null): string[] {
@@ -104,7 +104,22 @@ export function withCors(
     for (const name of [...headers.keys()]) {
       if (name.toLowerCase().startsWith("access-control-")) headers.delete(name);
     }
-    for (const [name, value] of Object.entries(decision.headers)) headers.set(name, value);
+    for (const [name, value] of Object.entries(decision.headers)) {
+      if (name.toLowerCase() !== "vary") headers.set(name, value);
+    }
+
+    // Vary is a comma-separated cache-key list. Add Origin without throwing away
+    // fields chosen by the handler, and do not duplicate it with different casing.
+    const existingVary = headers.get("Vary");
+    if (!existingVary) {
+      headers.set("Vary", "Origin");
+    } else if (
+      existingVary.trim() !== "*" &&
+      !existingVary.split(",").some((field) => field.trim().toLowerCase() === "origin")
+    ) {
+      headers.set("Vary", `${existingVary}, Origin`);
+    }
+
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
