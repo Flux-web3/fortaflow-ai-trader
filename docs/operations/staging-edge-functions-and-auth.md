@@ -37,7 +37,7 @@ Companion: `docs/operations/staging-first-migrations.md` covers database promoti
 
 Do not turn `verify_jwt` off for any other function.
 
-**CORS (R-76, 22 Nov 2026).** `broker`, `coach`, `chart-vision` and `market-data` previously answered `Access-Control-Allow-Origin: *`. They now serve through `supabase/functions/_shared/cors.ts` (`withCors`): exact origins from `ALLOWED_ORIGINS` only, a foreign or unconfigured browser origin gets 403 before any work, server-to-server calls (no `Origin`) are unchanged, `Vary: Origin` always. `strategy-interpret` has the same contract (`corsFor`). `integrations` keeps its own `INTEGRATIONS_ALLOWED_ORIGINS` allowlist; `connector` sends no CORS headers (no browser caller). CORS is not authentication: the gateway JWT check above is unchanged. Details: `docs/security/edge-function-cors.md`.
+**CORS (R-76, 22 Nov 2026).** `broker`, `coach`, `chart-vision` and `market-data` previously answered `Access-Control-Allow-Origin: *`. They now serve through `supabase/functions/_shared/cors.ts` (`withCors`): exact origins from `ALLOWED_ORIGINS` only, a foreign or unconfigured browser origin gets 403 before any work, server-to-server calls (no `Origin`) are unchanged, `Vary` retains any handler-specified cache keys and includes `Origin` exactly once. `strategy-interpret` has the same contract (`corsFor`). `integrations` keeps its own `INTEGRATIONS_ALLOWED_ORIGINS` allowlist; `connector` sends no CORS headers (no browser caller). CORS is not authentication: the gateway JWT check above is unchanged. Details: `docs/security/edge-function-cors.md`.
 
 `connector` imports `../integrations/core/errors.ts`, so it must be deployed from the repository tree, not as an isolated folder.
 
@@ -79,7 +79,7 @@ QA_ENV_FILE=~/.config/fortaflow/staging-qa.env \
 - **Provenance:** the six functions, `_shared/` and `config.toml` come from this checkout (equal to `origin/<branch>` and `--expect`); `strategy-interpret` comes from PR #18 at `b20452c802403ee96742beff8274ab9a6f531b51`, its two files pinned by sha256. Both are assembled with `git archive` into a temporary workdir, so cross-folder imports (`connector` → `integrations/core`, four functions → `_shared/cors.ts`) are bundled from the same reviewed trees. A sha256 manifest of every deployed file is written to the evidence folder.
 - **Secrets (staging only, names logged, values never):** `ALLOWED_ORIGINS` and `INTEGRATIONS_ALLOWED_ORIGINS` = the Preview origin(s); `INTEGRATIONS_ENCRYPTION_KEY` generated locally **only if absent** (never rotated; the run refuses if it cannot read the existing names); the Anthropic pair only if given and the model is accepted by the API.
 - **Order:** market-data, coach, chart-vision, broker → integrations → connector → strategy-interpret (`--remote=<staging> --use-api`); a failed deploy stops the run.
-- Self-test (fake CLI and fake HTTP, not hosted evidence): `tests/staging/deploy-selftest/selftest.sh` (24 checks).
+- Self-test (fake CLI and fake HTTP, not hosted evidence): `tests/staging/deploy-selftest/selftest.sh` (25 checks, including a regression proving HTTP 500 cannot pass the connector authentication probe).
 
 Why the CLI and not the MCP `deploy_edge_function` tool:
 
