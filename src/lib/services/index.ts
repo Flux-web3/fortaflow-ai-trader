@@ -36,7 +36,7 @@ import type { DraftAssumption, DraftOrigin } from "@/lib/strategy/confirmation";
  * half of what used to live here is now coachService, which calls an actual model.
  */
 
-export { strategyService } from "@/lib/services/strategyService";
+export { strategyService, StaleVersionError } from "@/lib/services/strategyService";
 export { backtestService, type BacktestConfig } from "@/lib/services/backtestService";
 export { seedService } from "@/lib/services/seedService";
 export { alertService } from "@/lib/services/alertService";

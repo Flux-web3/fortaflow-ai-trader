@@ -8,11 +8,12 @@ import {
   type BacktestRow,
 } from "@/lib/supabase/rows";
 import { runBacktest } from "@/lib/backtest/engine";
+import { rulesOfVersion } from "@/lib/backtest/versionRules";
 import { buildBacktestSummary } from "@/lib/backtest/summary";
 import { marketDataService } from "@/lib/services/marketDataService";
 import { strategyService } from "@/lib/services/strategyService";
 import { limitationSummary, type Disposition } from "@/lib/strategy/confirmation";
-import type { Backtest, BacktestDiagnostics, Timeframe } from "@/lib/types";
+import type { Backtest, BacktestDiagnostics, StrategyDefinition, Timeframe } from "@/lib/types";
 
 /**
  * Backtests: real bars, real replay, real storage.
@@ -116,7 +117,7 @@ export const backtestService = {
     // that has a version on file. RLS scopes the read to the caller, so no user_id filter.
     const { data: versionRow, error: versionError } = await getSupabase()
       .from("strategy_versions")
-      .select("id, strategy_version_confirmations ( dispositions )")
+      .select("id, definition, strategy_version_confirmations ( dispositions )")
       .eq("strategy_id", strategy.id)
       .eq("version", strategy.version)
       .maybeSingle();
@@ -124,6 +125,7 @@ export const backtestService = {
     if (versionError) fail("resolve the strategy version", versionError);
     const resolved = versionRow as {
       id: string;
+      definition: StrategyDefinition | null;
       strategy_version_confirmations?:
         { dispositions: Disposition[] | null } | { dispositions: Disposition[] | null }[] | null;
     } | null;
@@ -151,6 +153,14 @@ export const backtestService = {
       );
     }
     const limitations = limitationSummary(confirmation.dispositions ?? []);
+    // The confirmed snapshot is what is replayed (FFB-006): the run is recorded against
+    // this version row, so it must test exactly this row's rules.
+    if (!resolved?.definition) {
+      throw new Error(
+        `Version ${strategy.version} has no stored definition to replay, so it cannot be backtested.`,
+      );
+    }
+    const rules = rulesOfVersion(resolved.definition);
 
     const series = await marketDataService.candles({
       instrument: config.instrument,
@@ -167,7 +177,7 @@ export const backtestService = {
     const effectiveStart = series.clampedFrom ?? config.periodStart;
 
     const result = runBacktest({
-      strategy,
+      strategy: rules,
       candles: series.candles,
       instrument: config.instrument,
       initialCapital: config.initialCapital,
@@ -204,7 +214,7 @@ export const backtestService = {
       rDistribution: result.rDistribution,
       sessionBreakdown: result.sessionBreakdown,
       aiSummary: buildBacktestSummary({
-        strategyName: strategy.name,
+        strategyName: rules.name,
         strategyVersion: strategy.version,
         instrument: config.instrument,
         timeframe: config.timeframe,

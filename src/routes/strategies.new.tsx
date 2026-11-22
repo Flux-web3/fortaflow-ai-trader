@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Blocks, ImageUp, MessageSquareText, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
@@ -99,6 +99,14 @@ function StrategyBuilder() {
   const [saved, setSaved] = useState(false);
   const draft = interview.draft;
   const dirty = stage !== "choose" && !saved;
+  // One request id per draft content (FFB-006): retrying "Save" after a timeout or a lost
+  // response sends the same id, so the server replays the first save instead of creating
+  // a second strategy. Any edit to what would be saved gets a fresh id.
+  const saveRequest = useRef<{ key: string; id: string } | null>(null);
+  function requestIdFor(key: string): string {
+    if (saveRequest.current?.key !== key) saveRequest.current = { key, id: crypto.randomUUID() };
+    return saveRequest.current.id;
+  }
 
   // Offer to resume unsaved work from this browser. Read after mount (no SSR storage).
   useEffect(() => {
@@ -206,9 +214,13 @@ function StrategyBuilder() {
     setError(null);
     let created;
     try {
-      created = await strategyService.create(toStrategyInput(draft), {
-        changeSummary: provenanceChangeSummary(draft.authoring),
-        authoring: authoringForStorage(draft) as unknown as Record<string, unknown>,
+      const input = toStrategyInput(draft);
+      const changeSummary = provenanceChangeSummary(draft.authoring);
+      const authoring = authoringForStorage(draft) as unknown as Record<string, unknown>;
+      created = await strategyService.create(input, {
+        changeSummary,
+        authoring,
+        requestId: requestIdFor(JSON.stringify([input, changeSummary, authoring])),
       });
     } catch (e) {
       // Nothing was saved: the work stays on screen and in this browser.

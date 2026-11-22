@@ -42,6 +42,62 @@ function fail(action: string, error: PostgrestError): never {
 const nowIso = () => new Date().toISOString();
 
 /**
+ * A save that started from a version that is no longer current (migration 0023 refuses it
+ * with 40001 instead of merging). The screen reloads and the trader re-applies the change.
+ */
+export class StaleVersionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StaleVersionError";
+  }
+}
+
+/** The columns create_strategy accepts (its whitelist); identity and state are the server's. */
+const CREATE_KEYS = [
+  "name",
+  "description",
+  "market",
+  "instruments",
+  "timeframe",
+  "sessions",
+  "tags",
+  "entry_conditions",
+  "exit_conditions",
+  "actions",
+  "risk",
+  "stats",
+] as const;
+
+interface SaveResult {
+  strategy: StrategyRow;
+  version_id: string;
+  replayed: boolean;
+}
+
+/**
+ * Strategy and first version in ONE transaction (create_strategy, migration 0023). The
+ * request id makes a retried submit return the strategy it already created.
+ */
+async function createWithFirstVersion(
+  insert: Omit<StrategyRow, "id">,
+  changeSummary: string,
+  authoring: Record<string, unknown> | undefined,
+  requestId: string,
+): Promise<SaveResult> {
+  const payload = Object.fromEntries(
+    CREATE_KEYS.map((key) => [key, (insert as unknown as Record<string, unknown>)[key]]),
+  );
+  const { data, error } = await getSupabase().rpc("create_strategy", {
+    p_strategy: payload,
+    p_change_summary: changeSummary,
+    p_authoring: authoring ?? null,
+    p_request_id: requestId,
+  });
+  if (error) fail("save the strategy", error);
+  return data as unknown as SaveResult;
+}
+
+/**
  * Versions are numbered without a leading "v" — the UI supplies that itself when
  * it renders `v{version}`, so storing "v1.0" would show up as "vv1.0".
  *
@@ -105,38 +161,6 @@ function toStrategyPatch(changes: Partial<Strategy>): Record<string, unknown> {
   if (changes.risk !== undefined) patch["risk"] = changes.risk;
   if (changes.stats !== undefined) patch["stats"] = changes.stats;
   return patch;
-}
-
-async function insertVersionRow(
-  strategyId: string,
-  userId: string,
-  // `definition` is required rather than optional, because the column is `not null`
-  // (migration 0009) and a version row without one is the exact defect that
-  // migration exists to stop. Enforcing it here means a new caller cannot
-  // reintroduce it by forgetting a field.
-  version: StrategyVersion & { definition: StrategyDefinition },
-  authoring?: Record<string, unknown>,
-): Promise<string> {
-  const { data, error } = await getSupabase()
-    .from("strategy_versions")
-    .insert({
-      strategy_id: strategyId,
-      user_id: userId,
-      version: version.version,
-      change_summary: version.changeSummary,
-      created_at: version.createdAt,
-      win_rate_snapshot: version.winRateSnapshot ?? null,
-      net_return_snapshot: version.netReturnSnapshot ?? null,
-      definition: version.definition,
-      // A first version written at the same moment as the strategy itself, so this
-      // is the real thing and not a later reconstruction.
-      definition_source: "snapshot",
-      ...(authoring ? { authoring } : {}),
-    })
-    .select("id")
-    .single();
-  if (error) fail("record the version history", error);
-  return (data as { id: string }).id;
 }
 
 export const strategyService = {
@@ -208,53 +232,46 @@ export const strategyService = {
    */
   async create(
     input: Partial<Strategy> & { name: string },
-    options: { changeSummary?: string; authoring?: Record<string, unknown> } = {},
+    options: {
+      changeSummary?: string;
+      authoring?: Record<string, unknown>;
+      /** Same id for a retried submit of the same draft (idempotency key). */
+      requestId?: string;
+    } = {},
   ): Promise<Strategy> {
     const userId = await requireUserId();
     const createdAt = nowIso();
-
-    const { data, error } = await getSupabase()
-      .from("strategies")
-      .insert(
-        toStrategyInsert(
-          {
-            ...draftDefaults,
-            ...input,
-            name: input.name,
-            // A new strategy is always a draft at v1.0, whatever the caller passed.
-            status: "draft",
-            tags: input.tags ?? ["ai-generated"],
-            version: FIRST_VERSION,
-            createdAt,
-            updatedAt: createdAt,
-          },
-          userId,
-        ),
-      )
-      .select(STRATEGY_COLUMNS)
-      .single();
-
-    if (error) fail("save the strategy", error);
-
-    const row = data as unknown as StrategyRow;
-    // Snapshotted from the row the database returned, not from `input`. Column
-    // defaults and the draft defaults above have both already been applied by this
-    // point, so this records the strategy that exists rather than the one that was
-    // asked for.
+    const changeSummary = options.changeSummary ?? "Created with the Strategy Builder";
+    const result = await createWithFirstVersion(
+      toStrategyInsert(
+        {
+          ...draftDefaults,
+          ...input,
+          name: input.name,
+          status: "draft",
+          tags: input.tags ?? ["ai-generated"],
+          version: FIRST_VERSION,
+          createdAt,
+          updatedAt: createdAt,
+        },
+        userId,
+      ),
+      changeSummary,
+      options.authoring,
+      options.requestId ?? crypto.randomUUID(),
+    );
+    const row = result.strategy;
+    // The snapshot the server stored is built from the row it wrote; this mirrors it.
     const version: StrategyVersion & { definition: StrategyDefinition } = {
-      version: FIRST_VERSION,
-      createdAt,
-      // Not "Forta AI Strategy Builder": aiService.parseStrategy is keyword matching,
-      // and this line is shown to the trader in version history. Rows written before
-      // this change keep the old wording, deliberately — version history records what
-      // it recorded, and rewriting a past entry to read better is the opposite of the
-      // point of having one.
-      changeSummary: options.changeSummary ?? "Created with the Strategy Builder",
+      id: result.version_id,
+      version: row.version,
+      createdAt: row.created_at,
+      changeSummary,
       definition: toStrategyDefinition(row),
       definitionSource: "snapshot",
+      lineage: "root",
     };
-    const versionId = await insertVersionRow(row.id, userId, version, options.authoring);
-    return toStrategy(row, [{ ...version, id: versionId }]);
+    return toStrategy(row, [version]);
   },
 
   /**
@@ -320,35 +337,38 @@ export const strategyService = {
     id: string,
     changes: Partial<Strategy>,
     changeSummary: string,
+    options: {
+      /** The version row the trader edited. A different current version is a conflict. */
+      expectedVersionId: string | null;
+      /** Same id for a retried submit of the same edit (idempotency key). */
+      requestId: string;
+      authoring?: Record<string, unknown>;
+    },
   ): Promise<Strategy> {
-    const existing = await strategyService.get(id);
-    if (!existing) throw new Error("Strategy not found");
-
-    // updated_at is not sent: the strategies_touch trigger sets it, inside the same
-    // transaction, and a value passed here would only be overwritten.
-    const { data, error } = await getSupabase()
-      .rpc("save_strategy_version", {
-        p_strategy_id: id,
-        p_patch: toStrategyPatch(changes),
-        p_change_summary: changeSummary,
-      })
-      .single();
-
-    if (error) fail("save the new version", error);
-
-    const row = data as unknown as StrategyRow;
-    const entry: StrategyVersion = {
-      version: row.version,
-      // The trigger's `now()` and the version row's `created_at` default are the
-      // same transaction timestamp, so the strategy's updated_at *is* the moment
-      // this version came into being — and it comes from the database rather than
-      // from a client clock that may be minutes out.
-      createdAt: row.updated_at,
-      changeSummary,
-      definition: toStrategyDefinition(row),
-      definitionSource: "snapshot",
-    };
-    return toStrategy(row, [...existing.versions, entry]);
+    const { data, error } = await getSupabase().rpc("save_strategy_version", {
+      p_strategy_id: id,
+      p_patch: toStrategyPatch(changes),
+      p_change_summary: changeSummary,
+      p_expected_version_id: options.expectedVersionId,
+      p_request_id: options.requestId,
+      p_authoring: options.authoring ?? null,
+    });
+    if (error) {
+      if (error.code === "40001") {
+        throw new StaleVersionError(
+          `${error.message}. Your change was not saved; reload to see the current version, then apply it again.`,
+        );
+      }
+      if (error.code === "22023" && /nothing in the strategy/i.test(error.message)) {
+        throw new Error("Nothing in the rules changed, so no new version was saved.");
+      }
+      fail("save the new version", error);
+    }
+    // Re-read so the history (with lineage) is exactly what the database holds.
+    const saved = await strategyService.get(id);
+    if (!saved) throw new Error("Strategy not found");
+    void (data as unknown as SaveResult);
+    return saved;
   },
 
   /**
@@ -384,45 +404,44 @@ export const strategyService = {
     return toStrategy(data as unknown as StrategyRow);
   },
 
-  async duplicate(id: string): Promise<Strategy> {
+  async duplicate(id: string, requestId: string = crypto.randomUUID()): Promise<Strategy> {
     const userId = await requireUserId();
     const source = await strategyService.get(id);
     if (!source) throw new Error("Strategy not found");
 
     const createdAt = nowIso();
-    const { data, error } = await getSupabase()
-      .from("strategies")
-      .insert(
-        toStrategyInsert(
-          {
-            ...source,
-            name: `${source.name} (Copy)`,
-            status: "draft",
-            version: FIRST_VERSION,
-            createdAt,
-            updatedAt: createdAt,
-          },
-          userId,
-        ),
-      )
-      .select(STRATEGY_COLUMNS)
-      .single();
-
-    if (error) fail("duplicate the strategy", error);
-
-    const row = data as unknown as StrategyRow;
-    const version: StrategyVersion & { definition: StrategyDefinition } = {
-      version: FIRST_VERSION,
-      createdAt,
-      changeSummary: `Duplicated from ${source.name} v${source.version}`,
-      // A genuine snapshot even though the rules came from elsewhere: this row is
-      // the copy's v1.0 and these are the rules it was created with. What the
-      // source has done since is the source's own history.
-      definition: toStrategyDefinition(row),
-      definitionSource: "snapshot",
-    };
-    await insertVersionRow(row.id, userId, version);
-    return toStrategy(row, [version]);
+    const changeSummary = `Duplicated from ${source.name} v${source.version}`;
+    // A genuine snapshot even though the rules came from elsewhere: this row is the copy's
+    // v1.0. It is a ROOT: the copy has no ancestry of its own (the source's history stays
+    // the source's), and the summary names where it came from.
+    const result = await createWithFirstVersion(
+      toStrategyInsert(
+        {
+          ...source,
+          name: `${source.name} (Copy)`,
+          status: "draft",
+          version: FIRST_VERSION,
+          createdAt,
+          updatedAt: createdAt,
+        },
+        userId,
+      ),
+      changeSummary,
+      undefined,
+      requestId,
+    );
+    const row = result.strategy;
+    return toStrategy(row, [
+      {
+        id: result.version_id,
+        version: row.version,
+        createdAt: row.created_at,
+        changeSummary,
+        definition: toStrategyDefinition(row),
+        definitionSource: "snapshot",
+        lineage: "root",
+      },
+    ]);
   },
 
   /**

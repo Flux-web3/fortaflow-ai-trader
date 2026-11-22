@@ -162,6 +162,12 @@ export interface StrategyVersion {
    * original text, the clarification conversation and attachment provenance. Kept as
    * stored; its shape is src/lib/strategy/draft.ts AuthoringRecord.
    */
+  /** The version this one was edited from (migration 0023). Absent for a first version. */
+  parentVersionId?: string;
+  /** "root" | "child"; absent = saved before lineage was recorded (not guessed). */
+  lineage?: "root" | "child";
+  /** md5 of the stored definition; a confirmation binds the same hash. */
+  definitionMd5?: string;
   authoring?: Record<string, unknown>;
   /**
    * Present only when the trader explicitly confirmed this exact version. A version
