@@ -177,6 +177,9 @@ function validate(e: Entitlement): void {
           throw new RegistryError(`${where}: user-attested data grants only local personal operations`);
         }
       }
+      if (userAttested && e.environments.some((env) => env !== "local")) {
+        throw new RegistryError(`${where}: user-attested data is local-only`);
+      }
       if (e.scope.kind !== "user") {
         throw new RegistryError(`${where}: a personal approval is scoped to one user`);
       }
