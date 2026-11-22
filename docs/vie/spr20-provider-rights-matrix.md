@@ -1,6 +1,6 @@
 # SPR-20 / FFB-091 — VIE provider, venue and data-rights matrix
 
-Status (22 Nov 2026): **no source is approved.** This document is due diligence and a decision record, not legal advice and not a licence. Every row stays blocked for customer-facing use until a **written, provider-specific** confirmation covering that exact row is attached.
+Status (22 Nov 2026; second review below): **no source is approved for commercial use.** Two personal-use rows are approved on published terms (P1, P2); see the second review. This document is due diligence and a decision record, not legal advice and not a licence. Every row stays blocked for customer-facing use until a **written, provider-specific** confirmation covering that exact row is attached.
 
 **Phase 0 gate:** not passed. Staging is at migration 0019 with no Edge Functions, and no hosted security acceptance exists (read on 22 Nov). Per the SPR-20 rules, VIE implementation and provider activation are **blocked**. This matrix and the companion contract proposal are the permitted non-invasive work.
 
@@ -76,4 +76,55 @@ The `market-data` Edge Function already powers customer backtests from `api.bina
 
 ## Written-confirmation requests
 
-Templates are in `provider-rights-requests.md`. They are prepared, **not sent**: sending them is an owner action.
+`provider-rights-requests.md` holds the verified send/submit ledger. As of 22 Nov 2026:
+
+- 14 providers have a confirmed sent or submitted enquiry.
+- 4 have drafts only: Tardis, Yahoo, MetaQuotes, and a not-submitted OKX form template.
+
+The earlier "prepared, not sent" statement is superseded. No reply received is a written licence.
+
+## Second review, 22 Nov 2026: first-hand evidence and the personal-use track
+
+**Owner directive (22 Nov 2026):** build individual-first. Each source is now judged on three independent tracks:
+
+1. **Personal:** one owner, own research, local or own-account storage, no third-party display.
+2. **Technical.**
+3. **Commercial:** multi-tenant, customer-facing.
+
+A commercial blocker no longer blocks personal or technical work. It still blocks every customer-facing purpose, and nothing below changes a commercial decision to Approved.
+
+### New first-hand evidence
+
+These pages were read in full in this session, unless marked otherwise:
+
+| Source                                      | What it says                                                                                                                                                                                                                                                                                                                                                                                                                                           | Weight                       |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| Binance Vision Dataset Terms (PDF)          | §3.1: CC BY-NC-SA 4.0. §3.4: commercial use needs a written enterprise licence. §4.1 permits "algorithmic historical backtesting for purely personal non-production research". §4.2 prohibits live proprietary trading execution, automated commercial order generation and signal distribution. §4.5 requires attribution and the same licence for redistributed derivatives. §2.4 says derived charts and indicators are governed by the same terms. | published terms (first-hand) |
+| binance-public-data README (official repo)  | Spot CSV timestamps are **microseconds from 1 Jan 2025**; futures stay in milliseconds. The kline and aggTrade column layouts follow the REST endpoints, but COIN-M klines carry base volume in column 7.                                                                                                                                                                                                                                              | technical (first-hand)       |
+| OKX API Agreement §9.3–9.4                  | Personal, non-commercial trading use only. Third-party display needs written consent. Analytics products need written consent. Commercial use needs a separate data licensing agreement. Public endpoints are bound by the same terms.                                                                                                                                                                                                                 | published terms (first-hand) |
+| Tardis FAQ "What can I use the data for?"   | Internal and personal use is permitted, including backtesting. The data may not power "a product or service that gives others access to it, such as … a backtesting platform". Charts and statistics may be shared, as may aggregates such as OHLCV of 10 minutes or longer that can't be reverse-engineered.                                                                                                                                          | published terms (first-hand) |
+| Yahoo Terms of Service                      | No automated data collection "for any purpose without our express, prior permission". No database, archive or feed built from the data.                                                                                                                                                                                                                                                                                                                | published terms (first-hand) |
+| Yahoo Finance help SLN2310                  | "You must not redistribute information displayed on or provided by Yahoo Finance". Licensor terms (e.g. LSEG) prohibit caching.                                                                                                                                                                                                                                                                                                                        | published terms (first-hand) |
+| Market History replies (email, 22 Nov)      | The standard Data License covers your own storage, processing and backtesting, and non-reconstructable derived works. Customer display needs a display licence, quoted per agreement. Coverage: Binance spot (20 pairs, 1s), Binance and Bybit perpetuals, FX majors (Dukascopy). The licence page itself was not readable (bot-blocked).                                                                                                              | provider statement (written) |
+| Twelve Data reply (email, 22 Nov)           | The Venture plan allows external display and derived data with attribution. Enterprise covers redistribution. Some exchanges need direct licences.                                                                                                                                                                                                                                                                                                     | provider statement (written) |
+| Binance Terms of Use (binance.com/en/terms) | **Not readable:** the site blocks automated fetches. Terms for public REST/WebSocket market data remain unverified.                                                                                                                                                                                                                                                                                                                                    | gap                          |
+
+### Personal-use decisions (these feed the entitlement registry in the FFB-092 implementation)
+
+| Row | Source                                                  | Personal decision                             | Permitted operations                                                                                                           | Not permitted                                                                                                                     |
+| --- | ------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Binance Vision CSVs (spot and USDⓈ-M klines, aggTrades) | **approved_personal** (published terms)       | ingest local files, store locally, process, derive, backtest, replay, personal display; attribution to Binance Vision required | commercial use; live trading signals or automated orders; distribution of derived work except under CC BY-NC-SA; customer display |
+| P2  | OKX public REST/WS                                      | **approved_personal**, restricted             | own non-commercial research at reasonable rates                                                                                | any third-party display; analytics product; AI-model training; high-volume collection                                             |
+| P3  | Market History (standard licence)                       | **pending_review**                            | will cover internal storage, backtesting and derived works once the licence text is read                                       | customer display without a display licence                                                                                        |
+| P4  | Binance public REST (`api.binance.com`)                 | **pending_review**                            | none until the Binance Terms of Use are read                                                                                   | —                                                                                                                                 |
+| P5  | Yahoo `query1.finance.yahoo.com`                        | **restricted** (personal use not permitted)   | none                                                                                                                           | every automated collection; replacement required                                                                                  |
+| P6  | Tardis (subscription)                                   | approved_personal, once subscribed (not held) | internal research and backtesting                                                                                              | any product that gives others access                                                                                              |
+| P0  | Synthetic fixtures generated in-repo                    | **synthetic_only**                            | everything inside the project's tests and development                                                                          | presenting synthetic output as market data                                                                                        |
+
+Commercial decisions are unchanged: **no row is approved_commercial.** OKX (D4) is now confirmed **Restricted** from first-hand text. Tardis (T1) is confirmed to exclude customer backtesting on standard terms. Yahoo is added as **Rejected** for both tracks.
+
+### Effect on the existing `market-data` function (R-16)
+
+- **Yahoo path:** prohibited even for personal use. It needs to be replaced. See `market-data-exposure.md`.
+- **Binance REST path:** pending_review for personal use, and not approved commercially.
+- **Personal alternative for crypto:** P1 (Binance Vision files), implemented as a local, user-supplied file import on the FFB-092 implementation branch (Draft; see its PR).

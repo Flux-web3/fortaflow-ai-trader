@@ -1,8 +1,104 @@
-# Written-confirmation requests (prepared; **not sent**: sending them is an owner action)
+# Provider written-confirmation requests: tracker and templates
+
+## Status ledger (verified 22 Nov 2026 against the owner's Gmail Sent, Drafts and Inbox)
+
+**Superseded statement.** An earlier version of this file said the templates were "prepared, **not sent**". That was true of this repository only. Gmail shows that, on 22 Nov 2026, most enquiries were sent from the owner's account: some in this session and the rest in another session. Some went by email and some by provider web forms. The ledger below is the verified state.
+
+**What each status means.**
+
+- **Sent:** a message exists in Gmail Sent.
+- **Submitted:** an official form was used, and a provider acknowledgement exists in the Inbox.
+- **Draft only:** the text exists only as a Gmail draft labelled `FORM TEMPLATE ONLY`, with no submission evidence.
+
+Message ids are Gmail ids. No reply is an approval: every reply below is a provider statement, not a contract.
+
+| Provider                     | Status                                | Evidence                                                                                                                             | Recipient / route                                                                                                 | Reply                                                                                                                                                                                       | Next action                                                                                                           |
+| ---------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Kaiko                        | Confirmed sent (this session)         | Sent `1a20259c5a32c6af`                                                                                                              | sales@kaiko.com (Kaiko press release)                                                                             | none                                                                                                                                                                                        | Wait; follow up once on or after 29 Nov in the same thread.                                                           |
+| Bybit                        | Confirmed sent (this session)         | Sent `1a20259e4ee82fc6`                                                                                                              | api_services@bybit.com (Bybit press release; general API address, asked to forward)                               | none                                                                                                                                                                                        | Wait; no separate referral yet (the message already asks for forwarding).                                             |
+| OKX                          | Confirmed sent (this session)         | Sent `1a2029648c600787`; no bounce found                                                                                             | institutional@okx.com. Source: a Standard Chartered release, a third party; OKX's own site publishes only a form. | none                                                                                                                                                                                        | Owner submits the same text through the OKX Institutional form as a fallback (see access resolution below).           |
+| Binance                      | Confirmed sent (another session)      | Sent thread `1a20272d4c3ff2f4`; record draft "OBSOLETE — … sent to vip@binance.com"                                                  | vip@binance.com (VIP & Institutional; the route was not re-verified in this session)                              | none                                                                                                                                                                                        | Wait.                                                                                                                 |
+| CoinAPI                      | Confirmed submitted (another session) | Draft record "SUBMITTED — CoinAPI licensing form…". The page showed "Success! Check your email!". Acknowledgement `1a20266236f98112` | Official contact form (coinapi.io/contact-us)                                                                     | CoinAPI Team: reviewing with the sales/licensing team                                                                                                                                       | Wait.                                                                                                                 |
+| Tardis.dev                   | **Draft only**                        | Draft `r-8109978739917975798` (`FORM TEMPLATE ONLY`); no receipt                                                                     | Contact link on the official FAQ (tardis.dev/#contact)                                                            | —                                                                                                                                                                                           | Owner submits the draft; a commercial licence is likely needed for customer backtesting (FAQ, read first-hand).       |
+| Market History               | Confirmed sent ×2 (another session)   | partners@ `1a2026125a90fb38`; support@ `1a2026ef737feb2d`                                                                            | partners@getmarkethistory.com, support@getmarkethistory.com                                                       | Two substantive replies (08:40, 09:07): the standard licence covers internal storage, processing and backtesting; showing data to users needs a display licence; a quote needs four answers | Reply **once**, in the 09:07 thread, with the four quote inputs (owner decision); do not send a third enquiry.        |
+| Twelve Data                  | Confirmed sent (another session)      | Sent `1a2026131ea37958`; reply `1a20282d528a1cf9`                                                                                    | sales@twelvedata.com                                                                                              | api@twelvedata.com: the Venture plan (from $149/mo) allows external display and derived data with attribution; Enterprise covers redistribution; some exchanges need direct licences        | Get the written plan terms before relying on the statement.                                                           |
+| CME Group                    | Confirmed sent (another session)      | Thread `1a2026144ac4b351`                                                                                                            | CMEDataSales@cmegroup.com, cc CMEGroupDerivedData@cmegroup.com                                                    | Canned reply asking for registered institution details                                                                                                                                      | Defer (FX/metals are outside the crypto-first scope).                                                                 |
+| LMAX                         | Confirmed sent (another session)      | Thread `1a202614e143dbf8`                                                                                                            | marketdatasales@lmax.com                                                                                          | none                                                                                                                                                                                        | Wait / defer.                                                                                                         |
+| LBMA                         | Confirmed sent (another session)      | Thread `1a2026155ed6ce96`                                                                                                            | ask@lbma.org.uk                                                                                                   | none                                                                                                                                                                                        | Wait / defer.                                                                                                         |
+| ICE Benchmark Administration | Confirmed sent (another session)      | Thread `1a2026164d388b8f`                                                                                                            | iba-licensing@ice.com                                                                                             | none                                                                                                                                                                                        | Wait / defer.                                                                                                         |
+| Tickmill                     | Confirmed sent (another session)      | Thread `1a202615cf40b821`; ticket receipt `51742116690`                                                                              | support@tickmill.com (broker support desk: the broker side of the MT5 question)                                   | Ticket acknowledgement only                                                                                                                                                                 | Wait. An unrelated earlier ticket `50956264031` (HFT EA approval) is not FortaFlow correspondence.                    |
+| NewsAPI.ai (Event Registry)  | Confirmed sent (another session)      | Thread `1a202613a044f6a0`                                                                                                            | yash@eventregistry.org (a named individual; route not re-verified)                                                | none                                                                                                                                                                                        | Wait / defer (news is not part of SPR-20).                                                                            |
+| Trading Economics            | Confirmed submitted (another session) | Form acknowledgement `1a20284be3cf63fb`                                                                                              | Official contact form (category "API")                                                                            | Auto-acknowledgement only                                                                                                                                                                   | Wait / defer. The template draft is now obsolete.                                                                     |
+| LSEG                         | Confirmed submitted (another session) | Case `16610749`: acknowledgements `1a202937db1937b5`, `1a2028aa6fc58699`                                                             | LSEG support case; product field "Events Calendar delivered via API"                                              | Support acknowledgement only                                                                                                                                                                | If the case stays with support, ask the case owner to refer it to Sales; do not open a new case. Defer (news/events). |
+| Yahoo Finance                | **Draft only**                        | Draft `r4184823331356587710` (`FORM TEMPLATE ONLY`)                                                                                  | No licensing contact exists (see access resolution)                                                               | —                                                                                                                                                                                           | Recommendation: **replace and exclude**; sending is optional.                                                         |
+| MetaQuotes                   | **Draft only**                        | Draft `r801829753921255634` (`FORM TEMPLATE ONLY`)                                                                                   | mql5.com/en/contact (form; unreachable from this session and reported inaccessible by the owner)                  | —                                                                                                                                                                                           | Owner uses the fallback route below.                                                                                  |
+
+**Duplicates.** Market History received two near-identical enquiries, to partners@ and support@. Both were answered. Kaiko, Bybit and OKX each have a template draft as well as the sent message. The Kaiko and Bybit drafts are already marked OBSOLETE. The OKX draft is still a `FORM TEMPLATE ONLY` draft and has not been submitted. None of these should be re-sent.
+
+## Access resolution: OKX, Yahoo Finance, MetaQuotes (22 Nov 2026)
+
+Every route listed was checked on a provider-owned page in this session unless marked otherwise.
+
+### OKX
+
+- **Rights position (first-hand, OKX API Agreement §9.3–9.4):**
+  - Market data may be used "solely for your own personal, non-commercial trading and account management purposes".
+  - Displaying or redistributing it to any third party needs OKX's prior written consent.
+  - Building an analytics or data product needs that consent as well.
+  - Commercial or institutional use "must obtain a separate data licensing agreement".
+  - Public endpoints are subject to the same restrictions.
+  - **Personal use within those limits is permitted by the published terms. Commercial use is not.**
+- **Verified routes (okx.com):**
+  1. The Institutional page contact form ("Connect with our team"; okx.com/en-us/institutional).
+  2. Contact us (okx.com/en-us/contact-us): "Chat with us", "My tickets" in the support centre, and a US toll-free voicemail (1-888-201-8380, answered by email).
+- **Unverified route:** institutional@okx.com, already used. OKX publishes no licensing email on its own pages.
+- **Confidence:** medium for the form, low for the email address.
+- **Prerequisites:** the form asks for name, company, email, country, preferred contact method and business needs.
+- **Recommendation:**
+  - Commercial: **defer, and exclude OKX from the initial commercial venue scope**. Binance and Bybit, through a licensed vendor, cover the minimum two venues.
+  - Personal: **pursue** under the published personal-use terms (entitlement `approved_personal`, restricted).
+
+### Yahoo Finance
+
+- **Endpoint in use:** `query1.finance.yahoo.com/v8/finance/chart`. The repository code itself calls it "public but undocumented". It is not a documented Yahoo API, and there is no Yahoo Finance data API product.
+- **Terms (first-hand, Yahoo Terms of Service):**
+  - Users may not "access or collect data … from our Services using any automated means … for any purpose without our express, prior permission".
+  - Data may not be used "to create any database, archive … data feed".
+- **Other terms (first-hand):**
+  - Yahoo Developer API Terms: no deriving income without prior express written permission.
+  - Yahoo Finance help (SLN2310): "You must not redistribute information displayed on or provided by Yahoo Finance". The data comes from third-party licensors (e.g. LSEG), and those licensors prohibit caching.
+- **Licensing route:** none published for market data. The only official permission channel is the Yahoo Permissions online form (legal.yahoo.com/us/en/yahoo/permissions/requests), which covers brand features and content.
+- **Confidence:** high that no commercial route exists. A request through that form would very likely be declined.
+- **Recommendation:** **replace and exclude, for personal use as well.** The automated-collection prohibition applies "for any purpose".
+- **Replacement candidates (provider statements; written terms to obtain):**
+  - Market History `fx/global`, `fx/history`, `commodities/global` and `indices/global`, under its standard licence for internal research and backtesting, plus a display licence for customers.
+  - Twelve Data Venture for customer display.
+
+### MetaQuotes
+
+- **What is verified:**
+  - The `MetaTrader5` Python package is published on PyPI by MetaQuotes Ltd under the **MIT licence**. The package code may be used and redistributed under MIT.
+  - MetaQuotes' contact page lists only regional office postal addresses (Cyprus, Pakistan, Mexico, Turkey, Malaysia, Bahamas) and "MetaTrader 5 for Brokers". It publishes no email.
+  - The site states that MetaQuotes is a software company and does not provide brokerage services.
+- **Not verified:** the MT5 terminal EULA text. Only search snippets were available, so its terms on terminal automation, account access and redistribution are unconfirmed.
+- **Who must approve:**
+  - Commercial distribution of a connector needs MetaQuotes' answer on the terminal EULA and trademark use. Its trademark guidelines restrict "official"/"certified" and product-name use.
+  - The broker's answer is needed for account access. Tickmill ticket `51742116690` is open.
+  - So the approval comes from **both**.
+- **Routes:**
+  1. Primary: the mql5.com/en/contact form. It was unreachable from this session and is reported inaccessible by the owner.
+  2. Fallback: a letter to the Cyprus office (35 Dodekanisou str, Germasogeia, 4043 Limassol, Cyprus), verified on metaquotes.net.
+  3. Broker route: the open Tickmill ticket.
+- **Confidence:** low for the online channel, high for the postal address.
+- **Recommendation:**
+  - Personal: **pursue**. This means your own terminal, your own account and the read-only `mt5_readonly` connector. The connector has no order-write path (R-64 test).
+  - Commercial distribution: **defer** until MetaQuotes and the broker answer in writing.
+
+## Templates (original question set, kept for reference)
 
 Each request asks for a written answer per row of `spr20-provider-rights-matrix.md`. Do not include customer data or credentials.
 
-## Common questions (all providers)
+### Common questions (all providers)
 
 For each venue (Binance, Bybit, OKX) × product (Spot, USDⓈ-M/linear perpetual) × dataset (tick trades, aggregate trades, OHLCV, L2 snapshot+delta, funding, open interest, mark/index, liquidations) × channel:
 
@@ -16,7 +112,7 @@ For each venue (Binance, Bybit, OKX) × product (Spot, USDⓈ-M/linear perpetual
 8. Is the upstream venue's licence included for **this exact venue and product**, not only at exchange-group level?
 9. What is the price at roughly 200 instruments across 2–3 venues, at 1m/5m research resolution with 7-day rolling baselines?
 
-## Provider-specific
+### Provider-specific
 
 - **Kaiko:**
   - Confirm that Kaiko Stream gRPC fields carry trade IDs, aggressor side and L2 sequence for each venue/product, and describe the replay/backfill and reconnect semantics.

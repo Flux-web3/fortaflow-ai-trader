@@ -1,6 +1,6 @@
-# SPR-20 / FFB-092 — VIE canonical instrument, event and adapter contract (proposal v0)
+# SPR-20 / FFB-092 — VIE canonical instrument, event and adapter contract (proposal v1)
 
-Status (22 Nov 2026): **proposal for review; not implemented.** It's blocked by the Phase 0 gate (see `spr20-provider-rights-matrix.md`). No VIE code, migration, function or provider activation exists or is claimed. When Phase 0 passes, this becomes `src/lib/vie/contracts/v1` with the tests in §7.
+Status (22 Nov 2026, v1): **reviewed proposal.** v0 was reviewed on 22 Nov, and §9 lists the defects found and the corrections adopted. Under the owner's individual-first directive of 22 Nov, v1 is implemented as **synthetic- and personal-only code** on a separate Draft branch (`src/lib/vie/`). That code is not merged or deployed. Phase 0 has **not** passed, so nothing here reaches Staging or Production, and commercial activation stays blocked.
 
 ## 1. Relationship to existing code (reuse, no second system)
 
@@ -9,7 +9,7 @@ Status (22 Nov 2026): **proposal for review; not implemented.** It's blocked by 
 | `src/lib/marketData/types.ts` `Candle` = `[openTime, o, h, l, c, volume]`; `supabase/functions/market-data` (Binance klines, Yahoo) | historical-bars POC for backtests; `volume` is **base-asset** volume; quote volume and taker-buy fields are discarded | **unchanged.** FFB-092 forbids changing it without an impact assessment. VIE gets its own versioned contract module. A future adapter may map klines into the VIE contract, never the reverse. |
 | `market-data/symbols.ts` `resolveSymbol` / `ProviderId`                                                                             | backtest symbol resolution (`binance`, `yahoo`)                                                                       | not reused for VIE identity: it's instrument-string based and venue-implicit. VIE identity is venue-qualified (§2).                                                                            |
 | TypeScript Quant Engine (`src/lib/backtest`)                                                                                        | sole numerical authority                                                                                              | turnover, baselines and statistics stay in TypeScript; no new engine, no AI arithmetic                                                                                                         |
-| Zod (project standard)                                                                                                              | runtime validation                                                                                                    | contracts ship as Zod schemas plus inferred types                                                                                                                                              |
+| Zod (project standard)                                                                                                              | runtime validation                                                                                                    | v1: the bulk-ingestion hot path (100k+ CSV rows) uses hand-written validators returning typed results; Zod is kept for request boundaries. Rationale in §9.                                    |
 
 No new infrastructure (database, queue, Redis or worker) is part of SPR-20.
 
@@ -68,7 +68,7 @@ type DataQuality =
   | "unlicensed";
 
 interface Provenance {
-  provider: "kaiko" | "coinapi" | "tardis" | "venue_direct";
+  provider: string; // v1: a registered provider id (e.g. "binance_vision", "synthetic"), not a closed vendor enum
   venue: VenueId;
   channel: string; // e.g. "kaiko-stream:trades:v2"
   sourceSchemaVersion: string;
@@ -98,7 +98,9 @@ interface TradeEvent extends EventBase {
 interface CandleEvent extends EventBase {
   kind: "candle";
   intervalMs: number;
-  openTimeMs: number;
+  openTimeMs: number; // v1: sourceTimeMs = openTimeMs + intervalMs (the instant the bar is final)
+  final: boolean; // v1: an unfinished bar never enters a backtest
+  volumeSemantics: "traded" | "quoted_size" | "none"; // v1: FX "volume" is not traded volume
   open: Decimal;
   high: Decimal;
   low: Decimal;
@@ -142,32 +144,65 @@ interface PerpObservation extends EventBase {
 - **Order book:** state is valid only after a snapshot. A delta with a sequence gap, a missing delta or an invalid snapshot puts the book in `sequence_gap`/`desynchronised`. Book features are unavailable until a correct resync.
 - **No substitution:** a feature records the instrument, the field and the entitlement it was computed from. A source switch creates a new provenance, so an existing feature series never silently changes meaning.
 
-## 5. Entitlement gate (enforceable, not documentation)
+## 5. Entitlement gate (v1: personal, commercial and synthetic tracks)
 
 ```ts
+type EntitlementStatus =
+  | "approved_personal"
+  | "approved_commercial"
+  | "restricted"
+  | "pending_review"
+  | "revoked"
+  | "expired"
+  | "synthetic_only";
+type Profile = "personal" | "commercial" | "development";
+type Operation =
+  | "ingest"
+  | "process"
+  | "store"
+  | "replay"
+  | "derive"
+  | "backtest"
+  | "alert"
+  | "display_personal"
+  | "display_customer"
+  | "export"
+  | "redistribute"
+  | "ai_process";
 interface Entitlement {
   id: string;
-  provider: Provenance["provider"];
-  venue: VenueId;
-  productType: ProductType;
+  provider: string;
+  venues: VenueId[] | "any";
+  productTypes: ProductType[] | "any";
   datasets: string[];
   channels: string[];
-  territories: string[];
-  purposes: Array<"ingest" | "store" | "derive" | "display" | "alert" | "replay" | "export">;
+  scope: { kind: "user"; userId: string } | { kind: "tenant_all" } | { kind: "project" };
+  profiles: Profile[];
+  environments: Array<"local" | "staging" | "production">;
+  operations: Operation[];
+  territories: string[] | "any";
   retentionDays: number | null;
+  attribution: string | null;
   effectiveFrom: string;
   expiresAt: string | null;
-  evidenceRef: string; // the written confirmation; required
-  decision: "approved" | "restricted" | "awaiting" | "rejected" | "unsupported";
+  evidence: {
+    kind: "contract" | "published_terms" | "provider_statement" | "search_snippet" | "internal";
+    ref: string;
+    checkedAt: string;
+  };
+  status: EntitlementStatus;
 }
-function authorise(
-  e: Entitlement | undefined,
-  purpose,
-  at: Date,
-): { ok: true } | { ok: false; reason: "unlicensed" | "expired" | "purpose_not_granted" };
+function authorise(registry, request): Decision; // Decision carries allow/deny, reason, matched id, evidence: an audit record
 ```
 
-Every ingestion, persistence, derivation, display, alert, replay and export path calls `authorise`. Anything other than `decision: "approved"` within its dates and for that purpose fails closed, and the event or output is marked `unlicensed`. The registry starts **empty**, matching the matrix: no row is approved.
+Rules:
+
+- **Deny by default.**
+- `approved_commercial` requires `evidence.kind === "contract"`. The registry refuses to load anything else.
+- `approved_personal` requires `contract`, `published_terms` or `provider_statement` evidence, never a snippet. It authorises only `profile: "personal"` with a `user` scope that matches the requester, and never `display_customer`, `redistribute` or the commercial profile.
+- `synthetic_only` authorises only provider `synthetic`, in any profile, and its output is labelled synthetic.
+- `restricted`, `pending_review`, `revoked` and `expired` (or past `expiresAt`) deny.
+- The default registry has **no `approved_commercial` row**.
 
 ## 6. Adapter conformance contract
 
@@ -180,30 +215,44 @@ An adapter exports:
 
 A shared conformance suite runs against every adapter with its golden fixtures. **A mock-provider test is not real adapter conformance.** Real conformance additionally records the actual endpoint/channel, schema, geography, date, rate conditions and the written permission relied on.
 
-## 7. Conformance test inventory (to implement when unblocked)
+## 7. Conformance test inventory (v1; implemented on the FFB-092 branch)
 
-| #   | Test                                     | Expected                                         |
-| --- | ---------------------------------------- | ------------------------------------------------ |
-| 1   | Same ticker on Binance and Bybit         | two distinct `id`s                               |
-| 2   | Spot vs perpetual, same venue and ticker | distinct; never merged                           |
-| 3   | Linear vs inverse                        | inverse is `unsupported`; turnover throws        |
-| 4   | Base, quote and settlement               | asserted per product                             |
-| 5   | Multiplier and quantity unit             | missing multiplier on a perpetual is rejected    |
-| 6   | Precision                                | string decimals round-trip exactly               |
-| 7   | Missing vs measured zero                 | `null` + `missing` ≠ `0` + `measured_zero`       |
-| 8   | Event vs receive time                    | both retained, independently                     |
-| 9   | Duplicate / out-of-order                 | flagged `duplicated` / `out_of_order`            |
-| 10  | Missing or malformed aggressor field     | `unknown`; flow features unavailable             |
-| 11  | Unknown symbol                           | `UnknownSymbol`, no guess                        |
-| 12  | Unapproved or expired entitlement        | `authorise` denies; output `unlicensed`          |
-| 13  | Provider restriction enforced            | purpose-level denial (e.g. `export` not granted) |
-| 14  | Source switch                            | new provenance; existing series unchanged        |
-| 15  | Inverse turnover                         | explicit rejection                               |
+v0 tests 1–15 are kept. v0 #3 and #15 overlapped: #3 now covers the parse decision (inverse parses but is `unsupported`), and #15 covers the turnover error. Additions:
 
-Fixtures are **synthetic** until a licence permits storing provider data for testing.
+| #   | Test                                                                                                            |
+| --- | --------------------------------------------------------------------------------------------------------------- |
+| 16  | Personal entitlement never satisfies the commercial profile or `display_customer`                               |
+| 17  | `approved_commercial` without contract evidence is refused at registry load                                     |
+| 18  | Synthetic entitlement authorises only synthetic data                                                            |
+| 19  | Binance aggTrade `m=true` ⇒ `sell`, `m=false` ⇒ `buy`, garbage ⇒ `unknown` (fixture from the official doc row)  |
+| 20  | Binance Vision spot µs timestamps (from 2025) and ms timestamps both normalise to ms                            |
+| 21  | COIN-M kline column 7 is **not** read as quote volume (product-scoped mapping)                                  |
+| 22  | Candle OHLC invariants (high ≥ max(open, close), low ≤ min(open, close), positive prices) → `invalid`           |
+| 23  | Order book: delta before snapshot / sequence gap ⇒ `desynchronised`; resync restores                            |
+| 24  | Gap detection marks missing bars without fabricating them                                                       |
+| 25  | Engine bridge: an unlicensed or non-final candle never reaches `runBacktest`; a licensed series runs end to end |
 
-## 8. Entry conditions for implementation
+## 8. Entry conditions (v1)
 
-1. Phase 0 passed: Staging security and acceptance gates evidenced.
-2. This proposal has been reviewed and the changes accepted.
-3. Real-adapter conformance needs at least one approved entitlement. Synthetic fixtures and contract code (items 1–15) may proceed as soon as condition 1 holds.
+| Condition                                                       | State 22 Nov 2026                                                                                                        |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Synthetic contracts, entitlement code, conformance tests        | **Allowed** by the owner's individual-first directive (22 Nov). Draft branch only; no deploy.                            |
+| Personal-use local adapter (user-supplied Binance Vision files) | **Allowed.** Entitlement P1 rests on published terms read first-hand.                                                    |
+| Phase 0 (Staging security and acceptance)                       | **Not passed.** It still blocks any Staging or Production use of VIE code.                                               |
+| Real-adapter conformance against a live provider                | Needs an appropriately scoped written entitlement: `approved_personal` for personal use, `approved_commercial` for SaaS. |
+| Commercial profile / SPR-21                                     | **Blocked:** no `approved_commercial` row, and Phase 0 unpassed.                                                         |
+
+## 9. Review of v0 (22 Nov 2026): defects found and corrections adopted
+
+| #   | v0 defect / ambiguity                                                                                                                            | v1 correction                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| R1  | The single `decision: "approved"` conflated personal and commercial rights, and had no user/tenant scope, environment or AI-processing purpose   | §5 status set, profiles, scope, environments, operations (incl. `ai_process`, `display_customer`, `redistribute`) |
+| R2  | `Provenance.provider` was a closed vendor enum, so a vendor leaked into the core contract                                                        | A registered provider id string                                                                                   |
+| R3  | Which instant `sourceTimeMs` means for a candle was undefined                                                                                    | `sourceTimeMs = openTimeMs + intervalMs`; plus a `final` flag                                                     |
+| R4  | No volume semantics: FX "volume" is quoted size or absent, not traded volume                                                                     | `volumeSemantics`                                                                                                 |
+| R5  | Binance mapping lacked host/product scope. The kline layout is per endpoint (`api/v3`, `fapi/v1`, `dapi/v1`), and COIN-M column 7 is base volume | Mappings are keyed by product; test 21                                                                            |
+| R6  | Binance Vision spot CSVs use µs timestamps from 2025-01-01 (official README); v0 assumed ms                                                      | Unit normalisation; test 20                                                                                       |
+| R7  | Tests #3 and #15 duplicated each other; no test for personal ≠ commercial, OHLC invariants, book resync or the engine bridge                     | §7 split, plus tests 16–25                                                                                        |
+| R8  | Zod per row is too slow for bulk CSV ingestion                                                                                                   | Hand-written validators on the hot path; Zod at request boundaries                                                |
+
+Checked and correct in v0: Binance spot kline columns [5] base, [7] quote, [9]/[10] taker-buy base/quote; aggTrade `m` = "was the buyer the maker" ⇒ seller-initiated. These were verified against developers.binance.com and the binance-public-data README on 22 Nov. A technically correct mapping is **not** evidence of commercial rights.
