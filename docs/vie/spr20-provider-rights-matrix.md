@@ -1,8 +1,8 @@
 # SPR-20 / FFB-091 — VIE provider, venue and data-rights matrix
 
-Status (22 Nov 2026; second review below): **no source is approved for commercial use.** Two personal-use rows are approved on published terms (P1, P2); see the second review. This document is due diligence and a decision record, not legal advice and not a licence. Every row stays blocked for customer-facing use until a **written, provider-specific** confirmation covering that exact row is attached.
+Status (22 Nov 2026; second review below): **no source is approved for commercial use.** One personal-use row is approved on published terms (P1). OKX (P2) and Tardis (P6) remain pending; see the second review. This document is due diligence and a decision record, not legal advice and not a licence. Every row stays blocked for customer-facing use until a **written, provider-specific** confirmation covering that exact row is attached.
 
-**Phase 0 gate:** not passed. Staging is at migration 0019 with no Edge Functions, and no hosted security acceptance exists (read on 22 Nov). Per the SPR-20 rules, VIE implementation and provider activation are **blocked**. This matrix and the companion contract proposal are the permitted non-invasive work.
+**Phase 0 gate:** not passed. Staging is at migration 0019 with no Edge Functions, and hosted security acceptance is incomplete. Hosted Staging/Production deployment and activation remain **blocked**. Under the owner’s individual-first directive, local synthetic engineering and source-specific permitted personal-use work may proceed without waiting for commercial approval; that does not authorise hosted deployment or unverified sources.
 
 ## Decision vocabulary
 
@@ -78,8 +78,8 @@ The `market-data` Edge Function already powers customer backtests from `api.bina
 
 `provider-rights-requests.md` holds the verified send/submit ledger. As of 22 Nov 2026:
 
-- 14 providers have a confirmed sent or submitted enquiry.
-- 4 have drafts only: Tardis, Yahoo, MetaQuotes, and a not-submitted OKX form template.
+- 14 distinct market-data/news providers have a confirmed sent or submitted enquiry. There is also one separate Tickmill broker-support ticket.
+- 4 unsent routes remain as drafts: Tardis, Yahoo, MetaQuotes and the OKX institutional-form fallback. The OKX email enquiry was already sent. Gmail contains 8 saved draft objects; 4 are retained templates/status records for submitted or sent requests, not additional unsent enquiries.
 
 The earlier "prepared, not sent" statement is superseded. No reply received is a written licence.
 
@@ -113,15 +113,15 @@ These pages were read in full in this session, unless marked otherwise:
 
 | Row | Source                                                  | Personal decision                             | Permitted operations                                                                                                           | Not permitted                                                                                                                     |
 | --- | ------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| P1  | Binance Vision CSVs (spot and USDⓈ-M klines, aggTrades) | **approved_personal** (published terms)       | ingest local files, store locally, process, derive, backtest, replay, personal display; attribution to Binance Vision required | commercial use; live trading signals or automated orders; distribution of derived work except under CC BY-NC-SA; customer display |
-| P2  | OKX public REST/WS                                      | **approved_personal**, restricted             | own non-commercial research at reasonable rates                                                                                | any third-party display; analytics product; AI-model training; high-volume collection                                             |
-| P3  | Market History (standard licence)                       | **pending_review**                            | will cover internal storage, backtesting and derived works once the licence text is read                                       | customer display without a display licence                                                                                        |
+| P1  | Binance Vision Spot klines                              | **approved_personal** (published terms)       | local file ingest, process, derive, backtest and personal display; attribution required                                       | commercial use; live trading signals or automated orders; customer display; redistribution except under CC BY-NC-SA               |
+| P2  | OKX public REST/WS                                      | **pending_review**                            | none until written clarification that FortaFlow's private local analytics use is permitted                                     | any third-party display; use to build/operate a competing analytics platform unless OKX confirms otherwise; AI-model training     |
+| P3  | Market History (standard licence)                       | **pending_review**                            | internal storage, backtesting and derived works only after the full Data License is read                                       | customer display without a display licence                                                                                        |
 | P4  | Binance public REST (`api.binance.com`)                 | **pending_review**                            | none until the Binance Terms of Use are read                                                                                   | —                                                                                                                                 |
 | P5  | Yahoo `query1.finance.yahoo.com`                        | **restricted** (personal use not permitted)   | none                                                                                                                           | every automated collection; replacement required                                                                                  |
-| P6  | Tardis (subscription)                                   | approved_personal, once subscribed (not held) | internal research and backtesting                                                                                              | any product that gives others access                                                                                              |
+| P6  | Tardis (subscription)                                   | **pending_review** (no subscription; full terms unread) | none until subscription and full terms are verified                                                                    | any product that gives others access                                                                                              |
 | P0  | Synthetic fixtures generated in-repo                    | **synthetic_only**                            | everything inside the project's tests and development                                                                          | presenting synthetic output as market data                                                                                        |
 
-Commercial decisions are unchanged: **no row is approved_commercial.** OKX (D4) is now confirmed **Restricted** from first-hand text. Tardis (T1) is confirmed to exclude customer backtesting on standard terms. Yahoo is added as **Rejected** for both tracks.
+Commercial decisions are unchanged: **no row is approved_commercial.** OKX (D4) is **Restricted** for commercial use. Its personal clause does not clear FortaFlow integration because §9.4(b) also restricts building/operating a competing analytics platform; P2 remains pending written clarification. Tardis (P6) remains pending because no subscription is held and the full current terms were not read. Yahoo is **Restricted** for both tracks because automated collection is prohibited without express permission.
 
 ### Effect on the existing `market-data` function (R-16)
 
