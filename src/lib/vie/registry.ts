@@ -132,10 +132,6 @@ export function personalEntitlements({ ownerUserId }: OwnerOptions): Entitlement
       },
       status: "approved_personal",
       restrictions: [
-        "Personal, local, non-commercial internal research and historical backtesting only.",
-        "No raw-data redistribution, resale, customer display, multi-user access or serving bars/charts to product users; separate written display agreement required.",
-        "Derived works must not reconstruct raw data in bulk; no commercial use, live execution or signal distribution.",
-      ],      restrictions: [
         "Personal, local, non-commercial research and historical backtesting of Binance Spot bars listed in the crypto/spot coverage dataset only.",
         "No raw-data redistribution, resale, customer display, multi-user access or serving bars/charts to product users; separate written display agreement required.",
         "Derived works must not reconstruct raw data in bulk; no commercial use, live execution or signal distribution.",
@@ -161,10 +157,6 @@ export function personalEntitlements({ ownerUserId }: OwnerOptions): Entitlement
       },
       status: "approved_personal",
       restrictions: [
-        "Personal, local, non-commercial internal research and historical backtesting only.",
-        "No raw-data redistribution, resale, customer display, multi-user access or serving bars/charts to product users; separate written display agreement required.",
-        "Derived works must not reconstruct raw data in bulk; no commercial use, live execution or signal distribution.",
-      ],      restrictions: [
         "Personal, local, non-commercial research and historical backtesting of Binance USD-margined perpetual bars in crypto/perps only.",
         "No dated quarterly contracts, funding, mark/index, open-interest or book-depth data under this row; those are separate datasets and require separate event/entitlement qualification.",
         "No raw-data redistribution, resale, customer display, multi-user access or serving bars/charts to product users; separate written display agreement required.",
@@ -191,10 +183,6 @@ export function personalEntitlements({ ownerUserId }: OwnerOptions): Entitlement
       },
       status: "approved_personal",
       restrictions: [
-        "Personal, local, non-commercial internal research and historical backtesting only.",
-        "No raw-data redistribution, resale, customer display, multi-user access or serving bars/charts to product users; separate written display agreement required.",
-        "Derived works must not reconstruct raw data in bulk; no commercial use, live execution or signal distribution.",
-      ],      restrictions: [
         "Personal, local, non-commercial research and historical backtesting of Bybit USD-margined perpetual bars in crypto/perps only.",
         "No funding, mark/index, open-interest or book-depth data under this row; those are separate datasets and require separate event/entitlement qualification.",
         "No raw-data redistribution, resale, customer display, multi-user access or serving bars/charts to product users; separate written display agreement required.",
