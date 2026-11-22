@@ -99,6 +99,13 @@ describe("personal track (P1 Binance Vision, published terms)", () => {
     expect(d.reason).toBe("status_denies");
     expect(d.status).toBe("pending_review");
   });
+
+  test("Tardis remains pending until subscription and full terms are verified", () => {
+    const d = registry.authorise(req({ provider: "tardis" }));
+    expect(d.allowed).toBe(false);
+    expect(d.reason).toBe("status_denies");
+    expect(d.status).toBe("pending_review");
+  });
 });
 
 describe("statuses that deny", () => {
