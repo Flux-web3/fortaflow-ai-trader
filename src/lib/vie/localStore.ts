@@ -75,6 +75,9 @@ function validateRecord(record: LocalSeriesRecord): void {
   if (record.sourceKind === "user_supplied" && (!record.attestation || !record.fileSha256)) {
     throw new LocalStoreError("User-supplied series requires its attestation and exact file hash");
   }
+  if (record.sourceKind === "user_supplied" && record.attestation?.userId !== record.ownerUserId) {
+    throw new LocalStoreError("User-supplied series attestation must match its local owner namespace");
+  }
 }
 
 export interface LocalSeriesStore {
