@@ -93,11 +93,11 @@ describe("personal track (P1 Binance Vision, published terms)", () => {
     expect(channelScoped.authorise(req({ channel: undefined })).reason).toBe("no_entitlement");
   });
 
-  test("OKX remains pending until §9.4(b) platform-use ambiguity is clarified", () => {
+  test("OKX is restricted for FortaFlow by §9.4(b) even on public endpoints", () => {
     const d = registry.authorise(req({ provider: "okx_public", venue: "okx" }));
     expect(d.allowed).toBe(false);
     expect(d.reason).toBe("status_denies");
-    expect(d.status).toBe("pending_review");
+    expect(d.status).toBe("restricted");
   });
 
   test("Tardis remains pending until subscription and full terms are verified", () => {
