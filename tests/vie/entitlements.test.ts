@@ -106,14 +106,87 @@ describe("personal track (P1 Binance Vision, published terms)", () => {
     expect(d.reason).toBe("status_denies");
     expect(d.status).toBe("pending_review");
   });
+  test("Market History permits only the three qualified VIE historical-bar scopes", () => {
+    const cases = [
+      {
+        venue: "binance",
+        productType: "spot",
+        channel: "market-history:crypto/spot:binance:bars",
+        entitlementId: "P3A-market-history-binance-spot",
+      },
+      {
+        venue: "binance",
+        productType: "linear_perpetual",
+        channel: "market-history:crypto/perps:binance:bars",
+        entitlementId: "P3B-market-history-binance-linear",
+      },
+      {
+        venue: "bybit",
+        productType: "linear_perpetual",
+        channel: "market-history:crypto/perps:bybit:bars",
+        entitlementId: "P3C-market-history-bybit-linear",
+      },
+    ] as const;
+    for (const item of cases) {
+      const decision = registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "klines",
+          venue: item.venue,
+          productType: item.productType,
+          channel: item.channel,
+        }),
+      );
+      expect(decision.allowed).toBe(true);
+      expect(decision.entitlementId).toBe(item.entitlementId);
+    }
+
+    expect(
+      registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "klines",
+          venue: "okx",
+          channel: "market-history:crypto/spot:binance:bars",
+        }),
+      ).allowed,
+    ).toBe(false);
+    expect(
+      registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "klines",
+          channel: "market-history:crypto/spot:binance:bars",
+          operation: "display_customer",
+        }),
+      ).allowed,
+    ).toBe(false);
+    expect(
+      registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "funding",
+          channel: "market-history:crypto/perps:binance:bars",
+          productType: "linear_perpetual",
+        }),
+      ).allowed,
+    ).toBe(false);
+  });
+
 });
 
 describe("statuses that deny", () => {
   test("12: unapproved (pending_review, restricted) and expired entitlements deny", () => {
     expect(registry.authorise(req({ provider: "binance_rest" })).reason).toBe("status_denies");
-    expect(registry.authorise(req({ provider: "market_history", venue: "binance" })).reason).toBe(
-      "status_denies",
-    );
+    expect(
+      registry.authorise(
+        req({
+          provider: "market_history",
+          dataset: "funding",
+          channel: "market-history:historical-bars",
+        }),
+      ).allowed,
+    ).toBe(false);
     expect(
       registry.authorise(req({ provider: "yahoo_chart", venue: undefined, productType: undefined }))
         .status,

@@ -1,22 +1,16 @@
 /**
  * The one door between VIE contract data and the existing Quant Engine (`runBacktest`).
  *
- * The engine keeps its `Candle` tuple, `[openTimeMs, o, h, l, c, volume]`, unchanged
- * (FFB-092 §1). This bridge is the only place a contract decimal becomes a float, and it
- * admits a bar only when all three hold:
- *   1. the entitlement registry allows `backtest` for every provider in the series, for
- *      this user, profile and environment (deny by default; the decision is returned);
- *   2. the bar is final and its quality is usable (`ok`); flagged bars are excluded and
- *      counted, never repaired;
- *   3. the series is one instrument at one interval.
- * Volume is passed through only when it is traded volume; otherwise it is 0, with
- * `volumeIsTraded: false` reported so a volume-reading strategy can be refused upstream.
+ * The engine keeps its `Candle` tuple unchanged. This bridge validates canonical instrument
+ * identity and provenance, authorises every provider × venue × product × channel scope, assesses
+ * source order before sorting, and admits only final bars with usable quality.
  */
 import type { Candle } from "../marketData/types";
 import { toEngineNumber } from "./decimal";
 import type { Decision, EntitlementRegistry, Environment, Profile } from "./entitlements";
 import { EntitlementDenied } from "./entitlements";
 import type { CandleEvent } from "./events";
+import { parseInstrumentId } from "./instrument";
 import { isUsable } from "./quality";
 import { assessCandleSeries } from "./series";
 
@@ -37,7 +31,6 @@ export interface BridgeResult {
   excluded: { notFinal: number; flagged: number };
   gaps: number[];
   volumeIsTraded: boolean;
-  /** Attribution lines the registry requires to accompany any display of this run. */
   attribution: string[];
 }
 
@@ -48,60 +41,92 @@ export class BridgeError extends Error {
 export function toEngineCandles(events: readonly CandleEvent[], req: BridgeRequest): BridgeResult {
   const first = events[0];
   if (!first) throw new BridgeError("no candles");
-  for (const e of events) {
-    if (e.instrumentId !== first.instrumentId || e.intervalMs !== first.intervalMs) {
+  const identity = parseInstrumentId(first.instrumentId);
+  if (!identity) throw new BridgeError("instrument identity is not canonical");
+
+  for (const event of events) {
+    if (event.instrumentId !== first.instrumentId || event.intervalMs !== first.intervalMs) {
       throw new BridgeError("a backtest series must be one instrument at one interval");
+    }
+    if (event.provenance.venue !== identity.venue) {
+      throw new BridgeError("event provenance venue does not match instrument identity");
+    }
+    if (!event.provenance.provider.trim() || !event.provenance.channel.trim()) {
+      throw new BridgeError("provider and channel provenance are required");
+    }
+    if (!event.provenance.sourceSchemaVersion.trim()) {
+      throw new BridgeError("source schema version is required");
     }
   }
 
-  const providers = [...new Set(events.map((e) => e.provenance.provider))].sort();
-  const venue = first.provenance.venue;
-  const decisions = providers.map((provider) =>
+  const scopes = new Map<string, { provider: string; channel: string }>();
+  for (const event of events) {
+    const key = JSON.stringify([
+      event.provenance.provider,
+      identity.venue,
+      identity.productType,
+      event.provenance.channel,
+    ]);
+    scopes.set(key, {
+      provider: event.provenance.provider,
+      channel: event.provenance.channel,
+    });
+  }
+
+  const decisions: Decision[] = [...scopes.values()].map(({ provider, channel }) =>
     req.registry.authorise({
       provider,
       dataset: req.dataset,
       operation: "backtest",
       profile: req.profile,
       environment: req.environment,
+      venue: identity.venue,
+      productType: identity.productType,
+      channel,
       ...(req.userId !== undefined ? { userId: req.userId } : {}),
-      ...(venue === "binance" || venue === "bybit" || venue === "okx" ? { venue } : {}),
       at: req.at,
     }),
   );
-  const denied = decisions.find((d) => !d.allowed);
+  const denied = decisions.find((decision) => !decision.allowed);
   if (denied) throw new EntitlementDenied(denied);
 
-  const report = assessCandleSeries([...events].sort((a, b) => a.openTimeMs - b.openTimeMs));
+  // Assess the original source order first. Sorting before this point would erase evidence.
+  const report = assessCandleSeries(events);
+  const orderedEvents = [...report.events].sort((a, b) => a.openTimeMs - b.openTimeMs);
   let notFinal = 0;
   let flagged = 0;
   const candles: Candle[] = [];
   let volumeIsTraded = true;
-  for (const e of report.events) {
-    if (!e.final) {
+
+  for (const event of orderedEvents) {
+    if (!event.final) {
       notFinal += 1;
       continue;
     }
-    if (!isUsable(e.quality)) {
+    if (!isUsable(event.quality)) {
       flagged += 1;
       continue;
     }
-    const traded = e.volumeSemantics === "traded" && e.baseVolume !== null;
+    const traded = event.volumeSemantics === "traded" && event.baseVolume !== null;
     if (!traded) volumeIsTraded = false;
     candles.push([
-      e.openTimeMs,
-      toEngineNumber(e.open),
-      toEngineNumber(e.high),
-      toEngineNumber(e.low),
-      toEngineNumber(e.close),
-      traded && e.baseVolume !== null ? toEngineNumber(e.baseVolume) : 0,
+      event.openTimeMs,
+      toEngineNumber(event.open),
+      toEngineNumber(event.high),
+      toEngineNumber(event.low),
+      toEngineNumber(event.close),
+      traded && event.baseVolume !== null ? toEngineNumber(event.baseVolume) : 0,
     ]);
   }
 
   const attribution = [
     ...new Set(
       decisions
-        .map((d) => req.registry.entitlements.find((x) => x.id === d.entitlementId)?.attribution)
-        .filter((a): a is string => typeof a === "string"),
+        .map((decision) =>
+          req.registry.entitlements.find((entitlement) => entitlement.id === decision.entitlementId)
+            ?.attribution,
+        )
+        .filter((value): value is string => typeof value === "string"),
     ),
   ];
 
