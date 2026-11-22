@@ -4,12 +4,11 @@ How to bring the staging Supabase project (`zmcuxkxtlnxqyigsxhdk`, "fortaflow-st
 parity with production for Edge Functions and Auth, **without copying anything from
 production**. Production is `mviixxdgkwjbkqnsozkr`; nothing in this document is run against it.
 
-Status when written (18 Nov 2026):
+Status rechecked (22 Nov 2026):
 
-- Production runs six functions: broker v8, coach v6, connector v4, integrations v6,
-  market-data v8 and chart-vision v2.
-- Staging runs none.
-- Staging database migrations are applied through 0017.
+- Production is at migration 0015 and runs six functions: broker v8, coach v6, connector v4, integrations v6, market-data v8 and chart-vision v2.
+- Staging is at migration 0019 and runs no Edge Functions.
+- Phase 0 is not complete: authenticated browser QA, Storage isolation, Auth/OTP/SMTP, CAPTCHA flow and other acceptance items remain open.
 
 Companion: `docs/operations/staging-first-migrations.md` covers database promotion.
 
@@ -29,7 +28,7 @@ Companion: `docs/operations/staging-first-migrations.md` covers database promoti
 | `broker`       | true                                                        | Signed-in trader only                                                                                                                                                                        |
 | `coach`        | true                                                        | Signed-in trader only                                                                                                                                                                        |
 | `chart-vision` | true                                                        | Signed-in trader only                                                                                                                                                                        |
-| `market-data`  | true                                                        | Signed-in trader only                                                                                                                                                                        |
+| `market-data`  | true                                                        | Verified JWT plus the configured FortaFlow owner UID only                                                                                                                                                                        |
 | `integrations` | true                                                        | The trader's JWT. The scheduler path is checked _inside_ the function against `RUN_JOBS_SECRET`.                                                                                             |
 | `connector`    | **false** (`supabase/config.toml`, `[functions.connector]`) | The MT5 connector authenticates with its own device token: the pairing code, then a device token whose hash is checked server-side. A user JWT would make every pairing fail at the gateway. |
 
@@ -49,6 +48,7 @@ Every secret is read **per request**, not at module load (see the comment on `re
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`                 | broker, connector, integrations                                     | Required                                                       | **Injected by Supabase automatically** for the staging project. Do not set them by hand.                                                                                                                          |
 | `ALLOWED_ORIGINS`                                                                | broker, coach, chart-vision, market-data, strategy-interpret (CORS) | **Required for browser use**                                   | Exact comma-separated origins (scheme://host, no path). If empty, every browser call is refused with 403 (fail closed); `*` is ignored. Use the stable Preview alias.                                             |
+| `MARKET_DATA_OWNER_USER_ID`                                                     | market-data                                                         | **Required**                                                       | UUID of the dedicated Staging Auth owner user; missing/malformed value denies all market-data requests. Never copy the Production UID.             |
 | `ANTHROPIC_API_KEY`                                                              | coach, chart-vision, strategy-interpret                             | Optional                                                       | If absent, these return 200 with `configured: false` (designed degraded state). Use a separate staging key with a spend limit, or leave unset. Never production's key.                                            |
 | `ANTHROPIC_MODEL`                                                                | coach, chart-vision, strategy-interpret                             | Optional in code; **required by the runner when a key is set** | The code default (`claude-sonnet-5`) has not been verified against the live API. The runner refuses a key without an explicit model and checks the model with the Anthropic models API before setting it.         |
 | `INTEGRATIONS_ENCRYPTION_KEY`                                                    | integrations (seals provider credentials, AES-256-GCM)              | Required for any provider connection                           | A **new** 32-byte key, generated for staging. Never the production key.                                                                                                                                           |
@@ -65,10 +65,11 @@ Every secret is read **per request**, not at module load (see the comment on `re
 Use `scripts/staging/deploy-staging-functions.sh` (supersedes PR #17's `deploy-edge-functions.sh`, which deploys `origin/main`'s six functions only, cannot deploy `strategy-interpret`, and checks CORS on `integrations` alone). It refuses production, `--yes`/`SUPABASE_YES` and a dirty or unpushed checkout, and never passes `--no-verify-jwt`.
 
 ```bash
-git switch ccr-3406d4c6-7ca5we-cors && git pull --ff-only   # or main, once merged (RUNNER_BRANCH=main)
+git switch ccr-3406d4c6-7ca5we-market-data-owner-gate && git pull --ff-only   # set RUNNER_BRANCH to this branch when running the script
 supabase --version                                         # 3.x
 supabase login
-# Env file outside the repo, chmod 600: STAGING_SUPABASE_ANON_KEY, STAGING_ALLOWED_ORIGIN
+# Env file outside the repo, chmod 600: STAGING_SUPABASE_ANON_KEY, STAGING_ALLOWED_ORIGIN,
+# STAGING_MARKET_DATA_OWNER_USER_ID (UUID of the Staging owner Auth user).
 # (optional: STAGING_ANTHROPIC_API_KEY + STAGING_ANTHROPIC_MODEL, staging-only).
 QA_ENV_FILE=~/.config/fortaflow/staging-qa.env \
   scripts/staging/deploy-staging-functions.sh --expect "$(git rev-parse HEAD)" --plan   # no hosted call
@@ -77,9 +78,9 @@ QA_ENV_FILE=~/.config/fortaflow/staging-qa.env \
 ```
 
 - **Provenance:** the six functions, `_shared/` and `config.toml` come from this checkout (equal to `origin/<branch>` and `--expect`); `strategy-interpret` comes from PR #18 at `b20452c802403ee96742beff8274ab9a6f531b51`, its two files pinned by sha256. Both are assembled with `git archive` into a temporary workdir, so cross-folder imports (`connector` → `integrations/core`, four functions → `_shared/cors.ts`) are bundled from the same reviewed trees. A sha256 manifest of every deployed file is written to the evidence folder.
-- **Secrets (staging only, names logged, values never):** `ALLOWED_ORIGINS` and `INTEGRATIONS_ALLOWED_ORIGINS` = the Preview origin(s); `INTEGRATIONS_ENCRYPTION_KEY` generated locally **only if absent** (never rotated; the run refuses if it cannot read the existing names); the Anthropic pair only if given and the model is accepted by the API.
+- **Secrets (staging only, names logged, values never):** `ALLOWED_ORIGINS` and `INTEGRATIONS_ALLOWED_ORIGINS` = the Preview origin(s); `MARKET_DATA_OWNER_USER_ID` = the dedicated Staging Auth UID; `INTEGRATIONS_ENCRYPTION_KEY` generated locally **only if absent** (never rotated; the run refuses if it cannot read the existing names); the Anthropic pair only if given and the model is accepted by the API.
 - **Order:** market-data, coach, chart-vision, broker → integrations → connector → strategy-interpret (`--remote=<staging> --use-api`); a failed deploy stops the run.
-- Self-test (fake CLI and fake HTTP, not hosted evidence): `tests/staging/deploy-selftest/selftest.sh` (25 checks, including a regression proving HTTP 500 cannot pass the connector authentication probe).
+- Self-test (fake CLI and fake HTTP, not hosted evidence): `tests/staging/deploy-selftest/selftest.sh`. It now also refuses a missing or malformed Staging owner UID; run it from the exact deployment branch before any hosted command.
 
 Why the CLI and not the MCP `deploy_edge_function` tool:
 
@@ -91,7 +92,7 @@ Why the CLI and not the MCP `deploy_edge_function` tool:
 The runner performs 1, 2 and 4 itself and records them in `summary.txt`.
 
 1. **Inventory:** exactly seven functions ACTIVE (the six plus `strategy-interpret`). `verify_jwt` is false for `connector` only.
-2. **Gateway JWT:** a request without `Authorization` to `broker`, `coach`, `chart-vision`, `market-data`, `integrations` or `strategy-interpret` returns 401 from the gateway. `connector` does not return a gateway 401, but its own handler refuses a missing or invalid device token.
+2. **Gateway JWT and owner scope:** a request without `Authorization` to `broker`, `coach`, `chart-vision`, `market-data`, `integrations` or `strategy-interpret` returns 401 from the gateway. For market-data, a valid non-owner Staging user must receive 403 and the owner user must be able to request Binance Spot bars. A missing/malformed owner secret must return 503. Yahoo-resolving symbols must return a no-licensed-source error and must not trigger a Yahoo request. `connector` does not return a gateway 401, but its own handler refuses a missing or invalid device token.
 3. **Missing-secret behaviour (expected):**
    - `coach` / `chart-vision`: `configured: false`;
    - broker capabilities: MetaTrader and cTrader unavailable;
