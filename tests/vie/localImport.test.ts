@@ -3,6 +3,7 @@ import { binanceSpot } from "./fixtures";
 import {
   importUserSuppliedFile,
   LocalImportError,
+  type LocalImportInput,
   parseCsv,
   sha256Hex,
 } from "../../src/lib/vie/localImport";
@@ -29,7 +30,7 @@ const csv = [
   "1735689660000,101,103,100,102,0",
 ].join("\n");
 
-function csvInput(overrides: Record<string, unknown> = {}) {
+function csvInput(overrides: Partial<LocalImportInput> = {}): LocalImportInput {
   return {
     bytes: buffer(csv),
     fileName: "personal-prices.csv",
