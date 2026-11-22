@@ -4,7 +4,7 @@
 #     (real PostgREST + real Postgres; the mock stack's auth), except the two GoTrue admin
 #     calls the mock stack lacks, which are emulated with psql on $STAGING_DATABASE_URL.
 #   https://<preview>.vercel.app/...               -> a fake Preview (FAKE_PREVIEW=ok|prod|nostaging|protected)
-REAL=$(command -v -a curl | grep -v "$(dirname "$0")" | head -1)
+REAL=$(type -ap curl | grep -vF "$(cd "$(dirname "$0")" && pwd)" | head -1)
 args=("$@"); url=""; data=""
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[$i]}" in
@@ -45,7 +45,7 @@ case "$url" in
     exec "$REAL" "${new[@]}" ;;
   https://*.vercel.app/assets/*)
     case "${FAKE_PREVIEW:-ok}" in
-      prod) emit 'createClient("https://mviixxdgkwjbkqnsozkr.supabase.co")' 200 ;;
+      prod) emit 'createClient("https://zmcuxkxtlnxqyigsxhdk.supabase.co");prodFallback("https://mviixxdgkwjbkqnsozkr.supabase.co")' 200 ;;
       nostaging) emit 'createClient("https://example.supabase.co")' 200 ;;
       *) emit 'createClient("https://zmcuxkxtlnxqyigsxhdk.supabase.co")' 200 ;;
     esac ;;
