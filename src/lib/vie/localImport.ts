@@ -8,7 +8,7 @@
  */
 import { decimal, isPositive, isZero, type Decimal } from "./decimal";
 import { candleViolations, type CandleEvent, type VolumeSemantics } from "./events";
-import { parseInstrumentId, type CanonicalInstrument } from "./instrument";
+import { defineInstrument, parseInstrumentId, type CanonicalInstrument } from "./instrument";
 import { assessCandleSeries, type SeriesReport } from "./series";
 import { EntitlementDenied, EntitlementRegistry, type Decision } from "./entitlements";
 import { defaultRegistry } from "./registry";
@@ -168,6 +168,30 @@ function validateInstrument(input: LocalImportInput): void {
     parsed.venueInstrumentId !== input.instrument.venueInstrumentId
   ) {
     throw new LocalImportError("Instrument identity is not canonical");
+  }
+  const rebuilt = defineInstrument({
+    venue: input.instrument.venue,
+    productType: input.instrument.productType,
+    venueInstrumentId: input.instrument.venueInstrumentId,
+    baseAsset: input.instrument.baseAsset,
+    quoteAsset: input.instrument.quoteAsset,
+    settlementAsset: input.instrument.settlementAsset,
+    contractMultiplier: input.instrument.contractMultiplier,
+    quantityUnit: input.instrument.quantityUnit,
+    priceDecimals: input.instrument.priceDecimals,
+    quantityDecimals: input.instrument.quantityDecimals,
+    tickSize: input.instrument.tickSize,
+    minQuantity: input.instrument.minQuantity,
+    symbolMapVersion: input.instrument.symbolMapVersion,
+    metadataVersion: input.instrument.metadataVersion,
+    effectiveFrom: input.instrument.effectiveFrom,
+  });
+  if (
+    rebuilt.id !== input.instrument.id ||
+    rebuilt.notional !== input.instrument.notional ||
+    rebuilt.status !== input.instrument.status
+  ) {
+    throw new LocalImportError("Instrument metadata does not match its canonical identity");
   }
   if (!Number.isSafeInteger(input.intervalMs) || input.intervalMs <= 0) {
     throw new LocalImportError("Interval must be a positive integer in milliseconds");
