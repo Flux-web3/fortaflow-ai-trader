@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { binanceSpot } from "./fixtures";
 import {
   importUserSuppliedFile,
-  LocalImportError,
   type LocalImportInput,
   parseCsv,
   sha256Hex,
@@ -162,8 +161,6 @@ describe("local CSV/JSON importer", () => {
         bytes: buffer(json),
         fileName: "candles.json",
         format: "vie_candles_json_v1",
-        timestampFormat: undefined,
-        volumeSemantics: undefined,
       }),
     );
     expect(result.events[0]?.provenance.provider).toBe("user_supplied");
