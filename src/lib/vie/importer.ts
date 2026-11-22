@@ -142,13 +142,12 @@ function parseJson(text: string): Array<Record<string, unknown>> {
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { throw new ImportError("JSON file is not valid JSON."); }
   const rows =
-    Array.isArray(parsed) ? parsed :
     parsed && typeof parsed === "object" &&
     (parsed as Record<string, unknown>).schemaVersion === "vie-candles-v1" &&
     Array.isArray((parsed as Record<string, unknown>).candles)
       ? (parsed as { candles: unknown[] }).candles
       : null;
-  if (!rows) throw new ImportError("JSON must be an array of candle rows or a vie-candles-v1 document.");
+  if (!rows) throw new ImportError("JSON must be a versioned vie-candles-v1 document with a candles array.");
   if (rows.length > MAX_ROWS) throw new ImportError(`JSON exceeds the ${MAX_ROWS.toLocaleString()} row limit.`);
   return rows.map((row, index) => {
     if (!row || typeof row !== "object" || Array.isArray(row)) {
