@@ -4,7 +4,7 @@
  * The decision logic (supabase/functions/_shared/cors.ts) is pure and runs here under
  * bun with the standard Request/Response. The wiring of each function is pinned by
  * reading its source, as the other architecture tests do. Hosted behaviour (gateway
- * JWT, the deployed secret) is verified by scripts/staging/deploy-edge-functions.sh.
+ * JWT, the deployed secret) is verified by scripts/staging/deploy-staging-functions.sh.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -157,6 +157,27 @@ describe("withCors around a handler", () => {
     const none = await call(inner(200, { "Access-Control-Allow-Origin": "*" }), { method: "POST" });
     expect(none.headers.get("access-control-allow-origin")).toBeNull();
   });
+  test("existing Vary fields are preserved and Origin is appended", async () => {
+    const res = await call(inner(200, { Vary: "Accept-Encoding" }), {
+      method: "POST",
+      origin: PREVIEW,
+    });
+    expect(res.headers.get("vary")).toBe("Accept-Encoding, Origin");
+  });
+  test("Origin is not duplicated in Vary when the handler already set it", async () => {
+    const res = await call(inner(200, { Vary: "Accept-Encoding, oRiGiN" }), {
+      method: "POST",
+      origin: PREVIEW,
+    });
+    expect(res.headers.get("vary")).toBe("Accept-Encoding, oRiGiN");
+  });
+  test("Vary: * remains intact", async () => {
+    const res = await call(inner(200, { Vary: "*" }), {
+      method: "POST",
+      origin: PREVIEW,
+    });
+    expect(res.headers.get("vary")).toBe("*");
+  });
   test("the allowlist is read per request (a changed secret applies without a redeploy)", async () => {
     let raw = "";
     const h = withCors(() => new Response("ok"), { methods: "POST", allowedOrigins: () => raw });
@@ -171,28 +192,28 @@ describe("wiring of every deployed function", () => {
     test(`${fn} serves through withCors with ALLOWED_ORIGINS and keeps no CORS of its own`, () => {
       const index = read(`supabase/functions/${fn}/index.ts`);
       const shared = read(`supabase/functions/${fn}/shared.ts`);
-      expect(index).toMatch(/import \{ withCors \} from "\.\.\/_shared\/cors\.ts";/);
-      expect(index).toMatch(/Deno\.serve\(\s*withCors\(/);
-      expect(index).toMatch(/allowedOrigins: \(\) => Deno\.env\.get\("ALLOWED_ORIGINS"\)/);
+      expect(index).toMatch(/import \\{ withCors \\} from "\\.\\.\\/_shared\\/cors\\.ts";/);
+      expect(index).toMatch(/Deno\\.serve\\(\\s*withCors\\(/);
+      expect(index).toMatch(/allowedOrigins: \\(\\) => Deno\\.env\\.get\\("ALLOWED_ORIGINS"\\)/);
       expect(index + shared).not.toMatch(/Access-Control-Allow-Origin/i);
     });
   }
   test("integrations keeps its own exact allowlist (INTEGRATIONS_ALLOWED_ORIGINS)", () => {
     const index = read("supabase/functions/integrations/index.ts");
     expect(index).toMatch(
-      /if \(origin === null \|\| !config\.allowedOrigins\.includes\(origin\)\) return \{\};/,
+      /if \\(origin === null \\|\\| !config\\.allowedOrigins\\.includes\\(origin\\)\\) return \\{\\};/,
     );
     expect(index).toMatch(/"access-control-allow-origin": origin/);
     expect(read("supabase/functions/integrations/config.ts")).toMatch(
-      /env\("INTEGRATIONS_ALLOWED_ORIGINS"\)/,
+      /env\\("INTEGRATIONS_ALLOWED_ORIGINS"\\)/,
     );
   });
   test("connector sends no CORS headers (device-token caller, no browser)", () => {
     const dir = join(ROOT, "supabase/functions/connector");
     const src = readdirSync(dir)
       .filter((f) => f.endsWith(".ts") && statSync(join(dir, f)).isFile())
-      .map((f) => readFileSync(join(dir, f), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ""))
-      .join("\n");
+      .map((f) => readFileSync(join(dir, f), "utf8").replace(/\\/\\*[\\s\\S]*?\\*\\/|\\/\\/.*$/gm, ""))
+      .join("\\n");
     expect(src).not.toMatch(/access-control-allow/i);
   });
   test("no Edge Function source answers Access-Control-Allow-Origin: *", () => {
@@ -202,15 +223,15 @@ describe("wiring of every deployed function", () => {
         return statSync(p).isDirectory() ? walk(p) : p.endsWith(".ts") ? [p] : [];
       });
     const offenders = walk(join(ROOT, "supabase/functions")).filter((p) =>
-      /["']access-control-allow-origin["']\s*:\s*["']\*["']/i.test(
-        readFileSync(p, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ""),
+      /["']access-control-allow-origin["']\\s*:\\s*["']\\*["']/i.test(
+        readFileSync(p, "utf8").replace(/\\/\\*[\\s\\S]*?\\*\\/|\\/\\/.*$/gm, ""),
       ),
     );
     expect(offenders).toEqual([]);
   });
   test("JWT verification: only connector disables it; CORS did not change that", () => {
     const toml = read("supabase/config.toml");
-    const off = [...toml.matchAll(/\[functions\.([a-z-]+)\][^[]*?verify_jwt\s*=\s*false/g)].map(
+    const off = [...toml.matchAll(/\\[functions\\.([a-z-]+)\\][^[]*?verify_jwt\\s*=\\s*false/g)].map(
       (m) => m[1],
     );
     expect(off).toEqual(["connector"]);
