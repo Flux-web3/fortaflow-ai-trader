@@ -151,25 +151,28 @@ export class IndexedDbLocalSeriesStore implements LocalSeriesStore {
   async put(record: LocalSeriesRecord): Promise<void> {
     const db = await this.open();
     const tx = db.transaction("series", "readwrite");
+    const done = transactionDone(tx);
     tx.objectStore("series").put(clone(record));
-    await transactionDone(tx);
+    await done;
   }
 
   async get(id: string, ownerUserId: string): Promise<LocalSeriesRecord | null> {
     const db = await this.open();
     const tx = db.transaction("series", "readonly");
+    const done = transactionDone(tx);
     const record = await requestValue(tx.objectStore("series").get(id) as IDBRequest<LocalSeriesRecord | undefined>);
-    await transactionDone(tx);
+    await done;
     return record?.ownerUserId === ownerUserId ? clone(record) : null;
   }
 
   async list(ownerUserId: string): Promise<LocalSeriesRecord[]> {
     const db = await this.open();
     const tx = db.transaction("series", "readonly");
+    const done = transactionDone(tx);
     const records = await requestValue(
       tx.objectStore("series").index("ownerUserId").getAll(ownerUserId) as IDBRequest<LocalSeriesRecord[]>,
     );
-    await transactionDone(tx);
+    await done;
     return records
       .filter((record) => record.ownerUserId === ownerUserId)
       .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
@@ -179,16 +182,18 @@ export class IndexedDbLocalSeriesStore implements LocalSeriesStore {
   async delete(id: string, ownerUserId: string): Promise<boolean> {
     const db = await this.open();
     const tx = db.transaction("series", "readwrite");
+    const done = transactionDone(tx);
     const store = tx.objectStore("series");
     const record = await requestValue(store.get(id) as IDBRequest<LocalSeriesRecord | undefined>);
     if (record?.ownerUserId === ownerUserId) store.delete(id);
-    await transactionDone(tx);
+    await done;
     return record?.ownerUserId === ownerUserId;
   }
 
   async clearUser(ownerUserId: string): Promise<number> {
     const db = await this.open();
     const tx = db.transaction("series", "readwrite");
+    const done = transactionDone(tx);
     const index = tx.objectStore("series").index("ownerUserId");
     let deleted = 0;
     await new Promise<void>((resolve, reject) => {
@@ -205,7 +210,7 @@ export class IndexedDbLocalSeriesStore implements LocalSeriesStore {
       };
       request.onerror = () => reject(request.error ?? new LocalStoreError("Unable to clear user data"));
     });
-    await transactionDone(tx);
+    await done;
     return deleted;
   }
 }
