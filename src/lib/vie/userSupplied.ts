@@ -57,7 +57,7 @@ export function userSuppliedEntitlement(input: {
   ].filter((value): value is string => value !== null).join("; ");
 
   return {
-    id: `USER-SUPPLIED-${attestation.id}`,
+    id: `USER-SUPPLIED-${attestation.id}-${fileSha256.slice(0, 12).toLowerCase()}`,
     provider: "user_supplied",
     venues: "any",
     productTypes: "any",
