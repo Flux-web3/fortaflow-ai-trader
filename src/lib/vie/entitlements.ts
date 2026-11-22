@@ -50,7 +50,7 @@ export const COMMERCIAL_ONLY_OPERATIONS: readonly Operation[] = [
 ];
 
 export type EvidenceKind =
-  "contract" | "published_terms" | "provider_statement" | "search_snippet" | "internal";
+  "contract" | "published_terms" | "provider_statement" | "search_snippet" | "internal" | "user_attestation";
 
 export interface Evidence {
   kind: EvidenceKind;
@@ -157,11 +157,28 @@ function validate(e: Entitlement): void {
         throw new RegistryError(`${where}: a commercial approval is not user-scoped`);
       }
       break;
-    case "approved_personal":
-      if (!PERSONAL_EVIDENCE.includes(e.evidence.kind)) {
+    case "approved_personal": {
+      const userAttested =
+        e.provider === "user_supplied" && e.evidence.kind === "user_attestation";
+      if (
+        (!PERSONAL_EVIDENCE.includes(e.evidence.kind) && !userAttested) ||
+        (e.provider === "user_supplied" && !userAttested) ||
+        (e.evidence.kind === "user_attestation" && e.provider !== "user_supplied")
+      ) {
         throw new RegistryError(
-          `${where}: ${e.evidence.kind} evidence cannot approve personal use`,
+          `${where}: evidence kind ${e.evidence.kind} is not valid for provider ${e.provider}`,
         );
+      }
+      if (userAttested) {
+        const allowed: readonly Operation[] = [
+          "ingest", "process", "store", "replay", "derive", "backtest", "display_personal",
+        ];
+        if (e.operations.some((op) => !allowed.includes(op))) {
+          throw new RegistryError(`${where}: user-attested data grants only local personal operations`);
+        }
+        if (e.environments.some((env) => env !== "local")) {
+          throw new RegistryError(`${where}: user-attested data is local-only`);
+        }
       }
       if (e.scope.kind !== "user") {
         throw new RegistryError(`${where}: a personal approval is scoped to one user`);
@@ -175,6 +192,7 @@ function validate(e: Entitlement): void {
         }
       }
       break;
+    }
     case "synthetic_only":
       if (e.provider !== "synthetic") {
         throw new RegistryError(`${where}: synthetic_only applies only to provider "synthetic"`);
