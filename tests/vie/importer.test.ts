@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { importCandleFile, ImportError } from "../../src/lib/vie/importer";
+import { importCandleFile, ImportError, type ImportRequest } from "../../src/lib/vie/importer";
 import { USER_SUPPLIED_CHANNELS } from "../../src/lib/vie/userSupplied";
 import { EntitlementRegistry } from "../../src/lib/vie/entitlements";
 import { personalEntitlements } from "../../src/lib/vie/registry";
@@ -33,21 +33,20 @@ const source = {
   assumeFinal: true,
 };
 
-function request(csv: string, overrides: Record<string, unknown> = {}) {
+function request(csv: string, overrides: Partial<ImportRequest> = {}): ImportRequest {
   return {
-    bytes: bytes(csv),
-    fileName: "btc.csv",
-    format: "csv" as const,
-    timestampUnit: "milliseconds" as const,
-    instrument,
-    intervalMs: 60_000,
-    volumeSemantics: "traded" as const,
-    source,
-    registry: registry(),
-    profile: "personal" as const,
-    userId: OWNER,
-    receivedAtMs: 1_800_000_000_000,
-    ...overrides,
+    bytes: overrides.bytes ?? bytes(csv),
+    fileName: overrides.fileName ?? "btc.csv",
+    format: overrides.format ?? "csv",
+    timestampUnit: overrides.timestampUnit ?? "milliseconds",
+    instrument: overrides.instrument ?? instrument,
+    intervalMs: overrides.intervalMs ?? 60_000,
+    volumeSemantics: overrides.volumeSemantics ?? "traded",
+    source: overrides.source ?? source,
+    registry: overrides.registry ?? registry(),
+    profile: overrides.profile ?? "personal",
+    userId: overrides.userId ?? OWNER,
+    receivedAtMs: overrides.receivedAtMs ?? 1_800_000_000_000,
   };
 }
 
