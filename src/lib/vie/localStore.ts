@@ -60,6 +60,15 @@ function validateRecord(record: LocalSeriesRecord): void {
   if (record.events.length > MAX_LOCAL_ROWS) {
     throw new LocalStoreError(`Local series exceeds the ${MAX_LOCAL_ROWS}-event limit`);
   }
+  const expectedProvider = {
+    user_supplied: "user_supplied",
+    synthetic: "synthetic",
+    market_history: "market_history",
+    binance_vision: "binance_vision",
+  }[record.sourceKind];
+  if (record.provider !== expectedProvider) {
+    throw new LocalStoreError("Series provider does not match its declared source kind");
+  }
   if (record.fileSha256 !== null && !/^[a-f0-9]{64}$/i.test(record.fileSha256)) {
     throw new LocalStoreError("Series file fingerprint is not a SHA-256 hex digest");
   }
