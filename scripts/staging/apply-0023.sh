@@ -252,7 +252,7 @@ read -r c t < <(rpc replay save_strategy_version "$SAVE")
 read -r c t < <(rpc reuse save_strategy_version "${SAVE/probe 1.1/different}")
 [ "$c" = 400 ] && grep -q '"22023"' "$OUT/rpc-reuse.json" && say "PASS  a reused request id with a different request is refused (22023)" || fail "request-id reuse: HTTP $c"
 vers=$(curl -s -m 15 "$API/rest/v1/strategy_versions?select=version,lineage&strategy_id=eq.$SID&order=version" \
-  -H "apikey: $STAGING_SUPABASE_ANON_KEY" -H "Authorization: Bearer $TOKEN" | tr -d ' ')
+  -H "apikey: $STAGING_SUPABASE_ANON_KEY" -H "Authorization: Bearer $TOKEN" | tr -d ' \n\r')
 [ "$vers" = '[{"version":"1.0","lineage":"root"},{"version":"1.1","lineage":"child"}]' ] && say "PASS  exactly 1.0 (root) and 1.1 (child), canonical labels" || fail "versions: $vers"
 cleanup_user; trap - EXIT
 left=$("${RO[@]}" "${PSQL[@]}" -At -c "select (select count(*) from auth.users where id = '$UID_') + (select count(*) from public.strategies where user_id = '$UID_')")
