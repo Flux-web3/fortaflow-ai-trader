@@ -100,7 +100,7 @@ Commands: SQL suites `psql "$DB" -X -v ON_ERROR_STOP=1 -f <file>` against a fres
 
 ## 4. Results (22 Nov 2026, local only)
 
-Commit: see §6. Fresh Postgres 17 database per run.
+Branch head at the time of writing: `dba4bae`. Fresh Postgres 17 database per run.
 
 | Gate                                                                                                                                                                                           | Result                                                                                                                  |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -116,6 +116,40 @@ Commit: see §6. Fresh Postgres 17 database per run.
 | `eslint .`, `check:tests`                                                                                                                                                                      | no new finding vs the PR #18 base (its inherited debt is fixed at source by PR #14; re-verified in the integrated tree) |
 
 **Fixtures corrected because they encoded the defect** (not to make tests pass): `rls_core.sql` inserted version rows labelled `v1.0` (no saved row ever carried `v`); `function_privileges.sql` asserted that a `v1.0` strategy saves `v1.1` (still asserted at 0017–0022, where it is the behaviour; `1.1` at 0023); `evidence_immutability.sql`'s S1 claimed version 1.0 while holding a 1.1 row; `version_lineage.sql` D "retried" with different arguments, which is now a refused different request.
+
+### 4.1 Integrated regression across PRs #12, #14–#20 (22 Nov 2026, local only)
+
+Throwaway local worktree `integration/s04-local` (never pushed): `main` `ce6fd36` + #14 `7e40a64` + #12 `981f3fc` + #17 `e63eca7` + #20 `3b2113b` + the stack #15 `b7e9dbd` → #16 `715863c` → #18 `b20452c` → #19 `dba4bae`. Final integrated commit `fd98b5f`. Conflicts: import-only, in `src/routes/onboarding.tsx` and `src/routes/settings.tsx` (#14 moved `useAuth` to `@/lib/auth/context`; the stack added imports); resolved by keeping both.
+
+| Gate (on `fd98b5f`)                                                  | Result                                                                                                                                              |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun test tests`                                                     | 2,000 pass, 0 fail, 11 skip — the skips are #12's hosted Storage-ownership tests, which run only with Staging credentials (**not run**, not passed) |
+| `tsc --noEmit`, `check:tests`, `check:edge`, `vite build`            | all exit 0, 0 errors                                                                                                                                |
+| `eslint . --max-warnings=0`                                          | exit 0, 0 problems                                                                                                                                  |
+| Prettier on all 184 changed files                                    | clean                                                                                                                                               |
+| Connector `pytest`                                                   | 251 pass; 8 skipped (Windows-only ACL tests, by platform)                                                                                           |
+| Fresh Postgres 17, migrations 0001 → 0023                            | apply cleanly                                                                                                                                       |
+| SQL suites at 0023 (10)                                              | all exit 0                                                                                                                                          |
+| Checks at 0023                                                       | 0020 14/14 · 0021 7/7 · 0022 9/9 · 0023 10/10                                                                                                       |
+| #12 two-tenant probe                                                 | 68/0 at 0019 · 69/0 at 0022 · 69/0 at 0023                                                                                                          |
+| Rollback parity                                                      | 0021 (at 0020), 0022 (at 0021), 0023 (at 0022): all pass                                                                                            |
+| Concurrency (parallel sessions)                                      | 9/9                                                                                                                                                 |
+| Browser journeys A–I (real PostgREST; Auth/market data/model mocked) | A 23 · B 15 · C 14 · D 9 · E 11 · F 13 · G 9 · H 10 · I 25 = **129/129**                                                                            |
+| Order-write guard, CORS, strategy-interpret tests                    | 38/38                                                                                                                                               |
+
+**Cross-PR defects the integrated run found (all fixed at source):**
+
+1. #12's two-tenant probe wrote `strategies` directly; at 0023 its four owner checks failed (65/4). Fixed on #12 (`981f3fc`): at 0023 the owner checks use `create_strategy` / a filing `UPDATE` / `save_strategy_version` / `DELETE`; before 0023 they are unchanged; negative checks untouched.
+2. The 0021 read-only check counted 0023's write-guard trigger and read 6/7 at 0023. Fixed in this branch (it excludes that known trigger by name, as #18 already does for 0022's).
+3. `tests/functions/strategyInterpret.test.ts` read `headers.Vary` by property, the only `check:tests` error once #14's alias fixes apply. Fixed in this branch rather than on #18, so the runner's pinned #18 head `b20452c` stays the reviewed one.
+
+### 4.2 Owner runners (self-tests are not hosted evidence)
+
+| Runner                                              | Self-test                                                                                                                                                                                                                                                                                                                                                                                            |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/staging/apply-0020-0022.sh` (#18)          | 14/14 (fake CLI, local DB)                                                                                                                                                                                                                                                                                                                                                                           |
+| `scripts/staging/apply-0023.sh` (this branch)       | `tests/staging/runner-selftest/selftest-0023.sh` 23/23: nine refusals, a declined prompt, and a full run that rehearses rollback parity, applies 0023, reads 10/10 and every earlier check and suite, and probes a **real local PostgREST**: the stale save answers HTTP 409 PT409 promptly, an identical retry replays, a reused id is refused, labels are canonical, and the probe user is deleted |
+| `scripts/staging/deploy-staging-functions.sh` (#20) | 24/24 (fake CLI/HTTP); `--plan` with the real CLI 3.2 against the real origin: 124 files, `strategy-interpret` matches its pins                                                                                                                                                                                                                                                                      |
 
 ## 5. Deploy order (coordinated)
 

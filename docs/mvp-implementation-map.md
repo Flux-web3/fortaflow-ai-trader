@@ -447,6 +447,12 @@ layout the gate reads.
 > retries, stale edits refused with HTTP 409 (never merged), recorded lineage, and backtests that
 > replay the confirmed version's stored definition rather than the live row. Design and evidence:
 > [`docs/sprint-04-version-lineage.md`](sprint-04-version-lineage.md). Not applied anywhere hosted.
+>
+> **Update 22 November 2026 (later):** one canonical version-label rule (`1.0`; the legacy `v1.0` is
+> read, never written; `vv1.1` can no longer be produced), request ids scoped to one request, and an
+> owner runner for 0023 that ships it together with this app. Integrated regression of PRs #12, #14–#20:
+> 129/129 browser checks, all SQL suites and checks at 0023, zero lint/type errors. Edge CORS (four
+> functions, not five) is PR #20. Still local only.
 
 **The condition builder does not exist.** §18/§19 specify a visual no-code builder;
 the app has a textarea and a read-only logic tree. This is one of the three hard
