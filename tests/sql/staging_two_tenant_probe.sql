@@ -49,6 +49,11 @@ declare
   b       uuid := gen_random_uuid();          -- Bob
   conn_a  uuid; conn_a2 uuid; conn_b uuid;
   strat_a uuid; strat_b uuid; strat_tmp uuid;
+  -- Migration 0023 (FFB-006) routes strategy writes for API roles through create_strategy /
+  -- save_strategy_version and refuses direct INSERTs and rule edits. The owner checks use
+  -- the supported path for the schema under test; every negative check is unchanged.
+  rpc23 boolean := to_regprocedure('public.create_strategy(jsonb,text,jsonb,uuid)') is not null;
+  v_cur uuid;
   n       bigint;
   t       text;
   ok      boolean;
@@ -129,16 +134,38 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
   set local role authenticated;
   begin
-    execute format('insert into public.strategies (user_id, name, timeframe) values (%L, %L, %L::public.timeframe) returning id', a, run || '-alice-strategy', tf) into strat_a;
+    if rpc23 then
+      execute 'select ((public.create_strategy($1, $2, null, gen_random_uuid())) -> ''strategy'' ->> ''id'')::uuid'
+        into strat_a using jsonb_build_object('name', run || '-alice-strategy', 'timeframe', tf), 'qa probe';
+    else
+      execute format('insert into public.strategies (user_id, name, timeframe) values (%L, %L, %L::public.timeframe) returning id', a, run || '-alice-strategy', tf) into strat_a;
+    end if;
     results := results || 'owner|Alice INSERT own strategy|PASS'::text;
   exception when others then results := results || ('owner|Alice INSERT own strategy (' || sqlstate || ')|FAIL'); end;
   select count(*) into n from public.strategies where id = strat_a;
   results := results || ('owner|Alice SELECT own strategy|' || case when n = 1 then 'PASS' else 'FAIL' end);
-  update public.strategies set name = run || '-alice-renamed' where id = strat_a;
-  get diagnostics n = row_count;
-  results := results || ('owner|Alice UPDATE own strategy|' || case when n = 1 then 'PASS' else 'FAIL' end);
   begin
-    execute format('insert into public.strategies (user_id, name, timeframe) values (%L, %L, %L::public.timeframe) returning id', a, run || '-alice-temp', tf) into strat_tmp;
+    if rpc23 then
+      -- A filing column is still a direct UPDATE under RLS; a rule edit is a new version.
+      update public.strategies set status = 'archived' where id = strat_a;
+      get diagnostics n = row_count;
+      select v.id into v_cur from public.strategy_versions v where v.strategy_id = strat_a;
+      execute 'select public.save_strategy_version($1, $2, ''qa probe'', $3, gen_random_uuid())'
+        using strat_a, jsonb_build_object('name', run || '-alice-renamed'), v_cur;
+      n := n * (select count(*) from public.strategies where id = strat_a and name = run || '-alice-renamed')::int;
+    else
+      update public.strategies set name = run || '-alice-renamed' where id = strat_a;
+      get diagnostics n = row_count;
+    end if;
+    results := results || ('owner|Alice UPDATE own strategy|' || case when n = 1 then 'PASS' else 'FAIL' end);
+  exception when others then results := results || ('owner|Alice UPDATE own strategy (' || sqlstate || ')|FAIL'); end;
+  begin
+    if rpc23 then
+      execute 'select ((public.create_strategy($1, $2, null, gen_random_uuid())) -> ''strategy'' ->> ''id'')::uuid'
+        into strat_tmp using jsonb_build_object('name', run || '-alice-temp', 'timeframe', tf), 'qa probe';
+    else
+      execute format('insert into public.strategies (user_id, name, timeframe) values (%L, %L, %L::public.timeframe) returning id', a, run || '-alice-temp', tf) into strat_tmp;
+    end if;
     delete from public.strategies where id = strat_tmp;
     get diagnostics n = row_count;
     results := results || ('owner|Alice DELETE own strategy|' || case when n = 1 then 'PASS' else 'FAIL' end);
