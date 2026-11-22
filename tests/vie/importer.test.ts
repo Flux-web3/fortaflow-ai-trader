@@ -226,21 +226,21 @@ describe("FFB-131 local candle importer", () => {
 
   test("rejects quotes in unquoted CSV fields and characters after a closing quote", async () => {
     await expect(importCandleFile(request(
-      'timestamp,open,high,low,close,base_volume\\n1799999820000,10"0,102,99,101,2.5\\n',
+      'timestamp,open,high,low,close,base_volume\n1799999820000,10"0,102,99,101,2.5\n',
     ))).rejects.toThrow(/quote inside an unquoted field/);
     await expect(importCandleFile(request(
-      'timestamp,open,high,low,close,base_volume\\n1799999820000,"100"x,102,99,101,2.5\\n',
+      'timestamp,open,high,low,close,base_volume\n1799999820000,"100"x,102,99,101,2.5\n',
     ))).rejects.toThrow(/after a closing quote/);
   });
 
   test("requires every candle to be final and the series to have no gaps", async () => {
     const unfinished = await importCandleFile(request(
-      "timestamp,open,high,low,close,base_volume,final\\n1799999820000,100,102,99,101,2.5,true\\n1799999880000,101,103,100,102,3,false\\n",
+      "timestamp,open,high,low,close,base_volume,final\n1799999820000,100,102,99,101,2.5,true\n1799999880000,101,103,100,102,3,false\n",
     ));
     expect(unfinished.backtestEligible).toBe(false);
 
     const gap = await importCandleFile(request(
-      HEADER + "1799999820000,100,102,99,101,2.5\\n1799999940000,101,103,100,102,3\\n",
+      HEADER + "1799999820000,100,102,99,101,2.5\n1799999940000,101,103,100,102,3\n",
     ));
     expect(gap.gaps).toContain(1_799_999_880_000);
     expect(gap.backtestEligible).toBe(false);
