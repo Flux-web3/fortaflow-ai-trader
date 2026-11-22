@@ -10,7 +10,7 @@ import type { CandleEvent } from "./events";
 import { EntitlementDenied, EntitlementRegistry, type Decision } from "./entitlements";
 import { parseInstrumentId } from "./instrument";
 import { defaultRegistry } from "./registry";
-import type { LocalImportResult } from "./localImport";
+import { MAX_LOCAL_ROWS, type LocalImportResult } from "./localImport";
 import { userSuppliedEntitlement, type UserRightsAttestation } from "./userSupplied";
 
 export interface LocalSeriesQuality {
@@ -50,6 +50,24 @@ export class LocalStoreError extends Error {
   override name = "LocalStoreError";
 }
 
+function validateRecord(record: LocalSeriesRecord): void {
+  if (!record.id.trim() || !record.ownerUserId.trim() || !record.instrumentId.trim()) {
+    throw new LocalStoreError("Series ID, owner ID and instrument ID are required");
+  }
+  if (!Number.isSafeInteger(record.intervalMs) || record.intervalMs <= 0) {
+    throw new LocalStoreError("Series interval must be a positive integer");
+  }
+  if (record.events.length > MAX_LOCAL_ROWS) {
+    throw new LocalStoreError(`Local series exceeds the ${MAX_LOCAL_ROWS}-event limit`);
+  }
+  if (record.fileSha256 !== null && !/^[a-f0-9]{64}$/i.test(record.fileSha256)) {
+    throw new LocalStoreError("Series file fingerprint is not a SHA-256 hex digest");
+  }
+  if (record.sourceKind === "user_supplied" && (!record.attestation || !record.fileSha256)) {
+    throw new LocalStoreError("User-supplied series requires its attestation and exact file hash");
+  }
+}
+
 export interface LocalSeriesStore {
   put(record: LocalSeriesRecord): Promise<void>;
   get(id: string, ownerUserId: string): Promise<LocalSeriesRecord | null>;
@@ -66,6 +84,7 @@ export class MemoryLocalSeriesStore implements LocalSeriesStore {
   private readonly records = new Map<string, LocalSeriesRecord>();
 
   async put(record: LocalSeriesRecord): Promise<void> {
+    validateRecord(record);
     this.records.set(record.id, clone(record));
   }
 
@@ -149,6 +168,7 @@ export class IndexedDbLocalSeriesStore implements LocalSeriesStore {
   }
 
   async put(record: LocalSeriesRecord): Promise<void> {
+    validateRecord(record);
     const db = await this.open();
     const tx = db.transaction("series", "readwrite");
     const done = transactionDone(tx);
