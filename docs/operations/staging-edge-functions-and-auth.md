@@ -92,7 +92,7 @@ Why the CLI and not the MCP `deploy_edge_function` tool:
 The runner performs 1, 2 and 4 itself and records them in `summary.txt`.
 
 1. **Inventory:** exactly seven functions ACTIVE (the six plus `strategy-interpret`). `verify_jwt` is false for `connector` only.
-2. **Gateway JWT and owner scope:** a request without `Authorization` to `broker`, `coach`, `chart-vision`, `market-data`, `integrations` or `strategy-interpret` returns 401 from the gateway. For market-data, a valid non-owner Staging user must receive 403 and the owner user must be able to request Binance Spot bars. A missing/malformed owner secret must return 503. Yahoo-resolving symbols must return a no-licensed-source error and must not trigger a Yahoo request. `connector` does not return a gateway 401, but its own handler refuses a missing or invalid device token.
+2. **Gateway JWT and owner scope:** a request without `Authorization` to `broker`, `coach`, `chart-vision`, `market-data`, `integrations` or `strategy-interpret` returns 401 from the gateway. For market-data, a valid non-owner Staging user must receive 403. The owner must also receive a no-licensed-source response while P4 Binance REST remains pending; this request must not call Binance. A missing/malformed owner secret must return 503. Yahoo-resolving symbols must return a no-licensed-source error and must not trigger a Yahoo request. Only after P4 is explicitly approved may a separate reviewed change enable Binance REST and add an owner-only live-provider probe. `connector` does not return a gateway 401, but its own handler refuses a missing or invalid device token.
 3. **Missing-secret behaviour (expected):**
    - `coach` / `chart-vision`: `configured: false`;
    - broker capabilities: MetaTrader and cTrader unavailable;
