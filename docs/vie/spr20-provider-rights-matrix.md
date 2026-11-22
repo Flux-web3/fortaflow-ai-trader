@@ -127,6 +127,8 @@ Commercial decisions are unchanged: **no row is approved_commercial.** OKX (D4) 
 
 ### Effect on the existing `market-data` function (R-16)
 
-- **Yahoo path:** prohibited even for personal use. It needs to be replaced. See `market-data-exposure.md`.
-- **Binance REST path:** pending_review for personal use, and not approved commercially.
-- **Personal alternative for crypto:** P1 (Binance Vision files), implemented as a local, user-supplied file import on the FFB-092 implementation branch (Draft; see its PR).
+- **Yahoo path:** prohibited even for personal use. It is being hard-disabled in Draft PR #23; no replacement is wired into the function yet.
+- **Binance REST path:** pending_review for personal use, and not approved commercially. Owner-only containment in PR #23 is not a licence grant.
+- **Personal alternatives for VIE crypto historical bars:** P1 (Binance Vision Spot files; current CLI is local and in-memory) and P3A–P3C (Market History Binance Spot, Binance linear-perpetual and Bybit linear-perpetual historical bars). The Market History adapters are not built yet.
+- **MAVI boundary:** Market History also covers Dukascopy FX, commodities and indices CFD quotes, but these are not VIE crypto instruments. MAVI needs its own venue/product/volume contract and separate source qualification before an adapter; do not map those series into VIE's Binance/Bybit/OKX identity model.
+- **Commercial/customer-facing use:** still blocked. Market History requires a separate display agreement to serve bars/charts to product users; no source is commercially approved.
