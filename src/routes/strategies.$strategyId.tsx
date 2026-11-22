@@ -158,7 +158,7 @@ function StrategyDetail() {
    * so they are a matched pair even while the refetch is still in flight.
    */
   const [saved, setSaved] = useState<{ version: string; previous?: string } | null>(null);
-  /** A save refused because the strategy changed since editing began (40001). */
+  /** A save refused because the strategy changed since editing began (PT409). */
   const [conflict, setConflict] = useState<string | null>(null);
 
   const save = useMutation({

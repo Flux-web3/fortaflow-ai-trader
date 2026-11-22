@@ -8,7 +8,7 @@
 # committed (concurrency cannot be tested inside one rolled-back transaction) and removed
 # at the end by deleting the test user, which cascades.
 #
-#   1. Two clients edit from the same version at once: one saves, the other gets 40001
+#   1. Two clients edit from the same version at once: one saves, the other gets PT409
 #      (no lost update, no merge); exactly one new version.
 #   2. The same save retried twice at once (same request id): one version; both calls
 #      return its id (the second replays after the lock).
@@ -58,7 +58,7 @@ sleep 0.5
 session "$TMP/b1" "select public.save_strategy_version('$S','{\"name\":\"edit B\"}'::jsonb,'B','$V0','dddddddd-0000-4000-8000-0000000000b1') ->> 'version_id';" 0 &
 wait
 check "1 the first edit saved" "$(grep -c 'exit=0' "$TMP/a1")"
-check "1 the concurrent edit from the same version got a conflict (40001), not a merge" \
+check "1 the concurrent edit from the same version got a conflict (PT409), not a merge" \
   "$(grep -qE 'changed since you opened it' "$TMP/b1" && echo 1 || echo 0)" "$(tail -2 "$TMP/b1")"
 check "1 exactly one new version, and the strategy holds edit A" \
   "$("${P[@]}" -c "select (select count(*) from public.strategy_versions where strategy_id='$S') = 2 and (select name='edit A' from public.strategies where id='$S')" | sed 's/t/1/;s/f/0/')"

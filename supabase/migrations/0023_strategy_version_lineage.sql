@@ -19,7 +19,9 @@
 --       -> parent_version_id (same strategy, enforced by FK) and lineage.
 --   G4  a save started from an old version silently overwrote newer work.
 --       -> the save names the version it was edited from; any other current version is
---          a conflict (40001), never a merge.
+--          a conflict (PT409 -> HTTP 409), never a merge. Deliberately NOT 40001
+--          (serialization_failure): PostgREST retries a transaction that fails with 40001,
+--          and a stale save fails the same way every time, so the request never returns.
 --   G5  a retried submit minted a second, identical version.
 --       -> a per-user request_id makes a retry return the version it already created.
 --   G6  create/duplicate wrote the strategy and its first version in two requests.
@@ -325,7 +327,7 @@ begin
   -- state); its first recorded snapshot is then a root, with no guessed ancestry.
   if v_current_version_id is distinct from p_expected_version_id then
     raise exception 'this strategy changed since you opened it: it is now at version %', v_current.version
-      using errcode = '40001',
+      using errcode = 'PT409',  -- PostgREST: HTTP 409, never retried (see G4 above)
             detail = coalesce(v_current_version_id::text, 'none'),
             hint = 'Reload the strategy, re-apply your change to the current version, and save again.';
   end if;

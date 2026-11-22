@@ -43,7 +43,8 @@ const nowIso = () => new Date().toISOString();
 
 /**
  * A save that started from a version that is no longer current (migration 0023 refuses it
- * with 40001 instead of merging). The screen reloads and the trader re-applies the change.
+ * with PT409, HTTP 409, instead of merging). The screen reloads and the trader re-applies
+ * the change.
  */
 export class StaleVersionError extends Error {
   constructor(message: string) {
@@ -95,6 +96,20 @@ async function createWithFirstVersion(
   });
   if (error) fail("save the strategy", error);
   return data as unknown as SaveResult;
+}
+
+/**
+ * A retried create (same request id) returns what the FIRST call stored, which may since
+ * have been edited: re-read, and put the version that call created first, so a caller
+ * confirming `versions[0]` confirms the definition that version actually holds.
+ */
+async function replayedCreate(strategyId: string, versionId: string): Promise<Strategy> {
+  const fresh = await strategyService.get(strategyId);
+  if (!fresh) throw new Error("Strategy not found");
+  const first = fresh.versions.find((v) => v.id === versionId);
+  return first
+    ? { ...fresh, versions: [first, ...fresh.versions.filter((v) => v !== first)] }
+    : fresh;
 }
 
 /**
@@ -261,6 +276,7 @@ export const strategyService = {
       options.requestId ?? crypto.randomUUID(),
     );
     const row = result.strategy;
+    if (result.replayed) return replayedCreate(row.id, result.version_id);
     // The snapshot the server stored is built from the row it wrote; this mirrors it.
     const version: StrategyVersion & { definition: StrategyDefinition } = {
       id: result.version_id,
@@ -354,7 +370,7 @@ export const strategyService = {
       p_authoring: options.authoring ?? null,
     });
     if (error) {
-      if (error.code === "40001") {
+      if (error.code === "PT409") {
         throw new StaleVersionError(
           `${error.message}. Your change was not saved; reload to see the current version, then apply it again.`,
         );
@@ -364,10 +380,11 @@ export const strategyService = {
       }
       fail("save the new version", error);
     }
-    // Re-read so the history (with lineage) is exactly what the database holds.
+    // Re-read so the history (with lineage) is exactly what the database holds. A replayed
+    // retry (same request id) lands here too and reads the version the first call saved.
+    void data;
     const saved = await strategyService.get(id);
     if (!saved) throw new Error("Strategy not found");
-    void (data as unknown as SaveResult);
     return saved;
   },
 
@@ -431,6 +448,7 @@ export const strategyService = {
       requestId,
     );
     const row = result.strategy;
+    if (result.replayed) return replayedCreate(row.id, result.version_id);
     return toStrategy(row, [
       {
         id: result.version_id,

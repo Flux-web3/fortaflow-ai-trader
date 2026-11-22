@@ -9,7 +9,7 @@
 --      trade -> run -> version resolves; a mislabelled run is refused (0021).
 --   D. Retry idempotency: the same request id returns the same version, writes nothing;
 --      a request id reused for another strategy is refused.
---   E. Stale conflict: a save from a version that is no longer current is refused (40001)
+--   E. Stale conflict: a save from a version that is no longer current is refused (PT409)
 --      and writes nothing; a no-op save is refused.
 --   F. Confirmation binding: confirming with a definition other than the stored one is
 --      refused (0022); the stored confirmation hash equals the version's definition_md5;
@@ -181,7 +181,7 @@ select pg_temp.expect_error('D a save without a request id is refused', '22023',
 $s$);
 
 -- E. Stale conflict and no-op.
-select pg_temp.expect_error('E a save edited from v1.1 while v1.2 is current is a conflict', '40001', $s$
+select pg_temp.expect_error('E a save edited from v1.1 while v1.2 is current is a conflict', 'PT409', $s$
   select public.save_strategy_version((select v from pg_temp.ids where k = 'strategy'), '{"name": "lost update"}'::jsonb,
     'stale tab', (select v from pg_temp.ids where k = 'save1'), gen_random_uuid())
 $s$);
@@ -295,6 +295,12 @@ select pg_temp.expect_true('K the write-guard function is not callable by API ro
 select pg_temp.expect_true('K both write-guard triggers are present and enabled',
   (select count(*) = 2 from pg_trigger where not tgisinternal and tgenabled = 'O'
    and tgname in ('strategy_versions_write_guard', 'strategies_version_write_guard')));
+-- PostgREST retries a transaction that fails with 40001 or 40P01, so an RPC that raises
+-- either deliberately never answers (the 0023 stale conflict once did; found by journey I).
+select pg_temp.expect_true('K no 0023 RPC raises a SQLSTATE that PostgREST retries (40001/40P01)',
+  not exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace
+              and p.proname in ('create_strategy', 'save_strategy_version', 'version_write_guard')
+              and p.prosrc ~ $re$errcode\s*=\s*'40(001|P01)'$re$));
 
 \pset footer off
 \echo 'Failed checks (empty means none):'
@@ -302,8 +308,8 @@ select label, detail from results where not ok order by seq;
 
 select ('LINEAGE FAIL: ' || count(*) filter (where not ok) || ' of ' || count(*) || ' checks failed')::uuid
 from results having count(*) filter (where not ok) > 0;
-select ('LINEAGE FAIL: only ' || count(*) || ' checks recorded, expected 42')::uuid
-from results having count(*) <> 42;
+select ('LINEAGE FAIL: only ' || count(*) || ' checks recorded, expected 43')::uuid
+from results having count(*) <> 43;
 
 \echo 'Version lineage tests passed.'
 rollback;
