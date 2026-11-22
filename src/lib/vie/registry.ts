@@ -106,11 +106,12 @@ export function personalEntitlements({ ownerUserId }: OwnerOptions): Entitlement
         ref: "https://www.okx.com/en-us/help/okx-api-agreement §9.3–9.4",
         checkedAt: CHECKED,
       },
-      status: "pending_review",
+      status: "restricted",
       restrictions: [
-        "The terms permit personal, non-commercial trading/account-management use, but §9.4(b) also restricts use to build or operate a competing analytics platform.",
-        "FortaFlow integration is not approved until OKX clarifies in writing whether the owner's private, local use is permitted.",
-        "No adapter or data use may be activated while this row is pending_review.",
+        "OKX API Agreement §9.4(b) expressly prohibits using Market Data to build, operate or contribute to an analytics platform, aggregator, data service or price feed.",
+        "This prohibition applies to public unauthenticated endpoints as well as authenticated API access.",
+        "FortaFlow is an analytics/backtesting platform; therefore OKX Market Data is excluded even from personal local FortaFlow use unless OKX grants a written exception.",
+        "The general personal trading/account-management permission does not override the specific analytics-platform restriction. No adapter or data use is authorised.",
       ],
     },
     {
@@ -223,14 +224,16 @@ export function personalEntitlements({ ownerUserId }: OwnerOptions): Entitlement
       attribution: null,
       effectiveFrom: "2026-11-22T00:00:00Z",
       evidence: {
-        kind: "search_snippet",
-        ref: "https://docs.tardis.dev/faq/general (terms not read in full; no subscription held)",
+        kind: "published_terms",
+        ref: "https://docs.tardis.dev/legal/terms-of-service §§1.1, 9.1–9.2; https://docs.tardis.dev/faq/billing-and-subscriptions; https://docs.tardis.dev/faq/general",
         checkedAt: CHECKED,
       },
       status: "pending_review",
       restrictions: [
-        "No Tardis subscription is held and the full current terms have not been read.",
-        "No Tardis data may be ingested until subscription and exact personal-use rights are verified.",
+        "Current terms define Permitted Use as internal business use and limit Customer Users to Customer employees.",
+        "Solo and Academic plans provide downloadable CSV only; Pro and Business plans provide the raw replay API and Tardis Machine access.",
+        "No subscription is held. The terms do not clearly confirm that an individual may use a Solo subscription for personal non-business research.",
+        "No Tardis data may be ingested until Tardis confirms individual personal-use eligibility and the exact plan/data rights in writing.",
       ],
     },
     {
