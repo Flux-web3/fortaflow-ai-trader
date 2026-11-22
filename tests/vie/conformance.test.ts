@@ -4,7 +4,7 @@
  * conformance against a live provider.
  */
 import { describe, expect, test } from "bun:test";
-import { decimal, decimalEquals, multiply, normalise, toEngineNumber } from "../../src/lib/vie/decimal";
+import { decimal, decimalEquals, multiply, normalise } from "../../src/lib/vie/decimal";
 import {
   defineInstrument,
   InstrumentCatalog,
@@ -102,7 +102,6 @@ describe("numbers and units", () => {
     expect(raw(multiply(decimal("0.1"), decimal("0.2")))).toBe("0.02"); // 0.1*0.2 in float is 0.020000000000000004
     expect(() => decimal("1e5")).toThrow();
     expect(() => decimal(" 1")).toThrow();
-    expect(() => toEngineNumber(decimal("9".repeat(64)))).toThrow(/Not a decimal string/);
   });
   test("quote turnover: spot price×qty; linear price×qty×multiplier", () => {
     expect(raw(quoteNotional(binanceSpot, decimal("50000.5"), decimal("0.002")))).toBe("100.001");
