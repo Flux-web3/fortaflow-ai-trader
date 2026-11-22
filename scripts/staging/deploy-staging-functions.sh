@@ -197,9 +197,10 @@ for f in "${JWT_FUNCS[@]}"; do
   c=$(code -X POST "$BASE/$f" -H 'content-type: application/json' -d '{}')
   [ "$c" = 401 ] && check "gateway refuses $f without a JWT" pass || check "gateway refuses $f without a JWT" fail "HTTP $c"
 done
-c=$(code -X POST "$BASE/connector" -H 'content-type: application/json' -d '{}')
-case "$c" in 2*|000|401) check "connector refuses a missing device token in its handler" fail "HTTP $c" ;;
-  *) check "connector refuses a missing device token in its handler (HTTP $c)" pass ;; esac
+# The action must reach authenticateDevice; an empty body would fail earlier as badRequest.
+c=$(code -X POST "$BASE/connector" -H 'content-type: application/json' -d '{"action":"heartbeat"}')
+[ "$c" = 401 ] && check "connector refuses a missing device token in its handler" pass \
+  || check "connector refuses a missing device token in its handler" fail "HTTP $c (expected 401)"
 acao() { curl -s -m 30 -o /dev/null -D - -X OPTIONS "$BASE/$1" -H "Origin: $2" -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization, content-type' | tr -d '\r' | grep -i '^access-control-allow-origin:' | cut -d' ' -f2; }
 for f in "${BROWSER_FUNCS[@]}" integrations strategy-interpret; do
