@@ -28,9 +28,11 @@ import { strategyService, backtestService, dnaService } from "@/lib/services";
 import { count, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
 import { phraseActionKind, sameConditions } from "@/lib/strategy";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { StrategyCondition } from "@/lib/types";
+import type { Strategy, StrategyCondition } from "@/lib/types";
+import { StaleVersionError } from "@/lib/services/strategyService";
 import { toast } from "sonner";
 import { VersionConfirmation } from "@/components/strategy/builder/VersionConfirmation";
+import { currentVersionRow } from "@/lib/strategy/versionLabel";
 
 /*
  * `actionKindLabel` used to live here. It is now `phraseActionKind` in
@@ -58,11 +60,23 @@ const MEANINGFUL_SAMPLE = 30;
 const metricTone = (value: number): MetricTone =>
   value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
 
+/** The id of the strategy's current version row, or null when none is on file. */
+function currentVersionId(strategy: Strategy): string | null {
+  // By label under the one rule (versionLabel.ts). No single current row -> null, which
+  // the save RPC accepts only for a strategy with no version on file at all.
+  const current = currentVersionRow(strategy);
+  return current.ok ? (current.row.id ?? null) : null;
+}
+
 /** Rules being edited on this page, before the save that turns them into a version. */
 type RuleDraft = {
   entry: StrategyCondition[];
   exit: StrategyCondition[];
   summary: string;
+  /** The version row these edits started from (migration 0023's stale check). */
+  baseVersionId: string | null;
+  /** Idempotency key: the same for a retry of an unchanged draft, new after any change. */
+  requestId: string;
 };
 
 /**
@@ -147,6 +161,8 @@ function StrategyDetail() {
    * so they are a matched pair even while the refetch is still in flight.
    */
   const [saved, setSaved] = useState<{ version: string; previous?: string } | null>(null);
+  /** A save refused because the strategy changed since editing began (PT409). */
+  const [conflict, setConflict] = useState<string | null>(null);
 
   const save = useMutation({
     mutationFn: (draft: RuleDraft) =>
@@ -154,10 +170,16 @@ function StrategyDetail() {
         strategyId,
         { entryConditions: draft.entry, exitConditions: draft.exit },
         draft.summary,
+        { expectedVersionId: draft.baseVersionId, requestId: draft.requestId },
       ),
     onSuccess: async (updated) => {
       setEditing(null);
-      const previous = updated.versions[updated.versions.length - 2]?.version;
+      // The version this one was edited from, by its recorded parent — not by position.
+      const savedRow = currentVersionRow(updated);
+      const parentId = savedRow.ok ? savedRow.row.parentVersionId : undefined;
+      const previous = parentId
+        ? updated.versions.find((v) => v.id === parentId)?.version
+        : undefined;
       setSaved({ version: updated.version, ...(previous ? { previous } : {}) });
       toast.success(`Saved as v${updated.version}`);
       /*
@@ -175,8 +197,15 @@ function StrategyDetail() {
         queryClient.invalidateQueries({ queryKey: ["strategies"] }),
       ]);
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not save the new version"),
+    onError: async (error) => {
+      if (error instanceof StaleVersionError) {
+        // Not merged, not retried: reload the current version and let the trader decide.
+        setConflict(error.message);
+        await queryClient.invalidateQueries({ queryKey: ["strategy", strategyId] });
+        return;
+      }
+      toast.error(error instanceof Error ? error.message : "Could not save the new version");
+    },
   });
 
   if (isLoading) {
@@ -355,6 +384,52 @@ function StrategyDetail() {
           </div>
         ) : null}
 
+        {conflict ? (
+          <div
+            role="alert"
+            data-testid="version-conflict"
+            className="flex flex-col gap-2 rounded-lg border border-warning bg-surface-container-high p-4"
+          >
+            <p className="type-value text-on-surface">
+              <span className="font-semibold">
+                Not saved — this strategy changed while you were editing.
+              </span>{" "}
+              {conflict}
+            </p>
+            <p className="type-meta text-on-surface-variant">
+              It is now at v{strategy.version}. Nothing was merged or overwritten.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {editing ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    // An explicit choice: the same edit, now based on the current version.
+                    setEditing({
+                      ...editing,
+                      baseVersionId: currentVersionId(strategy),
+                      requestId: crypto.randomUUID(),
+                    });
+                    setConflict(null);
+                  }}
+                >
+                  Re-apply my edit to v{strategy.version}
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setEditing(null);
+                  setConflict(null);
+                }}
+              >
+                Discard my edit
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         <VersionConfirmation strategy={strategy} />
 
         <Tabs defaultValue="logic">
@@ -386,10 +461,13 @@ function StrategyDetail() {
                     size="sm"
                     onClick={() => {
                       setSaved(null);
+                      setConflict(null);
                       setEditing({
                         entry: strategy.entryConditions,
                         exit: strategy.exitConditions,
                         summary: "",
+                        baseVersionId: currentVersionId(strategy),
+                        requestId: crypto.randomUUID(),
                       });
                     }}
                   >
@@ -431,7 +509,9 @@ function StrategyDetail() {
                       className="pt-5"
                       conditions={editing.entry}
                       onChange={(entry) =>
-                        setEditing((current) => (current ? { ...current, entry } : current))
+                        setEditing((current) =>
+                          current ? { ...current, entry, requestId: crypto.randomUUID() } : current,
+                        )
                       }
                     />
                   ) : (
@@ -457,7 +537,9 @@ function StrategyDetail() {
                       className="pt-5"
                       conditions={editing.exit}
                       onChange={(exit) =>
-                        setEditing((current) => (current ? { ...current, exit } : current))
+                        setEditing((current) =>
+                          current ? { ...current, exit, requestId: crypto.randomUUID() } : current,
+                        )
                       }
                     />
                   ) : (
@@ -475,7 +557,13 @@ function StrategyDetail() {
                       value={editing.summary}
                       onChange={(e) =>
                         setEditing((current) =>
-                          current ? { ...current, summary: e.target.value } : current,
+                          current
+                            ? {
+                                ...current,
+                                summary: e.target.value,
+                                requestId: crypto.randomUUID(),
+                              }
+                            : current,
                         )
                       }
                       placeholder="e.g. Raised the RSI threshold from 60 to 70"
@@ -488,8 +576,7 @@ function StrategyDetail() {
                       <Button
                         onClick={() =>
                           save.mutate({
-                            entry: editing.entry,
-                            exit: editing.exit,
+                            ...editing,
                             summary: editing.summary.trim() || describeRuleEdit(strategy, editing),
                           })
                         }
@@ -698,7 +785,7 @@ function StrategyDetail() {
               <ul className="flex flex-col divide-y divide-outline-variant pt-2">
                 {[...strategy.versions].reverse().map((version) => (
                   <li
-                    key={version.version}
+                    key={version.id ?? version.version}
                     className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 py-3"
                   >
                     <span className="data-mono shrink-0 rounded-md border border-outline-variant bg-surface-container-high px-2 py-1 type-meta text-on-surface">
@@ -715,6 +802,21 @@ function StrategyDetail() {
                         ) : (
                           <span className="text-warning">Not confirmed — not backtestable</span>
                         )}
+                      </p>
+                      {/* Lineage (migration 0023). Absent = saved before ancestry was recorded;
+                          it is said, never guessed from the order of the rows. */}
+                      <p
+                        className="type-meta text-on-surface-variant"
+                        data-testid="version-lineage"
+                      >
+                        {version.lineage === "child"
+                          ? `Edited from v${
+                              strategy.versions.find((v) => v.id === version.parentVersionId)
+                                ?.version ?? "an earlier version"
+                            }`
+                          : version.lineage === "root"
+                            ? "First version"
+                            : "Ancestry not recorded (saved before lineage tracking)"}
                       </p>
                       {/*
                         The one caveat this list must not swallow. A `reconstructed`

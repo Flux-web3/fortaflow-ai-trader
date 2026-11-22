@@ -1,3 +1,4 @@
+import { canonicalVersion } from "../strategy/versionLabel";
 import type {
   Alert,
   AlertConditionState,
@@ -92,6 +93,10 @@ export interface StrategyVersionRow {
   /** Selected by STRATEGY_VERSION_COLUMNS; absent from narrower reads. */
   id?: string;
   authoring?: StrategyVersion["authoring"] | null;
+  /** Migration 0023. lineage NULL = saved before lineage was recorded. */
+  parent_version_id?: string | null;
+  lineage?: "root" | "child" | null;
+  definition_md5?: string | null;
   strategy_version_confirmations?:
     StrategyVersionConfirmationRow | StrategyVersionConfirmationRow[] | null;
 }
@@ -104,7 +109,7 @@ export const STRATEGY_COLUMNS =
 
 export const STRATEGY_VERSION_COLUMNS =
   "id, version, change_summary, win_rate_snapshot, net_return_snapshot, created_at, " +
-  "definition, definition_source, authoring, " +
+  "definition, definition_source, authoring, parent_version_id, lineage, definition_md5, " +
   "strategy_version_confirmations ( id, confirmed_at, definition_md5, dispositions )";
 
 /** One confirmation row as PostgREST returns it (migration 0022). */
@@ -150,7 +155,9 @@ export function toStrategyVersion(row: StrategyVersionRow): StrategyVersion {
   // exactOptionalPropertyTypes on, `winRateSnapshot: undefined` is a type error —
   // the key has to be absent, hence the conditional spreads.
   return {
-    version: row.version,
+    // Canonical label (versionLabel.ts): a legacy "v1.0" reads as "1.0"; a malformed
+    // label is kept as stored so it is visible, never silently turned into a valid one.
+    version: canonicalVersion(row.version) ?? row.version,
     createdAt: row.created_at,
     changeSummary: row.change_summary,
     ...(row.win_rate_snapshot === null ? {} : { winRateSnapshot: num(row.win_rate_snapshot) }),
@@ -166,6 +173,9 @@ export function toStrategyVersion(row: StrategyVersionRow): StrategyVersion {
     ...(row.definition_source ? { definitionSource: row.definition_source } : {}),
     ...(row.id ? { id: row.id } : {}),
     ...(row.authoring ? { authoring: row.authoring } : {}),
+    ...(row.parent_version_id ? { parentVersionId: row.parent_version_id } : {}),
+    ...(row.lineage ? { lineage: row.lineage } : {}),
+    ...(row.definition_md5 ? { definitionMd5: row.definition_md5 } : {}),
     ...confirmationOf(row.strategy_version_confirmations),
   };
 }
@@ -211,7 +221,7 @@ export function toStrategy(row: StrategyRow, versions: StrategyVersion[] = []): 
     risk: row.risk,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    version: row.version,
+    version: canonicalVersion(row.version) ?? row.version,
     versions,
     // Deliberately empty. The schema has no backtest_ids/alert_ids columns on
     // purpose — they would be a second copy of foreign keys that is free to drift.
@@ -358,7 +368,7 @@ export function toBacktest(row: BacktestRow): Backtest {
     // the empty string is unreachable in practice — it is here because the embed
     // is typed as nullable, not because the data can be.
     strategyName: row.strategies?.name ?? "",
-    strategyVersion: row.strategy_version,
+    strategyVersion: canonicalVersion(row.strategy_version) ?? row.strategy_version,
     // `?? null` rather than trusting the type: a caller selecting a narrower column
     // list gets undefined here, and the domain type promises null for "no version
     // row on file". Collapsing both to null keeps the UI's one check honest.

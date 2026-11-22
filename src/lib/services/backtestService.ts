@@ -1,3 +1,4 @@
+import { currentVersionRow, formatVersion } from "../strategy/versionLabel";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
 import {
@@ -8,11 +9,12 @@ import {
   type BacktestRow,
 } from "@/lib/supabase/rows";
 import { runBacktest } from "@/lib/backtest/engine";
+import { rulesOfVersion } from "@/lib/backtest/versionRules";
 import { buildBacktestSummary } from "@/lib/backtest/summary";
 import { marketDataService } from "@/lib/services/marketDataService";
 import { strategyService } from "@/lib/services/strategyService";
 import { limitationSummary, type Disposition } from "@/lib/strategy/confirmation";
-import type { Backtest, BacktestDiagnostics, Timeframe } from "@/lib/types";
+import type { Backtest, BacktestDiagnostics, StrategyDefinition, Timeframe } from "@/lib/types";
 
 /**
  * Backtests: real bars, real replay, real storage.
@@ -108,22 +110,33 @@ export const backtestService = {
     if (!strategy) throw new Error("Strategy not found");
 
     // The version row whose stored definition this run replays — the reproducibility
-    // anchor migration 0009 added. Looked up by the unique (strategy_id, version) pair
-    // rather than taken from strategy.versions positionally: the type carries no row id,
-    // and "the last element" would silently point at the wrong rules if the ordering in
-    // strategyService ever changed. maybeSingle so a strategy written before 0009 whose
-    // backfill matched no label resolves to null — honest, and distinguishable from a run
-    // that has a version on file. RLS scopes the read to the caller, so no user_id filter.
-    const { data: versionRow, error: versionError } = await getSupabase()
-      .from("strategy_versions")
-      .select("id, strategy_version_confirmations ( dispositions )")
-      .eq("strategy_id", strategy.id)
-      .eq("version", strategy.version)
-      .maybeSingle();
+    // anchor migration 0009 added. Found by LABEL under the one rule (versionLabel.ts), so
+    // a legacy strategy at "v1.0" resolves its "1.0" row, and never by position in the
+    // history. A malformed label, no row, or two rows for one label is refused here rather
+    // than guessed. The row is then read by its id: the id is the authority from here on.
+    const pick = currentVersionRow(strategy);
+    if (!pick.ok && pick.reason !== "missing") {
+      throw new Error(
+        pick.reason === "ambiguous"
+          ? `More than one saved version of this strategy is labelled ${formatVersion(strategy.version)}, so the run cannot say which one it tested. Nothing was run.`
+          : `This strategy's version label (${strategy.version}) is not a version number, so a run could not be attributed to a saved version. Nothing was run.`,
+      );
+    }
+    const pickedId = pick.ok ? pick.row.id : undefined;
+    const { data: versionRow, error: versionError } = pickedId
+      ? await getSupabase()
+          .from("strategy_versions")
+          .select("id, version, definition, strategy_version_confirmations ( dispositions )")
+          .eq("id", pickedId)
+          .eq("strategy_id", strategy.id)
+          .maybeSingle()
+      : { data: null, error: null };
 
     if (versionError) fail("resolve the strategy version", versionError);
     const resolved = versionRow as {
       id: string;
+      version: string;
+      definition: StrategyDefinition | null;
       strategy_version_confirmations?:
         { dispositions: Disposition[] | null } | { dispositions: Disposition[] | null }[] | null;
     } | null;
@@ -151,6 +164,14 @@ export const backtestService = {
       );
     }
     const limitations = limitationSummary(confirmation.dispositions ?? []);
+    // The confirmed snapshot is what is replayed (FFB-006): the run is recorded against
+    // this version row, so it must test exactly this row's rules.
+    if (!resolved?.definition) {
+      throw new Error(
+        `Version ${strategy.version} has no stored definition to replay, so it cannot be backtested.`,
+      );
+    }
+    const rules = rulesOfVersion(resolved.definition);
 
     const series = await marketDataService.candles({
       instrument: config.instrument,
@@ -167,7 +188,7 @@ export const backtestService = {
     const effectiveStart = series.clampedFrom ?? config.periodStart;
 
     const result = runBacktest({
-      strategy,
+      strategy: rules,
       candles: series.candles,
       instrument: config.instrument,
       initialCapital: config.initialCapital,
@@ -187,7 +208,9 @@ export const backtestService = {
 
     const draft = {
       strategyId: strategy.id,
-      strategyVersion: strategy.version,
+      // The resolved row's own label, canonical: what the run is attributed to (0021
+      // compares it with the row named by strategyVersionId).
+      strategyVersion: resolved.version,
       // The version row whose stored definition this run replayed, resolved above from
       // the unique (strategy_id, version) pair. Never null here (see the guard above).
       strategyVersionId: versionRowId,
@@ -204,8 +227,8 @@ export const backtestService = {
       rDistribution: result.rDistribution,
       sessionBreakdown: result.sessionBreakdown,
       aiSummary: buildBacktestSummary({
-        strategyName: strategy.name,
-        strategyVersion: strategy.version,
+        strategyName: rules.name,
+        strategyVersion: resolved.version,
         instrument: config.instrument,
         timeframe: config.timeframe,
         metrics: result.metrics,

@@ -94,6 +94,24 @@ grant execute on function pg_temp.expect_error(text, text, text) to anon, authen
 grant execute on function pg_temp.expect_ok(text, text, int) to anon, authenticated, service_role;
 grant execute on function pg_temp.expect_true(text, boolean, text) to anon, authenticated, service_role;
 
+-- Saves a new version with whichever save_strategy_version this database has: the 0023
+-- form (edited-from version + request id) or the 0009 form. So the suite runs at
+-- 0021, 0022 and 0023.
+create function pg_temp.save_version(p_strategy uuid, p_patch jsonb, p_summary text)
+returns void language plpgsql as $f$
+begin
+  if to_regprocedure('public.create_strategy(jsonb,text,jsonb,uuid)') is not null then
+    perform public.save_strategy_version(p_strategy, p_patch, p_summary,
+      (select v.id from public.strategy_versions v join public.strategies s on s.id = v.strategy_id
+       where s.id = p_strategy
+         and public.strategy_version_label(v.version) = public.strategy_version_label(s.version)),
+      gen_random_uuid(), null::jsonb);
+  else
+    perform public.save_strategy_version(p_strategy, p_patch, p_summary);
+  end if;
+end; $f$;
+grant execute on function pg_temp.save_version(uuid, jsonb, text) to anon, authenticated, service_role;
+
 -- ---------------------------------------------------------------------------
 -- SEED (as the owning role)
 -- ---------------------------------------------------------------------------
@@ -105,8 +123,13 @@ insert into auth.users (id, email)
 values (:'alice', 'alice@evidence.test'), (:'bob', 'bob@evidence.test')
 on conflict (id) do nothing;
 
+-- S1 is AT 1.1, its latest row (V2): a strategy's label names its current version. It
+-- used to take the column default, so it claimed 1.0 while holding a 1.1 row, and the
+-- pre-0023 raw bump of 'v1.0' then wrote a divergent third row 'v1.1'.
+insert into public.strategies (id, user_id, name, timeframe, version) values
+  ('e2100000-0000-4000-8000-000000000001', :'alice', 'S1', 'H1', '1.1')
+;
 insert into public.strategies (id, user_id, name, timeframe) values
-  ('e2100000-0000-4000-8000-000000000001', :'alice', 'S1', 'H1'),
   ('e2100000-0000-4000-8000-000000000002', :'alice', 'S2', 'H1'),
   ('e2100000-0000-4000-8000-000000000003', :'alice', 'S3', 'H1'),
   ('e2100000-0000-4000-8000-0000000000b1', :'bob',   'SB', 'H1');
@@ -318,12 +341,19 @@ $s$);
 select pg_temp.expect_error('E delete a version', '42501', $s$
   delete from public.strategy_versions where id = 'e2100000-0000-4000-8000-000000000011'
 $s$);
-select pg_temp.expect_ok('E append a version directly', $s$
-  insert into public.strategy_versions (strategy_id, user_id, version, definition)
-  values ('e2100000-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111', '1.1', '{}')
-$s$);
+-- Before 0023 a direct append was allowed; since 0023 versions come only from the RPCs.
+select case when to_regprocedure('public.create_strategy(jsonb,text,jsonb,uuid)') is null
+  then pg_temp.expect_ok('E append a version directly', $s$
+    insert into public.strategy_versions (strategy_id, user_id, version, definition)
+    values ('e2100000-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111', '1.1', '{}')
+  $s$)
+  else pg_temp.expect_error('E append a version directly (refused since 0023)', '42501', $s$
+    insert into public.strategy_versions (strategy_id, user_id, version, definition)
+    values ('e2100000-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111', '1.1', '{}')
+  $s$)
+end;
 select pg_temp.expect_ok('E append a version through save_strategy_version', $s$
-  select public.save_strategy_version('e2100000-0000-4000-8000-000000000001'::uuid,
+  select pg_temp.save_version('e2100000-0000-4000-8000-000000000001'::uuid,
     '{"name": "S1 renamed"}'::jsonb, 'renamed')
 $s$);
 select pg_temp.expect_true('E S1 now has three versions, the first two unchanged',
