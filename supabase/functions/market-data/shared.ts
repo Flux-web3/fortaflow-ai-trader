@@ -79,11 +79,9 @@ export function toNumber(value: unknown): number | null {
 /**
  * Rolls finer bars up into coarser ones.
  *
- * Needed because provider coverage is uneven: Yahoo has no H4 interval at all, so
- * an H4 backtest on EUR/USD has to be built from H1. Doing it here rather than in
- * each adapter means one implementation of the rule that matters — a bar's open is
- * the first open, its close the last close, its high and low the extremes, and its
- * volume the sum.
+ * Used when a future rights-cleared provider supplies a finer interval than the
+ * caller requests. Keeping aggregation here gives every adapter the same rule:
+ * first open, last close, high/low extremes and summed volume.
  *
  * Bucketing is by absolute epoch time, not by position in the array. Grouping
  * every four elements would silently produce a bar spanning a weekend gap, and the
