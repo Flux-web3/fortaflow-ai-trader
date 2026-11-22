@@ -17,7 +17,7 @@
  */
 import { decimal, type Decimal, decimalOrNull, isDecimal } from "../decimal";
 import { candleViolations, type Aggressor, type CandleEvent, type TradeEvent } from "../events";
-import { type CanonicalInstrument, quoteNotional } from "../instrument";
+import { type CanonicalInstrument, type ProductType, quoteNotional } from "../instrument";
 import type { DataQuality } from "../quality";
 
 export type BinanceProduct = "spot" | "usdm" | "coinm";
@@ -34,6 +34,12 @@ export const KLINE_LAYOUT: Record<BinanceProduct, KlineLayout> = {
   spot: { baseVolume: 5, quoteVolume: 7, takerBuyBase: 9, takerBuyQuote: 10 },
   usdm: { baseVolume: 5, quoteVolume: 7, takerBuyBase: 9, takerBuyQuote: 10 },
   coinm: { baseVolume: 7, quoteVolume: null, takerBuyBase: 10, takerBuyQuote: null },
+};
+
+const EXPECTED_PRODUCT_TYPE: Record<BinanceProduct, ProductType> = {
+  spot: "spot",
+  usdm: "linear_perpetual",
+  coinm: "inverse_perpetual",
 };
 
 /** Milliseconds ~1.7e12 today; microseconds ~1.7e15. Seconds are refused, not guessed. */
@@ -80,6 +86,9 @@ export function mapKline(
   intervalMs: number,
   ctx: MappingContext,
 ): CandleEvent | string {
+  if (ctx.instrument.productType !== EXPECTED_PRODUCT_TYPE[ctx.product]) {
+    return `product layout ${ctx.product} does not match instrument type ${ctx.instrument.productType}`;
+  }
   if (row.length < 11) return `expected at least 11 columns, got ${row.length}`;
   const openTimeMs = normaliseTimestamp(row[0]);
   const closeTimeMs = normaliseTimestamp(row[6]);
