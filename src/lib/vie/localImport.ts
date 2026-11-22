@@ -16,7 +16,7 @@ import { toEngineCandles, type BridgeResult } from "./bridge";
 import { userSuppliedEntitlement, type UserRightsAttestation } from "./userSupplied";
 
 export const MAX_LOCAL_FILE_BYTES = 50 * 1024 * 1024;
-export const MAX_LOCAL_ROWS = 3_000_000;
+export const MAX_LOCAL_ROWS = 250_000;
 
 export type LocalFileFormat = "ohlcv_csv_v1" | "vie_candles_json_v1";
 export type TimestampFormat = "unix_ms" | "unix_us" | "iso8601";
