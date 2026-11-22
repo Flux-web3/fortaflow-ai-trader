@@ -224,14 +224,16 @@ export function personalEntitlements({ ownerUserId }: OwnerOptions): Entitlement
       attribution: null,
       effectiveFrom: "2026-11-22T00:00:00Z",
       evidence: {
-        kind: "search_snippet",
-        ref: "https://docs.tardis.dev/faq/general (terms not read in full; no subscription held)",
+        kind: "published_terms",
+        ref: "https://docs.tardis.dev/legal/terms-of-service §§1.1, 9.1–9.2; https://docs.tardis.dev/faq/billing-and-subscriptions; https://docs.tardis.dev/faq/general",
         checkedAt: CHECKED,
       },
       status: "pending_review",
       restrictions: [
-        "No Tardis subscription is held and the full current terms have not been read.",
-        "No Tardis data may be ingested until subscription and exact personal-use rights are verified.",
+        "Current terms define Permitted Use as internal business use and limit Customer Users to Customer employees.",
+        "Solo and Academic plans provide downloadable CSV only; Pro and Business plans provide the raw replay API and Tardis Machine access.",
+        "No subscription is held. The terms do not clearly confirm that an individual may use a Solo subscription for personal non-business research.",
+        "No Tardis data may be ingested until Tardis confirms individual personal-use eligibility and the exact plan/data rights in writing.",
       ],
     },
     {
