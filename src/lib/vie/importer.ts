@@ -238,6 +238,10 @@ export async function importCandleFile(request: ImportRequest): Promise<ImportRe
     throw new ImportError(`File must be between 1 byte and ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
   }
   if (!fileName.trim() || fileName.length > 255) throw new ImportError("A valid file name is required.");
+  if (format !== "csv" && format !== "vie-json") throw new ImportError("Import format must be csv or vie-json.");
+  if (!["seconds", "milliseconds", "microseconds", "iso8601"].includes(timestampUnit)) {
+    throw new ImportError("Timestamp unit must be explicitly selected.");
+  }
   if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0 || intervalMs > 7 * 86_400_000) {
     throw new ImportError("Interval must be a positive integer no longer than seven days.");
   }
