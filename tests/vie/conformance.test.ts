@@ -342,3 +342,25 @@ function ctxProv() {
     entitlementId: null,
   };
 }
+
+describe("FFB-092 verification-plan items", () => {
+  test("a non-USDT quote product: ETHBTC spot turnover is in BTC", () => {
+    const ethbtc = defineInstrument({
+      ...stripId(binanceSpot),
+      venueInstrumentId: "ETHBTC",
+      baseAsset: "ETH",
+      quoteAsset: "BTC",
+      settlementAsset: "BTC",
+    });
+    expect(ethbtc.id).toBe("binance:spot:ETHBTC");
+    expect(raw(quoteNotional(ethbtc, decimal("0.0345"), decimal("2")))).toBe("0.069");
+  });
+  test("public market events carry no user, account or credential fields", () => {
+    const forbidden = /key|secret|token|password|account|user|email|credential|signature/i;
+    const k = mapKline(DOCS_REST_KLINE_MS, 604_800_000, ctx());
+    const t = mapAggTrade({ a: 1, p: "1", q: "1", T: 1499040000000, m: true }, ctx());
+    const keys = (o: unknown): string[] =>
+      o && typeof o === "object" ? Object.entries(o).flatMap(([key, v]) => [key, ...keys(v)]) : [];
+    for (const e of [k, t, candle()]) expect(keys(e).filter((x) => forbidden.test(x))).toEqual([]);
+  });
+});

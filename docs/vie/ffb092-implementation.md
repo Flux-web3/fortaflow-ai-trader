@@ -56,7 +56,7 @@ The existing `Candle` contract, the `market-data` function and the backtest engi
 
 ## Tests (bun, run 22 Nov 2026)
 
-`tests/vie/*.test.ts`: 46 tests across 4 files, all passing. They cover conformance items 1–25 of proposal §7, plus registry invariants, the audit trail and the personal profile end to end.
+`tests/vie/*.test.ts`: 48 tests across 4 files, all passing. They cover conformance items 1–25 of proposal §7, registry invariants, the audit trail, the personal profile end to end, and the FFB-092 verification-plan items (a non-USDT quote product; no credential fields on public events).
 
 The fixtures are synthetic or Binance's published documentation example rows. They are **contract conformance, not real-adapter conformance**: no live provider was called.
 
