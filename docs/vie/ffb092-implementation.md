@@ -27,32 +27,26 @@ The existing `Candle` contract, the `market-data` function and the backtest engi
 
 ## Personal-use operating model
 
-- **Who:** one owner, identified by `ownerUserId`. Another user id is denied (`scope_mismatch`).
-- **Where:** `environment: "local"`. Personal rows grant nothing on Staging or Production.
+- **Who:** the CLI uses a fixed local-owner scope label. This is a local operating convention, not a verified account identity or authentication boundary. The script is not hosted or exposed to other users. Hosted callers must derive identity from a verified Supabase Auth session.
+- **Where:** environment local. Personal rows grant nothing on Staging or Production.
 - **What data:**
 
-  | Source                   | Decision                                                                         |
-  | ------------------------ | -------------------------------------------------------------------------------- |
-  | Binance Vision CSVs (P1) | Allowed: download from data.binance.vision and import locally.                   |
-  | OKX public data (P2)     | Allowed by its published terms for personal research, but no adapter exists yet. |
-  | Synthetic data (P0)      | Allowed: unrestricted in development.                                            |
-  | Market History (P3)      | Pending until its licence text is read.                                          |
-  | Binance REST (P4)        | Pending until the Binance Terms of Use are read.                                 |
-  | Yahoo (P5)               | Denied.                                                                          |
+| Source | Decision |
+| --- | --- |
+| Binance Vision Spot klines (P1) | Permitted for the local personal historical backtest under §4.1. Current CLI is Spot-klines only. |
+| OKX public data (P2) | pending_review; §9.4(b) creates ambiguity for FortaFlow analytics-platform use. Written clarification required. |
+| Synthetic data (P0) | Allowed for development and tests; always labelled synthetic. |
+| Market History (P3) | pending_review until the full Data License is read. |
+| Binance REST (P4) | pending_review; Vision dataset terms do not transfer to REST/WS. |
+| Yahoo (P5) | Restricted; automated collection is prohibited without express permission. |
+| Tardis (P6) | pending_review; no subscription held and full current terms unread. |
 
-- **Operations granted by P1 in the current local path:** ingest, process, derive, backtest and personal display. No FortaFlow-managed storage or replay path is implemented.
-- **Not granted by P1:** export, AI processing, customer display, redistribution.
-- **Obligations:**
-  - Attribution "Binance Vision (data.binance.vision), CC BY-NC-SA 4.0" is returned with every run.
-  - No live trading execution, automated orders or signal distribution (§4.2).
-- **How to run it:**
+- **Operations granted by P1 in the current local path:** ingest, process, derive, backtest and personal display. It does not grant FortaFlow-managed storage or replay; the current CLI writes nothing.
+- **Not granted by P1:** storage/replay, export, AI processing, customer display, redistribution, commercial use, live execution or signal distribution.
+- **Obligations:** attribution “Binance Vision (data.binance.vision), CC BY-NC-SA 4.0” accompanies every run; no live trading execution, automated orders or signal distribution (§4.2).
+- **How to run it:** bun scripts/vie-personal-backtest.ts --file BTCUSDT-1h-2025-01.csv --symbol BTCUSDT --base BTC --quote USDT --interval 1h --strategy strategy.json
 
-  ```
-  bun scripts/vie-personal-backtest.ts --file BTCUSDT-1h-2025-01.csv --symbol BTCUSDT \
-    --base BTC --quote USDT --interval 1h --strategy strategy.json
-  ```
-
-  It reads the file, makes no network request, writes nothing and prints metrics. The script does **not** verify source identity or checksums: before use, verify the original Vision ZIP with its `.CHECKSUM` (SHA-256) using the official Binance instructions, then use the extracted CSV. Treat the source label as an operator assertion until the FFB-131 importer records verifiable provenance.
+It reads the file, makes no network request and writes nothing. The script does not authenticate a FortaFlow account and does not verify source identity/checksums itself. Before use, verify the original Vision ZIP against its .CHECKSUM using Binance's official instructions. The imported CSV's own SHA-256 fingerprint is not proof of source authenticity.
 
 ## Tests (bun, run 22 Nov 2026)
 
@@ -70,26 +64,21 @@ The fixtures are synthetic or Binance's published documentation example rows. Th
 
 ## Next stage: FFB-131 personal data layer
 
-**Entry criteria**
+**First build slice**
+1. Strict local CSV/JSON schemas, file SHA-256 fingerprinting, explicit source declaration and per-file user rights attestation.
+2. Local IndexedDB storage abstraction and memory test adapter. Store only synthetic P0 and user-supplied data admitted under a per-file attestation that explicitly covers local storage/replay. P1 Binance Vision remains in-memory only until its storage rights are verified.
+3. Quality report with accepted/rejected rows, duplicates, out-of-order bars and gaps; never repair or fabricate data.
+4. Explicit imported-series injection into backtestService, provenance in diagnostics and RunProvenance display.
+5. Local import UI and synthetic end-to-end acceptance.
 
-1. This branch has been reviewed.
-2. The owner decides D-1 (Yahoo containment) and D-2 (the Binance REST option) in `market-data-exposure.md`.
-3. Promoting P3 (Market History) needs its Data License text read.
-
-**Deliverables**
-
-1. A personal FX/indices/metals source to replace Yahoo, chosen from P3 or a licensed alternative.
-2. A local file importer in the UI behind the personal profile.
-3. A Bybit linear mapping from its official docs, with fixtures.
-4. An OKX public mapping under P2.
+**Rights boundaries**
+- User attestation is not independent verification of provider rights; it is tied to the exact file hash and one user, personal profile and local environment.
+- Do not add Bybit, OKX or Tardis live adapters or FX/metals/index sources until exact personal-use rights are verified.
+- No raw data upload to Supabase in this MVP slice; keep imported events local. Hosted Staging/Production remains blocked by Phase 0.
 
 **Acceptance**
-
-- The same conformance suite passes per adapter.
-- Every adapter has an entitlement row.
+- Importer rejects malformed timestamps, ambiguous volume semantics, invalid OHLC and unsupported schemas.
+- Storage checks the entitlement operation before writing and is user-namespaced.
+- A P1 file can be backtested in memory but cannot be persisted under the current P1 row.
+- Synthetic and user-attested data traverse the same quality, bridge and engine path.
 - No commercial profile path exists.
-
-**Unchanged blockers:**
-
-- Phase 0 for anything hosted.
-- An `approved_commercial` row with contract evidence, before SPR-21 or any multi-tenant feature.
