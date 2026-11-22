@@ -84,7 +84,7 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
   const resolved = resolveSymbol(instrument);
   if (!resolved) {
     throw new MarketDataError(
-      `No price source is configured for ${instrument}. Check the symbol spelling or use the notation your broker shows.`,
+      `No Binance Spot market-data symbol was found for ${instrument}. Use a supported Spot symbol such as BTCUSDT. FX, indices and metals remain disabled until a rights-cleared source is configured.`,
     );
   }
   if (!isMarketDataProviderEnabled(resolved.provider)) {
@@ -92,34 +92,16 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
   }
 
   /*
-   * Clamp before requesting, anchored on now rather than on `to`.
-   *
-   * The provider's limit is "the last N days" counted from the moment of the
-   * request — not from the end of the window asked for. Anchoring on `to` looks
-   * equivalent and is not: a run ending last Friday would compute `to - 729d`,
-   * which is several days older than `now - 729d`, and Yahoo rejects the whole
-   * request with "the requested range must be within the last 730 days". Not
-   * fewer bars — a 400, for a window the trader was entitled to. Every backtest
-   * with a full-lookback H1 range and an end date in the past failed this way.
-   *
-   * The trader asked for something the provider cannot serve at this granularity,
-   * and the honest answer is the shorter window plus a sentence explaining it —
-   * not an error, and not silently pretending the full period was tested.
+   * Apply the current Binance REST safety lookback bound before requesting.
+   * If the requested range falls outside it, the response records the actual
+   * start time so the caller cannot mistake a shortened test for the full period.
    */
   const limitDays = lookbackLimitDays(timeframe);
   const earliest = new Date(Date.now() - limitDays * DAY_MS);
   const clamped = from < earliest;
   const effectiveFrom = clamped ? earliest : from;
 
-  /*
-   * The whole window predates what this granularity can reach, so there is
-   * nothing to clamp to — narrowing it would leave `from` after `to`.
-   *
-   * Only reachable now that the anchor is `now`; when it was `to` the clamp could
-   * never overtake the end of the window. Worth an explicit error rather than
-   * letting the provider answer an inverted range: a coarser timeframe usually
-   * does cover the period, so name it and let the trader choose.
-   */
+  /* Do not send an inverted or empty range to the provider. */
   if (effectiveFrom >= to) {
     throw new MarketDataError(
       `${resolved.sourceLabel} only serves ${timeframe} bars for the last ${limitDays} days, ` +
@@ -130,16 +112,7 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
 
   const candles = await fetchCandles(resolved.ticker, timeframe, effectiveFrom, to);
 
-  /*
-   * Two different caveats, joined rather than one overwriting the other.
-   *
-   * The clamp is about the dates — the window served is shorter than the window
-   * asked for. A resolver notice is about the instrument itself, where the closest
-   * free series is not the thing the trader named. They are independent, and gold
-   * over a two-year window trips both at once. Picking one would drop the other,
-   * and the one dropped would be the substitution, which is the more serious of
-   * the two to leave unsaid.
-   */
+  // Preserve both the resolver's instrument notice and any lookback clamp notice.
   const windowNotice = clamped
     ? `${resolved.sourceLabel} only serves ${timeframe} bars for the last ${limitDays} days, ` +
       `so this run covers that window rather than the full period requested.`
