@@ -33,7 +33,11 @@ Companion: `docs/operations/staging-first-migrations.md` covers database promoti
 | `integrations` | true                                                        | The trader's JWT. The scheduler path is checked _inside_ the function against `RUN_JOBS_SECRET`.                                                                                             |
 | `connector`    | **false** (`supabase/config.toml`, `[functions.connector]`) | The MT5 connector authenticates with its own device token: the pairing code, then a device token whose hash is checked server-side. A user JWT would make every pairing fail at the gateway. |
 
+| `strategy-interpret` (PR #18) | true | Signed-in trader only. Not on `main`; deployed from PR #18's reviewed commit by the runner (§4). |
+
 Do not turn `verify_jwt` off for any other function.
+
+**CORS (R-76, 22 Nov 2026).** `broker`, `coach`, `chart-vision` and `market-data` previously answered `Access-Control-Allow-Origin: *`. They now serve through `supabase/functions/_shared/cors.ts` (`withCors`): exact origins from `ALLOWED_ORIGINS` only, a foreign or unconfigured browser origin gets 403 before any work, server-to-server calls (no `Origin`) are unchanged, `Vary: Origin` always. `strategy-interpret` has the same contract (`corsFor`). `integrations` keeps its own `INTEGRATIONS_ALLOWED_ORIGINS` allowlist; `connector` sends no CORS headers (no browser caller). CORS is not authentication: the gateway JWT check above is unchanged. Details: `docs/security/edge-function-cors.md`.
 
 `connector` imports `../integrations/core/errors.ts`, so it must be deployed from the repository tree, not as an isolated folder.
 
@@ -41,38 +45,41 @@ Do not turn `verify_jwt` off for any other function.
 
 Every secret is read **per request**, not at module load (see the comment on `readConfig` in `supabase/functions/integrations/config.ts`). A missing secret therefore produces a readable error or a degraded response for that feature; it never takes down the function.
 
-| Variable                                                                         | Read by                                                | Required?                            | Staging value                                                                                                                                                                                                     |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`                 | broker, connector, integrations                        | Required                             | **Injected by Supabase automatically** for the staging project. Do not set them by hand.                                                                                                                          |
-| `ANTHROPIC_API_KEY`                                                              | coach, chart-vision                                    | Optional                             | If absent, `coach` returns 200 with `configured: false` (designed degraded state). Use a separate staging key with a spend limit, or leave unset.                                                                 |
-| `ANTHROPIC_MODEL`                                                                | coach, chart-vision                                    | Optional                             | Defaults in code.                                                                                                                                                                                                 |
-| `INTEGRATIONS_ENCRYPTION_KEY`                                                    | integrations (seals provider credentials, AES-256-GCM) | Required for any provider connection | A **new** 32-byte key, generated for staging. Never the production key.                                                                                                                                           |
-| `INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS`                                           | integrations                                           | Optional (only during key rotation)  | Unset                                                                                                                                                                                                             |
-| `INTEGRATIONS_ALLOWED_ORIGINS`                                                   | integrations (CORS)                                    | **Required for browser use**         | Exact comma-separated origins. If **empty, no CORS headers are sent and every browser call from the Preview fails.** List the stable Preview alias or aliases. A per-deployment hash URL changes on every deploy. |
-| `RUN_JOBS_SECRET`                                                                | integrations (scheduler path)                          | Optional                             | If absent, scheduler calls are refused (safe). The browser poll still advances jobs.                                                                                                                              |
-| `INTEGRATIONS_TIMEOUT_MS`, `INTEGRATIONS_MAX_ATTEMPTS`, `INTEGRATIONS_BUDGET_MS` | integrations                                           | Optional                             | Code defaults (15000 / 3 / 50000)                                                                                                                                                                                 |
-| `METAAPI_TOKEN`                                                                  | broker (MT4/MT5); integrations' metatrader provider    | Conditional                          | **Leave unset** unless a separate MetaApi account holds only demo accounts. If unset, the broker capability check reports MetaTrader unavailable.                                                                 |
-| `METAAPI_REGION`                                                                 | broker                                                 | Optional                             | Defaults to `new-york`                                                                                                                                                                                            |
-| `CTRADER_CLIENT_ID`, `CTRADER_CLIENT_SECRET`                                     | broker (cTrader)                                       | Conditional                          | Leave unset unless a staging cTrader app exists. If unset, the capability check reports cTrader unavailable.                                                                                                      |
+| Variable                                                                         | Read by                                                             | Required?                                                      | Staging value                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`                 | broker, connector, integrations                                     | Required                                                       | **Injected by Supabase automatically** for the staging project. Do not set them by hand.                                                                                                                          |
+| `ALLOWED_ORIGINS`                                                                | broker, coach, chart-vision, market-data, strategy-interpret (CORS) | **Required for browser use**                                   | Exact comma-separated origins (scheme://host, no path). If empty, every browser call is refused with 403 (fail closed); `*` is ignored. Use the stable Preview alias.                                             |
+| `ANTHROPIC_API_KEY`                                                              | coach, chart-vision, strategy-interpret                             | Optional                                                       | If absent, these return 200 with `configured: false` (designed degraded state). Use a separate staging key with a spend limit, or leave unset. Never production's key.                                            |
+| `ANTHROPIC_MODEL`                                                                | coach, chart-vision, strategy-interpret                             | Optional in code; **required by the runner when a key is set** | The code default (`claude-sonnet-5`) has not been verified against the live API. The runner refuses a key without an explicit model and checks the model with the Anthropic models API before setting it.         |
+| `INTEGRATIONS_ENCRYPTION_KEY`                                                    | integrations (seals provider credentials, AES-256-GCM)              | Required for any provider connection                           | A **new** 32-byte key, generated for staging. Never the production key.                                                                                                                                           |
+| `INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS`                                           | integrations                                                        | Optional (only during key rotation)                            | Unset                                                                                                                                                                                                             |
+| `INTEGRATIONS_ALLOWED_ORIGINS`                                                   | integrations (CORS)                                                 | **Required for browser use**                                   | Exact comma-separated origins. If **empty, no CORS headers are sent and every browser call from the Preview fails.** List the stable Preview alias or aliases. A per-deployment hash URL changes on every deploy. |
+| `RUN_JOBS_SECRET`                                                                | integrations (scheduler path)                                       | Optional                                                       | If absent, scheduler calls are refused (safe). The browser poll still advances jobs.                                                                                                                              |
+| `INTEGRATIONS_TIMEOUT_MS`, `INTEGRATIONS_MAX_ATTEMPTS`, `INTEGRATIONS_BUDGET_MS` | integrations                                                        | Optional                                                       | Code defaults (15000 / 3 / 50000)                                                                                                                                                                                 |
+| `METAAPI_TOKEN`                                                                  | broker (MT4/MT5); integrations' metatrader provider                 | Conditional                                                    | **Leave unset** unless a separate MetaApi account holds only demo accounts. If unset, the broker capability check reports MetaTrader unavailable.                                                                 |
+| `METAAPI_REGION`                                                                 | broker                                                              | Optional                                                       | Defaults to `new-york`                                                                                                                                                                                            |
+| `CTRADER_CLIENT_ID`, `CTRADER_CLIENT_SECRET`                                     | broker (cTrader)                                                    | Conditional                                                    | Leave unset unless a staging cTrader app exists. If unset, the capability check reports cTrader unavailable.                                                                                                      |
 
-## 4. Deploy (owner, Supabase CLI, from the repository root)
+## 4. Deploy (owner, Supabase CLI 3.x, from a clean checkout)
+
+Use `scripts/staging/deploy-staging-functions.sh` (supersedes PR #17's `deploy-edge-functions.sh`, which deploys `origin/main`'s six functions only, cannot deploy `strategy-interpret`, and checks CORS on `integrations` alone). It refuses production, `--yes`/`SUPABASE_YES` and a dirty or unpushed checkout, and never passes `--no-verify-jwt`.
 
 ```bash
-git switch main && git pull            # deploy reviewed source only
-bunx supabase login
-bunx supabase functions list --project-ref zmcuxkxtlnxqyigsxhdk      # expect: none yet
-
-# Staging-only secrets. Values are generated locally and never echoed.
-bunx supabase secrets set --project-ref zmcuxkxtlnxqyigsxhdk \
-  INTEGRATIONS_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-bunx supabase secrets set --project-ref zmcuxkxtlnxqyigsxhdk \
-  INTEGRATIONS_ALLOWED_ORIGINS="https://<stable-preview-alias>.vercel.app"
-bunx supabase secrets list --project-ref zmcuxkxtlnxqyigsxhdk       # names and digests only
-
-# All six functions. config.toml applies verify_jwt=false to connector only.
-bunx supabase functions deploy --project-ref zmcuxkxtlnxqyigsxhdk
-bunx supabase functions list --project-ref zmcuxkxtlnxqyigsxhdk      # expect 6 ACTIVE
+git switch ccr-3406d4c6-7ca5we-cors && git pull --ff-only   # or main, once merged (RUNNER_BRANCH=main)
+supabase --version                                         # 3.x
+supabase login
+# Env file outside the repo, chmod 600: STAGING_SUPABASE_ANON_KEY, STAGING_ALLOWED_ORIGIN
+# (optional: STAGING_ANTHROPIC_API_KEY + STAGING_ANTHROPIC_MODEL, staging-only).
+QA_ENV_FILE=~/.config/fortaflow/staging-qa.env \
+  scripts/staging/deploy-staging-functions.sh --expect "$(git rev-parse HEAD)" --plan   # no hosted call
+QA_ENV_FILE=~/.config/fortaflow/staging-qa.env \
+  scripts/staging/deploy-staging-functions.sh --expect "$(git rev-parse HEAD)"
 ```
+
+- **Provenance:** the six functions, `_shared/` and `config.toml` come from this checkout (equal to `origin/<branch>` and `--expect`); `strategy-interpret` comes from PR #18 at `b20452c802403ee96742beff8274ab9a6f531b51`, its two files pinned by sha256. Both are assembled with `git archive` into a temporary workdir, so cross-folder imports (`connector` → `integrations/core`, four functions → `_shared/cors.ts`) are bundled from the same reviewed trees. A sha256 manifest of every deployed file is written to the evidence folder.
+- **Secrets (staging only, names logged, values never):** `ALLOWED_ORIGINS` and `INTEGRATIONS_ALLOWED_ORIGINS` = the Preview origin(s); `INTEGRATIONS_ENCRYPTION_KEY` generated locally **only if absent** (never rotated; the run refuses if it cannot read the existing names); the Anthropic pair only if given and the model is accepted by the API.
+- **Order:** market-data, coach, chart-vision, broker → integrations → connector → strategy-interpret (`--remote=<staging> --use-api`); a failed deploy stops the run.
+- Self-test (fake CLI and fake HTTP, not hosted evidence): `tests/staging/deploy-selftest/selftest.sh` (24 checks).
 
 Why the CLI and not the MCP `deploy_edge_function` tool:
 
@@ -81,13 +88,15 @@ Why the CLI and not the MCP `deploy_edge_function` tool:
 
 ## 5. Post-deploy verification
 
-1. **Inventory:** six functions ACTIVE. `verify_jwt` is false for `connector` only (`functions list`, or the dashboard).
-2. **Gateway JWT:** a request without `Authorization` to `broker`, `coach`, `chart-vision`, `market-data` or `integrations` returns 401 from the gateway. `connector` does not return a gateway 401, but its own handler refuses a missing or invalid device token.
+The runner performs 1, 2 and 4 itself and records them in `summary.txt`.
+
+1. **Inventory:** exactly seven functions ACTIVE (the six plus `strategy-interpret`). `verify_jwt` is false for `connector` only.
+2. **Gateway JWT:** a request without `Authorization` to `broker`, `coach`, `chart-vision`, `market-data`, `integrations` or `strategy-interpret` returns 401 from the gateway. `connector` does not return a gateway 401, but its own handler refuses a missing or invalid device token.
 3. **Missing-secret behaviour (expected):**
    - `coach` / `chart-vision`: `configured: false`;
    - broker capabilities: MetaTrader and cTrader unavailable;
    - integrations connect: a named "missing INTEGRATIONS_ENCRYPTION_KEY" error if it was skipped.
-4. **CORS:** from the Preview origin, an `OPTIONS` to `integrations` returns `access-control-allow-origin` equal to that origin. Any other origin gets no CORS headers.
+4. **CORS:** for each of `market-data`, `coach`, `chart-vision`, `broker`, `integrations` and `strategy-interpret`, an `OPTIONS` from the Preview origin returns `access-control-allow-origin` equal to that origin, and a foreign origin gets no allow-origin header. `strategy-interpret` without a model key answers `configured: false`.
 5. **Synthetic workflows** (two-tenant harness, `scripts/qa/`): exchange connect with a fake key is refused cleanly; the connector pairing code is minted and claimed for the owner only; cross-tenant calls are refused.
 6. **Logs:** the dashboard's Edge Function logs, or `query_logs` with source `function_edge_logs`. No stack traces leaking secrets.
 
