@@ -12,7 +12,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../../.." && pwd)
 export PGHOST=${PGHOST:-/tmp} PGPORT=${PGPORT:-55418} PGUSER=${PGUSER:-postgres}
 DB=selftest_zmcuxkxtlnxqyigsxhdk
-OUT=${SELFTEST_OUT:-$(mktemp -d)}
+OUT=${SELFTEST_OUT:-$(mktemp -d)}; mkdir -p "$OUT"
 H=$repo/tests/browser/sprint03
 export STAGING_DATABASE_URL="postgresql://postgres@127.0.0.1:${PGPORT}/${DB}"
 export STAGING_SUPABASE_URL="https://zmcuxkxtlnxqyigsxhdk.supabase.co"
