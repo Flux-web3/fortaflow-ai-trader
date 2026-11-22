@@ -60,6 +60,7 @@ export function runPersonalVisionBacktest(o: PersonalVisionBacktest): PersonalVi
     environment: "local" as const,
     venue: "binance" as const,
     productType: "spot" as const,
+    channel: "binance-vision:spot:klines",
     userId: o.userId,
     at,
   };
