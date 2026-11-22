@@ -75,6 +75,7 @@ describe("market-data owner authentication", () => {
     expect(isUuid(OWNER)).toBe(true);
     expect(isUuid("not-a-uuid")).toBe(false);
     expect(isOwnerUser(OWNER, OWNER)).toBe(true);
+    expect(isOwnerUser(OWNER.toUpperCase(), OWNER)).toBe(true);
     expect(isOwnerUser(OTHER, OWNER)).toBe(false);
     expect(isOwnerUser(OWNER, "not-a-uuid")).toBe(false);
   });
