@@ -46,6 +46,7 @@ describe("market-data owner authentication", () => {
     expect(requestedHeaders?.get("Authorization")).toBe("Bearer signed-user-jwt");
     expect(requestedInit?.cache).toBe("no-store");
     expect(requestedInit?.redirect).toBe("error");
+    expect(requestedInit?.signal).toBeInstanceOf(AbortSignal);
   });
 
   test("invalid JWT is unauthenticated", async () => {
