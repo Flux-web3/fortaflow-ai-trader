@@ -16,6 +16,8 @@
 #   STAGING_ALLOWED_ORIGIN        exact Preview origin(s), comma-separated, https://*.vercel.app
 #                                 (non-secret; becomes ALLOWED_ORIGINS and
 #                                 INTEGRATIONS_ALLOWED_ORIGINS)
+#   STAGING_MARKET_DATA_OWNER_USER_ID  UUID of the dedicated Staging owner Auth user;
+#                                      required for owner-only market-data access
 #   STAGING_ANTHROPIC_API_KEY     optional, a STAGING-ONLY key (never Production's)
 #   STAGING_ANTHROPIC_MODEL       required if the key is given: the model id to use;
 #                                 verified against the Anthropic models API first
@@ -45,7 +47,7 @@ set -uo pipefail
 
 STAGING_REF="zmcuxkxtlnxqyigsxhdk"
 PRODUCTION_REF="mviixxdgkwjbkqnsozkr"
-RUNNER_BRANCH="${RUNNER_BRANCH:-ccr-3406d4c6-7ca5we-cors}"
+RUNNER_BRANCH="${RUNNER_BRANCH:-ccr-3406d4c6-7ca5we-market-data-owner-gate}"
 INTERPRET_SHA="b20452c802403ee96742beff8274ab9a6f531b51"
 INTERPRET_FP_INDEX="5c7818a62d534d61e83ec082a1b59fa329d726951ccdc8336aee90e50b505102"
 INTERPRET_FP_SHARED="ac4fd82cebc4919f4f0cd51dd505a95f6184fe22427f7eead546c0f60c760812"
@@ -110,6 +112,8 @@ grep -rqiE "[\"']access-control-allow-origin[\"'][[:space:]]*:[[:space:]]*[\"']\
 [ -n "${STAGING_SUPABASE_ANON_KEY:-}" ] || refuse "STAGING_SUPABASE_ANON_KEY is not set."
 case "$STAGING_SUPABASE_ANON_KEY" in *"$PRODUCTION_REF"*) refuse "that key belongs to PRODUCTION." ;; esac
 [ -n "${STAGING_ALLOWED_ORIGIN:-}" ] || refuse "STAGING_ALLOWED_ORIGIN is not set."
+[[ "${STAGING_MARKET_DATA_OWNER_USER_ID:-}" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$ ]] \
+  || refuse "STAGING_MARKET_DATA_OWNER_USER_ID must be the UUID of the Staging owner Auth user."
 IFS=',' read -r -a ORIGINS <<<"$STAGING_ALLOWED_ORIGIN"
 for o in "${ORIGINS[@]}"; do
   o="${o// /}"
@@ -145,7 +149,7 @@ for f in "${ORDER[@]}"; do [ -f "$WORK/supabase/functions/$f/index.ts" ] || refu
 ( cd "$WORK" && find supabase/functions -type f | sort | while read -r p; do printf '%s  %s\n' "$(sha "$p")" "$p"; done ) >"$OUT/manifest.sha256"
 say "deploy tree: $(wc -l <"$OUT/manifest.sha256" | tr -d ' ') files, manifest $OUT/manifest.sha256"
 if [ "$PLAN" = 1 ]; then
-  say "PLAN ONLY: would set ALLOWED_ORIGINS, INTEGRATIONS_ALLOWED_ORIGINS, INTEGRATIONS_ENCRYPTION_KEY (only if absent)$([ -n "${STAGING_ANTHROPIC_API_KEY:-}" ] && echo ", ANTHROPIC_API_KEY, ANTHROPIC_MODEL")"
+  say "PLAN ONLY: would set ALLOWED_ORIGINS, INTEGRATIONS_ALLOWED_ORIGINS, MARKET_DATA_OWNER_USER_ID, INTEGRATIONS_ENCRYPTION_KEY (only if absent)$([ -n "${STAGING_ANTHROPIC_API_KEY:-}" ] && echo ", ANTHROPIC_API_KEY, ANTHROPIC_MODEL")"
   say "PLAN ONLY: would deploy, in order: ${ORDER[*]} (--remote=$STAGING_REF --use-api)"
   exit 0
 fi
@@ -160,6 +164,7 @@ grep -qx SUPABASE_URL <<<"$names" || refuse "could not read the staging secret n
 {
   echo "ALLOWED_ORIGINS=$STAGING_ALLOWED_ORIGIN"
   echo "INTEGRATIONS_ALLOWED_ORIGINS=$STAGING_ALLOWED_ORIGIN"
+  echo "MARKET_DATA_OWNER_USER_ID=$STAGING_MARKET_DATA_OWNER_USER_ID"
   grep -qx INTEGRATIONS_ENCRYPTION_KEY <<<"$names" || echo "INTEGRATIONS_ENCRYPTION_KEY=$(openssl rand -base64 32)"
 } >"$SEC"
 if [ -n "${STAGING_ANTHROPIC_API_KEY:-}" ]; then

@@ -404,6 +404,10 @@ s3_access_key = "env(S3_ACCESS_KEY)"
 # Configures AWS_SECRET_ACCESS_KEY for S3 bucket
 s3_secret_key = "env(S3_SECRET_KEY)"
 
+# Public market-data source access is further restricted to the configured owner UID in the handler.
+[functions.market-data]
+verify_jwt = true
+
 # The MT5 connector endpoint, and the only function here that turns JWT verification off.
 #
 # It has to. A connector is a Windows program on the trader's own PC holding a device

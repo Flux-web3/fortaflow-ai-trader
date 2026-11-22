@@ -13,19 +13,19 @@ ok() { if [ "$2" = 1 ]; then pass=$((pass+1)); echo "PASS  $1"; else failn=$((fa
 git -C "$repo" fetch -q origin b20452c802403ee96742beff8274ab9a6f531b51 2>/dev/null || true
 git init -q --bare "$T/origin.git"
 git -C "$T/origin.git" config receive.shallowUpdate true  # this checkout may be shallow
-git -C "$repo" push -q "$T/origin.git" "HEAD:refs/heads/ccr-3406d4c6-7ca5we-cors" 2>/dev/null
+git -C "$repo" push -q "$T/origin.git" "HEAD:refs/heads/ccr-3406d4c6-7ca5we-market-data-owner-gate" 2>/dev/null
 git -C "$repo" push -q "$T/origin.git" b20452c802403ee96742beff8274ab9a6f531b51:refs/heads/pr18 2>/dev/null
 git -C "$T/origin.git" cat-file -e "b20452c802403ee96742beff8274ab9a6f531b51^{commit}" || { echo "setup: PR #18 commit not in the test origin"; exit 1; }
-git clone -q --no-local -b ccr-3406d4c6-7ca5we-cors "file://$T/origin.git" "$T/clone"
+git clone -q --no-local -b ccr-3406d4c6-7ca5we-market-data-owner-gate "file://$T/origin.git" "$T/clone"
 mkdir -p "$T/clone/scripts/staging"
 cp "$repo/scripts/staging/deploy-staging-functions.sh" "$T/clone/scripts/staging/"
 git -C "$T/clone" -c user.email=t@t -c user.name=t add -A >/dev/null
 git -C "$T/clone" -c user.email=t@t -c user.name=t commit -q -m "runner under test" --allow-empty
-git -C "$T/clone" push -q origin HEAD:ccr-3406d4c6-7ca5we-cors
+git -C "$T/clone" push -q origin HEAD:ccr-3406d4c6-7ca5we-market-data-owner-gate
 SHA=$(git -C "$T/clone" rev-parse HEAD)
 mkdir -p "$T/bin" "$T/cfg"; cp "$here/supabase" "$here/curl" "$T/bin/"
 ENV="$T/cfg/staging.env"
-printf 'STAGING_SUPABASE_ANON_KEY=eyJstaging.fake\nSTAGING_ALLOWED_ORIGIN=https://fortaflow-ai-trader-git-x-flux-build.vercel.app\n' >"$ENV"; chmod 600 "$ENV"
+printf 'STAGING_SUPABASE_ANON_KEY=eyJstaging.fake\nSTAGING_ALLOWED_ORIGIN=https://fortaflow-ai-trader-git-x-flux-build.vercel.app\nSTAGING_MARKET_DATA_OWNER_USER_ID=11111111-1111-4111-8111-111111111111\n' >"$ENV"; chmod 600 "$ENV"
 run() { # $1 out-dir name; rest: extra env assignments then args
   local n=$1; shift
   ( cd "$T/clone" && env PATH="$T/bin:$PATH" FAKE_LOG="$T/$n.log" QA_OUT_DIR="$T/$n" QA_ENV_FILE="$ENV" "$@" ) >"$T/$n.out" 2>&1
@@ -46,16 +46,20 @@ refused r2 "missing --expect" bash $R
 refused r3 "a different expected SHA" bash $R --expect 0000000000000000000000000000000000000000
 cp "$ENV" "$T/cfg/prodkey.env"; sed -i 's/eyJstaging.fake/eyJ-mviixxdgkwjbkqnsozkr-x/' "$T/cfg/prodkey.env"; chmod 600 "$T/cfg/prodkey.env"
 refused r4 "a production key" QA_ENV_FILE="$T/cfg/prodkey.env" bash $R --expect "$SHA"
-printf 'STAGING_SUPABASE_ANON_KEY=k\nSTAGING_ALLOWED_ORIGIN=https://fortaflow-ai-trader.vercel.app\n' >"$T/cfg/prodalias.env"; chmod 600 "$T/cfg/prodalias.env"
+printf 'STAGING_SUPABASE_ANON_KEY=k\nSTAGING_ALLOWED_ORIGIN=https://fortaflow-ai-trader.vercel.app\nSTAGING_MARKET_DATA_OWNER_USER_ID=11111111-1111-4111-8111-111111111111\n' >"$T/cfg/prodalias.env"; chmod 600 "$T/cfg/prodalias.env"
 refused r5 "a production alias origin" QA_ENV_FILE="$T/cfg/prodalias.env" bash $R --expect "$SHA"
-printf 'STAGING_SUPABASE_ANON_KEY=k\nSTAGING_ALLOWED_ORIGIN=*\n' >"$T/cfg/star.env"; chmod 600 "$T/cfg/star.env"
+printf 'STAGING_SUPABASE_ANON_KEY=k\nSTAGING_ALLOWED_ORIGIN=*\nSTAGING_MARKET_DATA_OWNER_USER_ID=11111111-1111-4111-8111-111111111111\n' >"$T/cfg/star.env"; chmod 600 "$T/cfg/star.env"
 refused r6 "a wildcard origin" QA_ENV_FILE="$T/cfg/star.env" bash $R --expect "$SHA"
-printf 'STAGING_SUPABASE_ANON_KEY=k\nSTAGING_ALLOWED_ORIGIN=https://fortaflow-ai-trader-git-x-flux-build.vercel.app\nSTAGING_ANTHROPIC_API_KEY=sk-fake\n' >"$T/cfg/nomodel.env"; chmod 600 "$T/cfg/nomodel.env"
+printf 'STAGING_SUPABASE_ANON_KEY=k\nSTAGING_ALLOWED_ORIGIN=https://fortaflow-ai-trader-git-x-flux-build.vercel.app\nSTAGING_MARKET_DATA_OWNER_USER_ID=11111111-1111-4111-8111-111111111111\nSTAGING_ANTHROPIC_API_KEY=sk-fake\n' >"$T/cfg/nomodel.env"; chmod 600 "$T/cfg/nomodel.env"
 refused r7 "a model key without an explicit model" QA_ENV_FILE="$T/cfg/nomodel.env" bash $R --expect "$SHA"
 cp "$ENV" "$T/cfg/loose.env"; chmod 644 "$T/cfg/loose.env"
 refused r8 "an env file that is not chmod 600" QA_ENV_FILE="$T/cfg/loose.env" bash $R --expect "$SHA"
+printf 'STAGING_SUPABASE_ANON_KEY=k\nSTAGING_ALLOWED_ORIGIN=https://fortaflow-ai-trader-git-x-flux-build.vercel.app\n' >"$T/cfg/noowner.env"; chmod 600 "$T/cfg/noowner.env"
+refused r9 "a missing Staging owner UID" QA_ENV_FILE="$T/cfg/noowner.env" bash $R --expect "$SHA"
+printf 'STAGING_SUPABASE_ANON_KEY=k\nSTAGING_ALLOWED_ORIGIN=https://fortaflow-ai-trader-git-x-flux-build.vercel.app\nSTAGING_MARKET_DATA_OWNER_USER_ID=not-a-uuid\n' >"$T/cfg/badowner.env"; chmod 600 "$T/cfg/badowner.env"
+refused r10 "a malformed Staging owner UID" QA_ENV_FILE="$T/cfg/badowner.env" bash $R --expect "$SHA"
 echo "// dirty" >>"$T/clone/supabase/functions/coach/index.ts"
-refused r9 "a dirty working tree" bash $R --expect "$SHA"
+refused r11 "a dirty working tree" bash $R --expect "$SHA"
 git -C "$T/clone" checkout -q -- supabase/functions/coach/index.ts
 
 # 3. full run (fake CLI + fake curl)
@@ -64,7 +68,7 @@ ok "full run: exit 0, all checks passed" "$([ "$rc" = 0 ] && grep -q 'DONE: all 
 order=$(grep '^functions deploy' "$T/full.log" | awk '{print $3}' | tr '\n' ' ')
 ok "deploy order: market-data coach chart-vision broker integrations connector strategy-interpret" "$([ "$order" = "market-data coach chart-vision broker integrations connector strategy-interpret " ] && echo 1 || echo 0)" "$order"
 ok "every hosted call targets --remote=staging; never --yes, --no-verify-jwt or config push" "$(grep -vE '^--version' "$T/full.log" | grep -vq -- '--remote=zmcuxkxtlnxqyigsxhdk' && echo 0 || (grep -qE -- '--yes|--no-verify-jwt|config push|mviixxdgkwjbkqnsozkr' "$T/full.log" && echo 0 || echo 1))"
-ok "secrets: ALLOWED_ORIGINS, INTEGRATIONS_ALLOWED_ORIGINS and a new INTEGRATIONS_ENCRYPTION_KEY; no model key" "$(sort "$T/full.log.secret-names" | tr '\n' ' ' | grep -qx 'ALLOWED_ORIGINS INTEGRATIONS_ALLOWED_ORIGINS INTEGRATIONS_ENCRYPTION_KEY ' && echo 1 || echo 0)" "$(cat "$T/full.log.secret-names" | tr '\n' ' ')"
+ok "secrets: ALLOWED_ORIGINS, INTEGRATIONS_ALLOWED_ORIGINS and a new INTEGRATIONS_ENCRYPTION_KEY; no model key" "$(sort "$T/full.log.secret-names" | tr '\n' ' ' | grep -qx 'ALLOWED_ORIGINS INTEGRATIONS_ALLOWED_ORIGINS INTEGRATIONS_ENCRYPTION_KEY MARKET_DATA_OWNER_USER_ID ' && echo 1 || echo 0)" "$(cat "$T/full.log.secret-names" | tr '\n' ' ')"
 ok "summary never contains a secret value" "$(grep -qE 'eyJstaging.fake|sk-fake' "$T/full/summary.txt" && echo 0 || echo 1)"
 ok "summary records the Production statement" "$(grep -q 'Production (mviixxdgkwjbkqnsozkr) was not targeted' "$T/full/summary.txt" && echo 1 || echo 0)"
 

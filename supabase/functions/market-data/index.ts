@@ -4,41 +4,38 @@
  * WHY THIS IS A FUNCTION AND NOT A FETCH FROM THE BROWSER
  * Three reasons, in ascending order of how permanent they are:
  *
- *  1. Yahoo sends no CORS headers. A browser cannot call it at all, whatever the
- *     app would like to do.
- *  2. Paid providers need a key, and a key in the bundle is a key on Pastebin.
- *     Nothing here needs one yet — both current adapters are keyless — but the
- *     moment one does, this is already the place it goes.
- *  3. Candles are shared, not per-user. EUR/USD H1 for last March is the same
- *     bytes for every trader on the platform, which makes it cacheable in a way
- *     that a per-account request never is. See the Cache-Control note below.
+ *  1. Provider rights are enforced server-side. Yahoo is hard-disabled until
+ *     express written permission is obtained; there is no configuration override.
+ *  2. Binance public REST is currently restricted to one FortaFlow Auth user ID.
+ *     The caller is resolved from a verified Supabase JWT, never from request JSON.
+ *  3. The source bars are public, but this endpoint is owner-scoped and responses
+ *     must not enter a shared cache. The owner gate is containment, not a data licence.
  *
  * WHAT IT DOES NOT DO
  * It does not run the backtest. The engine is a pure module in src/lib/backtest/
  * that takes candles and returns a result, deliberately holding no reference to
  * Supabase, the DOM or this function — so it runs unchanged in the browser today
  * and inside a job worker when the queue the PRD asks for gets built. Splitting it
- * that way means the slow part (fetching two years of bars) is cached and shared,
- * and the part that will move (execution) has no wiring to unpick.
+ * that way keeps the engine independent. The owner-scoped response is private/no-store,
+ * so no shared cache is used, and execution has no provider wiring to unpick.
  */
 
 import { withCors } from "../_shared/cors.ts";
+import { isOwnerUser, isUuid, resolveSupabaseUserId } from "./auth.ts";
+import { isMarketDataProviderEnabled } from "./policy.ts";
 import {
   type Candle,
-  aggregate,
   isTimeframe,
   json,
   MarketDataError,
   type Timeframe,
-  TIMEFRAME_MINUTES,
 } from "./shared.ts";
-import { type ProviderId, resolveSymbol } from "./symbols.ts";
+import { resolveSymbol } from "./symbols.ts";
 import * as binance from "./binance.ts";
-import * as yahoo from "./yahoo.ts";
 
 interface CandlesResponse {
   candles: Candle[];
-  provider: ProviderId;
+  provider: "binance";
   ticker: string;
   sourceLabel: string;
   timeframe: Timeframe;
@@ -52,32 +49,18 @@ interface CandlesResponse {
 
 const DAY_MS = 86_400_000;
 
-/**
- * The furthest back a provider will serve this granularity.
- *
- * Binance has no ceiling worth modelling; Yahoo's are tight and differ per
- * interval. Asking past them returns a 422 rather than fewer bars, so the clamp
- * has to happen before the request, not after.
- */
-function lookbackLimitDays(provider: ProviderId, timeframe: Timeframe): number {
-  return provider === "yahoo" ? yahoo.maxLookbackDays(timeframe) : 36_500;
+/** Binance REST has no lookback ceiling worth modelling for this endpoint. */
+function lookbackLimitDays(_timeframe: Timeframe): number {
+  return 36_500;
 }
 
 async function fetchCandles(
-  provider: ProviderId,
   ticker: string,
   timeframe: Timeframe,
   from: Date,
   to: Date,
 ): Promise<Candle[]> {
-  if (provider === "binance") return binance.candles(ticker, timeframe, from, to);
-
-  // Yahoo has no H4 interval, so H4 is H1 rolled up. Requesting the finer
-  // granularity and aggregating is the only way to serve it at all.
-  const raw = await yahoo.candles(ticker, timeframe, from, to);
-  const fetched = yahoo.fetchMinutes(timeframe);
-  const wanted = TIMEFRAME_MINUTES[timeframe];
-  return fetched === wanted ? raw : aggregate(raw, fetched, wanted);
+  return binance.candles(ticker, timeframe, from, to);
 }
 
 async function handle(body: Record<string, unknown>): Promise<Response> {
@@ -101,41 +84,24 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
   const resolved = resolveSymbol(instrument);
   if (!resolved) {
     throw new MarketDataError(
-      `No price source is configured for ${instrument}. Forex pairs, major indices, ` +
-        `gold, silver and the larger crypto pairs are all supported — check the spelling, ` +
-        `or use the notation your broker shows (for example EUR/USD or BTC/USD).`,
+      `No Binance Spot market-data symbol was found for ${instrument}. Use a supported Spot symbol such as BTCUSDT. FX, indices and metals remain disabled until a rights-cleared source is configured.`,
     );
+  }
+  if (!isMarketDataProviderEnabled(resolved.provider)) {
+    throw new MarketDataError(`No licensed price source is configured for ${instrument}.`);
   }
 
   /*
-   * Clamp before requesting, anchored on now rather than on `to`.
-   *
-   * The provider's limit is "the last N days" counted from the moment of the
-   * request — not from the end of the window asked for. Anchoring on `to` looks
-   * equivalent and is not: a run ending last Friday would compute `to - 729d`,
-   * which is several days older than `now - 729d`, and Yahoo rejects the whole
-   * request with "the requested range must be within the last 730 days". Not
-   * fewer bars — a 400, for a window the trader was entitled to. Every backtest
-   * with a full-lookback H1 range and an end date in the past failed this way.
-   *
-   * The trader asked for something the provider cannot serve at this granularity,
-   * and the honest answer is the shorter window plus a sentence explaining it —
-   * not an error, and not silently pretending the full period was tested.
+   * Apply the current Binance REST safety lookback bound before requesting.
+   * If the requested range falls outside it, the response records the actual
+   * start time so the caller cannot mistake a shortened test for the full period.
    */
-  const limitDays = lookbackLimitDays(resolved.provider, timeframe);
+  const limitDays = lookbackLimitDays(timeframe);
   const earliest = new Date(Date.now() - limitDays * DAY_MS);
   const clamped = from < earliest;
   const effectiveFrom = clamped ? earliest : from;
 
-  /*
-   * The whole window predates what this granularity can reach, so there is
-   * nothing to clamp to — narrowing it would leave `from` after `to`.
-   *
-   * Only reachable now that the anchor is `now`; when it was `to` the clamp could
-   * never overtake the end of the window. Worth an explicit error rather than
-   * letting the provider answer an inverted range: a coarser timeframe usually
-   * does cover the period, so name it and let the trader choose.
-   */
+  /* Do not send an inverted or empty range to the provider. */
   if (effectiveFrom >= to) {
     throw new MarketDataError(
       `${resolved.sourceLabel} only serves ${timeframe} bars for the last ${limitDays} days, ` +
@@ -144,24 +110,9 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
     );
   }
 
-  const candles = await fetchCandles(
-    resolved.provider,
-    resolved.ticker,
-    timeframe,
-    effectiveFrom,
-    to,
-  );
+  const candles = await fetchCandles(resolved.ticker, timeframe, effectiveFrom, to);
 
-  /*
-   * Two different caveats, joined rather than one overwriting the other.
-   *
-   * The clamp is about the dates — the window served is shorter than the window
-   * asked for. A resolver notice is about the instrument itself, where the closest
-   * free series is not the thing the trader named. They are independent, and gold
-   * over a two-year window trips both at once. Picking one would drop the other,
-   * and the one dropped would be the substitution, which is the more serious of
-   * the two to leave unsaid.
-   */
+  // Preserve both the resolver's instrument notice and any lookback clamp notice.
   const windowNotice = clamped
     ? `${resolved.sourceLabel} only serves ${timeframe} bars for the last ${limitDays} days, ` +
       `so this run covers that window rather than the full period requested.`
@@ -184,11 +135,8 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
     status: 200,
     headers: {
       "Content-Type": "application/json",
-      // Historical bars for a closed period never change, so this is safe to cache
-      // hard — and worth caching, because two years of H1 is the single slowest
-      // thing in a backtest. Five minutes is short enough that the most recent bar
-      // stays roughly current for a run against "today".
-      "Cache-Control": "public, max-age=300",
+      // Owner-scoped responses must never be shared or stored by an intermediary.
+      "Cache-Control": "private, no-store",
     },
   });
 }
@@ -198,11 +146,24 @@ Deno.serve(
     async (request) => {
       if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
-      // No JWT check here on purpose. Supabase verifies the token at the gateway before
-      // this code runs (verify_jwt stays at its default of on), and unlike the broker
-      // function there is nothing user-scoped to authorise past that: candles are
-      // public market data, identical for every caller, and reading them reveals
-      // nothing about the trader who asked.
+      // verify_jwt=true is also enforced at the gateway. Resolve the token to a
+      // Supabase Auth user and require the configured owner UID; never trust body IDs.
+      const ownerUserId = Deno.env.get("MARKET_DATA_OWNER_USER_ID");
+      if (!isUuid(ownerUserId)) {
+        return json({ error: "Owner-only market-data access is not configured." }, 503);
+      }
+      const auth = await resolveSupabaseUserId(
+        request,
+        {
+          supabaseUrl: Deno.env.get("SUPABASE_URL"),
+          anonKey: Deno.env.get("SUPABASE_ANON_KEY"),
+        },
+      );
+      if (auth.kind === "unauthenticated") return json({ error: "Authentication required." }, 401);
+      if (auth.kind === "unavailable") return json({ error: "Authentication service unavailable." }, 503);
+      if (!isOwnerUser(auth.userId, ownerUserId)) {
+        return json({ error: "Market data is restricted to the FortaFlow owner account." }, 403);
+      }
       try {
         const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
         return await handle(body);
