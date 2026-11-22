@@ -69,6 +69,27 @@ export const instrumentId = (venue: VenueId, productType: ProductType, symbol: s
 const SYMBOL = /^[A-Z0-9][A-Z0-9_\-.]{0,39}$/;
 const ASSET = /^[A-Z0-9]{1,20}$/;
 
+export interface ParsedInstrumentId {
+  venue: VenueId;
+  productType: ProductType;
+  venueInstrumentId: string;
+}
+
+/** Parse only the canonical venue:product:symbol identity; never infer a missing dimension. */
+export function parseInstrumentId(id: string): ParsedInstrumentId | null {
+  const parts = id.split(":");
+  if (parts.length !== 3) return null;
+  const [venue, productType, venueInstrumentId] = parts;
+  if (!(VENUES as readonly string[]).includes(venue ?? "")) return null;
+  if (!(PRODUCT_TYPES as readonly string[]).includes(productType ?? "")) return null;
+  if (!venueInstrumentId || !SYMBOL.test(venueInstrumentId)) return null;
+  return {
+    venue: venue as VenueId,
+    productType: productType as ProductType,
+    venueInstrumentId,
+  };
+}
+
 export type InstrumentInput = Omit<CanonicalInstrument, "id" | "notional" | "status">;
 
 /** Builds and validates an instrument; every rule in FFB-092 §2 is checked here. */
