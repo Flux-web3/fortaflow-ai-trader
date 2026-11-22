@@ -25,6 +25,7 @@ describe("per-file user-supplied entitlement", () => {
     expect(entitlement.environments).toEqual(["local"]);
     expect(entitlement.evidence.kind).toBe("user_attestation");
     expect(entitlement.evidence.ref).toContain(HASH);
+    expect(userSuppliedEntitlement({ attestation, fileSha256: "b".repeat(64) }).id).not.toBe(entitlement.id);
     expect(entitlement.operations).toContain("store");
     expect(entitlement.operations).toContain("backtest");
     expect(entitlement.operations).not.toContain("display_customer");
