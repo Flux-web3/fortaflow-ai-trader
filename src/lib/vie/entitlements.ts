@@ -191,9 +191,10 @@ const matchesList = <T extends string>(list: readonly T[] | "any", value: T | un
 function candidateFor(e: Entitlement, r: AccessRequest): boolean {
   if (e.provider !== r.provider) return false;
   if (!(e.datasets.includes("*") || e.datasets.includes(r.dataset))) return false;
-  if (r.venue !== undefined && !matchesList(e.venues, r.venue)) return false;
-  if (r.productType !== undefined && !matchesList(e.productTypes, r.productType)) return false;
-  if (r.channel !== undefined && !matchesList(e.channels, r.channel)) return false;
+  // A scoped row must never become broader because the caller omitted a dimension.
+  if (!matchesList(e.venues, r.venue)) return false;
+  if (!matchesList(e.productTypes, r.productType)) return false;
+  if (!matchesList(e.channels, r.channel)) return false;
   return true;
 }
 
