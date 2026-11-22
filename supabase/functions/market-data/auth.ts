@@ -30,6 +30,7 @@ export async function resolveSupabaseUserId(
       method: "GET",
       cache: "no-store",
       redirect: "error",
+      signal: AbortSignal.timeout(5_000),
       headers: {
         apikey: config.anonKey,
         Authorization: `Bearer ${token}`,
