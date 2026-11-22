@@ -185,9 +185,16 @@ function parseBoolean(value: unknown, fallback: boolean): boolean {
   throw new Error("Finality must be true, false, 1 or 0.");
 }
 
+function decimalText(value: unknown): Decimal {
+  if (typeof value !== "string") {
+    throw new Error("Prices and quantities in JSON must be decimal strings to preserve exact precision.");
+  }
+  return decimal(value.trim());
+}
+
 function nullableDecimal(value: unknown): Decimal | null {
   if (value === undefined || value === null || value === "") return null;
-  return decimal(typeof value === "number" ? String(value) : value);
+  return decimalText(value);
 }
 
 function asText(value: unknown): string {
@@ -267,13 +274,16 @@ export async function importCandleFile(request: ImportRequest): Promise<ImportRe
     }
     try {
       const openTimeMs = timestampMs(row["timestamp"] ?? row["open_time"], timestampUnit);
-      const open = decimal(asText(row["open"]));
-      const high = decimal(asText(row["high"]));
-      const low = decimal(asText(row["low"]));
-      const close = decimal(asText(row["close"]));
+      const open = decimalText(row["open"]);
+      const high = decimalText(row["high"]);
+      const low = decimalText(row["low"]);
+      const close = decimalText(row["close"]);
       const baseVolume = nullableDecimal(row["base_volume"]);
       const quoteVolume = nullableDecimal(row["quote_volume"]);
       if (volumeSemantics === "traded" && baseVolume === null) reasons.push("Traded volume requires base_volume.");
+      if (volumeSemantics === "traded" && baseVolume !== null && isZero(baseVolume) && quoteVolume !== null && !isZero(quoteVolume)) {
+        reasons.push("Zero base volume conflicts with non-zero quote volume.");
+      }
       if (volumeSemantics === "quoted_size" && quoteVolume === null) reasons.push("Quoted-size volume requires quote_volume.");
       if (volumeSemantics === "quoted_size" && baseVolume !== null) reasons.push("Quoted-size volume must not populate base_volume.");
       if (volumeSemantics === "none" && (baseVolume !== null || quoteVolume !== null)) reasons.push("Volume fields must be empty when semantics are none.");
@@ -288,7 +298,11 @@ export async function importCandleFile(request: ImportRequest): Promise<ImportRe
         receiveTimeMs: receivedAtMs,
         final,
         sequence: null,
-        quality: baseVolume !== null && isZero(baseVolume) ? "measured_zero" : "ok",
+        quality:
+          (baseVolume !== null && isZero(baseVolume)) ||
+          (volumeSemantics === "quoted_size" && quoteVolume !== null && isZero(quoteVolume))
+            ? "measured_zero"
+            : "ok",
         provenance: {
           provider: source.provider,
           venue: instrument.venue,
