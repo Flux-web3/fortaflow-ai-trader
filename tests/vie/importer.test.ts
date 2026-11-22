@@ -68,6 +68,23 @@ describe("FFB-131 local candle importer", () => {
     expect(result.rightsAttestation).toBe("provider_registry");
   });
 
+  test("Binance Vision remains in-memory only because P1 does not grant storage", () => {
+    const decision = registry().authorise({
+      provider: "binance_vision",
+      dataset: "klines",
+      operation: "store",
+      profile: "personal",
+      environment: "local",
+      userId: OWNER,
+      venue: "binance",
+      productType: "spot",
+      channel: "binance-vision:spot:klines",
+      at: new Date("2026-11-22T12:00:00Z"),
+    });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toBe("operation_not_granted");
+  });
+
   test("rejects a channel that is not the approved Market History scope", async () => {
     await expect(importCandleFile(request(HEADER + "1799999820000,100,102,99,101,2.5\n", {
       source: { ...source, channel: "market-history:crypto/perps:binance:bars" },
