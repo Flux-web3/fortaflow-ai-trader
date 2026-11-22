@@ -19,12 +19,12 @@
  * filter is the only thing standing between one trader and another's history.
  */
 
+import { withCors } from "../_shared/cors.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
 
 import {
   type AccountSnapshot,
   BrokerError,
-  cors,
   hasEnv,
   json,
   netPnl,
@@ -429,98 +429,102 @@ async function disconnect(db: SupabaseClient, connection: ConnectionRow): Promis
 /* Router                                                             */
 /* ------------------------------------------------------------------ */
 
-Deno.serve(async (request) => {
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+Deno.serve(
+  withCors(
+    async (request) => {
+      if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return json({ error: "Expected a JSON body." }, 400);
-  }
-  const action = str(body["action"]);
-
-  try {
-    const db = admin();
-
-    const bearer = request.headers.get("Authorization") ?? "";
-    const jwt = bearer.replace(/^Bearer\s+/i, "");
-    // Verified against the auth server rather than decoded here: a signature this
-    // function does not check is not an identity, and every action below trusts
-    // the id it gets.
-    const { data: caller } = jwt ? await db.auth.getUser(jwt) : { data: { user: null } };
-    const userId = caller.user?.id;
-    if (!userId) return json({ error: "Sign in again to manage connected accounts." }, 401);
-
-    /** Which platforms this deployment actually has secrets for. */
-    if (action === "providers") {
-      return json({
-        mt: hasEnv("METAAPI_TOKEN"),
-        ctrader: hasEnv("CTRADER_CLIENT_ID") && hasEnv("CTRADER_CLIENT_SECRET"),
-      });
-    }
-
-    if (action === "connect-mt") return await connectMt(db, userId, body);
-
-    if (action === "ctrader-url") {
-      const redirectUri = str(body["redirectUri"]);
-      if (!redirectUri) throw new BrokerError("Missing the address to return to.");
-      return json({ url: ctrader.authorizeUrl(redirectUri) });
-    }
-
-    if (action === "connect-ctrader") return await connectCtrader(db, userId, body);
-
-    if (action === "sync" || action === "disconnect") {
-      const connectionId = str(body["connectionId"]);
-      if (!connectionId) throw new BrokerError("Which connection?");
-
-      const { data } = await db
-        .from("broker_connections")
-        .select("*")
-        .eq("id", connectionId)
-        // The service-role key ignores RLS, so this is the check. Without it any
-        // signed-in caller could name any connection id.
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (!data) return json({ error: "That connection does not exist." }, 404);
-      const connection = data as ConnectionRow;
-
-      if (action === "disconnect") return await disconnect(db, connection);
+      let body: Record<string, unknown>;
+      try {
+        body = (await request.json()) as Record<string, unknown>;
+      } catch {
+        return json({ error: "Expected a JSON body." }, 400);
+      }
+      const action = str(body["action"]);
 
       try {
-        return json(await syncConnection(db, connection));
-      } catch (error) {
-        const retryable = error instanceof BrokerError && error.retryable;
-        const message = error instanceof Error ? error.message : "The sync failed.";
-        // Never left as 'syncing': a status nothing will ever clear reads as a
-        // hung account and hides the reason it stopped.
-        //
-        // Retryable does not write `last_error`, for the reason spelled out in connectMt:
-        // that column is the connection card's "needs attention" text, and a provider
-        // saying "come back in a minute" is not that. Leaving it empty is also what keeps
-        // the row in 'pending', which is the signal the client polls on.
-        await db
-          .from("broker_connections")
-          .update(
-            retryable
-              ? { status: "pending", last_error: "" }
-              : { status: "error", last_error: message },
-          )
-          .eq("id", connection.id);
-        return json({ error: message, retryable }, retryable ? 202 : 400);
-      }
-    }
+        const db = admin();
 
-    return json({ error: `Unknown action "${action}".` }, 400);
-  } catch (error) {
-    if (error instanceof BrokerError) {
-      return json(
-        { error: error.message, retryable: error.retryable },
-        error.retryable ? 202 : 400,
-      );
-    }
-    console.error("broker function failed", error);
-    return json({ error: "Something went wrong on our side. Try again shortly." }, 500);
-  }
-});
+        const bearer = request.headers.get("Authorization") ?? "";
+        const jwt = bearer.replace(/^Bearer\s+/i, "");
+        // Verified against the auth server rather than decoded here: a signature this
+        // function does not check is not an identity, and every action below trusts
+        // the id it gets.
+        const { data: caller } = jwt ? await db.auth.getUser(jwt) : { data: { user: null } };
+        const userId = caller.user?.id;
+        if (!userId) return json({ error: "Sign in again to manage connected accounts." }, 401);
+
+        /** Which platforms this deployment actually has secrets for. */
+        if (action === "providers") {
+          return json({
+            mt: hasEnv("METAAPI_TOKEN"),
+            ctrader: hasEnv("CTRADER_CLIENT_ID") && hasEnv("CTRADER_CLIENT_SECRET"),
+          });
+        }
+
+        if (action === "connect-mt") return await connectMt(db, userId, body);
+
+        if (action === "ctrader-url") {
+          const redirectUri = str(body["redirectUri"]);
+          if (!redirectUri) throw new BrokerError("Missing the address to return to.");
+          return json({ url: ctrader.authorizeUrl(redirectUri) });
+        }
+
+        if (action === "connect-ctrader") return await connectCtrader(db, userId, body);
+
+        if (action === "sync" || action === "disconnect") {
+          const connectionId = str(body["connectionId"]);
+          if (!connectionId) throw new BrokerError("Which connection?");
+
+          const { data } = await db
+            .from("broker_connections")
+            .select("*")
+            .eq("id", connectionId)
+            // The service-role key ignores RLS, so this is the check. Without it any
+            // signed-in caller could name any connection id.
+            .eq("user_id", userId)
+            .maybeSingle();
+          if (!data) return json({ error: "That connection does not exist." }, 404);
+          const connection = data as ConnectionRow;
+
+          if (action === "disconnect") return await disconnect(db, connection);
+
+          try {
+            return json(await syncConnection(db, connection));
+          } catch (error) {
+            const retryable = error instanceof BrokerError && error.retryable;
+            const message = error instanceof Error ? error.message : "The sync failed.";
+            // Never left as 'syncing': a status nothing will ever clear reads as a
+            // hung account and hides the reason it stopped.
+            //
+            // Retryable does not write `last_error`, for the reason spelled out in connectMt:
+            // that column is the connection card's "needs attention" text, and a provider
+            // saying "come back in a minute" is not that. Leaving it empty is also what keeps
+            // the row in 'pending', which is the signal the client polls on.
+            await db
+              .from("broker_connections")
+              .update(
+                retryable
+                  ? { status: "pending", last_error: "" }
+                  : { status: "error", last_error: message },
+              )
+              .eq("id", connection.id);
+            return json({ error: message, retryable }, retryable ? 202 : 400);
+          }
+        }
+
+        return json({ error: `Unknown action "${action}".` }, 400);
+      } catch (error) {
+        if (error instanceof BrokerError) {
+          return json(
+            { error: error.message, retryable: error.retryable },
+            error.retryable ? 202 : 400,
+          );
+        }
+        console.error("broker function failed", error);
+        return json({ error: "Something went wrong on our side. Try again shortly." }, 500);
+      }
+    },
+    { methods: "POST, OPTIONS", allowedOrigins: () => Deno.env.get("ALLOWED_ORIGINS") },
+  ),
+);
