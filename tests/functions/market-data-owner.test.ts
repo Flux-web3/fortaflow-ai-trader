@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isOwnerUser, isUuid, resolveSupabaseUserId } from "../../supabase/functions/market-data/auth.ts";
 import { isMarketDataProviderEnabled } from "../../supabase/functions/market-data/policy.ts";
+import { json } from "../../supabase/functions/market-data/shared.ts";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -77,6 +78,11 @@ describe("market-data owner authentication", () => {
     expect(isOwnerUser(OTHER, OWNER)).toBe(false);
     expect(isOwnerUser(OWNER, "not-a-uuid")).toBe(false);
   });
+});
+
+test("all JSON responses are private and non-cacheable", () => {
+  const response = json({ ok: true });
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
 });
 
 describe("market-data source policy", () => {
