@@ -122,9 +122,11 @@ export function toEngineCandles(events: readonly CandleEvent[], req: BridgeReque
   const attribution = [
     ...new Set(
       decisions
-        .map((decision) =>
-          req.registry.entitlements.find((entitlement) => entitlement.id === decision.entitlementId)
-            ?.attribution,
+        .map(
+          (decision) =>
+            req.registry.entitlements.find(
+              (entitlement) => entitlement.id === decision.entitlementId,
+            )?.attribution,
         )
         .filter((value): value is string => typeof value === "string"),
     ),

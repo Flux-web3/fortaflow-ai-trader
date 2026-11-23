@@ -218,7 +218,11 @@ describe("Binance mapping (technical only; not evidence of rights)", () => {
     expect(raw(events[0]?.quoteVolume)).toBe("2240.39860900");
   });
   test("a product layout cannot be applied to a different instrument product type", () => {
-    const result = mapKline(DOCS_REST_KLINE_MS, 604_800_000, ctx({ instrument: binanceSpot, product: "usdm" }));
+    const result = mapKline(
+      DOCS_REST_KLINE_MS,
+      604_800_000,
+      ctx({ instrument: binanceSpot, product: "usdm" }),
+    );
     expect(typeof result).toBe("string");
     expect(result).toMatch(/does not match instrument type/);
   });

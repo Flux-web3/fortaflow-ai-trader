@@ -89,7 +89,9 @@ describe("personal track (P1 Binance Vision, published terms)", () => {
   test("a scoped entitlement denies when a required dimension is omitted", () => {
     expect(registry.authorise(req({ venue: undefined })).reason).toBe("no_entitlement");
     expect(registry.authorise(req({ productType: undefined })).reason).toBe("no_entitlement");
-    const channelScoped = new EntitlementRegistry([{ ...P1, channels: ["binance-vision:spot:klines"] }]);
+    const channelScoped = new EntitlementRegistry([
+      { ...P1, channels: ["binance-vision:spot:klines"] },
+    ]);
     expect(channelScoped.authorise(req({ channel: undefined })).reason).toBe("no_entitlement");
   });
 
@@ -172,7 +174,6 @@ describe("personal track (P1 Binance Vision, published terms)", () => {
       ).allowed,
     ).toBe(false);
   });
-
 });
 
 describe("statuses that deny", () => {
