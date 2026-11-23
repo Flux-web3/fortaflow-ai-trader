@@ -4,17 +4,17 @@ Status (22 Nov 2026): **finding plus prepared remediation.** The owner accepted 
 
 ## What was checked, and how
 
-| Check                      | Method                                                     | Result                                                                                                                                                                                                                                                      |
-| -------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Deployed code              | Supabase MCP `get_edge_function` on Production (read-only) | `market-data` v8 is ACTIVE with `verify_jwt=true`, deployed 2026-08-24. Hosts, endpoints and headers match `main` (`ce6fd36`).                                                                                                                              |
-| Binance source             | `binance.ts`                                               | `GET https://api.binance.com/api/v3/klines`. **Spot** only, keyless, paged in 1,000-bar requests (max 200 pages). Only columns 0–5 are kept; quote volume and taker-buy fields are dropped.                                                                 |
-| Yahoo source               | `yahoo.ts`                                                 | `GET https://query1.finance.yahoo.com/v8/finance/chart/{ticker}`, an undocumented endpoint, sent with a spoofed `User-Agent` because Yahoo answers 403 without one. It covers FX, metals (`GC=F`/`SI=F` futures), indices and any 1–5-letter equity ticker. |
-| Routing                    | `symbols.ts`                                               | Crypto goes to Binance; everything else goes to Yahoo; unknown instruments are refused.                                                                                                                                                                     |
-| Callers / product surfaces | `git grep` on `src`                                        | `marketDataService.candles` is called from `backtestService.run` (saved backtests), `routes/backtests.new.tsx` (the new-backtest flow) and `components/backtest/TradeChartPanel.tsx` (price chart).                                                         |
-| Customer display           | same                                                       | **Yes.** Raw OHLC bars are drawn on the trade chart, and backtest metrics are derived from them.                                                                                                                                                            |
-| Persistence                | `backtestService`, migrations                              | Raw candles are **not** written to the database. Only backtest results and trades are stored. In the browser, an in-memory LRU cache holds 8 series. The response sends `Cache-Control: public, max-age=300`.                                               |
-| Production usage           | read-only SQL aggregate on Production                      | 5 auth users; **0 saved backtests ever**. Function invocations were not counted: the logs were not queried.                                                                                                                                                 |
-| Entitlement enforcement    | code read                                                  | **None.** Any signed-in user can fetch any supported instrument. There is no source-rights gate.                                                                                                                                                            |
+| Check                      | Method                                                     | Result                                                                                                                                                                                                                                                        |
+| -------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deployed code              | Supabase MCP `get_edge_function` on Production (read-only) | `market-data` v8 is ACTIVE with `verify_jwt=true`, deployed 2026-08-24. Hosts, endpoints and headers match `main` (`ce6fd36`).                                                                                                                                |
+| Binance source             | `binance.ts`                                               | `GET https://api.binance.com/api/v3/klines`. **Spot** only, keyless, paged in 1,000-bar requests (max 200 pages). Only columns 0–5 are kept; quote volume and taker-buy fields are dropped.                                                                   |
+| Yahoo source               | `yahoo.ts`                                                 | `GET https://query1.finance.yahoo.com/v8/finance/chart/{ticker}`, an undocumented endpoint, sent with a spoofed `User-Agent` because Yahoo answers 403 without one. It covers FX, metals (`GC=F`/`SI=F` futures), indices and any 1–5-letter equity ticker.   |
+| Routing                    | `symbols.ts`                                               | Crypto goes to Binance; everything else goes to Yahoo; unknown instruments are refused.                                                                                                                                                                       |
+| Callers / product surfaces | `git grep` on `src`                                        | `marketDataService.candles` is called from `backtestService.run` (saved backtests), `routes/backtests.new.tsx` (the new-backtest flow) and `components/backtest/TradeChartPanel.tsx` (price chart).                                                           |
+| Customer display           | same                                                       | **Yes.** Raw OHLC bars are drawn on the trade chart, and backtest metrics are derived from them.                                                                                                                                                              |
+| Persistence                | `backtestService`, migrations                              | Raw candles are **not** written to the database. Only backtest results and trades are stored. In the browser, an in-memory LRU cache holds 8 series. The response sends `Cache-Control: public, max-age=300`.                                                 |
+| Production usage           | read-only SQL aggregate on Production                      | 5 auth users; **0 saved backtests ever**. Function invocations were not counted: the logs were not queried.                                                                                                                                                   |
+| Entitlement enforcement    | code read                                                  | **None.** Any signed-in user can fetch any supported instrument. There is no source-rights gate.                                                                                                                                                              |
 | CORS                       | `shared.ts` / PR #20                                       | Production v8 still sends `Access-Control-Allow-Origin: *`. PR #20 already includes `market-data` in the exact-origin helper; the live risk remains until that Draft PR is reviewed and deployed to Staging/Production. No separate CORS follow-up is needed. |
 
 ## Rights position
@@ -53,3 +53,45 @@ The exposure is **live capability with limited actual use**:
 5. **CORS:** already included for `market-data` in PR #20. The D-1/D-2 change should be stacked on PR #20 so its exact-origin CORS fix is retained.
 
 Owner: product owner. Decisions D-1 (Yahoo allowlist) and D-2 (Binance option) are listed in the final report.
+
+## Re-verification, 23 Nov 2026
+
+**Production is unchanged.**
+
+- `market-data` is v8, `ezbr_sha256 dd18efa8…`, `verify_jwt=true`: the same as the 22 Nov audit.
+- Production has 5 auth users, 0 backtests and 4 strategies.
+- The Yahoo and Binance REST paths, the `Cache-Control: public` header and wildcard CORS are all still live.
+- Staging is still at 0019 with no functions.
+
+**D-1/D-2 status.** The owner's 23 Nov instruction treats D-1 and D-2 as **not approved for application**. The "owner accepted" wording above records an earlier intent. Nothing has been applied or deployed.
+
+**Draft PR #23 (`428632d`), verified 23 Nov in an isolated worktree.**
+
+| Check                                      | Result             |
+| ------------------------------------------ | ------------------ |
+| `tests/functions/market-data-owner`        | 8 pass             |
+| Full suite                                 | 1814 pass          |
+| Deploy runner self-test                    | 27/27              |
+| `tsc -p tsconfig.edge.json` (`check:edge`) | **FAILS**          |
+| eslint                                     | 10 Prettier errors |
+
+The `check:edge` failure is `index.ts(124,5): Type 'ProviderId' is not assignable to type '"binance"'`. The payload sets `provider: resolved.provider` while `CandlesResponse.provider` is narrowed to `"binance"`.
+
+Minimal fix: narrow before fetching, for example
+
+```ts
+if (resolved.provider !== "binance")
+  throw new MarketDataError("No licensed price source is configured for this instrument.");
+```
+
+after the policy check, or set `provider: "binance"` in the payload.
+
+**PR #23 must not be deployed until `check:edge` passes**, because the Staging runner type-checks functions.
+
+**Expected user impact if D-1 and D-2 are applied as PR #23 is written:**
+
+- Every backtest and trade-chart request returns a typed "No licensed price source is configured" message, because Binance REST is disabled as well while P4 is pending.
+- No saved data is affected (0 backtests in Production).
+- The personal device-local path (Draft PR #26) remains available for owner research.
+
+**Rollback:** redeploy `market-data` v8 from `main` (`ce6fd36`) with the PR #20 Staging-first runner. No migration or data change is involved.
