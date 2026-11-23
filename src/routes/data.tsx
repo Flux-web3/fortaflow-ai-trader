@@ -1,0 +1,702 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  FileUp,
+  PlayCircle,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
+import { AppShell } from "@/components/layout/AppShell";
+import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { count, dateTime, percent, ratio } from "@/lib/format";
+import { strategyService } from "@/lib/services";
+import { requireUserId } from "@/lib/supabase/client";
+import { EntitlementDenied } from "@/lib/vie/entitlements";
+import type { LocalImportResult, TimestampFormat } from "@/lib/vie/localImport";
+import type { VolumeSemantics } from "@/lib/vie/events";
+import {
+  deleteSavedLocalSeries,
+  listSavedLocalSeries,
+  persistImportedSeries,
+  previewUserSuppliedFile,
+} from "@/lib/vie/localDataService";
+import { IndexedDbLocalSeriesStore, type LocalSeriesRecord } from "@/lib/vie/localStore";
+import {
+  listPersonalRuns,
+  recordPersonalRun,
+  runPersonalDatasetBacktest,
+  summarise,
+  type PersonalRunSummary,
+} from "@/lib/vie/personalBacktest";
+import type { UserRightsBasis } from "@/lib/vie/userSupplied";
+import { declaredInstrument, INTERVAL_OPTIONS, intervalLabel } from "@/lib/vie/userInstrument";
+
+export const Route = createFileRoute("/data")({
+  head: () => ({
+    meta: [
+      { title: "Personal data — FortaFlow" },
+      {
+        name: "description",
+        content:
+          "Import your own price files, check their quality and backtest them on this device. Nothing is uploaded.",
+      },
+    ],
+  }),
+  component: PersonalData,
+});
+
+const BASIS_LABELS: Record<UserRightsBasis, string> = {
+  owned: "I created or own this data",
+  licensed: "I hold a licence that covers personal use",
+  public_domain: "It is public domain / openly licensed",
+  other_permission: "I have other written permission",
+};
+
+/** A user-facing sentence for any failure; entitlement denials name their reason. */
+function explain(error: unknown): string {
+  if (error instanceof EntitlementDenied) {
+    return `This data source is not permitted for that operation (${error.decision.reason}).`;
+  }
+  return error instanceof Error && error.message ? error.message : "Something went wrong.";
+}
+
+function PersonalData() {
+  const queryClient = useQueryClient();
+  const datasets = useQuery({
+    queryKey: ["personal-data", "datasets"],
+    queryFn: listSavedLocalSeries,
+    retry: false,
+  });
+  const [selected, setSelected] = useState<LocalSeriesRecord | null>(null);
+
+  return (
+    <AppShell title="Personal data">
+      <div className="flex flex-col gap-6">
+        <Panel>
+          <div className="flex items-start gap-3 text-[13px] text-on-surface-variant">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <p>
+              Files you import here stay <strong>in this browser on this device</strong>. They are
+              not uploaded to FortaFlow, not shared with other users and not shown to anyone else.
+              Use only data you are entitled to use for your own research. Server price data is
+              separate: see{" "}
+              <Link to="/backtests/new" className="text-primary hover:underline">
+                New backtest
+              </Link>
+              .
+            </p>
+          </div>
+        </Panel>
+
+        <ImportPanel
+          onSaved={async () => {
+            await queryClient.invalidateQueries({ queryKey: ["personal-data", "datasets"] });
+          }}
+        />
+
+        <Panel>
+          <PanelHeader
+            title="Your datasets"
+            subtitle="Saved on this device for your signed-in account only"
+          />
+          {datasets.isLoading ? (
+            <p className="text-[13px] text-on-surface-variant">Loading…</p>
+          ) : datasets.isError ? (
+            <p role="alert" className="text-[13px] text-destructive">
+              {explain(datasets.error)}
+            </p>
+          ) : !datasets.data?.length ? (
+            <p className="text-[13px] text-on-surface-variant">
+              No datasets yet. Import a CSV or FortaFlow JSON file above.
+            </p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-outline-variant">
+              {datasets.data.map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-on-surface">
+                      {d.instrumentId} · {intervalLabel(d.intervalMs)}
+                    </p>
+                    <p className="text-[12px] text-on-surface-variant">
+                      {d.sourceName} · {count(d.quality.accepted)} bars · {d.quality.rejected}{" "}
+                      rejected · {d.quality.gaps} gaps · imported {dateTime(d.importedAt)}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setSelected(d)}>
+                      <PlayCircle className="mr-1 h-4 w-4" /> Backtest
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Delete ${d.instrumentId} dataset`}
+                      onClick={async () => {
+                        try {
+                          await deleteSavedLocalSeries(d.id);
+                          if (selected?.id === d.id) setSelected(null);
+                          await queryClient.invalidateQueries({
+                            queryKey: ["personal-data", "datasets"],
+                          });
+                          toast.success("Dataset deleted from this device");
+                        } catch (error) {
+                          toast.error(explain(error));
+                        }
+                      }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        {selected && <BacktestPanel dataset={selected} />}
+        <RunHistory />
+      </div>
+    </AppShell>
+  );
+}
+
+function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [venue, setVenue] = useState<"binance" | "bybit" | "okx">("binance");
+  const [productType, setProductType] = useState<"spot" | "linear_perpetual">("spot");
+  const [symbol, setSymbol] = useState("BTCUSDT");
+  const [baseAsset, setBaseAsset] = useState("BTC");
+  const [quoteAsset, setQuoteAsset] = useState("USDT");
+  const [interval, setInterval] = useState<string>("1h");
+  const [format, setFormat] = useState<"ohlcv_csv_v1" | "vie_candles_json_v1">("ohlcv_csv_v1");
+  const [timestampFormat, setTimestampFormat] = useState<TimestampFormat>("unix_ms");
+  const [volumeSemantics, setVolumeSemantics] = useState<VolumeSemantics>("traded");
+  const [sourceName, setSourceName] = useState("");
+  const [basis, setBasis] = useState<UserRightsBasis>("owned");
+  const [permissionReference, setPermissionReference] = useState("");
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<LocalImportResult | null>(null);
+
+  const needsReference = basis === "licensed" || basis === "other_permission";
+
+  async function validate() {
+    setError(null);
+    setPreview(null);
+    if (!file) return setError("Choose a file first.");
+    if (!sourceName.trim()) return setError("Name where this data comes from.");
+    if (needsReference && !permissionReference.trim()) {
+      return setError("Reference the licence or permission you rely on.");
+    }
+    if (!acknowledged) return setError("Confirm the rights statement before importing.");
+    setBusy(true);
+    try {
+      const intervalMs = INTERVAL_OPTIONS.find((o) => o.value === interval)?.ms ?? 3_600_000;
+      const instrument = declaredInstrument({ venue, productType, symbol, baseAsset, quoteAsset });
+      const result = await previewUserSuppliedFile(file, {
+        format,
+        instrument,
+        intervalMs,
+        ...(format === "ohlcv_csv_v1" ? { timestampFormat, volumeSemantics } : {}),
+        attestation: {
+          id: globalThis.crypto.randomUUID(),
+          sourceName: sourceName.trim(),
+          basis,
+          ...(needsReference ? { permissionReference: permissionReference.trim() } : {}),
+          acknowledgedAt: new Date().toISOString(),
+          statementVersion: "local-personal-data-v1",
+          acknowledged: true,
+        },
+      });
+      setPreview(result);
+    } catch (e) {
+      setError(explain(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!preview) return;
+    setBusy(true);
+    try {
+      await persistImportedSeries(preview);
+      toast.success("Dataset saved on this device");
+      setPreview(null);
+      setFile(null);
+      await onSaved();
+    } catch (e) {
+      setError(explain(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Panel>
+      <PanelHeader
+        title="Import a price file"
+        subtitle="CSV with a header row (timestamp, open, high, low, close, volume) or FortaFlow candles JSON"
+      />
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".csv,.json,text/csv,application/json"
+        className="hidden"
+        onChange={(event) => {
+          setFile(event.target.files?.[0] ?? null);
+          setPreview(null);
+          event.target.value = "";
+        }}
+      />
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="outline" onClick={() => fileInput.current?.click()}>
+            <FileUp className="mr-1 h-4 w-4" /> {file ? "Choose another file" : "Choose file"}
+          </Button>
+          {file && (
+            <span className="text-[13px] text-on-surface-variant">
+              {file.name} · {count(file.size)} bytes
+            </span>
+          )}
+        </div>
+
+        <SectionLabel>Instrument</SectionLabel>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Choice
+            id="venue"
+            label="Venue"
+            value={venue}
+            onChange={(v) => setVenue(v as typeof venue)}
+            options={[
+              ["binance", "Binance"],
+              ["bybit", "Bybit"],
+              ["okx", "OKX"],
+            ]}
+          />
+          <Choice
+            id="product"
+            label="Product"
+            value={productType}
+            onChange={(v) => setProductType(v as typeof productType)}
+            options={[
+              ["spot", "Spot"],
+              ["linear_perpetual", "Linear perpetual"],
+            ]}
+          />
+          <Choice
+            id="interval"
+            label="Bar interval"
+            value={interval}
+            onChange={setInterval}
+            options={INTERVAL_OPTIONS.map((o) => [o.value, o.label])}
+          />
+          <Field id="symbol" label="Venue symbol" value={symbol} onChange={setSymbol} />
+          <Field id="base" label="Base asset" value={baseAsset} onChange={setBaseAsset} />
+          <Field id="quote" label="Quote asset" value={quoteAsset} onChange={setQuoteAsset} />
+        </div>
+
+        <SectionLabel>File format</SectionLabel>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Choice
+            id="format"
+            label="Format"
+            value={format}
+            onChange={(v) => setFormat(v as typeof format)}
+            options={[
+              ["ohlcv_csv_v1", "OHLCV CSV"],
+              ["vie_candles_json_v1", "FortaFlow candles JSON"],
+            ]}
+          />
+          {format === "ohlcv_csv_v1" && (
+            <>
+              <Choice
+                id="timestamps"
+                label="Timestamps"
+                value={timestampFormat}
+                onChange={(v) => setTimestampFormat(v as TimestampFormat)}
+                options={[
+                  ["unix_ms", "Unix milliseconds"],
+                  ["unix_us", "Unix microseconds"],
+                  ["iso8601", "ISO-8601 with timezone"],
+                ]}
+              />
+              <Choice
+                id="volume"
+                label="Volume column means"
+                value={volumeSemantics}
+                onChange={(v) => setVolumeSemantics(v as VolumeSemantics)}
+                options={[
+                  ["traded", "Traded volume"],
+                  ["quoted_size", "Quoted size (not trades)"],
+                  ["none", "No volume"],
+                ]}
+              />
+            </>
+          )}
+        </div>
+
+        <SectionLabel>Your right to use it</SectionLabel>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            id="source"
+            label="Where the data comes from"
+            value={sourceName}
+            onChange={setSourceName}
+          />
+          <Choice
+            id="basis"
+            label="Basis"
+            value={basis}
+            onChange={(v) => setBasis(v as UserRightsBasis)}
+            options={Object.entries(BASIS_LABELS) as [string, string][]}
+          />
+          {needsReference && (
+            <Field
+              id="reference"
+              label="Licence or permission reference"
+              value={permissionReference}
+              onChange={setPermissionReference}
+            />
+          )}
+        </div>
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id="ack"
+            checked={acknowledged}
+            onCheckedChange={(v) => setAcknowledged(v === true)}
+          />
+          <Label htmlFor="ack" className="text-[13px] font-normal leading-snug">
+            I confirm I may use this file for my own personal research and backtesting. It stays on
+            this device and grants no commercial, sharing or redistribution rights.
+          </Label>
+        </div>
+
+        {error && (
+          <p role="alert" className="flex items-center gap-2 text-[13px] text-destructive">
+            <AlertTriangle className="h-4 w-4" /> {error}
+          </p>
+        )}
+        <div>
+          <Button onClick={validate} disabled={busy}>
+            {busy && !preview ? "Validating…" : "Validate file"}
+          </Button>
+        </div>
+
+        {preview && <ImportReport result={preview} busy={busy} onSave={save} />}
+      </div>
+    </Panel>
+  );
+}
+
+function ImportReport({
+  result,
+  busy,
+  onSave,
+}: {
+  result: LocalImportResult;
+  busy: boolean;
+  onSave: () => void;
+}) {
+  const stats: [string, string][] = [
+    ["Accepted bars", count(result.bridge.candles.length)],
+    ["Rejected rows", count(result.rejected.length)],
+    ["Duplicates", count(result.quality.duplicates)],
+    ["Out of order", count(result.quality.outOfOrder)],
+    ["Gaps", count(result.quality.gaps.length)],
+    ["Unfinished bars", count(result.bridge.excluded.notFinal)],
+  ];
+  return (
+    <div className="flex flex-col gap-4 rounded-lg border border-outline-variant p-4">
+      <p className="flex items-center gap-2 font-medium text-on-surface">
+        {result.canBacktest ? (
+          <CheckCircle2 className="h-4 w-4 text-primary" />
+        ) : (
+          <AlertTriangle className="h-4 w-4 text-destructive" />
+        )}
+        Validation report — {result.fileName}
+      </p>
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {stats.map(([k, v]) => (
+          <div key={k}>
+            <dt className="text-[12px] text-on-surface-variant">{k}</dt>
+            <dd className="font-medium text-on-surface">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="break-all text-[12px] text-on-surface-variant">
+        SHA-256 {result.fileSha256} (a fingerprint of this exact file, not proof of its source)
+      </p>
+      {!result.bridge.volumeIsTraded && (
+        <p className="text-[13px] text-on-surface-variant">
+          Volume is not traded volume, so volume-based strategy rules will not see it.
+        </p>
+      )}
+      {result.rejected.length > 0 && (
+        <div>
+          <p className="mb-1 text-[13px] font-medium text-on-surface">
+            Rows to fix (first {Math.min(20, result.rejected.length)})
+          </p>
+          <ul className="text-[12px] text-on-surface-variant">
+            {result.rejected.slice(0, 20).map((r) => (
+              <li key={r.line}>
+                Line {r.line}: {r.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {!result.canBacktest && (
+        <p className="text-[13px] text-destructive">
+          This file cannot be backtested as it stands. Fix the rows above and import it again.
+        </p>
+      )}
+      <div>
+        <Button onClick={onSave} disabled={busy || !result.storageAllowed}>
+          <Database className="mr-1 h-4 w-4" /> Save to this device
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function BacktestPanel({ dataset }: { dataset: LocalSeriesRecord }) {
+  const strategies = useQuery({
+    queryKey: ["strategies", "list"],
+    queryFn: () => strategyService.list(),
+  });
+  const [strategyId, setStrategyId] = useState("");
+  const [capital, setCapital] = useState("10000");
+  const [risk, setRisk] = useState("1");
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [run, setRun] = useState<PersonalRunSummary | null>(null);
+
+  async function start() {
+    setError(null);
+    const strategy = strategies.data?.find((s) => s.id === strategyId);
+    if (!strategy) return setError("Choose a strategy.");
+    setRunning(true);
+    try {
+      const ownerUserId = await requireUserId();
+      const outcome = await runPersonalDatasetBacktest({
+        datasetId: dataset.id,
+        ownerUserId,
+        store: new IndexedDbLocalSeriesStore(),
+        strategy,
+        initialCapital: Number(capital),
+        riskPerTradePct: Number(risk),
+      });
+      const summary = summarise(outcome);
+      recordPersonalRun(window.localStorage, summary);
+      setRun(summary);
+      toast.success("Personal backtest complete");
+    } catch (e) {
+      setError(explain(e));
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  return (
+    <Panel>
+      <PanelHeader
+        title={`Backtest ${dataset.instrumentId}`}
+        subtitle="Runs in your browser on the bars saved above; results stay on this device"
+      />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Choice
+          id="strategy"
+          label="Strategy"
+          value={strategyId}
+          onChange={setStrategyId}
+          placeholder={strategies.isLoading ? "Loading…" : "Choose a strategy"}
+          options={(strategies.data ?? []).map((s) => [s.id, `${s.name} (${s.version})`])}
+        />
+        <Field
+          id="capital"
+          label="Starting capital"
+          value={capital}
+          onChange={setCapital}
+          inputMode="decimal"
+        />
+        <Field
+          id="risk"
+          label="Risk per trade (%)"
+          value={risk}
+          onChange={setRisk}
+          inputMode="decimal"
+        />
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 flex items-center gap-2 text-[13px] text-destructive">
+          <AlertTriangle className="h-4 w-4" /> {error}
+        </p>
+      )}
+      <div className="mt-4">
+        <Button onClick={start} disabled={running}>
+          <PlayCircle className="mr-1 h-4 w-4" /> {running ? "Running…" : "Run personal backtest"}
+        </Button>
+      </div>
+      {run && <RunResult run={run} />}
+    </Panel>
+  );
+}
+
+function RunResult({ run }: { run: PersonalRunSummary }) {
+  const m = run.metrics;
+  const p = run.provenance;
+  const cells: [string, string][] = [
+    ["Trades", count(run.trades)],
+    ["Net return", percent(m.netReturnPct, { sign: true })],
+    ["Win rate", percent(m.winRate)],
+    ["Profit factor", ratio(m.profitFactor)],
+    ["Max drawdown", percent(m.maxDrawdownPct)],
+    ["Sharpe", ratio(m.sharpe)],
+  ];
+  return (
+    <div className="mt-5 flex flex-col gap-3 rounded-lg border border-outline-variant p-4">
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {cells.map(([k, v]) => (
+          <div key={k}>
+            <dt className="text-[12px] text-on-surface-variant">{k}</dt>
+            <dd className="font-medium text-on-surface">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <details className="text-[12px] text-on-surface-variant">
+        <summary className="cursor-pointer text-on-surface">Run provenance</summary>
+        <ul className="mt-2 flex flex-col gap-1 break-all">
+          <li>
+            Dataset {p.datasetId} · {p.instrumentId} · {intervalLabel(p.intervalMs)}
+          </li>
+          <li>
+            Source: {p.sourceName} ({p.sourceKind})
+          </li>
+          <li>
+            Entitlement: {p.entitlementId} ({p.entitlementStatus})
+          </li>
+          <li>
+            Bars {count(p.bars)} · excluded {p.excluded.flagged + p.excluded.notFinal} · gaps{" "}
+            {p.gaps}
+          </li>
+          <li>
+            Period {p.periodStart} → {p.periodEnd}
+          </li>
+          <li>Input digest {p.inputDigest}</li>
+          {p.fileSha256 && <li>File SHA-256 {p.fileSha256}</li>}
+          {p.attribution.map((a) => (
+            <li key={a}>Attribution: {a}</li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+function RunHistory() {
+  const history = useQuery({
+    queryKey: ["personal-data", "runs"],
+    queryFn: async () => listPersonalRuns(window.localStorage, await requireUserId()),
+    retry: false,
+  });
+  if (!history.data?.length) return null;
+  return (
+    <Panel>
+      <PanelHeader
+        title="Recent personal runs"
+        subtitle="Metrics and provenance only, kept on this device"
+      />
+      <ul className="flex flex-col divide-y divide-outline-variant text-[13px]">
+        {history.data.slice(0, 10).map((r) => (
+          <li key={r.provenance.runId} className="flex flex-wrap justify-between gap-2 py-2">
+            <span className="text-on-surface">
+              {r.provenance.strategyName} on {r.provenance.instrumentId}
+            </span>
+            <span className="text-on-surface-variant">
+              {count(r.trades)} trades · {percent(r.metrics.netReturnPct, { sign: true })} ·{" "}
+              {dateTime(r.provenance.ranAt)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+function Field({
+  id,
+  label,
+  value,
+  onChange,
+  inputMode,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  inputMode?: "decimal";
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        {...(inputMode ? { inputMode } : {})}
+      />
+    </div>
+  );
+}
+
+function Choice({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+  placeholder,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: readonly (readonly [string, string])[];
+  placeholder?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger id={id}>
+          <SelectValue {...(placeholder ? { placeholder } : {})} />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(([v, l]) => (
+            <SelectItem key={v} value={v}>
+              {l}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}

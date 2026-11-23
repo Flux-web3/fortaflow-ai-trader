@@ -259,7 +259,7 @@ export class IndexedDbLocalSeriesStore implements LocalSeriesStore {
   }
 }
 
-function registryForRecord(record: LocalSeriesRecord): EntitlementRegistry {
+export function registryForRecord(record: LocalSeriesRecord): EntitlementRegistry {
   const base = defaultRegistry({ ownerUserId: record.ownerUserId });
   if (record.sourceKind !== "user_supplied") return base;
   if (!record.attestation || !record.fileSha256) {

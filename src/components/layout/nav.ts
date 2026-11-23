@@ -2,6 +2,7 @@ import {
   Bell,
   BookOpen,
   Bot,
+  Database,
   GitCompare,
   History,
   LayoutDashboard,
@@ -42,6 +43,8 @@ export const primaryNav = [
   { group: "workspace", to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { group: "workspace", to: "/strategies", label: "Strategies", icon: Network },
   { group: "workspace", to: "/backtests", label: "Backtests", icon: History },
+  // Device-local personal datasets (FFB-131): imported files never leave this browser.
+  { group: "workspace", to: "/data", label: "Personal data", icon: Database },
   { group: "workspace", to: "/journal", label: "Journal", icon: BookOpen },
   { group: "workspace", to: "/alerts", label: "Alerts", icon: Bell },
   /*

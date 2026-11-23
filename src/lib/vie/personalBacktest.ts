@@ -1,0 +1,207 @@
+/**
+ * Personal backtests on a dataset stored on this device (FFB-131 / Milestone B).
+ *
+ * Owner-only, local-only. The dataset is loaded through `loadLocalSeriesForBacktest`, which
+ * scopes the read to the signed-in user and checks the `backtest` entitlement of the exact
+ * source the dataset came from. Bars then pass through the VIE bridge (final, usable bars
+ * only) into the unchanged Quant Engine. Nothing here touches Supabase: no bars, trades or
+ * results are uploaded. Run summaries (metrics and provenance, never bars) may be kept in a
+ * bounded, per-user local history so a run can be compared and reproduced.
+ */
+import { type BacktestRunResult, runBacktest, type StrategyRules } from "../backtest/engine";
+import type { InstrumentSpec } from "../backtest/instrument";
+import { toEngineCandles, type BridgeResult } from "./bridge";
+import { loadLocalSeriesForBacktest, registryForRecord, type LocalSeriesStore } from "./localStore";
+
+export interface PersonalBacktestRequest {
+  datasetId: string;
+  ownerUserId: string;
+  store: LocalSeriesStore;
+  strategy: StrategyRules & { id?: string; version?: string };
+  initialCapital: number;
+  riskPerTradePct: number;
+  costs?: Partial<InstrumentSpec>;
+  now?: Date;
+}
+
+export interface PersonalRunProvenance {
+  runId: string;
+  ownerUserId: string;
+  datasetId: string;
+  instrumentId: string;
+  intervalMs: number;
+  sourceKind: string;
+  sourceName: string;
+  fileSha256: string | null;
+  entitlementId: string | null;
+  entitlementStatus: string | null;
+  evidenceRef: string | null;
+  attribution: string[];
+  bars: number;
+  excluded: { notFinal: number; flagged: number };
+  gaps: number;
+  periodStart: string;
+  periodEnd: string;
+  strategyId: string | null;
+  strategyName: string;
+  strategyVersion: string | null;
+  /** SHA-256 over the exact engine input bars: same digest + same strategy ⇒ same result. */
+  inputDigest: string;
+  initialCapital: number;
+  riskPerTradePct: number;
+  ranAt: string;
+  engine: "runBacktest";
+  storage: "local-device-only";
+}
+
+export interface PersonalBacktestOutcome {
+  result: BacktestRunResult;
+  bridge: BridgeResult;
+  provenance: PersonalRunProvenance;
+}
+
+export class PersonalBacktestError extends Error {
+  override name = "PersonalBacktestError";
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new PersonalBacktestError("SHA-256 is unavailable in this environment");
+  const digest = await subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function newRunId(): string {
+  if (!globalThis.crypto?.randomUUID) throw new PersonalBacktestError("Secure IDs are unavailable");
+  return globalThis.crypto.randomUUID();
+}
+
+export async function runPersonalDatasetBacktest(
+  req: PersonalBacktestRequest,
+): Promise<PersonalBacktestOutcome> {
+  if (!(req.initialCapital > 0)) throw new PersonalBacktestError("Starting capital must be > 0");
+  if (!(req.riskPerTradePct > 0 && req.riskPerTradePct <= 100)) {
+    throw new PersonalBacktestError("Risk per trade must be between 0 and 100%");
+  }
+  const at = req.now ?? new Date();
+  // Owner scope + exact-source `backtest` entitlement; throws EntitlementDenied otherwise.
+  const { record, decision } = await loadLocalSeriesForBacktest(
+    req.datasetId,
+    req.ownerUserId,
+    req.store,
+    at,
+  );
+  const bridge = toEngineCandles(record.events, {
+    registry: registryForRecord(record),
+    dataset: record.dataset,
+    profile: "personal",
+    environment: "local",
+    userId: req.ownerUserId,
+    at,
+  });
+  const first = bridge.candles[0];
+  const last = bridge.candles[bridge.candles.length - 1];
+  if (!first || !last) throw new PersonalBacktestError("The dataset has no usable bars");
+  const periodStart = new Date(first[0]).toISOString();
+  const periodEnd = new Date(last[0] + record.intervalMs).toISOString();
+
+  const result = runBacktest({
+    strategy: req.strategy,
+    candles: bridge.candles,
+    instrument: record.instrumentId.split(":")[2] ?? record.instrumentId,
+    initialCapital: req.initialCapital,
+    riskPerTradePct: req.riskPerTradePct,
+    periodStart,
+    periodEnd,
+    ...(req.costs ? { costs: req.costs } : {}),
+  });
+
+  const attribution = [...bridge.attribution];
+  if (record.attribution && !attribution.includes(record.attribution)) {
+    attribution.push(record.attribution);
+  }
+  return {
+    result,
+    bridge,
+    provenance: {
+      runId: newRunId(),
+      ownerUserId: req.ownerUserId,
+      datasetId: record.id,
+      instrumentId: record.instrumentId,
+      intervalMs: record.intervalMs,
+      sourceKind: record.sourceKind,
+      sourceName: record.sourceName,
+      fileSha256: record.fileSha256,
+      entitlementId: decision.entitlementId,
+      entitlementStatus: decision.status,
+      evidenceRef: decision.evidence?.ref ?? null,
+      attribution,
+      bars: bridge.candles.length,
+      excluded: bridge.excluded,
+      gaps: bridge.gaps.length,
+      periodStart,
+      periodEnd,
+      strategyId: req.strategy.id ?? null,
+      strategyName: req.strategy.name,
+      strategyVersion: req.strategy.version ?? null,
+      inputDigest: await sha256Hex(JSON.stringify(bridge.candles)),
+      initialCapital: req.initialCapital,
+      riskPerTradePct: req.riskPerTradePct,
+      ranAt: at.toISOString(),
+      engine: "runBacktest",
+      storage: "local-device-only",
+    },
+  };
+}
+
+/** What a stored run keeps: metrics and provenance only. Never bars, never trade prices. */
+export interface PersonalRunSummary {
+  provenance: PersonalRunProvenance;
+  metrics: BacktestRunResult["metrics"];
+  trades: number;
+}
+
+export const MAX_LOCAL_RUNS = 50;
+const KEY_PREFIX = "fortaflow:personal-runs:v1:";
+
+/** A minimal Storage port (window.localStorage satisfies it; tests use a map). */
+export interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function summarise(outcome: PersonalBacktestOutcome): PersonalRunSummary {
+  return {
+    provenance: outcome.provenance,
+    metrics: outcome.result.metrics,
+    trades: outcome.result.trades.length,
+  };
+}
+
+export function listPersonalRuns(
+  storage: KeyValueStorage,
+  ownerUserId: string,
+): PersonalRunSummary[] {
+  const raw = storage.getItem(KEY_PREFIX + ownerUserId);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    // Defence in depth: never surface a run recorded for another user.
+    return (parsed as PersonalRunSummary[]).filter(
+      (r) => r?.provenance?.ownerUserId === ownerUserId,
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function recordPersonalRun(
+  storage: KeyValueStorage,
+  summary: PersonalRunSummary,
+): PersonalRunSummary[] {
+  const owner = summary.provenance.ownerUserId;
+  const next = [summary, ...listPersonalRuns(storage, owner)].slice(0, MAX_LOCAL_RUNS);
+  storage.setItem(KEY_PREFIX + owner, JSON.stringify(next));
+  return next;
+}
