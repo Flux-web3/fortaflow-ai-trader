@@ -1,6 +1,6 @@
 /**
- * VIE v1 public surface (FFB-092). Synthetic and personal-use only: this module is not
- * wired into any route, Edge Function or deployment. See docs/vie/ffb092-implementation.md.
+ * VIE v1 public surface (FFB-092) plus the local-first FFB-131 import/storage foundation.
+ * The local importer is not yet wired into a product route or hosted Edge Function.
  */
 export * from "./decimal";
 export * from "./instrument";
@@ -13,3 +13,6 @@ export * from "./book";
 export * from "./bridge";
 export * as binance from "./adapters/binance";
 export * as synthetic from "./adapters/synthetic";
+export * from "./userSupplied";
+export * from "./localImport";
+export * from "./localStore";

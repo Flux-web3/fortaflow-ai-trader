@@ -352,6 +352,14 @@ function NewBacktest() {
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to backtests
         </Link>
 
+        <p className="max-w-2xl text-[13px] text-on-surface-variant">
+          Have your own price file? Import it and backtest it on this device under{" "}
+          <Link to="/data" className="text-primary hover:underline">
+            Personal data
+          </Link>
+          . It is never uploaded.
+        </p>
+
         <form onSubmit={handleSubmit} noValidate className="max-w-2xl">
           <Panel>
             <PanelHeader

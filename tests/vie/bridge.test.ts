@@ -107,20 +107,29 @@ describe("engine bridge", () => {
 
   test("out-of-order source events are flagged before accepted bars are sorted", () => {
     const bars = series(12, 4);
-    const out = toEngineCandles([bars[1] as CandleEvent, bars[0] as CandleEvent, ...bars.slice(2)], devReq);
+    const out = toEngineCandles(
+      [bars[1] as CandleEvent, bars[0] as CandleEvent, ...bars.slice(2)],
+      devReq,
+    );
     expect(out.excluded.flagged).toBe(1);
-    expect(out.candles.map((c) => c[0])).toEqual([START + HOUR, START + 2 * HOUR, START + 3 * HOUR]);
+    expect(out.candles.map((c) => c[0])).toEqual([
+      START + HOUR,
+      START + 2 * HOUR,
+      START + 3 * HOUR,
+    ]);
   });
 
   test("inverse products cannot borrow a Spot entitlement through the bridge", () => {
     const { events } = mapKlineCsv(README_SPOT_KLINE_US, HOUR, ctx());
     const inverse = events.map((e) => ({ ...e, instrumentId: "binance:inverse_perpetual:BTCUSD" }));
-    expect(() => toEngineCandles(inverse, {
-      ...devReq,
-      dataset: "klines",
-      profile: "personal",
-      userId: OWNER,
-    })).toThrow(EntitlementDenied);
+    expect(() =>
+      toEngineCandles(inverse, {
+        ...devReq,
+        dataset: "klines",
+        profile: "personal",
+        userId: OWNER,
+      }),
+    ).toThrow(EntitlementDenied);
   });
 
   test("event provenance venue must match its canonical instrument", () => {
