@@ -7,9 +7,13 @@
  */
 import { decimal, type Decimal, isPositive, multiply } from "./decimal";
 
-export const VENUES = ["binance", "bybit", "okx"] as const;
+/** Crypto exchanges, plus "fx_otc": over-the-counter FX, which has no single exchange. */
+export const VENUES = ["binance", "bybit", "okx", "fx_otc"] as const;
 export type VenueId = (typeof VENUES)[number];
-export const PRODUCT_TYPES = ["spot", "linear_perpetual", "inverse_perpetual"] as const;
+export const PRODUCT_TYPES = ["spot", "linear_perpetual", "inverse_perpetual", "fx_spot"] as const;
+/** Venue/product pairs that are meaningful: FX spot only on fx_otc; crypto products never on it. */
+export const isValidVenueProduct = (venue: string, productType: string): boolean =>
+  venue === "fx_otc" ? productType === "fx_spot" : productType !== "fx_spot";
 export type ProductType = (typeof PRODUCT_TYPES)[number];
 export type QuantityUnit = "base" | "contracts";
 export type NotionalRule = "price_x_quantity" | "price_x_quantity_x_multiplier" | "unsupported";
@@ -106,6 +110,24 @@ export function defineInstrument(input: InstrumentInput): CanonicalInstrument {
   decimal(input.tickSize);
   decimal(input.minQuantity);
   const id = instrumentId(venue, productType, sym);
+
+  if (!isValidVenueProduct(venue, productType)) {
+    throw new InstrumentError(
+      `${id}: ${productType} is not offered on ${venue} (FX spot is fx_otc only; crypto products never are)`,
+    );
+  }
+
+  if (productType === "fx_spot") {
+    if (input.contractMultiplier !== null)
+      throw new InstrumentError(`${id}: FX spot has no multiplier`);
+    if (input.quantityUnit !== "base")
+      throw new InstrumentError(`${id}: FX quantity is base currency`);
+    if (input.settlementAsset !== input.quoteAsset) {
+      throw new InstrumentError(`${id}: FX spot P&L settles in the quote currency`);
+    }
+    if (input.baseAsset === input.quoteAsset) throw new InstrumentError(`${id}: base equals quote`);
+    return { ...input, id, notional: "price_x_quantity", status: "supported" };
+  }
 
   if (productType === "spot") {
     if (input.contractMultiplier !== null)

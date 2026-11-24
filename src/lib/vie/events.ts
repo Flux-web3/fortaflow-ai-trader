@@ -42,7 +42,15 @@ export interface TradeEvent extends EventBase {
   rawAggressorField: { name: string; value: string | boolean | null };
 }
 
-export type VolumeSemantics = "traded" | "quoted_size" | "none";
+/**
+ * What a candle's volume field measures. Each is a different quantity and none converts
+ * into another: traded (base units changed hands), quoted_size (size available at the
+ * quote, e.g. Dukascopy FX), tick_volume (count of price updates) or none (unavailable).
+ */
+export type VolumeSemantics = "traded" | "quoted_size" | "tick_volume" | "none";
+
+/** Which price the OHLC describes. FX feeds are often bid-only; they are never relabelled. */
+export type PriceSide = "trade" | "bid" | "ask" | "mid";
 
 export interface CandleEvent extends EventBase {
   kind: "candle";
@@ -55,6 +63,10 @@ export interface CandleEvent extends EventBase {
   low: Decimal;
   close: Decimal;
   volumeSemantics: VolumeSemantics;
+  /** Absent means "trade" (exchange prints), the only side crypto venues publish as OHLCV. */
+  priceSide?: PriceSide;
+  /** Price-update count when volumeSemantics is tick_volume; null otherwise. Never a volume. */
+  tickVolume?: Decimal | null;
   baseVolume: Decimal | null;
   /** null = missing, never 0. */
   quoteVolume: Decimal | null;

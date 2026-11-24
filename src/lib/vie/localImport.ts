@@ -7,7 +7,8 @@
  * It performs no network calls and does not upload file bytes or events.
  */
 import { decimal, isPositive, isZero, type Decimal } from "./decimal";
-import { candleViolations, type CandleEvent, type VolumeSemantics } from "./events";
+import { candleViolations, type CandleEvent, type PriceSide, type VolumeSemantics } from "./events";
+import { classifyGaps, type GapClassification } from "./fx";
 import { defineInstrument, parseInstrumentId, type CanonicalInstrument } from "./instrument";
 import { assessCandleSeries, type SeriesReport } from "./series";
 import { EntitlementDenied, EntitlementRegistry, type Decision } from "./entitlements";
@@ -33,12 +34,24 @@ export interface LocalImportInput {
   /** Required for CSV; JSON carries volume semantics per row. */
   timestampFormat?: TimestampFormat;
   volumeSemantics?: VolumeSemantics;
+  /**
+   * Which price the file's OHLC describes. FX files must declare bid, ask or mid (spot FX has
+   * no consolidated trade print); crypto exchange OHLCV is "trade". Never inferred.
+   */
+  priceSide?: PriceSide;
+  /** Called between row chunks with rows validated so far and the total. */
+  onProgress?: (done: number, total: number) => void;
+  /** Aborting stops validation between chunks; nothing has been saved at that point. */
+  signal?: AbortSignal;
 }
 
 export interface LocalImportResult {
   events: CandleEvent[];
   rejected: Array<{ line: number; reason: string }>;
   quality: SeriesReport<CandleEvent>;
+  /** Gaps split into expected market closures (FX weekends) and genuine missing data. */
+  gapClassification: GapClassification;
+  priceSide: PriceSide;
   bridge: BridgeResult;
   entitlementId: string;
   entitlementDecision: Decision;
@@ -226,6 +239,8 @@ function makeEvent(input: {
   volumeSemantics: VolumeSemantics;
   baseVolume: Decimal | null;
   quoteVolume: Decimal | null;
+  tickVolume?: Decimal | null;
+  priceSide: PriceSide;
   final?: boolean;
   receiveTimeMs: number;
   sourceEventId: string;
@@ -236,7 +251,7 @@ function makeEvent(input: {
   const sourceTimeMs = input.openTimeMs + input.intervalMs;
   if (!Number.isSafeInteger(sourceTimeMs))
     throw new LocalImportError("Candle end timestamp is outside the supported range");
-  const volume = input.baseVolume ?? input.quoteVolume;
+  const volume = input.baseVolume ?? input.quoteVolume ?? input.tickVolume ?? null;
   const quality =
     candleViolations(input).length > 0
       ? "invalid"
@@ -269,12 +284,43 @@ function makeEvent(input: {
     volumeSemantics: input.volumeSemantics,
     baseVolume: input.baseVolume,
     quoteVolume: input.quoteVolume,
+    priceSide: input.priceSide,
+    tickVolume: input.tickVolume ?? null,
     takerBuyBase: null,
     takerBuyQuote: null,
   };
 }
 
-function parseCsvEvents(
+/**
+ * Market rules for price side and volume. FX spot: bid/ask/mid only, and never "traded"
+ * volume (OTC FX has no consolidated tape). Crypto exchange bars: trade prices only.
+ */
+export function resolvePriceSide(
+  input: Pick<LocalImportInput, "instrument" | "priceSide" | "volumeSemantics">,
+): PriceSide {
+  const fx = input.instrument.productType === "fx_spot";
+  const side = input.priceSide ?? (fx ? undefined : "trade");
+  if (!side) throw new LocalImportError("FX files must declare whether prices are bid, ask or mid");
+  if (fx && side === "trade") {
+    throw new LocalImportError("Spot FX has no consolidated trade price; choose bid, ask or mid");
+  }
+  if (!fx && side !== "trade") {
+    throw new LocalImportError(
+      `${input.instrument.id} bars are exchange trade prices; ${side} is not valid here`,
+    );
+  }
+  if (fx && input.volumeSemantics === "traded") {
+    throw new LocalImportError(
+      "Spot FX has no traded volume; choose quoted size, tick volume or no volume",
+    );
+  }
+  return side;
+}
+
+/** Rows validated between yields to the browser; keeps the UI responsive on large files. */
+export const IMPORT_CHUNK_ROWS = 5_000;
+
+async function parseCsvEvents(
   input: LocalImportInput,
   text: string,
   receiveTimeMs: number,
@@ -288,7 +334,7 @@ function parseCsvEvents(
   const rows = parseCsv(text);
   if (rows.length < 2) throw new LocalImportError("CSV needs a header and at least one data row");
   const header = (rows[0] ?? []).map((cell, index) =>
-    (index === 0 ? cell.replace(/^\\uFEFF/, "") : cell).trim().toLowerCase(),
+    (index === 0 ? cell.replace(/^\uFEFF/, "") : cell).trim().toLowerCase(),
   );
   const indexes = new Map<string, number>();
   header.forEach((name, index) => {
@@ -302,14 +348,27 @@ function parseCsvEvents(
   }
   const volumeColumn =
     indexes.get("volume") ??
-    indexes.get(input.volumeSemantics === "traded" ? "base_volume" : "quote_volume");
+    indexes.get(
+      input.volumeSemantics === "traded"
+        ? "base_volume"
+        : input.volumeSemantics === "tick_volume"
+          ? "tick_volume"
+          : "quote_volume",
+    );
   if (input.volumeSemantics !== "none" && volumeColumn === undefined) {
     throw new LocalImportError("Selected volume semantics require a matching volume column");
   }
 
   const events: CandleEvent[] = [];
   const rejected: Array<{ line: number; reason: string }> = [];
-  rows.slice(1).forEach((row, index) => {
+  const dataRows = rows.slice(1);
+  for (let index = 0; index < dataRows.length; index += 1) {
+    if (index % IMPORT_CHUNK_ROWS === 0) {
+      if (input.signal?.aborted) throw new LocalImportError("Import cancelled; nothing was saved");
+      input.onProgress?.(index, dataRows.length);
+      if (index > 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const row = dataRows[index] as string[];
     const line = index + 2;
     try {
       const get = (name: string) => row[indexes.get(name) as number]?.trim() ?? "";
@@ -320,6 +379,7 @@ function parseCsvEvents(
       const close = decimal(get("close"));
       let baseVolume: Decimal | null = null;
       let quoteVolume: Decimal | null = null;
+      let tickVolume: Decimal | null = null;
       if (input.volumeSemantics !== "none") {
         const rawVolume = row[volumeColumn as number]?.trim() ?? "";
         if (!rawVolume)
@@ -328,6 +388,7 @@ function parseCsvEvents(
         if (!isPositive(volume) && !isZero(volume))
           throw new LocalImportError("Volume cannot be negative");
         if (input.volumeSemantics === "traded") baseVolume = volume;
+        else if (input.volumeSemantics === "tick_volume") tickVolume = volume;
         else quoteVolume = volume;
       }
       const event = makeEvent({
@@ -341,6 +402,8 @@ function parseCsvEvents(
         volumeSemantics: input.volumeSemantics as VolumeSemantics,
         baseVolume,
         quoteVolume,
+        tickVolume,
+        priceSide: resolvePriceSide(input),
         receiveTimeMs,
         sourceEventId: `csv-row-${line}`,
         entitlementId,
@@ -354,7 +417,8 @@ function parseCsvEvents(
         reason: error instanceof Error ? error.message : "Invalid CSV row",
       });
     }
-  });
+  }
+  input.onProgress?.(dataRows.length, dataRows.length);
   return { events, rejected };
 }
 
@@ -453,6 +517,7 @@ function parseJsonEvents(
           volumeSemantics: volumeSemantics as VolumeSemantics,
           baseVolume,
           quoteVolume,
+          priceSide: resolvePriceSide(input),
           ...(typeof raw["final"] === "boolean" ? { final: raw["final"] } : {}),
           receiveTimeMs,
           sourceEventId: `json-row-${line}`,
@@ -509,9 +574,11 @@ export async function importUserSuppliedFile(input: LocalImportInput): Promise<L
   const processDecision = registry.authorise({ ...baseRequest, operation: "process" });
   if (!processDecision.allowed) throw new EntitlementDenied(processDecision);
 
+  // Market rules first: a wrong price side or volume type fails the file, not every row.
+  const priceSide = resolvePriceSide(input);
   const parsed =
     input.format === "ohlcv_csv_v1"
-      ? parseCsvEvents(input, text, receiveTimeMs, entitlement.id)
+      ? await parseCsvEvents(input, text, receiveTimeMs, entitlement.id)
       : parseJsonEvents(input, text, receiveTimeMs, entitlement.id);
   if (parsed.events.length === 0) {
     throw new LocalImportError("No valid candle rows were imported");
@@ -531,6 +598,8 @@ export async function importUserSuppliedFile(input: LocalImportInput): Promise<L
     events: quality.events,
     rejected: parsed.rejected,
     quality,
+    gapClassification: classifyGaps(quality.gaps, input.instrument.productType),
+    priceSide,
     bridge,
     entitlementId: entitlement.id,
     entitlementDecision,
