@@ -29,7 +29,8 @@ import { strategyService } from "@/lib/services";
 import { requireUserId } from "@/lib/supabase/client";
 import { EntitlementDenied } from "@/lib/vie/entitlements";
 import type { LocalImportResult, TimestampFormat } from "@/lib/vie/localImport";
-import type { VolumeSemantics } from "@/lib/vie/events";
+import type { PriceSide, VolumeSemantics } from "@/lib/vie/events";
+import { defineFxInstrument, fxPairSpec } from "@/lib/vie/fx";
 import {
   deleteSavedLocalSeries,
   listSavedLocalSeries,
@@ -135,7 +136,12 @@ function PersonalData() {
                     </p>
                     <p className="text-[12px] text-on-surface-variant">
                       {d.sourceName} · {count(d.quality.accepted)} bars · {d.quality.rejected}{" "}
-                      rejected · {d.quality.gaps} gaps · imported {dateTime(d.importedAt)}
+                      rejected · {d.quality.genuineGaps ?? d.quality.gaps} genuine gaps
+                      {d.quality.expectedClosureGaps
+                        ? ` · ${count(d.quality.expectedClosureGaps)} closure bars`
+                        : ""}
+                      {" · "}
+                      {d.priceSide ?? "trade"} prices · imported {dateTime(d.importedAt)}
                     </p>
                   </div>
                   <div className="flex gap-2">
@@ -178,6 +184,11 @@ function PersonalData() {
 function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [market, setMarket] = useState<"crypto" | "fx">("crypto");
+  const [pair, setPair] = useState("EURUSD");
+  const [priceSide, setPriceSide] = useState<PriceSide>("bid");
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const abort = useRef<AbortController | null>(null);
   const [venue, setVenue] = useState<"binance" | "bybit" | "okx">("binance");
   const [productType, setProductType] = useState<"spot" | "linear_perpetual">("spot");
   const [symbol, setSymbol] = useState("BTCUSDT");
@@ -207,13 +218,21 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
     }
     if (!acknowledged) return setError("Confirm the rights statement before importing.");
     setBusy(true);
+    abort.current = new AbortController();
+    setProgress(null);
     try {
       const intervalMs = INTERVAL_OPTIONS.find((o) => o.value === interval)?.ms ?? 3_600_000;
-      const instrument = declaredInstrument({ venue, productType, symbol, baseAsset, quoteAsset });
+      const instrument =
+        market === "fx"
+          ? defineFxInstrument(pair.trim().toUpperCase())
+          : declaredInstrument({ venue, productType, symbol, baseAsset, quoteAsset });
       const result = await previewUserSuppliedFile(file, {
         format,
         instrument,
         intervalMs,
+        priceSide: market === "fx" ? priceSide : "trade",
+        signal: abort.current.signal,
+        onProgress: (done, total) => setProgress({ done, total }),
         ...(format === "ohlcv_csv_v1" ? { timestampFormat, volumeSemantics } : {}),
         attestation: {
           id: globalThis.crypto.randomUUID(),
@@ -230,6 +249,7 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
       setError(explain(e));
     } finally {
       setBusy(false);
+      abort.current = null;
     }
   }
 
@@ -281,36 +301,75 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
         <SectionLabel>Instrument</SectionLabel>
         <div className="grid gap-4 sm:grid-cols-3">
           <Choice
-            id="venue"
-            label="Venue"
-            value={venue}
-            onChange={(v) => setVenue(v as typeof venue)}
+            id="market"
+            label="Market"
+            value={market}
+            onChange={(v) => {
+              const m = v as typeof market;
+              setMarket(m);
+              setVolumeSemantics(m === "fx" ? "quoted_size" : "traded");
+            }}
             options={[
-              ["binance", "Binance"],
-              ["bybit", "Bybit"],
-              ["okx", "OKX"],
+              ["crypto", "Crypto (exchange)"],
+              ["fx", "FX spot (OTC)"],
             ]}
           />
+          {market === "fx" ? (
+            <>
+              <Field
+                id="pair"
+                label="Currency pair (e.g. EURUSD)"
+                value={pair}
+                onChange={setPair}
+              />
+              <Choice
+                id="side"
+                label="Prices are"
+                value={priceSide}
+                onChange={(v) => setPriceSide(v as PriceSide)}
+                options={[
+                  ["bid", "Bid"],
+                  ["ask", "Ask"],
+                  ["mid", "Mid"],
+                ]}
+              />
+              <FxPairHint pair={pair} />
+            </>
+          ) : (
+            <>
+              <Choice
+                id="venue"
+                label="Venue"
+                value={venue}
+                onChange={(v) => setVenue(v as typeof venue)}
+                options={[
+                  ["binance", "Binance"],
+                  ["bybit", "Bybit"],
+                  ["okx", "OKX"],
+                ]}
+              />
+              <Choice
+                id="product"
+                label="Product"
+                value={productType}
+                onChange={(v) => setProductType(v as typeof productType)}
+                options={[
+                  ["spot", "Spot"],
+                  ["linear_perpetual", "Linear perpetual"],
+                ]}
+              />
+              <Field id="symbol" label="Venue symbol" value={symbol} onChange={setSymbol} />
+              <Field id="base" label="Base asset" value={baseAsset} onChange={setBaseAsset} />
+              <Field id="quote" label="Quote asset" value={quoteAsset} onChange={setQuoteAsset} />
+            </>
+          )}
           <Choice
-            id="product"
-            label="Product"
-            value={productType}
-            onChange={(v) => setProductType(v as typeof productType)}
-            options={[
-              ["spot", "Spot"],
-              ["linear_perpetual", "Linear perpetual"],
-            ]}
-          />
-          <Choice
-            id="interval"
+            id="interval-shared"
             label="Bar interval"
             value={interval}
             onChange={setInterval}
             options={INTERVAL_OPTIONS.map((o) => [o.value, o.label])}
           />
-          <Field id="symbol" label="Venue symbol" value={symbol} onChange={setSymbol} />
-          <Field id="base" label="Base asset" value={baseAsset} onChange={setBaseAsset} />
-          <Field id="quote" label="Quote asset" value={quoteAsset} onChange={setQuoteAsset} />
         </div>
 
         <SectionLabel>File format</SectionLabel>
@@ -344,8 +403,9 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
                 value={volumeSemantics}
                 onChange={(v) => setVolumeSemantics(v as VolumeSemantics)}
                 options={[
-                  ["traded", "Traded volume"],
+                  ...(market === "crypto" ? [["traded", "Traded volume"] as const] : []),
                   ["quoted_size", "Quoted size (not trades)"],
+                  ["tick_volume", "Tick volume (price updates)"],
                   ["none", "No volume"],
                 ]}
               />
@@ -398,6 +458,16 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
           <Button onClick={validate} disabled={busy}>
             {busy && !preview ? "Validating…" : "Validate file"}
           </Button>
+          {busy && abort.current && (
+            <Button variant="ghost" className="ml-2" onClick={() => abort.current?.abort()}>
+              Cancel
+            </Button>
+          )}
+          {busy && progress && progress.total > 0 && (
+            <span role="status" className="ml-3 text-[13px] text-on-surface-variant">
+              {count(progress.done)} / {count(progress.total)} rows checked
+            </span>
+          )}
         </div>
 
         {preview && <ImportReport result={preview} busy={busy} onSave={save} />}
@@ -420,7 +490,9 @@ function ImportReport({
     ["Rejected rows", count(result.rejected.length)],
     ["Duplicates", count(result.quality.duplicates)],
     ["Out of order", count(result.quality.outOfOrder)],
-    ["Gaps", count(result.quality.gaps.length)],
+    ["Genuine gaps", count(result.gapClassification.genuine.length)],
+    ["Market closures (expected)", count(result.gapClassification.expectedClosure.length)],
+    ["Prices", result.priceSide],
     ["Unfinished bars", count(result.bridge.excluded.notFinal)],
   ];
   return (
@@ -601,6 +673,17 @@ function RunResult({ run }: { run: PersonalRunSummary }) {
             Period {p.periodStart} → {p.periodEnd}
           </li>
           <li>Input digest {p.inputDigest}</li>
+          {p.executionAssumptions && (
+            <li>
+              Execution: {p.market} · {p.priceSide} prices · {p.executionAssumptions.assetClass}
+              {" · "}pip {p.executionAssumptions.pipSize} · spread {p.executionAssumptions.spread} ·
+              slippage {p.executionAssumptions.slippage} · commission{" "}
+              {p.executionAssumptions.commissionRate} · engine {p.engineVersion}
+            </li>
+          )}
+          {p.executionAssumptions?.notModelled.map((n) => (
+            <li key={n}>Not modelled: {n}</li>
+          ))}
           {p.fileSha256 && <li>File SHA-256 {p.fileSha256}</li>}
           {p.attribution.map((a) => (
             <li key={a}>Attribution: {a}</li>
@@ -699,4 +782,16 @@ function Choice({
       </Select>
     </div>
   );
+}
+
+/** Pip convention and class for the typed pair, or why it is not a canonical pair. */
+function FxPairHint({ pair }: { pair: string }) {
+  let text: string;
+  try {
+    const spec = fxPairSpec(pair.trim().toUpperCase());
+    text = `${spec.display} · ${spec.class} · pip ${spec.pipSize} · ${spec.priceDecimals} decimals · week closes Fri 17:00 New York`;
+  } catch (e) {
+    text = e instanceof Error ? e.message : "Not a valid pair";
+  }
+  return <p className="self-end text-[12px] text-on-surface-variant">{text}</p>;
 }
