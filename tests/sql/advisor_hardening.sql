@@ -167,7 +167,7 @@ join pg_proc p on p.oid = to_regprocedure(e.fn)
 where p.prosecdef is distinct from e.definer
    or p.proconfig is distinct from e.config;
 
--- The tables carrying the touch trigger, as 0001, 0006, 0008 and 0012 created
+-- The tables carrying the touch trigger, as 0001, 0006, 0008, 0012 and 0024 created
 -- them (identical on staging and production when 0018 was written). §3B checks
 -- whatever carries it; this catches one that silently lost it.
 select ('ADV FAIL: public.' || e.tbl || ' has no enabled touch_updated_at trigger')::uuid
@@ -176,7 +176,7 @@ from (values ('profiles'), ('strategies'), ('broker_connections'), ('broker_cred
              ('provider_instruments'), ('provider_orders'), ('provider_executions'),
              ('provider_positions'), ('provider_balances'), ('provider_transactions'),
              ('provider_sync_cursors'), ('provider_sync_jobs'), ('connector_devices'),
-             ('connector_pairings')) e(tbl)
+             ('connector_pairings'), ('strategy_drafts')) e(tbl)
 where not exists (
   select 1 from pg_trigger tg
    where tg.tgrelid = to_regclass('public.' || e.tbl)
@@ -218,6 +218,8 @@ on conflict (id) do nothing;
 
 insert into public.strategies (id, user_id, name, timeframe)
 values ('a0000000-0000-4000-8000-000000000001', :'alice', 'Alice strategy', 'H1');
+insert into public.strategy_drafts (user_id, method, spec)
+values (:'alice', 'visual', '{"schema": "fortaflow.strategy/1"}'::jsonb);
 
 insert into public.provider_connections (id, user_id, provider_id, label, status)
 values (:'alice_conn', :'alice', 'binance', 'Alice Binance', 'connected');

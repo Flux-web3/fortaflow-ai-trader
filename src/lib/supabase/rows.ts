@@ -1,5 +1,7 @@
 import { canonicalVersion } from "../strategy/versionLabel";
+import type { StrategySpec } from "../strategy/spec/types";
 import type {
+  StagedWorkflowRules,
   Alert,
   AlertConditionState,
   AlertStatus,
@@ -76,6 +78,9 @@ export interface StrategyRow {
   exit_conditions: StrategyCondition[];
   actions: StrategyAction[];
   risk: RiskRules;
+  /** Migration 0024. Null on every strategy without a V1 spec / staged workflow. */
+  spec?: StrategySpec | null;
+  workflow?: StagedWorkflowRules | null;
   version: string;
   stats: Strategy["stats"];
   created_at: string;
@@ -105,7 +110,8 @@ export interface StrategyVersionRow {
 /** cannot start shipping columns the mapper does not know about. */
 export const STRATEGY_COLUMNS =
   "id, user_id, name, description, market, instruments, timeframe, sessions, status, tags, " +
-  "entry_conditions, exit_conditions, actions, risk, version, stats, created_at, updated_at";
+  "entry_conditions, exit_conditions, actions, risk, spec, workflow, version, stats, created_at, " +
+  "updated_at";
 
 export const STRATEGY_VERSION_COLUMNS =
   "id, version, change_summary, win_rate_snapshot, net_return_snapshot, created_at, " +
@@ -147,6 +153,10 @@ export function toStrategyDefinition(row: Omit<StrategyRow, "id">): StrategyDefi
     exitConditions: row.exit_conditions,
     actions: row.actions,
     risk: row.risk,
+    // Exactly as strategy_definition_of (0024): each key only when the column is set,
+    // so a legacy definition is unchanged.
+    ...(row.workflow ? { workflow: row.workflow } : {}),
+    ...(row.spec ? { spec: row.spec } : {}),
   };
 }
 
@@ -219,6 +229,8 @@ export function toStrategy(row: StrategyRow, versions: StrategyVersion[] = []): 
     exitConditions: row.exit_conditions,
     actions: row.actions,
     risk: row.risk,
+    ...(row.spec ? { spec: row.spec } : {}),
+    ...(row.workflow ? { workflow: row.workflow } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     version: canonicalVersion(row.version) ?? row.version,
@@ -258,6 +270,8 @@ export function toStrategyInsert(
     exit_conditions: strategy.exitConditions,
     actions: strategy.actions,
     risk: strategy.risk,
+    spec: strategy.spec ?? null,
+    workflow: strategy.workflow ?? null,
     version: strategy.version,
     stats: strategy.stats,
     created_at: strategy.createdAt,

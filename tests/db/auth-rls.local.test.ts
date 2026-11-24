@@ -281,7 +281,13 @@ describe.skipIf(!configured)("RLS with two real users (database-enforced)", () =
       body: { user_id: B.id, name: "planted", timeframe: "H1" },
     });
     expect(ins.status).toBe(403);
-    expect(JSON.stringify(ins.json)).toMatch(/row-level security/);
+    // Since 0023 a direct strategy INSERT is refused by the version write guard (a BEFORE
+    // trigger, so it fires before the RLS check); before 0023, by RLS. Either way the
+    // database refused and no row exists for B. strategy_drafts (0024) covers the pure
+    // RLS case in strategy-builder.local.test.ts.
+    expect(JSON.stringify(ins.json)).toMatch(
+      /row-level security|a strategy is created with its first version by create_strategy/,
+    );
     const move = await rest(`strategies?id=eq.${A.strategyId}`, tokA, {
       method: "PATCH",
       body: { user_id: B.id },

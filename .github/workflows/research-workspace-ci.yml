@@ -89,6 +89,8 @@ jobs:
         run: scripts/local-supabase/stack.sh reset
       - name: Real Auth + two-user RLS tests, then the repo SQL suites
         run: scripts/local-supabase/stack.sh test
+      - name: Rollback parity (each suite at the migration before its own, then back to latest)
+        run: scripts/local-supabase/stack.sh parity
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
       - name: Real-auth browser E2E against the local stack

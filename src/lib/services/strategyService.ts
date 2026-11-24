@@ -68,6 +68,8 @@ const CREATE_KEYS = [
   "actions",
   "risk",
   "stats",
+  "spec",
+  "workflow",
 ] as const;
 
 interface SaveResult {
@@ -176,6 +178,8 @@ function toStrategyPatch(changes: Partial<Strategy>): Record<string, unknown> {
   if (changes.actions !== undefined) patch["actions"] = changes.actions;
   if (changes.risk !== undefined) patch["risk"] = changes.risk;
   if (changes.stats !== undefined) patch["stats"] = changes.stats;
+  if (changes.spec !== undefined) patch["spec"] = changes.spec;
+  if (changes.workflow !== undefined) patch["workflow"] = changes.workflow;
   return patch;
 }
 

@@ -1,3 +1,4 @@
+import type { StrategySpec } from "../strategy/spec/types";
 /** Core FortaFlow domain types. Shared by strategies, backtests, alerts and journal. */
 
 export type Direction = "long" | "short";
@@ -146,6 +147,11 @@ export interface StrategyDefinition {
    * before it existed, so their stored hashes are unchanged.
    */
   workflow?: StagedWorkflowRules;
+  /**
+   * The canonical authoring spec (Strategy Builder V1), when the strategy has one. Like
+   * `workflow`, the database adds the key only when it is set (migration 0024).
+   */
+  spec?: StrategySpec;
 }
 
 /** Whether a version's stored definition is the real snapshot or a later guess. */
@@ -210,6 +216,10 @@ export interface Strategy {
   exitConditions: StrategyCondition[];
   actions: StrategyAction[];
   risk: RiskRules;
+  /** Canonical authoring spec (migration 0024); absent on strategies built before V1. */
+  spec?: StrategySpec;
+  /** Staged setup -> confluence -> entry lifecycle the engine runs, when staged. */
+  workflow?: StagedWorkflowRules;
   createdAt: string;
   updatedAt: string;
   version: string;
