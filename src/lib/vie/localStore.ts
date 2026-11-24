@@ -265,7 +265,21 @@ export class IndexedDbLocalSeriesStore implements LocalSeriesStore {
   }
 }
 
-export function registryForRecord(record: LocalSeriesRecord): EntitlementRegistry {
+/** The fields that determine a record's entitlements (legacy and research-store records alike). */
+export type EntitlementSubject = Pick<
+  LocalSeriesRecord,
+  | "ownerUserId"
+  | "sourceKind"
+  | "attestation"
+  | "fileSha256"
+  | "provider"
+  | "dataset"
+  | "venue"
+  | "productType"
+  | "channel"
+>;
+
+export function registryForRecord(record: EntitlementSubject): EntitlementRegistry {
   const base = defaultRegistry({ ownerUserId: record.ownerUserId });
   if (record.sourceKind !== "user_supplied") return base;
   if (!record.attestation || !record.fileSha256) {
@@ -279,8 +293,8 @@ export function registryForRecord(record: LocalSeriesRecord): EntitlementRegistr
   ]);
 }
 
-function decisionFor(
-  record: LocalSeriesRecord,
+export function decisionFor(
+  record: EntitlementSubject,
   operation: "store" | "backtest" | "display_personal",
   at: Date,
 ): Decision {
