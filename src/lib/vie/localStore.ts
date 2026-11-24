@@ -6,9 +6,9 @@
  * before storing, displaying or replaying a series. Client-side checks are a compliance
  * boundary, not a tamper-proof security boundary.
  */
-import type { CandleEvent } from "./events";
+import type { CandleEvent, PriceSide } from "./events";
 import { EntitlementDenied, EntitlementRegistry, type Decision } from "./entitlements";
-import { parseInstrumentId } from "./instrument";
+import { parseInstrumentId, type ProductType, type VenueId } from "./instrument";
 import { defaultRegistry } from "./registry";
 import { MAX_LOCAL_ROWS, type LocalImportResult } from "./localImport";
 import { userSuppliedEntitlement, type UserRightsAttestation } from "./userSupplied";
@@ -19,6 +19,10 @@ export interface LocalSeriesQuality {
   duplicates: number;
   outOfOrder: number;
   gaps: number;
+  /** FX only: missing bars inside the weekly closure (expected). Absent on older records. */
+  expectedClosureGaps?: number;
+  /** Missing bars while the market was open: genuine data gaps. */
+  genuineGaps?: number;
   notFinal: number;
   flagged: number;
 }
@@ -27,8 +31,8 @@ export interface LocalSeriesRecord {
   id: string;
   ownerUserId: string;
   instrumentId: string;
-  venue: "binance" | "bybit" | "okx";
-  productType: "spot" | "linear_perpetual" | "inverse_perpetual";
+  venue: VenueId;
+  productType: ProductType;
   intervalMs: number;
   provider: string;
   dataset: "klines";
@@ -42,6 +46,8 @@ export interface LocalSeriesRecord {
   entitlementId: string;
   attribution: string | null;
   attestation: UserRightsAttestation | null;
+  /** Which price the bars describe. Absent on records saved before FX support (= "trade"). */
+  priceSide?: PriceSide;
   quality: LocalSeriesQuality;
   events: CandleEvent[];
 }
@@ -323,12 +329,15 @@ export function localRecordFromImport(
     entitlementId: result.entitlementId,
     attribution: null,
     attestation: clone(result.attestation),
+    priceSide: result.priceSide,
     quality: {
       accepted: result.bridge.candles.length,
       rejected: result.rejected.length,
       duplicates: result.quality.duplicates,
       outOfOrder: result.quality.outOfOrder,
       gaps: result.quality.gaps.length,
+      expectedClosureGaps: result.gapClassification.expectedClosure.length,
+      genuineGaps: result.gapClassification.genuine.length,
       notFinal: result.bridge.excluded.notFinal,
       flagged: result.bridge.excluded.flagged,
     },
@@ -344,6 +353,21 @@ export async function saveLocalSeries(
 ): Promise<Decision> {
   const decision = decisionFor(record, "store", at);
   if (!decision.allowed) throw new EntitlementDenied(decision);
+  // The same exact file for the same instrument and interval is one dataset, not two.
+  if (record.fileSha256) {
+    const existing = (await store.list(record.ownerUserId)).find(
+      (r) =>
+        r.id !== record.id &&
+        r.fileSha256 === record.fileSha256 &&
+        r.instrumentId === record.instrumentId &&
+        r.intervalMs === record.intervalMs,
+    );
+    if (existing) {
+      throw new LocalStoreError(
+        `This exact file is already saved as a dataset (imported ${existing.importedAt}); nothing new was saved`,
+      );
+    }
+  }
   await store.put(record);
   return decision;
 }
