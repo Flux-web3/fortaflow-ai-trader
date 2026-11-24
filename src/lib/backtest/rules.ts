@@ -335,6 +335,13 @@ const SHAPE_ALIASES: Record<string, string> = {
   ll: "lower low",
 };
 
+/** The candle-shape names the engine evaluates, for registries that must not drift from it. */
+export const SHAPE_NAMES: readonly string[] = Object.freeze(Object.keys(SHAPES));
+/** Accepted alternative spellings and the shape each resolves to. */
+export const SHAPE_ALIAS_TARGETS: Readonly<Record<string, string>> = Object.freeze({
+  ...SHAPE_ALIASES,
+});
+
 const resolveShape = (raw: string): ((b: Bars, i: number) => boolean) | null => {
   const key = raw.trim().toLowerCase().replace(/\s+/g, " ");
   return SHAPES[key] ?? SHAPES[SHAPE_ALIASES[key] ?? ""] ?? null;

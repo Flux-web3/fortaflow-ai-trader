@@ -13,8 +13,14 @@
 import { declaredDirection } from "../../backtest/engine";
 import { buildExitPlan } from "../../backtest/exits";
 import { parseSelection } from "../builderVocabulary";
-import type { StrategyCondition, StrategyDefinition } from "../../types";
-import type { ConditionNode, StrategySpec, TimeframeContext } from "./types";
+import type {
+  StagedWorkflowRules,
+  StrategyCondition,
+  StrategyDefinition,
+  Timeframe,
+} from "../../types";
+import { findPattern } from "./patterns";
+import type { ConditionNode, StrategySpec, TimeframeContext, WorkflowSpec } from "./types";
 import { emptySpec, EXECUTION_CONTEXT_ID } from "./types";
 
 function contextIdFor(tf: string): string {
@@ -34,9 +40,26 @@ function treeOf(
   conditions: StrategyCondition[],
   prefix: string,
   contexts: Map<string, TimeframeContext>,
+  /** For a workflow stage: every leaf reads this context (stage rules carry no tag). */
+  forcedContext?: string,
 ): ConditionNode | null {
   if (conditions.length === 0) return null;
   const leaf = (c: StrategyCondition): ConditionNode => {
+    const pattern =
+      c.text === undefined &&
+      c.operator === "is_true" &&
+      (c.category === "structure" || c.category === "confirmation") &&
+      !c.timeframe &&
+      c.value.trim() === ""
+        ? findPattern(c.subject)
+        : undefined;
+    if (pattern)
+      return {
+        kind: "pattern",
+        id: c.id,
+        pattern: pattern.id,
+        context: forcedContext ?? EXECUTION_CONTEXT_ID,
+      };
     const selection = c.text === undefined ? parseSelection(c) : null;
     if (!selection) {
       const words =
@@ -44,8 +67,8 @@ function treeOf(
       return { kind: "text", id: c.id, text: words };
     }
     const { join: _join, ...rule } = selection;
-    let context = EXECUTION_CONTEXT_ID;
-    if (c.timeframe) {
+    let context = forcedContext ?? EXECUTION_CONTEXT_ID;
+    if (!forcedContext && c.timeframe) {
       const id = contextIdFor(c.timeframe) + (c.offset ? `-o${c.offset}` : "");
       if (!contexts.has(id)) {
         contexts.set(id, {
@@ -82,10 +105,107 @@ export function specFromDefinition(def: StrategyDefinition): StrategySpec {
     });
   }
   const extra = new Map<string, TimeframeContext>();
+  if (def.workflow) {
+    // Entries come from the workflow; the flat list on a staged definition is display only.
+    spec.direction = def.workflow.setup.direction;
+    spec.workflow = workflowFromRules(def.workflow, def.timeframe, extra);
+    spec.exit = treeOf(def.exitConditions, "exit", extra);
+    spec.contexts.push(...extra.values());
+    return finishRisk(spec, def);
+  }
   spec.entry = treeOf(def.entryConditions, "entry", extra);
   spec.exit = treeOf(def.exitConditions, "exit", extra);
   spec.contexts.push(...extra.values());
+  return finishRisk(spec, def);
+}
 
+/** The stage context for a timeframe: the execution context, or one shared per timeframe. */
+function stageContext(
+  tf: Timeframe,
+  execTf: Timeframe,
+  contexts: Map<string, TimeframeContext>,
+): string {
+  if (tf === execTf) return EXECUTION_CONTEXT_ID;
+  const id = contextIdFor(tf);
+  if (!contexts.has(id)) {
+    contexts.set(id, {
+      id,
+      timeframe: tf,
+      role: "signal",
+      policy: { mode: "confirmed", offset: 0 },
+      source: "aggregate-from-execution",
+    });
+  }
+  return id;
+}
+
+function workflowFromRules(
+  wf: StagedWorkflowRules,
+  execTf: Timeframe,
+  contexts: Map<string, TimeframeContext>,
+): WorkflowSpec {
+  const ctx = (tf: Timeframe) => stageContext(tf, execTf, contexts);
+  const setupCtx = ctx(wf.setup.timeframe);
+  const confirmation: WorkflowSpec["setup"]["confirmation"] =
+    wf.setup.confirmation.mode === "on-close"
+      ? { mode: "on-close" }
+      : {
+          mode: "next-bars",
+          condition: treeOf(wf.setup.confirmation.conditions, "wf-confirm", contexts, setupCtx),
+          withinBars: wf.setup.confirmation.withinBars,
+        };
+  const invRule = wf.invalidation.conditions;
+  return {
+    instrument: null,
+    setup: {
+      label: wf.setup.label,
+      context: setupCtx,
+      condition: treeOf(wf.setup.conditions, "wf-setup", contexts, setupCtx),
+      confirmation,
+    },
+    confluence: {
+      none: wf.confluence.items.length === 0,
+      mode: wf.confluence.items.length ? wf.confluence.mode : null,
+      minCount: wf.confluence.minCount,
+      ordered: wf.confluence.ordered,
+      items: wf.confluence.items.map((item) => {
+        const c = ctx(item.timeframe);
+        return {
+          id: item.id,
+          label: item.label,
+          context: c,
+          condition: treeOf(item.conditions, `wf-${item.id}`, contexts, c),
+        };
+      }),
+    },
+    entry: {
+      label: wf.entry.label,
+      context: ctx(wf.entry.timeframe),
+      condition: treeOf(wf.entry.conditions, "wf-entry", contexts, ctx(wf.entry.timeframe)),
+    },
+    invalidation: {
+      none: !wf.invalidation.price && !invRule,
+      price: wf.invalidation.price ? { ...wf.invalidation.price } : null,
+      rule: invRule
+        ? {
+            context: ctx(invRule.timeframe),
+            condition: treeOf(
+              invRule.conditions,
+              "wf-invalidation",
+              contexts,
+              ctx(invRule.timeframe),
+            ),
+          }
+        : null,
+    },
+    expiry:
+      wf.expiry.kind === "none"
+        ? { kind: "none" }
+        : { kind: "bars", context: ctx(wf.expiry.timeframe), bars: wf.expiry.bars },
+  };
+}
+
+function finishRisk(spec: StrategySpec, def: StrategyDefinition): StrategySpec {
   const plan = buildExitPlan(def.risk);
   const unread = (n: string) => /could not be read/.test(n);
   const stopText = def.risk.stopLoss?.trim() ?? "";

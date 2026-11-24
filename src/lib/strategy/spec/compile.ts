@@ -18,13 +18,22 @@
 import { buildCondition } from "../builderVocabulary";
 import type {
   RiskRules,
+  StagedWorkflowRules,
   StrategyAction,
   StrategyCondition,
   StrategyDefinition,
   Timeframe,
 } from "../../types";
+import { findPattern } from "./patterns";
 import { checkSelection } from "./registry";
-import type { ConditionNode, RiskSpec, StopRule, StrategySpec, TargetRule } from "./types";
+import type {
+  ConditionNode,
+  RiskSpec,
+  StopRule,
+  StrategySpec,
+  TargetRule,
+  WorkflowSpec,
+} from "./types";
 import { executionContext } from "./types";
 
 export const MAX_DNF_GROUPS = 16;
@@ -40,7 +49,7 @@ export interface CompileDiagnostic {
 /** A leaf after compilation planning: the rule plus where it is evaluated. */
 interface PlannedLeaf {
   nodeId: string;
-  node: Extract<ConditionNode, { kind: "rule" }>;
+  node: Extract<ConditionNode, { kind: "rule" } | { kind: "pattern" }>;
 }
 
 type Dnf = PlannedLeaf[][];
@@ -48,6 +57,7 @@ type Dnf = PlannedLeaf[][];
 function toDnf(node: ConditionNode, path: string, diags: CompileDiagnostic[]): Dnf | null {
   switch (node.kind) {
     case "rule":
+    case "pattern":
       return [[{ nodeId: node.id, node }]];
     case "text":
       diags.push({
@@ -122,8 +132,13 @@ function toDnf(node: ConditionNode, path: string, diags: CompileDiagnostic[]): D
 export function compileConditions(
   root: ConditionNode | null,
   spec: StrategySpec,
-  path: "entry" | "exit",
+  path: string,
   diags: CompileDiagnostic[],
+  /**
+   * Compile for one workflow stage: every leaf must read this context, and no timeframe tag
+   * is written (the engine applies the stage's timeframe to all of the stage's rules).
+   */
+  stageContext?: string,
 ): StrategyCondition[] | null {
   if (!root) return [];
   const dnf = toDnf(root, path, diags);
@@ -143,7 +158,17 @@ export function compileConditions(
       return;
     }
     group.forEach((leaf, k) => {
-      const problems = checkSelection(leaf.node.selection);
+      const problems =
+        leaf.node.kind === "rule"
+          ? checkSelection(leaf.node.selection)
+          : findPattern(leaf.node.pattern)
+            ? []
+            : [
+                {
+                  code: "UNKNOWN_PATTERN",
+                  message: `"${leaf.node.pattern}" is not an implemented, tested pattern.`,
+                },
+              ];
       for (const p of problems) {
         diags.push({
           code: p.code,
@@ -164,12 +189,31 @@ export function compileConditions(
         ok = false;
         return;
       }
+      if (stageContext !== undefined && context.id !== stageContext) {
+        diags.push({
+          code: "STAGE_CONTEXT",
+          severity: "error",
+          path: `${path}.${leaf.nodeId}`,
+          message:
+            "Every rule in a workflow stage reads that stage's timeframe; move this rule to the stage for its timeframe.",
+        });
+        ok = false;
+        return;
+      }
       if (problems.length) return;
+      const join = k === 0 ? (g === 0 ? "IF" : "OR") : "AND";
       // Unique per expanded occurrence: the same leaf can appear in several groups.
-      const condition = buildCondition(
-        { ...leaf.node.selection, join: k === 0 ? (g === 0 ? "IF" : "OR") : "AND" },
-        `${leaf.nodeId}#${g}`,
-      );
+      const condition: StrategyCondition | null =
+        leaf.node.kind === "rule"
+          ? buildCondition({ ...leaf.node.selection, join }, `${leaf.nodeId}#${g}`)
+          : {
+              id: `${leaf.nodeId}#${g}`,
+              category: "structure",
+              subject: findPattern(leaf.node.pattern)!.id,
+              operator: "is_true",
+              value: "",
+              join,
+            };
       if (!condition) {
         diags.push({
           code: "UNBUILDABLE",
@@ -180,7 +224,7 @@ export function compileConditions(
         ok = false;
         return;
       }
-      if (exec && context.id !== exec.id) {
+      if (stageContext === undefined && exec && context.id !== exec.id) {
         condition.timeframe = context.timeframe;
         if (context.policy.mode === "confirmed" && context.policy.offset > 0)
           condition.offset = context.policy.offset;
@@ -263,7 +307,17 @@ export function compileSpec(spec: StrategySpec, fallbackRiskPct = 1): CompileRes
       message: "Choose whether the strategy trades long or short.",
     });
   }
-  if (!spec.entry) {
+  const staged = spec.workflow ?? null;
+  if (staged && spec.entry) {
+    diagnostics.push({
+      code: "FLAT_AND_STAGED",
+      severity: "error",
+      path: "entry",
+      message:
+        "A staged strategy takes its entries from the workflow; remove the flat entry rules or the workflow.",
+    });
+  }
+  if (!spec.entry && !staged) {
     diagnostics.push({
       code: "NO_ENTRY",
       severity: "error",
@@ -271,13 +325,19 @@ export function compileSpec(spec: StrategySpec, fallbackRiskPct = 1): CompileRes
       message: "Add at least one entry condition.",
     });
   }
-  const entry = compileConditions(spec.entry, spec, "entry", diagnostics);
+  const workflow = staged ? compileWorkflowSpec(staged, spec, diagnostics) : null;
+  const entry = staged
+    ? workflow
+      ? compileConditions(staged.entry.condition, spec, "workflow.entry", [])
+      : null
+    : compileConditions(spec.entry, spec, "entry", diagnostics);
   const exit = compileConditions(spec.exit, spec, "exit", diagnostics);
   const ok =
     !diagnostics.some((d) => d.severity === "error") &&
     entry !== null &&
     exit !== null &&
-    exec !== null;
+    exec !== null &&
+    (!staged || workflow !== null);
   if (!ok || !exec || !entry || !exit) return { ok: false, definition: null, diagnostics };
   const actions: StrategyAction[] = [
     {
@@ -301,6 +361,253 @@ export function compileSpec(spec: StrategySpec, fallbackRiskPct = 1): CompileRes
       exitConditions: exit,
       actions,
       risk: compileRisk(spec.risk, fallbackRiskPct),
+      ...(workflow ? { workflow } : {}),
     },
+  };
+}
+
+/** Diagnostic codes for workflow decisions the trader has not made yet (asked, never defaulted). */
+export const WORKFLOW_UNSTATED_CODES = [
+  "WORKFLOW_SETUP_RULE",
+  "WORKFLOW_CONFIRMATION",
+  "WORKFLOW_CONFLUENCE",
+  "WORKFLOW_ENTRY_RULE",
+  "WORKFLOW_INVALIDATION",
+  "WORKFLOW_EXPIRY",
+] as const;
+
+/**
+ * The staged workflow in engine form. Each stage is compiled on its own context with no
+ * timeframe tags; the engine applies the stage timeframe. Any open decision is an error
+ * here, so an incomplete workflow can never reach the engine with a guessed value.
+ */
+export function compileWorkflowSpec(
+  wf: WorkflowSpec,
+  spec: StrategySpec,
+  diags: CompileDiagnostic[],
+): StagedWorkflowRules | null {
+  const start = diags.length;
+  const err = (code: string, path: string, message: string) =>
+    diags.push({ code, severity: "error", path, message });
+  const tfOf = (contextId: string, path: string): Timeframe | null => {
+    const ctx = spec.contexts.find((c) => c.id === contextId);
+    if (!ctx) {
+      err(
+        "UNKNOWN_CONTEXT",
+        path,
+        `The stage refers to timeframe context "${contextId}", which the strategy does not define.`,
+      );
+      return null;
+    }
+    return ctx.timeframe;
+  };
+  const stage = (
+    node: ConditionNode | null,
+    contextId: string,
+    path: string,
+    code: string,
+    ask: string,
+  ) => {
+    if (!node) {
+      err(code, path, ask);
+      return null;
+    }
+    const out = compileConditions(node, spec, path, diags, contextId);
+    return out && out.length ? out : null;
+  };
+
+  if (spec.direction === null)
+    err("NO_DIRECTION", "direction", "Choose whether the setup is long or short.");
+  const setupTf = tfOf(wf.setup.context, "workflow.setup");
+  const setupRules = stage(
+    wf.setup.condition,
+    wf.setup.context,
+    "workflow.setup",
+    "WORKFLOW_SETUP_RULE",
+    "Which pattern or rule defines the setup on the higher timeframe?",
+  );
+  let confirmation: StagedWorkflowRules["setup"]["confirmation"] | null = null;
+  const conf = wf.setup.confirmation;
+  if (!conf) {
+    err(
+      "WORKFLOW_CONFIRMATION",
+      "workflow.setup.confirmation",
+      "When is the setup confirmed: at the close of the setup bar, or only after a confirmation rule holds on a later bar (and within how many bars)?",
+    );
+  } else if (conf.mode === "on-close") {
+    confirmation = { mode: "on-close" };
+  } else {
+    const rules = stage(
+      conf.condition,
+      wf.setup.context,
+      "workflow.setup.confirmation",
+      "WORKFLOW_CONFIRMATION",
+      "Which rule confirms the setup?",
+    );
+    if (conf.withinBars === null)
+      err(
+        "WORKFLOW_CONFIRMATION",
+        "workflow.setup.confirmation.withinBars",
+        "Within how many setup-timeframe bars must the confirmation happen?",
+      );
+    else if (!(Number.isInteger(conf.withinBars) && conf.withinBars >= 1 && conf.withinBars <= 500))
+      err(
+        "WORKFLOW_RANGE",
+        "workflow.setup.confirmation.withinBars",
+        "The confirmation window must be a whole number of bars from 1 to 500.",
+      );
+    if (rules && conf.withinBars !== null)
+      confirmation = { mode: "next-bars", conditions: rules, withinBars: conf.withinBars };
+  }
+
+  const items: StagedWorkflowRules["confluence"]["items"] = [];
+  const c = wf.confluence;
+  if (!c.none) {
+    if (!c.items.length)
+      err(
+        "WORKFLOW_CONFLUENCE",
+        "workflow.confluence",
+        "Which lower-timeframe confluence must appear after the setup is confirmed? (Or choose no confluence stage.)",
+      );
+    if (c.items.length && c.mode === null)
+      err(
+        "WORKFLOW_CONFLUENCE",
+        "workflow.confluence.mode",
+        "Must all confluence rules appear, any one of them, or a minimum number?",
+      );
+    if (
+      c.mode === "min-count" &&
+      !(
+        c.minCount !== null &&
+        Number.isInteger(c.minCount) &&
+        c.minCount >= 1 &&
+        c.minCount <= c.items.length
+      )
+    ) {
+      err(
+        "WORKFLOW_RANGE",
+        "workflow.confluence.minCount",
+        `The minimum count must be between 1 and ${c.items.length}.`,
+      );
+    }
+    c.items.forEach((item, k) => {
+      const tf = tfOf(item.context, `workflow.confluence.${item.id}`);
+      const rules = stage(
+        item.condition,
+        item.context,
+        `workflow.confluence.${item.id}`,
+        "WORKFLOW_CONFLUENCE",
+        `What exactly is confluence ${k + 1} ("${item.label}")?`,
+      );
+      if (tf && rules)
+        items.push({ id: item.id, label: item.label, timeframe: tf, conditions: rules });
+    });
+  } else if (c.items.length) {
+    err(
+      "WORKFLOW_CONFLUENCE",
+      "workflow.confluence",
+      "Confluence is set to none but rules are listed.",
+    );
+  }
+
+  const entryTf = tfOf(wf.entry.context, "workflow.entry");
+  const entryRules = stage(
+    wf.entry.condition,
+    wf.entry.context,
+    "workflow.entry",
+    "WORKFLOW_ENTRY_RULE",
+    "What exactly triggers the entry on the entry timeframe once confluence is confirmed?",
+  );
+
+  let invalidation: StagedWorkflowRules["invalidation"] | null = null;
+  const inv = wf.invalidation;
+  if (!inv) {
+    err(
+      "WORKFLOW_INVALIDATION",
+      "workflow.invalidation",
+      "What invalidates the setup: price closing (or trading) beyond the setup bar's extreme, an opposite pattern, or nothing?",
+    );
+  } else if (inv.none) {
+    if (inv.price || inv.rule)
+      err(
+        "WORKFLOW_INVALIDATION",
+        "workflow.invalidation",
+        "Invalidation is set to none but a rule is listed.",
+      );
+    else invalidation = { price: null, conditions: null };
+  } else if (!inv.price && !inv.rule) {
+    err(
+      "WORKFLOW_INVALIDATION",
+      "workflow.invalidation",
+      "Add an invalidation rule or choose none.",
+    );
+  } else {
+    let ruleOut: StagedWorkflowRules["invalidation"]["conditions"] = null;
+    if (inv.rule) {
+      const tf = tfOf(inv.rule.context, "workflow.invalidation.rule");
+      const rules = stage(
+        inv.rule.condition,
+        inv.rule.context,
+        "workflow.invalidation.rule",
+        "WORKFLOW_INVALIDATION",
+        "Which rule invalidates the setup?",
+      );
+      if (tf && rules) ruleOut = { timeframe: tf, conditions: rules };
+    }
+    invalidation = { price: inv.price ? { basis: inv.price.basis } : null, conditions: ruleOut };
+  }
+
+  let expiry: StagedWorkflowRules["expiry"] | null = null;
+  const ex = wf.expiry;
+  if (!ex) {
+    err(
+      "WORKFLOW_EXPIRY",
+      "workflow.expiry",
+      "How long does a confirmed setup stay valid: how many bars, on which timeframe? (Or should it never expire?)",
+    );
+  } else if (ex.kind === "none") {
+    expiry = { kind: "none" };
+  } else {
+    const tf = tfOf(ex.context, "workflow.expiry");
+    if (ex.bars === null)
+      err("WORKFLOW_EXPIRY", "workflow.expiry.bars", "How many bars does the setup stay valid?");
+    else if (!(Number.isInteger(ex.bars) && ex.bars >= 1 && ex.bars <= 1000))
+      err(
+        "WORKFLOW_RANGE",
+        "workflow.expiry.bars",
+        "The expiry must be a whole number of bars from 1 to 1000.",
+      );
+    if (tf && ex.bars !== null) expiry = { kind: "bars", timeframe: tf, bars: ex.bars };
+  }
+
+  if (diags.slice(start).some((d) => d.severity === "error")) return null;
+  if (
+    !setupTf ||
+    !setupRules ||
+    !confirmation ||
+    !entryTf ||
+    !entryRules ||
+    !invalidation ||
+    !expiry ||
+    !spec.direction
+  )
+    return null;
+  return {
+    setup: {
+      label: wf.setup.label,
+      timeframe: setupTf,
+      direction: spec.direction,
+      conditions: setupRules,
+      confirmation,
+    },
+    confluence: {
+      mode: c.none ? "all" : (c.mode ?? "all"),
+      minCount: c.mode === "min-count" ? c.minCount : null,
+      ordered: c.ordered,
+      items,
+    },
+    entry: { label: wf.entry.label, timeframe: entryTf, conditions: entryRules },
+    invalidation,
+    expiry,
   };
 }

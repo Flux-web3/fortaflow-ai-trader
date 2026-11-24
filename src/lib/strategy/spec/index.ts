@@ -7,3 +7,5 @@ export * from "./describe";
 export * from "./validate";
 export * from "./fingerprint";
 export * from "./sessions";
+export * from "./patterns";
+export * from "./instruments";

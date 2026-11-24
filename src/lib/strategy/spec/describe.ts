@@ -7,6 +7,7 @@
 import { findIndicator, findValue } from "../builderVocabulary";
 import { OPERATOR_PHRASES } from "../ruleLanguage";
 import { spellStop, spellTarget } from "./compile";
+import { findPattern } from "./patterns";
 import { TIMEFRAMES } from "./timeframes";
 import type { ConditionNode, RuleSelection, StrategySpec, TimeframeContext } from "./types";
 import { executionContext } from "./types";
@@ -40,6 +41,12 @@ export function describeNode(node: ConditionNode, spec: StrategySpec): string {
       const suffix = ctx && ctx.role !== "execution" ? ` [${describeContext(ctx)}]` : "";
       return `${ruleSentence(node.selection)}${suffix}`;
     }
+    case "pattern": {
+      const ctx = spec.contexts.find((c) => c.id === node.context);
+      const suffix = ctx && ctx.role !== "execution" ? ` [${describeContext(ctx)}]` : "";
+      const p = findPattern(node.pattern);
+      return `${p ? p.label : `Unknown pattern "${node.pattern}"`}${suffix}`;
+    }
     case "text":
       return `"${node.text}" (in words only — not testable)`;
     case "not":
@@ -66,7 +73,11 @@ export function describeSpec(spec: StrategySpec): string[] {
   const others = spec.contexts.filter((c) => c.role !== "execution");
   if (others.length) lines.push(`Also reads: ${others.map(describeContext).join("; ")}.`);
   if (spec.sessions.length) lines.push(`Only during: ${spec.sessions.join(", ")}.`);
-  lines.push(`Enter when ${spec.entry ? describeNode(spec.entry, spec) : "— no entry rule yet"}.`);
+  if (spec.workflow) lines.push(...describeWorkflow(spec));
+  else
+    lines.push(
+      `Enter when ${spec.entry ? describeNode(spec.entry, spec) : "— no entry rule yet"}.`,
+    );
   lines.push(
     spec.exit
       ? `Exit early when ${describeNode(spec.exit, spec)}.`
@@ -82,5 +93,73 @@ export function describeSpec(spec: StrategySpec): string[] {
       `${r.flatAtUtcDayEnd ? " · flat at the UTC day end" : ""}.`,
   );
   lines.push("Fills: at the next bar's open after the signal bar closes; one position at a time.");
+  return lines;
+}
+
+/** The staged lifecycle in words, stage by stage, with every open decision named. */
+export function describeWorkflow(spec: StrategySpec): string[] {
+  const wf = spec.workflow;
+  if (!wf) return [];
+  const tf = (id: string) => {
+    const ctx = spec.contexts.find((c) => c.id === id);
+    return ctx ? (TIMEFRAMES[ctx.timeframe]?.label ?? ctx.timeframe) : `unknown timeframe "${id}"`;
+  };
+  const rule = (n: ConditionNode | null) => (n ? describeNode(n, spec) : "— not defined yet");
+  const lines: string[] = [];
+  const conf = wf.setup.confirmation;
+  lines.push(
+    `A. Setup on ${tf(wf.setup.context)}: ${rule(wf.setup.condition)}; ` +
+      (conf === null
+        ? "confirmation not decided yet."
+        : conf.mode === "on-close"
+          ? "confirmed at the setup bar's close."
+          : `confirmed when ${rule(conf.condition)} within ${conf.withinBars ?? "?"} bars.`),
+  );
+  const c = wf.confluence;
+  if (c.none) lines.push("B. Confluence: none (chosen).");
+  else if (!c.items.length) lines.push("B. Confluence: not defined yet.");
+  else {
+    const how =
+      c.mode === null
+        ? "logic not decided yet"
+        : c.mode === "all"
+          ? "all of"
+          : c.mode === "any"
+            ? "any one of"
+            : `at least ${c.minCount ?? "?"} of`;
+    lines.push(
+      `B. Confluence after confirmation (${how}${c.ordered ? ", in this order" : ""}): ` +
+        c.items
+          .map((i, k) => `${k + 1}) ${i.label} on ${tf(i.context)}: ${rule(i.condition)}`)
+          .join("; ") +
+        ".",
+    );
+  }
+  lines.push(
+    `C. Entry trigger on ${tf(wf.entry.context)}, only after confluence: ${rule(wf.entry.condition)}.`,
+  );
+  const inv = wf.invalidation;
+  lines.push(
+    inv === null
+      ? "Invalidation: not decided yet."
+      : inv.none
+        ? "Invalidation: none (chosen)."
+        : `Invalidation: ${[
+            inv.price
+              ? `price ${inv.price.basis === "wick" ? "trading" : "closing"} beyond the setup bar's ${spec.direction === "short" ? "high" : "low"}`
+              : null,
+            inv.rule ? `${rule(inv.rule.condition)} on ${tf(inv.rule.context)}` : null,
+          ]
+            .filter(Boolean)
+            .join("; ")}.`,
+  );
+  const ex = wf.expiry;
+  lines.push(
+    ex === null
+      ? "Expiry: not decided yet."
+      : ex.kind === "none"
+        ? "Expiry: none (chosen)."
+        : `Expiry: ${ex.bars ?? "?"} ${tf(ex.context)} bars after confirmation. One entry per setup.`,
+  );
   return lines;
 }

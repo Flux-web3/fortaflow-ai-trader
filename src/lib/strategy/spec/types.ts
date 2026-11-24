@@ -61,6 +61,13 @@ export type ConditionNode =
       context: string;
     }
   | {
+      /** An executable candle pattern from `patterns.ts`, on the leaf's context timeframe. */
+      kind: "pattern";
+      id: string;
+      pattern: string;
+      context: string;
+    }
+  | {
       /** A rule that exists only as words. Kept and reported; never executed. */
       kind: "text";
       id: string;
@@ -141,6 +148,43 @@ export interface UnsupportedItem {
   lines?: [number, number];
 }
 
+/**
+ * A staged, same-instrument top-down workflow (AC-002.21/22/23). Every stage names the
+ * timeframe context it reads; every leaf inside a stage must use that same context.
+ *
+ * `null` always means "not stated yet" and is reported as a question, never filled in:
+ * the confirmation policy, the invalidation, the expiry and the confluence logic are the
+ * trader's decisions. "None" is a distinct, explicit choice (`{ kind: "none" }`,
+ * `invalidation.none`, `confluence.none`).
+ */
+export interface WorkflowSpec {
+  /** The pair as the trader stated it for the stages, when stated; checked against instruments. */
+  instrument: string | null;
+  setup: {
+    label: string;
+    context: string;
+    condition: ConditionNode | null;
+    confirmation:
+      | { mode: "on-close" }
+      | { mode: "next-bars"; condition: ConditionNode | null; withinBars: number | null }
+      | null;
+  };
+  confluence: {
+    none: boolean;
+    mode: "all" | "any" | "min-count" | null;
+    minCount: number | null;
+    ordered: boolean;
+    items: { id: string; label: string; context: string; condition: ConditionNode | null }[];
+  };
+  entry: { label: string; context: string; condition: ConditionNode | null };
+  invalidation: {
+    none: boolean;
+    price: { basis: "close" | "wick" } | null;
+    rule: { context: string; condition: ConditionNode | null } | null;
+  } | null;
+  expiry: { kind: "bars"; context: string; bars: number | null } | { kind: "none" } | null;
+}
+
 export interface StrategySpec {
   schema: typeof SPEC_SCHEMA;
   name: string;
@@ -154,6 +198,11 @@ export interface StrategySpec {
   contexts: TimeframeContext[];
   entry: ConditionNode | null;
   exit: ConditionNode | null;
+  /**
+   * When present, entries come from this staged lifecycle and `entry` must be null: a staged
+   * strategy cannot be reduced to a flat list of timeframe-tagged predicates (AC-002.22).
+   */
+  workflow?: WorkflowSpec | null;
   risk: RiskSpec;
   creation: { method: CreationMethod; methodsUsed: CreationMethod[]; pine?: PineSourceRef };
   /** Keyed by a dotted path ("entry", "entry.<nodeId>", "risk.stop", "contexts.<id>"). */
@@ -213,4 +262,19 @@ export function emptySpec(
 
 export function executionContext(spec: StrategySpec): TimeframeContext | null {
   return spec.contexts.find((c) => c.role === "execution") ?? null;
+}
+
+/** An empty staged workflow on the given contexts, with every decision left open. */
+export function emptyWorkflow(
+  setupContext: string,
+  entryContext = EXECUTION_CONTEXT_ID,
+): WorkflowSpec {
+  return {
+    instrument: null,
+    setup: { label: "Setup", context: setupContext, condition: null, confirmation: null },
+    confluence: { none: false, mode: null, minCount: null, ordered: false, items: [] },
+    entry: { label: "Entry trigger", context: entryContext, condition: null },
+    invalidation: null,
+    expiry: null,
+  };
 }

@@ -10,10 +10,12 @@
  * Every diagnostic names its stage, a field path and, for imported Pine, source lines.
  */
 import { SESSIONS_ALL } from "./sessions";
-import { compileSpec } from "./compile";
+import { compileSpec, WORKFLOW_UNSTATED_CODES } from "./compile";
+import { resolveInstrumentRef, sameInstrumentRef } from "./instruments";
 import { selectionNeedsTradedVolume } from "./registry";
 import { calendarFor, isCoarser, periodStart, TIMEFRAMES, timeframeFromMs } from "./timeframes";
-import type { ConditionNode, StrategySpec } from "./types";
+import type { Timeframe } from "../../types";
+import type { ConditionNode, StrategySpec, WorkflowSpec } from "./types";
 import { executionContext, SPEC_SCHEMA } from "./types";
 import { TIMEFRAME_ORDER } from "./timeframes";
 
@@ -47,6 +49,12 @@ export interface Diagnostic {
   path: string;
   message: string;
   lines?: [number, number];
+}
+
+/** The backtest window being asked for, when known (epoch ms, end exclusive). */
+export interface RequestedRange {
+  startMs: number;
+  endMs: number;
 }
 
 /** What the data stage needs to know about a dataset (no bars). */
@@ -89,6 +97,49 @@ function walk(node: ConditionNode | null, visit: (n: ConditionNode) => void): vo
   if (node.kind === "not") walk(node.child, visit);
 }
 
+/** Every condition tree a workflow holds, with its path and the context its stage reads. */
+function workflowRoots(
+  wf: WorkflowSpec,
+): { node: ConditionNode | null; path: string; context: string }[] {
+  const out: { node: ConditionNode | null; path: string; context: string }[] = [
+    { node: wf.setup.condition, path: "workflow.setup", context: wf.setup.context },
+  ];
+  if (wf.setup.confirmation?.mode === "next-bars") {
+    out.push({
+      node: wf.setup.confirmation.condition,
+      path: "workflow.setup.confirmation",
+      context: wf.setup.context,
+    });
+  }
+  for (const item of wf.confluence.items) {
+    out.push({
+      node: item.condition,
+      path: `workflow.confluence.${item.id}`,
+      context: item.context,
+    });
+  }
+  out.push({ node: wf.entry.condition, path: "workflow.entry", context: wf.entry.context });
+  if (wf.invalidation?.rule) {
+    out.push({
+      node: wf.invalidation.rule.condition,
+      path: "workflow.invalidation.rule",
+      context: wf.invalidation.rule.context,
+    });
+  }
+  return out;
+}
+
+/** All condition trees in the spec: entry, exit and every workflow stage. */
+function allRoots(spec: StrategySpec): [ConditionNode | null, string][] {
+  return [
+    [spec.entry, "entry"],
+    [spec.exit, "exit"],
+    ...(spec.workflow
+      ? workflowRoots(spec.workflow).map((r) => [r.node, r.path] as [ConditionNode | null, string])
+      : []),
+  ];
+}
+
 function structural(spec: StrategySpec, out: Diagnostic[]): void {
   const d = (code: string, path: string, message: string): void => {
     out.push({ stage: "structural", severity: "error", code, path, message });
@@ -111,10 +162,7 @@ function structural(spec: StrategySpec, out: Diagnostic[]): void {
       d("TIMEFRAME", `contexts.${c.id}`, `"${String(c.timeframe)}" is not a supported timeframe.`);
   }
   const nodeIds = new Set<string>();
-  for (const [root, path] of [
-    [spec.entry, "entry"],
-    [spec.exit, "exit"],
-  ] as const) {
+  for (const [root, path] of allRoots(spec)) {
     walk(root, (n) => {
       if (!n || typeof n !== "object" || !("kind" in n)) {
         d("NODE", path, "A condition is malformed.");
@@ -199,8 +247,7 @@ function semantic(spec: StrategySpec, out: Diagnostic[]): void {
       }
     }
   };
-  walk(spec.entry, (n) => checkGroup(n, "entry"));
-  walk(spec.exit, (n) => checkGroup(n, "exit"));
+  for (const [root, path] of allRoots(spec)) walk(root, (n) => checkGroup(n, path));
 }
 
 function timeframe(spec: StrategySpec, out: Diagnostic[]): void {
@@ -220,10 +267,16 @@ function timeframe(spec: StrategySpec, out: Diagnostic[]): void {
     return;
   }
   const used = new Set<string>();
-  for (const root of [spec.entry, spec.exit]) {
+  for (const [root] of allRoots(spec)) {
     walk(root, (n) => {
-      if (n.kind === "rule") used.add(n.context);
+      if (n.kind === "rule" || n.kind === "pattern") used.add(n.context);
     });
+  }
+  if (spec.workflow) {
+    for (const r of workflowRoots(spec.workflow)) used.add(r.context);
+    const ex = spec.workflow.expiry;
+    if (ex?.kind === "bars") used.add(ex.context);
+    workflowTimeframes(spec, spec.workflow, exec.timeframe, e);
   }
   for (const c of spec.contexts) {
     if (c.role === "execution") continue;
@@ -270,6 +323,61 @@ function timeframe(spec: StrategySpec, out: Diagnostic[]): void {
         `${TIMEFRAMES[c.timeframe].label} is declared but no rule uses it.`,
         "warning",
       );
+  }
+}
+
+/**
+ * Top-down ordering: the setup is on a strictly higher timeframe than every confluence
+ * rule, confluence is no lower than the entry, and nothing is below the execution bars.
+ */
+function workflowTimeframes(
+  spec: StrategySpec,
+  wf: WorkflowSpec,
+  execTf: Timeframe,
+  e: (code: string, path: string, message: string, severity?: Diagnostic["severity"]) => void,
+): void {
+  const tf = (id: string) => spec.contexts.find((c) => c.id === id)?.timeframe ?? null;
+  const setup = tf(wf.setup.context);
+  const entry = tf(wf.entry.context);
+  const label = (t: Timeframe) => TIMEFRAMES[t].label;
+  for (const r of [
+    { id: wf.setup.context, path: "workflow.setup" },
+    { id: wf.entry.context, path: "workflow.entry" },
+    ...wf.confluence.items.map((i) => ({ id: i.context, path: `workflow.confluence.${i.id}` })),
+  ]) {
+    const t = tf(r.id);
+    if (t && t !== execTf && !isCoarser(t, execTf)) {
+      e(
+        "LOWER_TIMEFRAME_UNSUPPORTED",
+        r.path,
+        `${label(t)} is below the execution timeframe (${label(execTf)}). Run on ${label(t)} data or lower; lower-timeframe bars are never invented.`,
+      );
+    }
+  }
+  if (setup && entry && !isCoarser(setup, entry)) {
+    e(
+      "TOP_DOWN_ORDER",
+      "workflow.setup",
+      `The setup timeframe (${label(setup)}) must be higher than the entry timeframe (${label(entry)}).`,
+    );
+  }
+  for (const item of wf.confluence.items) {
+    const t = tf(item.context);
+    if (!t) continue;
+    if (setup && !isCoarser(setup, t)) {
+      e(
+        "TOP_DOWN_ORDER",
+        `workflow.confluence.${item.id}`,
+        `Confluence "${item.label}" is on ${label(t)}, which is not lower than the setup timeframe (${label(setup)}).`,
+      );
+    }
+    if (entry && isCoarser(entry, t)) {
+      e(
+        "TOP_DOWN_ORDER",
+        `workflow.confluence.${item.id}`,
+        `Confluence "${item.label}" is on ${label(t)}, below the entry timeframe (${label(entry)}).`,
+      );
+    }
   }
 }
 
@@ -333,8 +441,44 @@ function instrument(spec: StrategySpec, out: Diagnostic[], dataset?: DatasetProf
       message: "Choose at least one instrument.",
     });
   }
+  if (spec.workflow) {
+    if (spec.instruments.length > 1) {
+      out.push({
+        stage: "instrument",
+        severity: "error",
+        code: "SINGLE_INSTRUMENT",
+        path: "instruments",
+        message:
+          "A top-down workflow reads one pair across its timeframes; choose a single instrument.",
+      });
+    }
+    const stated = spec.workflow.instrument;
+    if (stated) {
+      const ref = resolveInstrumentRef(stated);
+      if (ref.kind === "unmapped") {
+        out.push({
+          stage: "instrument",
+          severity: "error",
+          code: "INSTRUMENT_UNMAPPED",
+          path: "workflow.instrument",
+          message: `"${stated}" uses the ${ref.provider} symbol form, which has no explicit mapping to a canonical instrument here. Choose the instrument directly.`,
+        });
+      } else if (
+        spec.instruments.length &&
+        !spec.instruments.some((i) => sameInstrumentRef(i, stated))
+      ) {
+        out.push({
+          stage: "instrument",
+          severity: "error",
+          code: "SAME_INSTRUMENT",
+          path: "workflow.instrument",
+          message: `The workflow stages name ${stated}, but the strategy trades ${spec.instruments.join(", ")}. Every stage must read the same pair.`,
+        });
+      }
+    }
+  }
   if (dataset && dataset.productType === "fx_spot") {
-    for (const root of [spec.entry, spec.exit]) {
+    for (const [root] of allRoots(spec)) {
       walk(root, (n) => {
         if (n.kind === "rule" && selectionNeedsTradedVolume(n.selection)) {
           out.push({
@@ -350,7 +494,12 @@ function instrument(spec: StrategySpec, out: Diagnostic[], dataset?: DatasetProf
   }
 }
 
-function data(spec: StrategySpec, out: Diagnostic[], dataset: DatasetProfile): void {
+function data(
+  spec: StrategySpec,
+  out: Diagnostic[],
+  dataset: DatasetProfile,
+  range?: RequestedRange,
+): void {
   const e = (
     code: string,
     path: string,
@@ -367,7 +516,7 @@ function data(spec: StrategySpec, out: Diagnostic[], dataset: DatasetProfile): v
       `The dataset has ${tf ? TIMEFRAMES[tf].label : `${dataset.intervalMs} ms`} bars but the strategy executes on ${TIMEFRAMES[exec.timeframe].label}. Datasets are never resampled silently.`,
     );
   }
-  for (const root of [spec.entry, spec.exit]) {
+  for (const [root] of allRoots(spec)) {
     walk(root, (n) => {
       if (n.kind === "rule" && selectionNeedsTradedVolume(n.selection) && !dataset.volumeIsTraded) {
         e(
@@ -419,8 +568,37 @@ function data(spec: StrategySpec, out: Diagnostic[], dataset: DatasetProfile): v
       "INSTRUMENT_MISMATCH",
       "instruments",
       `The dataset is ${dataset.instrumentId}, which is not one of the strategy's instruments (${spec.instruments.join(", ")}).`,
-      "warning",
+      // A staged strategy's identity is the point of the workflow: a mismatch blocks it.
+      spec.workflow ? "error" : "warning",
     );
+  }
+  if (range && dataset.firstOpenMs !== null && dataset.lastOpenMs !== null) {
+    const dataEnd = dataset.lastOpenMs + dataset.intervalMs;
+    if (range.startMs < dataset.firstOpenMs || range.endMs > dataEnd) {
+      e(
+        "RANGE_NOT_COVERED",
+        "range",
+        `The dataset covers ${new Date(dataset.firstOpenMs).toISOString()} to ${new Date(dataEnd).toISOString()}, which does not include the whole requested range. Missing bars are never filled in.`,
+        spec.workflow ? "error" : "warning",
+      );
+    }
+  }
+  if (spec.workflow && dataset.firstOpenMs !== null && dataset.lastOpenMs !== null) {
+    const setupTf = spec.contexts.find((c) => c.id === spec.workflow!.setup.context)?.timeframe;
+    const ex = spec.workflow.expiry;
+    if (setupTf) {
+      const span =
+        (dataset.lastOpenMs + dataset.intervalMs - dataset.firstOpenMs) /
+        TIMEFRAMES[setupTf].durationMs;
+      const needed = 2 + (ex?.kind === "bars" && ex.bars ? ex.bars : 0);
+      if (span < needed) {
+        e(
+          "OVERLAP_TOO_SHORT",
+          "workflow.setup",
+          `The data spans about ${Math.floor(span)} ${setupTf} bars; a setup plus its validity window needs at least ${needed}. The backtest is blocked rather than run on too little history.`,
+        );
+      }
+    }
   }
 }
 
@@ -434,6 +612,17 @@ function capability(spec: StrategySpec, out: Diagnostic[]): void {
   const compiled = compileSpec(spec);
   for (const d of compiled.diagnostics) {
     if (["NO_EXECUTION_TIMEFRAME", "NO_DIRECTION", "NO_ENTRY"].includes(d.code)) continue; // readiness
+    if ((WORKFLOW_UNSTATED_CODES as readonly string[]).includes(d.code)) {
+      // An open decision: a question for the trader, not an engine limitation.
+      out.push({
+        stage: "readiness",
+        severity: "error",
+        code: d.code,
+        path: d.path,
+        message: d.message,
+      });
+      continue;
+    }
     out.push({
       stage: "capability",
       severity: d.severity,
@@ -459,7 +648,7 @@ function readiness(spec: StrategySpec, out: Diagnostic[]): void {
     out.push({ stage: "readiness", severity: "error", code, path, message });
   if (!spec.name.trim()) e("NO_NAME", "name", "Give the strategy a name.");
   if (spec.direction === null) e("NO_DIRECTION", "direction", "Choose long or short.");
-  if (!spec.entry) e("NO_ENTRY", "entry", "Add an entry condition.");
+  if (!spec.entry && !spec.workflow) e("NO_ENTRY", "entry", "Add an entry condition.");
   if (!spec.risk.stop)
     e(
       "NO_STOP",
@@ -479,7 +668,11 @@ function readiness(spec: StrategySpec, out: Diagnostic[]): void {
   }
 }
 
-export function validateSpec(spec: StrategySpec, dataset?: DatasetProfile): ValidationResult {
+export function validateSpec(
+  spec: StrategySpec,
+  dataset?: DatasetProfile,
+  range?: RequestedRange,
+): ValidationResult {
   const diagnostics: Diagnostic[] = [];
   structural(spec, diagnostics);
   if (diagnostics.some((d) => d.severity === "error")) {
@@ -490,13 +683,17 @@ export function validateSpec(spec: StrategySpec, dataset?: DatasetProfile): Vali
   lookahead(spec, diagnostics);
   pine(spec, diagnostics);
   instrument(spec, diagnostics, dataset);
-  if (dataset) data(spec, diagnostics, dataset);
+  if (dataset) data(spec, diagnostics, dataset, range);
   capability(spec, diagnostics);
   readiness(spec, diagnostics);
 
   const errors = diagnostics.filter((d) => d.severity === "error");
   const clarification = errors.some(
-    (d) => d.stage === "readiness" && (d.code === "UNRESOLVED" || d.code === "ASSUMPTION"),
+    (d) =>
+      d.stage === "readiness" &&
+      (d.code === "UNRESOLVED" ||
+        d.code === "ASSUMPTION" ||
+        (WORKFLOW_UNSTATED_CODES as readonly string[]).includes(d.code)),
   );
   let status: ValidationStatus = "validated";
   for (const [stage, s] of STATUS_ORDER) {
