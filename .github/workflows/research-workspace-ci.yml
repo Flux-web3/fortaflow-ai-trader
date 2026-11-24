@@ -26,6 +26,7 @@ concurrency:
 
 env:
   BUN_VERSION: "1.4.4"
+  SUPABASE_CLI: supabase
 
 jobs:
   checks:
@@ -53,8 +54,13 @@ jobs:
       - name: Client bundle carries no service-role token
         run: |
           if grep -rl "service_role" .output/public; then echo "service_role found in client bundle"; exit 1; fi
+      # Pull requests diff against their real base. Pushes have no base, so they use
+      # QUALITY_BASE: this branch is stacked on PR #27 (fx-mavi); switch to main once the
+      # stack has merged.
       - name: Quality gate (changed files clean; repo debt not above baseline)
-        run: node scripts/ci/quality-gate.mjs "origin/${{ github.base_ref || 'main' }}"
+        env:
+          QUALITY_BASE: ccr-3406d4c6-7ca5we-fx-mavi
+        run: node scripts/ci/quality-gate.mjs "origin/${{ github.base_ref || env.QUALITY_BASE }}"
 
   supabase:
     name: local Supabase — migrations, Auth/RLS, SQL suites, real-auth E2E
@@ -72,6 +78,11 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
+      # The CLI version the local Auth/RLS/E2E evidence was produced with (the repo's
+      # devDependency, 2.115, returned 403 for the seed's service-role write in CI).
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
       - name: Start local Supabase (applies every migration from scratch) and seed
         run: scripts/local-supabase/stack.sh start
       - name: Migration validation (reset re-applies 0001→latest on an empty database)
