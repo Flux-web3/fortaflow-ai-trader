@@ -236,7 +236,7 @@ const SHORT_WORDS = /\b(short|sell|bear(ish)?|downside)\b/i;
  * from the name and description second. A strategy naming both directions is trading
  * both, so it returns null and each condition group decides for itself.
  */
-function declaredDirection(strategy: StrategyRules): 1 | -1 | null {
+export function declaredDirection(strategy: StrategyRules): 1 | -1 | null {
   const fromActions = strategy.actions
     .filter((action) => action.kind === "entry")
     .map((action) => `${action.label} ${action.detail}`)

@@ -73,6 +73,16 @@ export interface StrategyCondition {
    * that migration 0009's `save_strategy_version` RPC and its backfill both build.
    */
   text?: string;
+  /**
+   * Multi-timeframe (Strategy Builder V1): the higher timeframe this condition is evaluated
+   * on. Absent means the strategy's own (execution) timeframe — every definition saved
+   * before V1. The engine reads the value only from completed higher-timeframe bars (the
+   * latest one whose close is at or before the execution bar's close), never a forming one.
+   * Like `text`, an optional key that rides in the conditions jsonb without a migration.
+   */
+  timeframe?: Timeframe;
+  /** Extra completed higher-timeframe bars to look back (confirmed policy offset). */
+  offset?: number;
 }
 
 export interface StrategyAction {
