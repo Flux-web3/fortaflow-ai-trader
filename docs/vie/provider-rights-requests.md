@@ -124,3 +124,35 @@ For each venue (Binance, Bybit, OKX) × product (Spot, USDⓈ-M/linear perpetual
   - Are event studies shown to customers permitted?
   - Is any realtime hosted feed available?
 - **Binance / Bybit / OKX (direct):** a written commercial licence for the exact public endpoints and the purposes in questions 1–7.
+
+## Market History update (24 Nov 2026, 00:12 UTC, thread `1a2026125a90fb38`, message `1a20ae5a8b3f3aa0`)
+
+The provider answered the 23 Nov depth-tier clarification (`1a20abd509a3f1b7`) with a quote. This is **information only**: no purchase was made, no reply was sent, and no rights changed. P3D (FX) is still `pending_review`.
+
+**Depth tiers.** Each tier caps the history shown. An instrument that started trading later shows its full history from its first date, which is an availability limit, not a shorter tier.
+
+**Per-instrument first dates.** These are in the symbol list (`/api/v1/symbols?dataset=<dataset>&timeframe=1m`, field `first_timestamp`). This has not been fetched: there is no fetch port and no key.
+
+**Coverage by dataset:**
+
+| Dataset | Bars | 10 years | 5 years | 2.5 years |
+| --- | --- | --- | --- | --- |
+| `crypto/spot` (20 Binance USDT pairs) | 1-second | No pair reaches it; all show their full history | 17 pairs in full (SUI, PEPE and TON were listed later) | 19 pairs in full |
+| `crypto/perps`, Binance USD-M | **1-minute**, from 2019-10-01 | None | Contracts listed before the cut-off in full | Same as 5 years |
+| `crypto/perps`, Bybit | 1-second | None | Contracts listed before the cut-off in full | Same as 5 years |
+| `fx/global` (10 majors) | 1-second bid | All in full | All in full | All in full |
+| `fx/crosses` (164 pairs) | 1-minute bid | 33 pairs in full | 33 pairs in full | 93 pairs in full |
+
+Each perpetual contract starts on the day it was listed. Delisted contracts are included.
+
+**Price quoted** (the same for the ten-pair and the expanded FX package; crosses add nothing):
+
+| Option | Depth | Price |
+| --- | --- | --- |
+| A | 10 years | $129 / month |
+| B | 5 years | $99 / month |
+| C | 2.5 years | $79 / month |
+
+This is a recurring cost. It needs an owner decision and is not authorised.
+
+**Code change.** The adapter's coverage metadata was updated to these statements: Binance perps granularity is now 1 minute, and the crosses, spot and `first_timestamp` notes were added. Coverage is still labelled `provider_statement`. Live ingestion stays disabled.
