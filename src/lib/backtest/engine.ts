@@ -51,8 +51,12 @@ import type {
   Session,
   StrategyAction,
   StrategyCondition,
+  Timeframe,
+  TimeframeProvenance,
 } from "../types";
 import type { Candle } from "../marketData/types";
+import type { MarketCalendar } from "./calendar";
+import { aggregate, alignAsOf, htfCandles, MtfError } from "./mtf";
 import { CLOSE, HIGH, LOW, OPEN, OPEN_TIME, VOLUME } from "../marketData/types";
 import { describeFatalFindings, inspectCandles } from "./dataQuality";
 import { buildExitPlan, describeExitPlan, type ExitPlan } from "./exits";
@@ -72,6 +76,7 @@ import {
   SeriesCache,
   type Bars,
   type CompiledCondition,
+  type TimeframeContextData,
 } from "./rules";
 
 export type { BacktestBar, BacktestDiagnostics } from "../types";
@@ -104,7 +109,10 @@ export type { BacktestBar, BacktestDiagnostics } from "../types";
  * can legitimately disagree with one from 1.2.0. Nothing reconstructs those runs — the
  * stamp is what lets a trader see why the numbers moved.
  */
-export const ENGINE_VERSION = "1.2.0";
+export const ENGINE_VERSION = "1.3.0";
+// 1.3.0 (Strategy Builder V1): conditions may carry a higher `timeframe`, evaluated on HTF
+// bars aggregated from the execution bars and read only once completed (see mtf.ts). A
+// definition with no such condition runs exactly as under 1.2.0.
 
 /** A run that cannot produce a meaningful answer, with a reason a trader can act on. */
 export class BacktestError extends Error {
@@ -145,6 +153,12 @@ export interface BacktestRunInput {
   periodEnd: string;
   /** Override the inferred spread, slippage or commission. */
   costs?: Partial<InstrumentSpec>;
+  /**
+   * Needed only when a condition names a higher timeframe: the execution bar length and
+   * the market calendar the higher-timeframe bars are aggregated on. Without it such a
+   * condition is reported as not applied, never guessed.
+   */
+  timeframes?: { executionMs: number; calendar: MarketCalendar };
 }
 
 export interface BacktestRunResult {
@@ -314,8 +328,15 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   const spec: InstrumentSpec = { ...inferred, ...input.costs };
   const cache = new SeriesCache(bars, spec.pipSize);
 
-  const entryRules = compileRules(strategy.entryConditions, cache, { instrument });
-  const exitRules = compileRules(strategy.exitConditions, cache, { instrument });
+  const mtf = buildContexts(candles, strategy, spec.pipSize, input.timeframes);
+  const entryRules = compileRules(strategy.entryConditions, cache, {
+    instrument,
+    contexts: mtf.contexts,
+  });
+  const exitRules = compileRules(strategy.exitConditions, cache, {
+    instrument,
+    contexts: mtf.contexts,
+  });
   const plan = buildExitPlan(strategy.risk);
   /*
    * Data caveats lead, ahead of the strategy notes, because they change how everything below
@@ -698,6 +719,66 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       exitSummary: describeExitPlan(plan),
       maxOpenDrawdownPct: Math.round(maxOpenDrawdownPct * 10) / 10,
       signalsSkippedForCost,
+      ...(mtf.provenance.length ? { timeframes: mtf.provenance } : {}),
     },
   };
+}
+
+/**
+ * Higher-timeframe contexts for every timeframe a condition names, aggregated from the
+ * execution bars on the market's calendar. Pure and deterministic.
+ */
+function buildContexts(
+  candles: Candle[],
+  strategy: StrategyRules,
+  pipSize: number,
+  timeframes: BacktestRunInput["timeframes"],
+): { contexts: Map<string, TimeframeContextData>; provenance: TimeframeProvenance[] } {
+  const contexts = new Map<string, TimeframeContextData>();
+  const provenance: TimeframeProvenance[] = [];
+  const wanted = new Map<string, Set<number>>();
+  for (const c of [...strategy.entryConditions, ...strategy.exitConditions]) {
+    if (!c.timeframe) continue;
+    const set = wanted.get(c.timeframe) ?? new Set<number>();
+    set.add(c.offset ?? 0);
+    wanted.set(c.timeframe, set);
+  }
+  if (!wanted.size || !timeframes) return { contexts, provenance };
+  for (const [tf, offsets] of wanted) {
+    let htf;
+    try {
+      htf = aggregate(candles, timeframes.executionMs, tf as Timeframe, timeframes.calendar);
+    } catch (error) {
+      if (error instanceof MtfError) continue; // reported as "not available" by the compiler
+      throw error;
+    }
+    const cache = new SeriesCache(toBars(htfCandles(htf)), pipSize);
+    const memo = new Map<number, Int32Array>();
+    contexts.set(tf, {
+      cache,
+      complete: htf.map((b) => b.complete),
+      asOf: (offset) => {
+        let hit = memo.get(offset);
+        if (!hit) {
+          hit = alignAsOf(candles, timeframes.executionMs, htf, offset);
+          memo.set(offset, hit);
+        }
+        return hit;
+      },
+    });
+    const complete = htf.filter((b) => b.complete).length;
+    provenance.push({
+      timeframe: tf,
+      calendar: timeframes.calendar,
+      aggregation: "aggregated from the execution bars",
+      alignment: "completed bars only: the latest bar closed at or before the decision bar's close",
+      offsets: [...offsets].sort((a, b) => a - b),
+      bars: htf.length,
+      completeBars: complete,
+      incompleteBars: htf.length - complete,
+      firstBar: htf.length ? new Date(htf[0]!.time).toISOString() : null,
+      lastBar: htf.length ? new Date(htf[htf.length - 1]!.time).toISOString() : null,
+    });
+  }
+  return { contexts, provenance };
 }

@@ -706,6 +706,55 @@ export interface CompiledRules {
 export interface CompileOptions {
   /** The instrument this run is on, so "Instrument equals EUR/USD" can be judged. */
   instrument?: string;
+  /**
+   * Higher-timeframe series, keyed by timeframe (e.g. "D1"), for conditions that carry a
+   * `timeframe`. Built by the engine from the execution bars (see `mtf.ts`).
+   */
+  contexts?: ReadonlyMap<string, TimeframeContextData>;
+}
+
+/** One higher timeframe, ready to evaluate on: its own bars, completeness and alignment. */
+export interface TimeframeContextData {
+  cache: SeriesCache;
+  /** Per HTF bar: built from every expected execution bar and already closed. */
+  complete: readonly boolean[];
+  /** Execution index -> visible HTF index for a given completed-bar offset (-1 = none). */
+  asOf: (offset: number) => Int32Array;
+}
+
+/**
+ * A condition evaluated on a higher timeframe and read on the execution clock.
+ *
+ * The inner test runs on the HTF series at HTF index j, where j is the latest HTF bar that
+ * had closed by the execution bar's close (minus the offset). An incomplete HTF bar is
+ * never read: the rule is false on that bar rather than computed from partial data.
+ */
+function compileOnContext(
+  condition: StrategyCondition,
+  options: CompileOptions,
+): CompiledCondition | { reason: string } {
+  const tf = condition.timeframe!;
+  const ctx = options.contexts?.get(tf);
+  if (!ctx) {
+    return {
+      reason: `${tf} bars were not available to this run, so this higher-timeframe rule was not applied.`,
+    };
+  }
+  const { timeframe: _tf, offset: _offset, ...base } = condition;
+  const inner = compileCondition(base, ctx.cache, {
+    ...(options.instrument ? { instrument: options.instrument } : {}),
+  });
+  if ("reason" in inner) return inner;
+  const offset = condition.offset ?? 0;
+  const map = ctx.asOf(offset);
+  return {
+    ...inner,
+    label: `${inner.label} [${tf}, completed bars${offset ? `, ${offset} back` : ""}]`,
+    test: (i) => {
+      const j = map[i] ?? -1;
+      return j >= 0 && ctx.complete[j] === true && inner.test(j);
+    },
+  };
 }
 
 const NEAR = 1e-9;
@@ -1034,11 +1083,11 @@ export function compileRules(
     // Stored definitions and interpreter output are data, not types: a condition with a
     // missing category or an operator outside the vocabulary must be reported as a rule
     // that was not applied, never crash the builder or a run.
-    const compiled: CompiledCondition | { reason: string } = compileCondition(
-      condition,
-      cache,
-      options,
-    ) ?? { reason: "This rule is not in a form the engine can read." };
+    const compiled: CompiledCondition | { reason: string } = (condition.timeframe
+      ? compileOnContext(condition, options)
+      : compileCondition(condition, cache, options)) ?? {
+      reason: "This rule is not in a form the engine can read.",
+    };
     if ("reason" in compiled) {
       // The label is what the results screen prints under "rules that were not applied", so
       // it has to be the rule as the trader knows it. For a written row that is the sentence

@@ -401,6 +401,20 @@ export interface SkippedCondition {
  * when my stop rule was vague, whose spread is this, and how far back did the data
  * really go.
  */
+/** How one higher timeframe was built and read in a run (engine 1.3.0+). */
+export interface TimeframeProvenance {
+  timeframe: string;
+  calendar: string;
+  aggregation: string;
+  alignment: string;
+  offsets: number[];
+  bars: number;
+  completeBars: number;
+  incompleteBars: number;
+  firstBar: string | null;
+  lastBar: string | null;
+}
+
 export interface BacktestDiagnostics {
   barsTested: number;
   firstBar: string;
@@ -417,6 +431,8 @@ export interface BacktestDiagnostics {
   maxOpenDrawdownPct: number;
   /** Signals declined because the stop would have been tighter than the spread. */
   signalsSkippedForCost: number;
+  /** Higher timeframes the run read, and exactly how (absent when none). */
+  timeframes?: TimeframeProvenance[];
   /** Which price feed served the bars, e.g. "Yahoo EUR/USD". */
   sourceLabel?: string;
   /** Set when the provider could not reach as far back as the trader asked. */
