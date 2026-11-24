@@ -1,0 +1,235 @@
+{
+  "suite": "research-workspace (REAL local Supabase Auth + PostgREST)",
+  "auth": "real (local GoTrue via the app's login form); no request interception",
+  "supabaseUrl": "http://127.0.0.1:54321",
+  "app": "http://127.0.0.1:4319",
+  "browser": "Chromium 157.0.8103.78 (Playwright, headless)",
+  "ranAt": "2026-11-24T08:15:05.471Z",
+  "passed": 32,
+  "failed": 0,
+  "byCategory": {
+    "auth": {
+      "passed": 6,
+      "failed": 0
+    },
+    "migration": {
+      "passed": 4,
+      "failed": 0
+    },
+    "import": {
+      "passed": 14,
+      "failed": 0
+    },
+    "backtest": {
+      "passed": 2,
+      "failed": 0
+    },
+    "workflow": {
+      "passed": 1,
+      "failed": 0
+    },
+    "ui-separation": {
+      "passed": 4,
+      "failed": 0
+    },
+    "db-rls": {
+      "passed": 1,
+      "failed": 0
+    }
+  },
+  "results": [
+    {
+      "name": "1. signed-out visitor is redirected away from /data",
+      "pass": true,
+      "detail": "landed on /login",
+      "category": "auth"
+    },
+    {
+      "name": "2. user A signs in through the login form (real GoTrue)",
+      "pass": true,
+      "detail": "",
+      "category": "auth"
+    },
+    {
+      "name": "3. the stored session is a real JWT for A that GoTrue validates",
+      "pass": true,
+      "detail": "alg ES256, exp in 3599s",
+      "category": "auth"
+    },
+    {
+      "name": "4. legacy v1 data present on this device before the new store is first opened",
+      "pass": true,
+      "detail": "2 valid records (crypto pre-FX, FX mid), 1 malformed, 1 run summary",
+      "category": "migration"
+    },
+    {
+      "name": "5. /data loads profile + strategies from real PostgREST and migrates legacy data",
+      "pass": true,
+      "detail": "Earlier saved data: 2 migrated, 0 already present, 1 runs moved, 1 could not be migrated and were left untouched.legacy-broken: instrument identity is not canon",
+      "category": "migration"
+    },
+    {
+      "name": "6. malformed legacy data was left untouched in the old store",
+      "pass": true,
+      "detail": "legacy-broken, legacy-eth, legacy-gbp",
+      "category": "migration"
+    },
+    {
+      "name": "7. valid crypto CSV streams into staging; not listed until saved",
+      "pass": true,
+      "detail": "usable 504; staged row invisible until save",
+      "category": "import"
+    },
+    {
+      "name": "8. the same file again is refused as a duplicate",
+      "pass": true,
+      "detail": "",
+      "category": "import"
+    },
+    {
+      "name": "9. FX CSV: bid prices, weekend closures expected, no genuine gaps",
+      "pass": true,
+      "detail": "genuine 0, closures 192, prices bid",
+      "category": "import"
+    },
+    {
+      "name": "10. BOM + CRLF file is accepted",
+      "pass": true,
+      "detail": "48 bars, 0 rejected; discarded",
+      "category": "import"
+    },
+    {
+      "name": "11. strict CSV: a stray quote fails the file",
+      "pass": true,
+      "detail": "",
+      "category": "import"
+    },
+    {
+      "name": "12. a missing required column fails the file",
+      "pass": true,
+      "detail": "",
+      "category": "import"
+    },
+    {
+      "name": "13. a non-CSV file is refused",
+      "pass": true,
+      "detail": "",
+      "category": "import"
+    },
+    {
+      "name": "14. bad rows (invalid OHLC, duplicate, bad timestamp, negative volume) reported with lines and counts",
+      "pass": true,
+      "detail": "rejected 2, duplicates 1",
+      "category": "import"
+    },
+    {
+      "name": "15. non-canonical FX symbol is refused",
+      "pass": true,
+      "detail": "",
+      "category": "import"
+    },
+    {
+      "name": "16. FX is never offered traded volume",
+      "pass": true,
+      "detail": "",
+      "category": "import"
+    },
+    {
+      "name": "17. an over-limit file (201 MB) is refused before anything is written",
+      "pass": true,
+      "detail": "",
+      "category": "import"
+    },
+    {
+      "name": "18. cancelling a large import leaves no dataset and no staged bars",
+      "pass": true,
+      "detail": "session cancelled; staging rows 0; chunks left 4 (all belong to 4 saved datasets)",
+      "category": "import"
+    },
+    {
+      "name": "19. reload during an import: nothing exposed; recovered as interrupted on a later visit",
+      "pass": true,
+      "detail": "",
+      "category": "import"
+    },
+    {
+      "name": "20. quota: a real QuotaExceededError mid-import rolls back; the existing dataset is untouched",
+      "pass": true,
+      "detail": "existing 48-bar dataset kept; staging rows 0; session quota_exceeded; \"Browser storage is full. Nothing from this import was kept, and no existing dataset was de\"",
+      "category": "import"
+    },
+    {
+      "name": "21. FX backtest on the saved dataset; provenance shows execution assumptions",
+      "pass": true,
+      "detail": "",
+      "category": "backtest"
+    },
+    {
+      "name": "22. a date-range backtest reads only that range",
+      "pass": true,
+      "detail": "Bars 117 · excluded 0 · gaps 0",
+      "category": "backtest"
+    },
+    {
+      "name": "23. a migrated legacy dataset is backtestable",
+      "pass": true,
+      "detail": "",
+      "category": "migration"
+    },
+    {
+      "name": "24. run history (incl. the migrated legacy run) and datasets survive reload and navigation",
+      "pass": true,
+      "detail": "",
+      "category": "workflow"
+    },
+    {
+      "name": "25. sign-out through the UI ends the session; /data is blocked; refresh token revoked",
+      "pass": true,
+      "detail": "refresh token rejected (400)",
+      "category": "auth"
+    },
+    {
+      "name": "26. an invalid stored session is treated as signed out",
+      "pass": true,
+      "detail": "",
+      "category": "auth"
+    },
+    {
+      "name": "27. user B signs in on the same device: sees none of A's datasets or runs (UI)",
+      "pass": true,
+      "detail": "",
+      "category": "ui-separation"
+    },
+    {
+      "name": "28. B imports and saves own dataset",
+      "pass": true,
+      "detail": "",
+      "category": "ui-separation"
+    },
+    {
+      "name": "29. DB/RLS: B's own token reads only B's profile and strategy; A's ids return nothing",
+      "pass": true,
+      "detail": "B: 1 strategy, 1 profile; A's strategy id → [] (A's old access token status 200)",
+      "category": "db-rls"
+    },
+    {
+      "name": "30. device-local limitation: A's rows are physically in this browser's IndexedDB",
+      "pass": true,
+      "detail": "4 of A's dataset records readable via developer tools while B is signed in (not encrypted; app-level partitioning only)",
+      "category": "ui-separation"
+    },
+    {
+      "name": "31. A signs back in, sees own data, deletes BTC; B's BTC dataset is unaffected",
+      "pass": true,
+      "detail": "",
+      "category": "ui-separation"
+    },
+    {
+      "name": "32. no request went to any Supabase host except the local stack",
+      "pass": true,
+      "detail": "57 calls, all to http://127.0.0.1:54321; no interception installed",
+      "category": "auth"
+    }
+  ],
+  "pageErrors": []
+}

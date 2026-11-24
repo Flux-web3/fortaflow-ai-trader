@@ -5,6 +5,8 @@
  * WHAT IS REAL: the FortaFlow app (Vite dev server), Chromium, React UI, IndexedDB,
  * localStorage, the importer, the entitlement gate and the backtest engine.
  * WHAT IS STUBBED: Supabase Auth and REST responses. The app is pointed at a fake
+ * MOCKED AUTH. This suite does not talk to Supabase at all; it is kept as a fast UI
+ * regression. Real Auth/PostgREST is covered by scripts/e2e/research-workspace.mjs.
  * Supabase URL (VITE_SUPABASE_URL=http://127.0.0.1:59999) and Playwright answers
  * /auth/v1/user, /rest/v1/profiles and /rest/v1/strategies for two synthetic users.
  * This is NOT hosted acceptance and proves nothing about real Supabase Auth/RLS.
@@ -245,7 +247,7 @@ await step("user A signs in and reaches Personal data", async () => {
 await step("valid crypto CSV: validation report, then explicit save", async () => {
   await importFile({ name: "btcusdt-1h.csv", body: CRYPTO_CSV });
   await page.getByText("Validation report").waitFor({ timeout: 15_000 });
-  const accepted = await reportValue("Accepted bars");
+  const accepted = await reportValue("Usable bars");
   await shot("02-crypto-report");
   await page.getByRole("button", { name: "Save to this device" }).click();
   await page.getByText("binance:spot:BTCUSDT").first().waitFor({ timeout: 10_000 });
@@ -254,9 +256,10 @@ await step("valid crypto CSV: validation report, then explicit save", async () =
 
 await step("same crypto file again is refused as a duplicate", async () => {
   await importFile({ name: "btcusdt-1h.csv", body: CRYPTO_CSV });
-  await page.getByText("Validation report").waitFor();
-  await page.getByRole("button", { name: "Save to this device" }).click();
-  await page.getByText(/already saved/).waitFor({ timeout: 10_000 });
+  await page
+    .getByRole("alert")
+    .filter({ hasText: /already saved/ })
+    .waitFor({ timeout: 10_000 });
 });
 
 await step("valid FX CSV: weekend closures are expected, not genuine gaps", async () => {
@@ -333,17 +336,25 @@ await step("unsupported instrument (non-canonical FX pair) is rejected", async (
   await page.locator("#pair").fill("EURUSD");
 });
 
-await step("oversized file (> 50 MB) is refused with a clear message", async () => {
-  await pick("market", "Crypto (exchange)");
-  const big =
-    "timestamp,open,high,low,close,volume\n" + "1767571200000,1,2,0.5,1.5,10\n".repeat(1_800_000);
-  await page
-    .locator('input[type="file"]')
-    .setInputFiles({ name: "huge.csv", mimeType: "text/csv", buffer: Buffer.from(big) });
-  await page.getByRole("button", { name: "Validate file" }).click();
-  await page.getByRole("alert").waitFor({ timeout: 30_000 });
-  return (await page.getByRole("alert").first().textContent())?.slice(0, 120) ?? "";
-});
+await step(
+  "oversized file (> 200 MB streaming limit) is refused with a clear message",
+  async () => {
+    await pick("market", "Crypto (exchange)");
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(201 * 1024 * 1024)], "huge.csv", { type: "text/csv" }));
+      const input = document.querySelector('input[type="file"]');
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.getByRole("button", { name: "Validate file" }).click();
+    await page
+      .getByRole("alert")
+      .filter({ hasText: /File size must be/ })
+      .waitFor({ timeout: 30_000 });
+    return (await page.getByRole("alert").first().textContent())?.slice(0, 120) ?? "";
+  },
+);
 
 await step("FX backtest runs on the saved dataset; provenance shows FX assumptions", async () => {
   const row = page.locator("li", { hasText: "fx_otc:fx_spot:EURUSD" }).first();
@@ -394,12 +405,12 @@ await step(
   async () => {
     const count = await page.evaluate(async (owner) => {
       const db = await new Promise((res, rej) => {
-        const r = indexedDB.open("fortaflow-vie-local");
+        const r = indexedDB.open("fortaflow-research");
         r.onsuccess = () => res(r.result);
         r.onerror = () => rej(r.error);
       });
       const all = await new Promise((res) => {
-        const r = db.transaction("series").objectStore("series").getAll();
+        const r = db.transaction("datasets").objectStore("datasets").getAll();
         r.onsuccess = () => res(r.result);
       });
       return all.filter((x) => x.ownerUserId === owner).length;
@@ -441,7 +452,9 @@ await browser.close();
 const summary = {
   browser: "Chromium (Playwright preinstalled)",
   app: APP,
-  supabase: "stubbed (route interception)",
+  supabase:
+    "MOCKED — route interception; NOT real Supabase Auth (see research-workspace.mjs for the real-auth suite)",
+  auth: "mocked",
   passed: results.filter((r) => r.pass).length,
   failed: results.filter((r) => !r.pass).length,
   results,

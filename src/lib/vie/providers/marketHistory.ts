@@ -221,7 +221,7 @@ export const marketHistoryAdapter: ProviderAdapter = {
       sourceTimezone: "UTC" as const,
       timestampPrecision: "s" as const,
       coverageSource: "provider_statement" as const,
-      retrievedAt: "2026-11-23T22:34:29Z",
+      retrievedAt: "2026-11-24T00:12:31Z",
       latestMs: null,
       providerSymbol: null,
       instrumentId: null,
@@ -235,19 +235,22 @@ export const marketHistoryAdapter: ProviderAdapter = {
         priceSide: "trade",
         volumeSemantics: "traded",
         licenceClass: "P3A-market-history-binance-spot",
-        notes: ["20 Binance USDT pairs; later listings start at listing"],
+        notes: [
+          "20 Binance USDT pairs; later listings start at listing",
+          "provider 24 Nov: 17 pairs full at 5 years, 19 at 2.5 years (SUI, PEPE, TON listed later)",
+        ],
       },
       {
         ...base,
         dataset: "crypto/perps:binance",
         earliestMs: Date.UTC(2019, 9, 1),
-        granularitiesMs: [],
+        granularitiesMs: [60_000],
         priceSide: "trade",
         volumeSemantics: "traded",
         licenceClass: "P3B-market-history-binance-linear",
         notes: [
           "every USD-M perpetual incl. delisted",
-          "bars 'as Binance reports them'; finest interval not stated",
+          "provider 24 Nov: 1-minute bars; each contract from its listing date",
         ],
       },
       {
@@ -279,7 +282,8 @@ export const marketHistoryAdapter: ProviderAdapter = {
         volumeSemantics: "quoted_size",
         licenceClass: "P3D-market-history-fx (pending_review)",
         notes: [
-          "164 crosses; only 33 start before 2016; most start late 2023–Sep 2024; per-instrument dates requested 23 Nov, not yet received",
+          "164 crosses; 33 full at 10 and 5 years, 93 at 2.5 years (provider 24 Nov); most others start late 2023–Sep 2024",
+          "per-instrument first dates: /api/v1/symbols field first_timestamp (not fetched; no port)",
         ],
       },
       {

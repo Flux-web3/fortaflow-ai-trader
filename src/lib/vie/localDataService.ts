@@ -1,79 +1,147 @@
 /**
- * Authenticated client-side facade for the local VIE import/store foundation.
+ * Authenticated client-side facade for the personal research workspace.
  *
  * Call these functions only from browser interactions. User identity is derived from the
- * current Supabase session; callers cannot supply or override it. Raw files and candle events
- * remain in IndexedDB and are never sent to Supabase.
+ * current Supabase session; callers cannot supply or override it. Raw files, bars and run
+ * results remain in this browser's IndexedDB and are never sent to Supabase.
+ *
+ * Owner partitioning here is an application rule, not a security boundary: anyone with
+ * access to this browser profile can read the database with developer tools, and nothing is
+ * encrypted. See docs/vie/research-store.md.
  */
 import { requireUserId } from "../supabase/client";
 import {
-  importUserSuppliedFile,
-  type LocalImportInput,
-  type LocalImportResult,
-} from "./localImport";
+  lastMigrationReport,
+  migrateLegacyStore,
+  removeVerifiedLegacyCopies,
+  type MigrationReport,
+} from "./legacyMigration";
+import { decisionFor } from "./localStore";
 import {
-  clearLocalSeriesForUser,
-  deleteLocalSeries,
-  IndexedDbLocalSeriesStore,
-  listLocalSeriesForDisplay,
-  loadLocalSeriesForBacktest,
-  localRecordFromImport,
-  saveLocalSeries,
-} from "./localStore";
+  listResearchRuns,
+  recordResearchRun,
+  runResearchDatasetBacktest,
+  summarise,
+  type PersonalRunSummary,
+  type ResearchBacktestRequest,
+} from "./personalBacktest";
+import { ResearchStore, type DatasetRecord } from "./researchStore";
+import {
+  blobByteSource,
+  stageStreamingImport,
+  type ImportProgress,
+  type StagedImport,
+  type StreamImportInput,
+} from "./streamingImport";
 
-type BrowserImportOptions = Omit<LocalImportInput, "bytes" | "fileName" | "userId">;
+let store: ResearchStore | null = null;
+let migration: Promise<MigrationReport | null> | null = null;
 
-function newSeriesId(): string {
+export function researchStore(): ResearchStore {
+  store ??= new ResearchStore();
+  return store;
+}
+
+function newId(): string {
   if (!globalThis.crypto?.randomUUID) throw new Error("Secure random ID generation is unavailable");
   return globalThis.crypto.randomUUID();
 }
 
-/** Parse and validate a selected File. This is a preview only; it does not persist anything. */
-export async function previewUserSuppliedFile(
+export interface WorkspaceStatus {
+  usage: number | null;
+  quota: number | null;
+  persisted: boolean | null;
+  migration: MigrationReport | null;
+  recoveredImports: number;
+}
+
+/**
+ * Once per page: clean up imports a closed page left behind, then migrate the v1 store
+ * (idempotent; legacy copies are kept). Safe to call repeatedly.
+ */
+export async function initialiseWorkspace(): Promise<WorkspaceStatus> {
+  await requireUserId();
+  const s = researchStore();
+  const recovered = await s.recoverInterrupted();
+  migration ??= migrateLegacyStore({
+    store: s,
+    legacyFactory: globalThis.indexedDB,
+    runStorage: typeof window === "undefined" ? null : window.localStorage,
+  }).catch(async () => lastMigrationReport(s));
+  const [report, estimate, persisted] = await Promise.all([migration, s.estimate(), s.persisted()]);
+  return {
+    usage: estimate?.usage ?? null,
+    quota: estimate?.quota ?? null,
+    persisted,
+    migration: report,
+    recoveredImports: recovered.interrupted,
+  };
+}
+
+export type BrowserStageOptions = Omit<
+  StreamImportInput,
+  "source" | "store" | "datasetId" | "sessionId" | "userId" | "fileName" | "onProgress" | "signal"
+>;
+
+/** Streams a selected File into an invisible staging dataset and returns its report. */
+export async function stageUserFile(
   file: File,
-  options: BrowserImportOptions,
-): Promise<LocalImportResult> {
+  options: BrowserStageOptions,
+  control: { signal?: AbortSignal; onProgress?: (p: ImportProgress) => void } = {},
+): Promise<StagedImport> {
   const userId = await requireUserId();
-  return importUserSuppliedFile({
+  return stageStreamingImport({
     ...options,
-    bytes: await file.arrayBuffer(),
+    source: blobByteSource(file),
     fileName: file.name,
+    store: researchStore(),
+    datasetId: newId(),
+    sessionId: newId(),
     userId,
+    ...(control.signal ? { signal: control.signal } : {}),
+    ...(control.onProgress ? { onProgress: control.onProgress } : {}),
   });
 }
 
-/** Persist only after the user reviews the import preview and explicitly confirms. */
-export async function persistImportedSeries(
-  result: LocalImportResult,
-): Promise<{ id: string; entitlementId: string }> {
+export async function listSavedDatasets(): Promise<DatasetRecord[]> {
   const userId = await requireUserId();
-  if (result.attestation.userId !== userId) {
-    throw new Error("This import preview belongs to a different signed-in user");
-  }
-  if (!result.storageAllowed) {
-    throw new Error("The source entitlement does not permit local storage");
-  }
-  const record = localRecordFromImport(result, userId, newSeriesId());
-  const decision = await saveLocalSeries(record, new IndexedDbLocalSeriesStore());
-  return { id: record.id, entitlementId: decision.entitlementId ?? record.entitlementId };
+  const at = new Date();
+  return (await researchStore().listDatasets(userId)).filter(
+    (d) => decisionFor(d, "display_personal", at).allowed,
+  );
 }
 
-export async function listSavedLocalSeries() {
+export async function deleteSavedDataset(id: string): Promise<boolean> {
   const userId = await requireUserId();
-  return listLocalSeriesForDisplay(userId, new IndexedDbLocalSeriesStore());
+  return researchStore().deleteDataset(id, userId);
 }
 
-export async function getSavedLocalSeriesForBacktest(id: string) {
+export async function clearAllSavedDatasets(): Promise<number> {
   const userId = await requireUserId();
-  return loadLocalSeriesForBacktest(id, userId, new IndexedDbLocalSeriesStore());
+  return researchStore().clearOwner(userId);
 }
 
-export async function deleteSavedLocalSeries(id: string): Promise<boolean> {
-  const userId = await requireUserId();
-  return deleteLocalSeries(id, userId, new IndexedDbLocalSeriesStore());
+export async function runSavedDatasetBacktest(
+  req: Omit<ResearchBacktestRequest, "ownerUserId" | "store">,
+): Promise<PersonalRunSummary> {
+  const ownerUserId = await requireUserId();
+  const outcome = await runResearchDatasetBacktest({ ...req, ownerUserId, store: researchStore() });
+  const summary = summarise(outcome);
+  await recordResearchRun(researchStore(), summary);
+  return summary;
 }
 
-export async function clearAllSavedLocalSeries(): Promise<number> {
+export async function listSavedRuns(limit = 20): Promise<PersonalRunSummary[]> {
   const userId = await requireUserId();
-  return clearLocalSeriesForUser(userId, new IndexedDbLocalSeriesStore());
+  return listResearchRuns(researchStore(), userId, limit);
+}
+
+/** Explicit user action: remove v1 copies of this user's datasets that re-verify now. */
+export async function removeOldCopies() {
+  const ownerUserId = await requireUserId();
+  return removeVerifiedLegacyCopies({
+    store: researchStore(),
+    legacyFactory: globalThis.indexedDB,
+    ownerUserId,
+  });
 }

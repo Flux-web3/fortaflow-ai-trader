@@ -12,7 +12,18 @@ import { type BacktestRunResult, runBacktest, type StrategyRules } from "../back
 import { instrumentSpec, type InstrumentSpec } from "../backtest/instrument";
 import type { PriceSide } from "./events";
 import { toEngineCandles, type BridgeResult } from "./bridge";
-import { loadLocalSeriesForBacktest, registryForRecord, type LocalSeriesStore } from "./localStore";
+import {
+  decisionFor,
+  loadLocalSeriesForBacktest,
+  registryForRecord,
+  type LocalSeriesStore,
+} from "./localStore";
+import { EntitlementDenied } from "./entitlements";
+import type { Candle } from "../marketData/types";
+import { IncrementalSha256 } from "./fingerprint";
+import { classifyGaps } from "./fx";
+import { ResearchStoreError, type ResearchStore } from "./researchStore";
+import { SeriesTracker } from "./seriesTracker";
 
 export interface PersonalBacktestRequest {
   datasetId: string;
@@ -65,6 +76,10 @@ export interface PersonalRunProvenance {
   genuineGaps: number;
   /** The exact cost model the engine applied, so a re-run cannot silently use other defaults. */
   executionAssumptions: ExecutionAssumptions;
+  /** Research-store runs: the requested range (null = whole dataset) and bars in the dataset. */
+  range?: { fromMs: number | null; toMs: number | null } | null;
+  datasetBars?: number;
+  readBatches?: number;
 }
 
 export interface ExecutionAssumptions {
@@ -292,4 +307,216 @@ export function recordPersonalRun(
   const next = [summary, ...listPersonalRuns(storage, owner)].slice(0, MAX_LOCAL_RUNS);
   storage.setItem(KEY_PREFIX + owner, JSON.stringify(next));
   return next;
+}
+
+// ---------------------------------------------------------------------------------------
+// Research-store path: the same bridge and the same engine, fed by bounded range reads.
+
+/**
+ * Most bars a single research-store backtest may load. The engine needs the whole series in
+ * memory, so this is a hard, measured limit (docs/vie/research-store.md), not a hint.
+ */
+export const MAX_BACKTEST_BARS = 1_000_000;
+
+export interface ResearchBacktestRequest {
+  datasetId: string;
+  ownerUserId: string;
+  store: ResearchStore;
+  strategy: StrategyRules & { id?: string; version?: string };
+  initialCapital: number;
+  riskPerTradePct: number;
+  costs?: Partial<InstrumentSpec>;
+  now?: Date;
+  range?: { fromMs?: number; toMs?: number };
+  maxBars?: number;
+  batchChunks?: number;
+}
+
+/** SHA-256 of JSON.stringify(candles), computed incrementally (identical digest). */
+function candleDigest(candles: readonly Candle[]): string {
+  const h = new IncrementalSha256();
+  const enc = new TextEncoder();
+  h.update(enc.encode("["));
+  candles.forEach((c, i) => h.update(enc.encode((i ? "," : "") + JSON.stringify(c))));
+  h.update(enc.encode("]"));
+  return h.digest().hex;
+}
+
+export async function runResearchDatasetBacktest(
+  req: ResearchBacktestRequest,
+): Promise<PersonalBacktestOutcome> {
+  if (!(req.initialCapital > 0)) throw new PersonalBacktestError("Starting capital must be > 0");
+  if (!(req.riskPerTradePct > 0 && req.riskPerTradePct <= 100)) {
+    throw new PersonalBacktestError("Risk per trade must be between 0 and 100%");
+  }
+  const at = req.now ?? new Date();
+  const startedAt = new Date().toISOString();
+  const record = await req.store.getDataset(req.datasetId, req.ownerUserId);
+  if (!record) throw new ResearchStoreError("Dataset was not found for this user");
+  const decision = decisionFor(record, "backtest", at);
+  if (!decision.allowed) throw new EntitlementDenied(decision);
+  const registry = registryForRecord(record);
+  const maxBars = Math.min(req.maxBars ?? MAX_BACKTEST_BARS, MAX_BACKTEST_BARS);
+
+  const candles: Candle[] = [];
+  const decisions: BridgeResult["decisions"] = [];
+  const attributionSet = new Set<string>();
+  const excluded = { notFinal: 0, flagged: 0 };
+  const tracker = new SeriesTracker(record.intervalMs);
+  let volumeIsTraded = true;
+  let volumeSemantics: string = record.volumeSemantics ?? "none";
+  let read = 0;
+  let batches = 0;
+  for await (const events of req.store.readRange(record.id, req.ownerUserId, {
+    ...(req.range?.fromMs !== undefined ? { fromMs: req.range.fromMs } : {}),
+    ...(req.range?.toMs !== undefined ? { toMs: req.range.toMs } : {}),
+    batchChunks: req.batchChunks ?? 8,
+  })) {
+    if (!events.length) continue;
+    batches += 1;
+    read += events.length;
+    if (read > maxBars) {
+      throw new PersonalBacktestError(
+        `This range holds more than ${maxBars.toLocaleString("en")} bars, the most one backtest ` +
+          "can load in the browser. Choose a shorter date range.",
+      );
+    }
+    for (const e of events) tracker.observe(e.openTimeMs, "ok");
+    volumeSemantics = events[0]?.volumeSemantics ?? volumeSemantics;
+    // The unchanged bridge, per batch: provenance, entitlement, series checks, final/usable.
+    const part = toEngineCandles(events, {
+      registry,
+      dataset: record.dataset,
+      profile: "personal",
+      environment: "local",
+      userId: req.ownerUserId,
+      at,
+    });
+    if (!decisions.length) decisions.push(...part.decisions);
+    part.attribution.forEach((a) => attributionSet.add(a));
+    excluded.notFinal += part.excluded.notFinal;
+    excluded.flagged += part.excluded.flagged;
+    if (!part.volumeIsTraded) volumeIsTraded = false;
+    const lastTime = candles.length ? (candles[candles.length - 1] as Candle)[0] : -Infinity;
+    const firstTime = part.candles[0]?.[0];
+    // Duplicates/out-of-order bars were flagged at import and excluded by the bridge, so
+    // usable bars are strictly increasing across batches. Anything else is corruption.
+    if (firstTime !== undefined && firstTime <= lastTime) {
+      throw new PersonalBacktestError(
+        "Stored bars are out of order across chunks; re-import the file",
+      );
+    }
+    for (const c of part.candles) candles.push(c);
+  }
+  const first = candles[0];
+  const last = candles[candles.length - 1];
+  if (!first || !last) throw new PersonalBacktestError("The selected range has no usable bars");
+  if (!volumeIsTraded && strategyUsesVolume(req.strategy)) {
+    throw new PersonalBacktestError(
+      "This strategy uses volume, but this dataset has no traded volume (it has " +
+        `${volumeSemantics}). The run was not started, so no ` +
+        "volume rule is evaluated against a placeholder.",
+    );
+  }
+  const periodStart = new Date(first[0]).toISOString();
+  const periodEnd = new Date(last[0] + record.intervalMs).toISOString();
+  const symbol = record.instrumentId.split(":")[2] ?? record.instrumentId;
+  const market = record.productType === "fx_spot" ? "fx" : "crypto";
+  const priceSide: PriceSide = record.priceSide ?? "trade";
+  const result = runBacktest({
+    strategy: req.strategy,
+    candles,
+    instrument: symbol,
+    initialCapital: req.initialCapital,
+    riskPerTradePct: req.riskPerTradePct,
+    periodStart,
+    periodEnd,
+    ...(req.costs ? { costs: req.costs } : {}),
+  });
+  const gaps = tracker.gaps();
+  const classes = classifyGaps(gaps, record.productType);
+  const attribution = [...attributionSet];
+  if (record.attribution && !attribution.includes(record.attribution)) {
+    attribution.push(record.attribution);
+  }
+  const bridge: BridgeResult = {
+    candles,
+    instrumentId: record.instrumentId,
+    intervalMs: record.intervalMs,
+    decisions,
+    excluded,
+    gaps,
+    volumeIsTraded,
+    attribution,
+  };
+  return {
+    result,
+    bridge,
+    provenance: {
+      runId: newRunId(),
+      ownerUserId: req.ownerUserId,
+      datasetId: record.id,
+      instrumentId: record.instrumentId,
+      intervalMs: record.intervalMs,
+      sourceKind: record.sourceKind,
+      sourceName: record.sourceName,
+      fileSha256: record.fileSha256,
+      entitlementId: decision.entitlementId,
+      entitlementStatus: decision.status,
+      evidenceRef: decision.evidence?.ref ?? null,
+      attribution,
+      bars: candles.length,
+      excluded,
+      gaps: gaps.length,
+      periodStart,
+      periodEnd,
+      strategyId: req.strategy.id ?? null,
+      strategyName: req.strategy.name,
+      strategyVersion: req.strategy.version ?? null,
+      inputDigest: candleDigest(candles),
+      initialCapital: req.initialCapital,
+      riskPerTradePct: req.riskPerTradePct,
+      ranAt: at.toISOString(),
+      startedAt,
+      completedAt: new Date().toISOString(),
+      status: "completed",
+      engine: "runBacktest",
+      engineVersion: PERSONAL_ENGINE_VERSION,
+      storage: "local-device-only",
+      market,
+      priceSide,
+      volumeIsTraded,
+      expectedClosureGaps: classes.expectedClosure.length,
+      genuineGaps: classes.genuine.length,
+      executionAssumptions: executionAssumptions(symbol, market, priceSide, req.costs),
+      range: req.range ? { fromMs: req.range.fromMs ?? null, toMs: req.range.toMs ?? null } : null,
+      datasetBars: record.barCount,
+      readBatches: batches,
+    },
+  };
+}
+
+/** Stores a run summary (metrics + provenance, never bars) in the research store. */
+export async function recordResearchRun(
+  store: ResearchStore,
+  summary: PersonalRunSummary,
+): Promise<void> {
+  const p = summary.provenance;
+  await store.putRun({
+    runId: p.runId,
+    ownerUserId: p.ownerUserId,
+    datasetId: p.datasetId,
+    ranAt: p.ranAt,
+    summary,
+  });
+}
+
+export async function listResearchRuns(
+  store: ResearchStore,
+  ownerUserId: string,
+  limit = 50,
+): Promise<PersonalRunSummary[]> {
+  return (await store.listRuns(ownerUserId, limit))
+    .map((r) => r.summary as PersonalRunSummary)
+    .filter((s) => s?.provenance?.ownerUserId === ownerUserId);
 }
