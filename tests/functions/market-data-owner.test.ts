@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { isOwnerUser, isUuid, resolveSupabaseUserId } from "../../supabase/functions/market-data/auth.ts";
+import {
+  isOwnerUser,
+  isUuid,
+  resolveSupabaseUserId,
+} from "../../supabase/functions/market-data/auth.ts";
 import { isMarketDataProviderEnabled } from "../../supabase/functions/market-data/policy.ts";
 import { json } from "../../supabase/functions/market-data/shared.ts";
 

@@ -23,13 +23,7 @@
 import { withCors } from "../_shared/cors.ts";
 import { isOwnerUser, isUuid, resolveSupabaseUserId } from "./auth.ts";
 import { isMarketDataProviderEnabled } from "./policy.ts";
-import {
-  type Candle,
-  isTimeframe,
-  json,
-  MarketDataError,
-  type Timeframe,
-} from "./shared.ts";
+import { type Candle, isTimeframe, json, MarketDataError, type Timeframe } from "./shared.ts";
 import { resolveSymbol } from "./symbols.ts";
 import * as binance from "./binance.ts";
 
@@ -88,6 +82,11 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
     );
   }
   if (!isMarketDataProviderEnabled(resolved.provider)) {
+    throw new MarketDataError(`No licensed price source is configured for ${instrument}.`);
+  }
+  // Yahoo (P5) is never served by this function, whatever the policy says. Narrowing here
+  // also gives the payload its `provider: "binance"` type (fixes check:edge on PR #23).
+  if (resolved.provider !== "binance") {
     throw new MarketDataError(`No licensed price source is configured for ${instrument}.`);
   }
 
@@ -152,15 +151,13 @@ Deno.serve(
       if (!isUuid(ownerUserId)) {
         return json({ error: "Owner-only market-data access is not configured." }, 503);
       }
-      const auth = await resolveSupabaseUserId(
-        request,
-        {
-          supabaseUrl: Deno.env.get("SUPABASE_URL"),
-          anonKey: Deno.env.get("SUPABASE_ANON_KEY"),
-        },
-      );
+      const auth = await resolveSupabaseUserId(request, {
+        supabaseUrl: Deno.env.get("SUPABASE_URL"),
+        anonKey: Deno.env.get("SUPABASE_ANON_KEY"),
+      });
       if (auth.kind === "unauthenticated") return json({ error: "Authentication required." }, 401);
-      if (auth.kind === "unavailable") return json({ error: "Authentication service unavailable." }, 503);
+      if (auth.kind === "unavailable")
+        return json({ error: "Authentication service unavailable." }, 503);
       if (!isOwnerUser(auth.userId, ownerUserId)) {
         return json({ error: "Market data is restricted to the FortaFlow owner account." }, 403);
       }
