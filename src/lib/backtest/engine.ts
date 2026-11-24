@@ -49,13 +49,18 @@ import type {
   RBucket,
   RiskRules,
   Session,
+  StagedWorkflowRules,
   StrategyAction,
   StrategyCondition,
   Timeframe,
   TimeframeProvenance,
 } from "../types";
 import type { Candle } from "../marketData/types";
-import type { MarketCalendar } from "./calendar";
+import { TIMEFRAMES, timeframeFromMs, type MarketCalendar } from "./calendar";
+
+const TIMEFRAMES_MS = Object.fromEntries(
+  Object.entries(TIMEFRAMES).map(([tf, info]) => [tf, info.durationMs]),
+) as Record<Timeframe, number>;
 import { aggregate, alignAsOf, htfCandles, MtfError } from "./mtf";
 import { CLOSE, HIGH, LOW, OPEN, OPEN_TIME, VOLUME } from "../marketData/types";
 import { describeFatalFindings, inspectCandles } from "./dataQuality";
@@ -78,6 +83,12 @@ import {
   type CompiledCondition,
   type TimeframeContextData,
 } from "./rules";
+import {
+  compileWorkflow,
+  WorkflowError,
+  workflowTimeframes,
+  type CompiledWorkflow,
+} from "./workflow";
 
 export type { BacktestBar, BacktestDiagnostics } from "../types";
 
@@ -109,10 +120,13 @@ export type { BacktestBar, BacktestDiagnostics } from "../types";
  * can legitimately disagree with one from 1.2.0. Nothing reconstructs those runs — the
  * stamp is what lets a trader see why the numbers moved.
  */
-export const ENGINE_VERSION = "1.3.0";
+export const ENGINE_VERSION = "1.4.0";
 // 1.3.0 (Strategy Builder V1): conditions may carry a higher `timeframe`, evaluated on HTF
 // bars aggregated from the execution bars and read only once completed (see mtf.ts). A
 // definition with no such condition runs exactly as under 1.2.0.
+// 1.4.0: a definition may carry a staged `workflow` (setup -> confluence -> entry, see
+// workflow.ts), which then decides the entry signals. Definitions without one run exactly
+// as under 1.3.0.
 
 /** A run that cannot produce a meaningful answer, with a reason a trader can act on. */
 export class BacktestError extends Error {
@@ -140,6 +154,8 @@ export interface StrategyRules {
   exitConditions: StrategyCondition[];
   actions: StrategyAction[];
   risk: RiskRules;
+  /** When present, entries come from this staged lifecycle instead of `entryConditions`. */
+  workflow?: StagedWorkflowRules;
 }
 
 export interface BacktestRunInput {
@@ -337,6 +353,31 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     instrument,
     contexts: mtf.contexts,
   });
+  let workflow: CompiledWorkflow | null = null;
+  if (strategy.workflow) {
+    const executionTimeframe = input.timeframes
+      ? timeframeFromMs(input.timeframes.executionMs)
+      : null;
+    if (!input.timeframes || !executionTimeframe) {
+      throw new BacktestError(
+        "This strategy is a staged setup → confluence → entry workflow, which needs the run's " +
+          "bar length and market calendar. Neither was supplied, so nothing was run.",
+      );
+    }
+    try {
+      workflow = compileWorkflow({
+        workflow: strategy.workflow,
+        executionTimeframe,
+        executionMs: input.timeframes.executionMs,
+        cache,
+        contexts: mtf.contexts,
+        instrument,
+      });
+    } catch (error) {
+      if (error instanceof WorkflowError) throw new BacktestError(error.message);
+      throw error;
+    }
+  }
   const plan = buildExitPlan(strategy.risk);
   /*
    * Data caveats lead, ahead of the strategy notes, because they change how everything below
@@ -346,7 +387,7 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
    */
   const notes = [...quality.advisory.map((finding) => finding.message), ...plan.notes];
 
-  if (!entryRules.groups.length) {
+  if (!workflow && !entryRules.groups.length) {
     throw new BacktestError(
       strategy.entryConditions.length
         ? `None of this strategy's ${strategy.entryConditions.length} entry rules can be measured ` +
@@ -357,7 +398,11 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     );
   }
 
-  const declared = declaredDirection(strategy);
+  const declared: 1 | -1 | null = strategy.workflow
+    ? strategy.workflow.setup.direction === "long"
+      ? 1
+      : -1
+    : declaredDirection(strategy);
   const groups: EntryGroup[] = entryRules.groups.map((conditions) => {
     if (declared) return { conditions, dir: declared };
     const bias = inferDirection(conditions);
@@ -365,6 +410,12 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     return { conditions, dir: 1 };
   });
 
+  if (workflow && strategy.entryConditions.length) {
+    notes.push(
+      "Entries came from the staged workflow (setup, confluence, entry trigger). The flat entry " +
+        "rule list is kept for display only and was not evaluated on its own.",
+    );
+  }
   if (!declared && groups.some((g) => inferDirection(g.conditions) === 0)) {
     notes.push(
       "The strategy does not say whether it trades long or short, and its rules do not imply a " +
@@ -600,6 +651,19 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       } else if (Number.isFinite(stopDist)) {
         signalsSkippedForCost += 1;
       }
+      if (workflow) {
+        // `position` was null on entry to this block, so it is set exactly when the fill opened.
+        const opened = (position as Position | null) !== null;
+        workflow.recordFill(
+          i - 1,
+          opened,
+          opened
+            ? `Filled at the open of the next bar (${Number(entryFill.toFixed(spec.precision))}).`
+            : Number.isFinite(stopDist)
+              ? "Declined: the stop would sit inside the trading costs."
+              : "Declined: the stop distance could not be measured yet.",
+        );
+      }
     }
     pendingDir = null;
 
@@ -675,7 +739,14 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     }
 
     // 4. Look for a signal on this close, to be filled at the next open.
-    if (!position && !dayBlocked) {
+    if (workflow) {
+      // The workflow is stepped on every bar, in or out of a trade, so invalidation and
+      // expiry are tracked in real time; it only signals when an entry is possible.
+      const sessionOk =
+        !sessionsFilter || sessionsFilter.some((session) => inSession(time, session));
+      const signal = workflow.step(i, { canEnter: !position && !dayBlocked && sessionOk });
+      if (signal) pendingDir = signal;
+    } else if (!position && !dayBlocked) {
       const sessionOk =
         !sessionsFilter || sessionsFilter.some((session) => inSession(time, session));
       if (sessionOk) {
@@ -710,9 +781,9 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       lastBar: new Date(bars.time[n - 1]!).toISOString(),
       engineVersion: ENGINE_VERSION,
       direction: direction as "long" | "short" | "both",
-      rulesTested: entryRules.groups.map((group) =>
-        group.map((condition) => condition.label).join(" AND "),
-      ),
+      rulesTested: workflow
+        ? workflow.rulesTested
+        : entryRules.groups.map((group) => group.map((condition) => condition.label).join(" AND ")),
       skippedConditions: [...entryRules.skipped, ...exitRules.skipped],
       notes,
       costSummary: describeCosts(instrument, spec),
@@ -720,6 +791,7 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       maxOpenDrawdownPct: Math.round(maxOpenDrawdownPct * 10) / 10,
       signalsSkippedForCost,
       ...(mtf.provenance.length ? { timeframes: mtf.provenance } : {}),
+      ...(workflow ? { workflow: workflow.provenance() } : {}),
     },
   };
 }
@@ -743,6 +815,15 @@ function buildContexts(
     set.add(c.offset ?? 0);
     wanted.set(c.timeframe, set);
   }
+  if (strategy.workflow && timeframes) {
+    for (const tf of workflowTimeframes(strategy.workflow)) {
+      // The execution timeframe is read directly from the execution bars.
+      if (TIMEFRAMES_MS[tf] <= timeframes.executionMs) continue;
+      const set = wanted.get(tf) ?? new Set<number>();
+      set.add(0);
+      wanted.set(tf, set);
+    }
+  }
   if (!wanted.size || !timeframes) return { contexts, provenance };
   for (const [tf, offsets] of wanted) {
     let htf;
@@ -752,11 +833,20 @@ function buildContexts(
       if (error instanceof MtfError) continue; // reported as "not available" by the compiler
       throw error;
     }
+    if (strategy.workflow && !htf.some((b) => b.complete)) {
+      // A staged stage on this timeframe would never see a bar: the run is blocked rather
+      // than reported as a strategy that simply never traded.
+      throw new BacktestError(
+        `No complete ${tf} bar could be built from this run's data, so the staged workflow ` +
+          `cannot be evaluated. Use a longer date range.`,
+      );
+    }
     const cache = new SeriesCache(toBars(htfCandles(htf)), pipSize);
     const memo = new Map<number, Int32Array>();
     contexts.set(tf, {
       cache,
       complete: htf.map((b) => b.complete),
+      closeTime: htf.map((b) => b.closeTime),
       asOf: (offset) => {
         let hit = memo.get(offset);
         if (!hit) {

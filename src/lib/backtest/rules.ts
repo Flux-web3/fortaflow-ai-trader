@@ -718,6 +718,8 @@ export interface TimeframeContextData {
   cache: SeriesCache;
   /** Per HTF bar: built from every expected execution bar and already closed. */
   complete: readonly boolean[];
+  /** Per HTF bar: the instant it closes and becomes known. */
+  closeTime: readonly number[];
   /** Execution index -> visible HTF index for a given completed-bar offset (-1 = none). */
   asOf: (offset: number) => Int32Array;
 }

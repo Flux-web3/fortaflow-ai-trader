@@ -108,9 +108,10 @@ export function tokenize(source: string): TokenizeResult {
   for (let li = 0; li < lines.length; li += 1) {
     const lineNo = li + 1;
     const raw = lines[li]!;
-    const vm = /^\s*\/\/\s*@version\s*=\s*(\d+)/.exec(raw);
-    if (vm && version === null) {
-      version = Number(vm[1]);
+    // Only the first `//@version=` directive counts; later ones are ordinary comments.
+    const directive = versionLine === null ? /^\s*\/\/\s*@version\s*=\s*(\d+)/.exec(raw) : null;
+    if (directive) {
+      version = Number(directive[1]);
       versionLine = lineNo;
     }
     // Strip comment (not inside a string).

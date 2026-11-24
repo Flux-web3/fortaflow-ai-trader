@@ -141,6 +141,11 @@ export interface StrategyDefinition {
   exitConditions: StrategyCondition[];
   actions: StrategyAction[];
   risk: RiskRules;
+  /**
+   * A staged top-down workflow, when the strategy is one. Absent on every definition written
+   * before it existed, so their stored hashes are unchanged.
+   */
+  workflow?: StagedWorkflowRules;
 }
 
 /** Whether a version's stored definition is the real snapshot or a later guess. */
@@ -415,6 +420,119 @@ export interface TimeframeProvenance {
   lastBar: string | null;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Staged top-down workflow (setup -> confluence -> entry)                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * How a detected setup becomes confirmed. `on-close`: the setup bar's own close confirms it.
+ * `next-bars`: a confirmation rule must hold on one of the next `withinBars` completed bars
+ * of the setup timeframe, or the setup is rejected as not confirmed.
+ */
+export type WorkflowConfirmation =
+  { mode: "on-close" } | { mode: "next-bars"; conditions: StrategyCondition[]; withinBars: number };
+
+/** One lower-timeframe confluence requirement. Conditions join IF/AND/OR as anywhere else. */
+export interface WorkflowConfluenceItem {
+  id: string;
+  label: string;
+  timeframe: Timeframe;
+  conditions: StrategyCondition[];
+}
+
+/**
+ * The engine form of a staged, same-instrument top-down strategy. Every stage's conditions
+ * are plain conditions without a `timeframe` tag; the stage's own timeframe applies to all
+ * of them. Nothing here is optional by omission: "no invalidation" is both fields null, and
+ * "no expiry" is `{ kind: "none" }`, so each is a recorded choice rather than a default.
+ */
+export interface StagedWorkflowRules {
+  setup: {
+    label: string;
+    timeframe: Timeframe;
+    direction: "long" | "short";
+    conditions: StrategyCondition[];
+    confirmation: WorkflowConfirmation;
+  };
+  confluence: {
+    mode: "all" | "any" | "min-count";
+    /** Required for `min-count`, ignored otherwise. */
+    minCount: number | null;
+    /** When true, item n counts only on a bar after item n-1 was met. */
+    ordered: boolean;
+    items: WorkflowConfluenceItem[];
+  };
+  entry: { label: string; timeframe: Timeframe; conditions: StrategyCondition[] };
+  invalidation: {
+    /** Price trading through the setup bar's far extreme (its low for a long setup). */
+    price: { basis: "close" | "wick" } | null;
+    /** An opposite pattern or any other rule on a stated timeframe. */
+    conditions: { timeframe: Timeframe; conditions: StrategyCondition[] } | null;
+  };
+  expiry: { kind: "bars"; timeframe: Timeframe; bars: number } | { kind: "none" };
+}
+
+export type WorkflowState =
+  "WAITING_FOR_SETUP" | "SETUP_DETECTED" | "WAITING_FOR_CONFLUENCE" | "WAITING_FOR_ENTRY";
+
+export type WorkflowEventType =
+  | "setup-detected"
+  | "setup-confirmed"
+  | "setup-not-confirmed"
+  | "confluence-met"
+  | "confluence-confirmed"
+  | "entry-triggered"
+  | "entry-filled"
+  | "entry-declined"
+  | "invalidated"
+  | "expired"
+  | "consumed";
+
+export interface WorkflowEvent {
+  /** Global order of the event within the run. */
+  seq: number;
+  /** Which setup (1-based, in detection order) the event belongs to. */
+  setup: number;
+  type: WorkflowEventType;
+  /** The instant the information existed: the close of the execution bar that saw it. */
+  time: string;
+  /** Execution bar index of that decision. */
+  barIndex: number;
+  /** The timeframe whose bar produced the event, and that bar's open time. */
+  timeframe: Timeframe;
+  sourceBar: string;
+  detail: string;
+}
+
+export interface WorkflowProvenance {
+  executionTimeframe: Timeframe;
+  setupTimeframe: Timeframe;
+  confluenceTimeframes: Timeframe[];
+  entryTimeframe: Timeframe;
+  direction: "long" | "short";
+  confirmation: string;
+  confluence: string;
+  invalidation: string;
+  expiry: string;
+  alignment: string;
+  stages: { stage: string; label: string; rules: string[] }[];
+  summary: {
+    setupsDetected: number;
+    setupsConfirmed: number;
+    setupsNotConfirmed: number;
+    setupsIgnoredWhileActive: number;
+    invalidated: number;
+    expired: number;
+    entriesTriggered: number;
+    entriesFilled: number;
+    entriesDeclined: number;
+    triggersIgnoredWhileUnavailable: number;
+  };
+  events: WorkflowEvent[];
+  /** True when the event list was capped; the summary still counts everything. */
+  eventsTruncated: boolean;
+}
+
 export interface BacktestDiagnostics {
   barsTested: number;
   firstBar: string;
@@ -433,6 +551,8 @@ export interface BacktestDiagnostics {
   signalsSkippedForCost: number;
   /** Higher timeframes the run read, and exactly how (absent when none). */
   timeframes?: TimeframeProvenance[];
+  /** The staged setup -> confluence -> entry lifecycle and its event trace (absent when unused). */
+  workflow?: WorkflowProvenance;
   /** Which price feed served the bars, e.g. "Yahoo EUR/USD". */
   sourceLabel?: string;
   /** Set when the provider could not reach as far back as the trader asked. */
