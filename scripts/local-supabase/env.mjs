@@ -85,6 +85,7 @@ export const TEST_USERS = Object.freeze({
     name: "Trader Alpha",
     strategyId: "aaaaaaaa-5555-4000-8000-00000000000a",
     strategyName: "Alpha EURUSD breakout",
+    entryLevel: "1.125",
   }),
   b: Object.freeze({
     id: "bbbbbbbb-0000-4000-8000-00000000000b",
@@ -93,5 +94,6 @@ export const TEST_USERS = Object.freeze({
     name: "Trader Bravo",
     strategyId: "bbbbbbbb-5555-4000-8000-00000000000b",
     strategyName: "Bravo BTC mean reversion",
+    entryLevel: "100",
   }),
 });

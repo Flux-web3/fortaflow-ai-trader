@@ -75,9 +75,31 @@ async function seedUser(u) {
       id: u.strategyId,
       user_id: u.id,
       name: u.strategyName,
-      market: "forex",
+      description: "Local seed strategy (synthetic test fixture).",
+      market: "Forex",
+      instruments: ["EUR/USD"],
       timeframe: "H1",
       status: "draft",
+      entry_conditions: [
+        {
+          id: "c1",
+          category: "price",
+          subject: "Price",
+          operator: "crosses_above",
+          value: u.entryLevel,
+          join: "IF",
+        },
+      ],
+      exit_conditions: [],
+      actions: [{ id: "a1", kind: "entry", label: "Enter long", detail: "Buy the next bar open" }],
+      risk: {
+        riskPerTradePct: 1,
+        maxConcurrentPositions: 1,
+        maxDailyLossPct: 0,
+        stopLoss: "2 x ATR(14)",
+        takeProfit: "2R",
+        positionSizing: "Fixed fractional risk",
+      },
     }),
   });
   if (strat.status !== 201 && strat.status !== 200)

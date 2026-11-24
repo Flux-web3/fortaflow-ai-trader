@@ -53,8 +53,7 @@ Status: **Draft PR, personal and device-local only.** It is not merged and not d
 - Explicit timestamp units.
 - Rows are validated in 5,000-row chunks, with progress reporting and `AbortSignal` cancellation. A cancelled import saves nothing.
 - An identical file for the same instrument and interval is refused rather than duplicated.
-- **Limits kept:** 50 MB and 250,000 rows. There is no performance evidence to justify raising them.
-- The file is still read into memory whole; true streaming parsing is **not** implemented.
+- **Superseded (research-workspace milestone):** imports now stream into the research store with measured, configurable limits (200 MB / 2,000,000 rows for CSV; JSON stays at 50 MiB, parsed whole). See [research-store.md](research-store.md). The in-memory importer keeps its 50 MiB / 250,000-row limits.
 
 ## Provider adapters
 

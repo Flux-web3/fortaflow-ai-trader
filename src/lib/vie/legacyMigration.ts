@@ -243,7 +243,8 @@ export async function migrateLegacyStore(opts: {
 }): Promise<MigrationReport> {
   const now = opts.now ?? (() => new Date());
   const store = opts.store;
-  await store.recoverInterrupted(0);
+  // Normal staleness window: an import still running in another tab must not be killed.
+  await store.recoverInterrupted();
   const raws = await readLegacyRecords(opts.legacyFactory, opts.legacyName ?? LEGACY_DB_NAME);
   const report: MigrationReport = {
     status: "no_legacy_data",
@@ -269,10 +270,9 @@ export async function migrateLegacyStore(opts: {
     const r = raw as LocalSeriesRecord;
     const existing = await store.getDataset(r.id, r.ownerUserId);
     if (existing) {
-      const mismatch = existing.migratedFrom ? await verifyMigrated(store, r) : null;
-      if (mismatch)
-        report.quarantined.push({ legacyId: r.id, reason: `already present but ${mismatch}` });
-      else report.alreadyPresent.push(r.id);
+      // Verified bar by bar when it was migrated (and again before any legacy copy is
+      // removed); not re-read on every page load.
+      report.alreadyPresent.push(r.id);
       continue;
     }
     if (r.fileSha256) {

@@ -1,0 +1,100 @@
+{
+  "browser": "Chromium 157.0.8103.78 (headless, Playwright)",
+  "machine": "linux x64, node v22.23.5",
+  "note": "storedMB from navigator.storage.estimate(); Chromium updates it lazily and compresses values, so it can under-report.",
+  "ranAt": "2026-11-24T08:20:24.390Z",
+  "results": [
+    {
+      "rows": 10000,
+      "fileMB": 0.7,
+      "stageMs": 303,
+      "commitMs": 5,
+      "rowsPerSec": 33036,
+      "fullReadMs": 65,
+      "readRows": 10000,
+      "backtest": {
+        "ms": 192,
+        "bars": 10000,
+        "trades": 0
+      },
+      "storedMB": 0.5,
+      "peakHeapMB": 48
+    },
+    {
+      "rows": 100000,
+      "fileMB": 6.6,
+      "stageMs": 1890,
+      "commitMs": 3,
+      "rowsPerSec": 52910,
+      "fullReadMs": 449,
+      "readRows": 100000,
+      "backtest": {
+        "ms": 964,
+        "bars": 100000,
+        "trades": 0
+      },
+      "storedMB": 4.5,
+      "peakHeapMB": 204
+    },
+    {
+      "rows": 250000,
+      "fileMB": 16.5,
+      "stageMs": 4810,
+      "commitMs": 7,
+      "rowsPerSec": 51980,
+      "fullReadMs": 1226,
+      "readRows": 250000,
+      "backtest": {
+        "ms": 2321,
+        "bars": 250000,
+        "trades": 0
+      },
+      "storedMB": 17.7,
+      "peakHeapMB": 231
+    },
+    {
+      "rows": 500000,
+      "fileMB": 33.4,
+      "stageMs": 8297,
+      "commitMs": 3,
+      "rowsPerSec": 60264,
+      "fullReadMs": 2126,
+      "readRows": 500000,
+      "backtest": {
+        "ms": 4708,
+        "bars": 500000,
+        "trades": 0
+      },
+      "storedMB": 37.1,
+      "peakHeapMB": 266
+    },
+    {
+      "rows": 1000000,
+      "fileMB": 63.2,
+      "stageMs": 15608,
+      "commitMs": 4,
+      "rowsPerSec": 64070,
+      "fullReadMs": 3899,
+      "readRows": 1000000,
+      "backtest": {
+        "ms": 9067,
+        "bars": 1000000,
+        "trades": 0
+      },
+      "storedMB": 68.5,
+      "peakHeapMB": 379
+    },
+    {
+      "rows": 2000000,
+      "fileMB": 118.5,
+      "stageMs": 30265,
+      "commitMs": 4,
+      "rowsPerSec": 66084,
+      "fullReadMs": 8891,
+      "readRows": 2000000,
+      "backtest": null,
+      "storedMB": 121.7,
+      "peakHeapMB": 269
+    }
+  ]
+}

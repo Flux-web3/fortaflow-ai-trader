@@ -1,11 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   Database,
   FileUp,
+  HardDrive,
   PlayCircle,
   ShieldCheck,
   Trash2,
@@ -28,23 +29,21 @@ import { count, dateTime, percent, ratio } from "@/lib/format";
 import { strategyService } from "@/lib/services";
 import { requireUserId } from "@/lib/supabase/client";
 import { EntitlementDenied } from "@/lib/vie/entitlements";
-import type { LocalImportResult, TimestampFormat } from "@/lib/vie/localImport";
+import type { TimestampFormat } from "@/lib/vie/localImport";
 import type { PriceSide, VolumeSemantics } from "@/lib/vie/events";
 import { defineFxInstrument, fxPairSpec } from "@/lib/vie/fx";
 import {
-  deleteSavedLocalSeries,
-  listSavedLocalSeries,
-  persistImportedSeries,
-  previewUserSuppliedFile,
+  deleteSavedDataset,
+  initialiseWorkspace,
+  listSavedDatasets,
+  listSavedRuns,
+  removeOldCopies,
+  runSavedDatasetBacktest,
+  stageUserFile,
 } from "@/lib/vie/localDataService";
-import { IndexedDbLocalSeriesStore, type LocalSeriesRecord } from "@/lib/vie/localStore";
-import {
-  listPersonalRuns,
-  recordPersonalRun,
-  runPersonalDatasetBacktest,
-  summarise,
-  type PersonalRunSummary,
-} from "@/lib/vie/personalBacktest";
+import type { DatasetRecord } from "@/lib/vie/researchStore";
+import type { ImportProgress, ImportSummary, StagedImport } from "@/lib/vie/streamingImport";
+import type { PersonalRunSummary } from "@/lib/vie/personalBacktest";
 import type { UserRightsBasis } from "@/lib/vie/userSupplied";
 import { declaredInstrument, INTERVAL_OPTIONS, intervalLabel } from "@/lib/vie/userInstrument";
 
@@ -79,12 +78,18 @@ function explain(error: unknown): string {
 
 function PersonalData() {
   const queryClient = useQueryClient();
-  const datasets = useQuery({
-    queryKey: ["personal-data", "datasets"],
-    queryFn: listSavedLocalSeries,
+  const workspace = useQuery({
+    queryKey: ["personal-data", "workspace"],
+    queryFn: initialiseWorkspace,
     retry: false,
   });
-  const [selected, setSelected] = useState<LocalSeriesRecord | null>(null);
+  const datasets = useQuery({
+    queryKey: ["personal-data", "datasets"],
+    queryFn: listSavedDatasets,
+    enabled: workspace.isSuccess || workspace.isError,
+    retry: false,
+  });
+  const [selected, setSelected] = useState<DatasetRecord | null>(null);
 
   return (
     <AppShell title="Personal data">
@@ -107,7 +112,7 @@ function PersonalData() {
 
         <ImportPanel
           onSaved={async () => {
-            await queryClient.invalidateQueries({ queryKey: ["personal-data", "datasets"] });
+            await queryClient.invalidateQueries({ queryKey: ["personal-data"] });
           }}
         />
 
@@ -135,8 +140,9 @@ function PersonalData() {
                       {d.instrumentId} · {intervalLabel(d.intervalMs)}
                     </p>
                     <p className="text-[12px] text-on-surface-variant">
-                      {d.sourceName} · {count(d.quality.accepted)} bars · {d.quality.rejected}{" "}
-                      rejected · {d.quality.genuineGaps ?? d.quality.gaps} genuine gaps
+                      {d.sourceName} · {count(d.quality.accepted)} usable of {count(d.barCount)}{" "}
+                      bars · {d.quality.rejected} rejected ·{" "}
+                      {d.quality.genuineGaps ?? d.quality.gaps} genuine gaps
                       {d.quality.expectedClosureGaps
                         ? ` · ${count(d.quality.expectedClosureGaps)} closure bars`
                         : ""}
@@ -154,11 +160,9 @@ function PersonalData() {
                       aria-label={`Delete ${d.instrumentId} dataset`}
                       onClick={async () => {
                         try {
-                          await deleteSavedLocalSeries(d.id);
+                          await deleteSavedDataset(d.id);
                           if (selected?.id === d.id) setSelected(null);
-                          await queryClient.invalidateQueries({
-                            queryKey: ["personal-data", "datasets"],
-                          });
+                          await queryClient.invalidateQueries({ queryKey: ["personal-data"] });
                           toast.success("Dataset deleted from this device");
                         } catch (error) {
                           toast.error(explain(error));
@@ -174,8 +178,9 @@ function PersonalData() {
           )}
         </Panel>
 
-        {selected && <BacktestPanel dataset={selected} />}
+        {selected && <BacktestPanel key={selected.id} dataset={selected} />}
         <RunHistory />
+        <StoragePanel status={workspace.data ?? null} error={workspace.error} />
       </div>
     </AppShell>
   );
@@ -187,7 +192,7 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
   const [market, setMarket] = useState<"crypto" | "fx">("crypto");
   const [pair, setPair] = useState("EURUSD");
   const [priceSide, setPriceSide] = useState<PriceSide>("bid");
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
   const abort = useRef<AbortController | null>(null);
   const [venue, setVenue] = useState<"binance" | "bybit" | "okx">("binance");
   const [productType, setProductType] = useState<"spot" | "linear_perpetual">("spot");
@@ -204,13 +209,23 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<LocalImportResult | null>(null);
+  const [preview, setPreview] = useState<ImportSummary | null>(null);
+  const staged = useRef<StagedImport | null>(null);
+
+  // A staged import that is never saved is discarded (and recovered if the page closes).
+  useEffect(() => () => void staged.current?.discard().catch(() => undefined), []);
+  async function discardStaged() {
+    const s = staged.current;
+    staged.current = null;
+    setPreview(null);
+    if (s) await s.discard().catch(() => undefined);
+  }
 
   const needsReference = basis === "licensed" || basis === "other_permission";
 
   async function validate() {
     setError(null);
-    setPreview(null);
+    await discardStaged();
     if (!file) return setError("Choose a file first.");
     if (!sourceName.trim()) return setError("Name where this data comes from.");
     if (needsReference && !permissionReference.trim()) {
@@ -226,25 +241,28 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
         market === "fx"
           ? defineFxInstrument(pair.trim().toUpperCase())
           : declaredInstrument({ venue, productType, symbol, baseAsset, quoteAsset });
-      const result = await previewUserSuppliedFile(file, {
-        format,
-        instrument,
-        intervalMs,
-        priceSide: market === "fx" ? priceSide : "trade",
-        signal: abort.current.signal,
-        onProgress: (done, total) => setProgress({ done, total }),
-        ...(format === "ohlcv_csv_v1" ? { timestampFormat, volumeSemantics } : {}),
-        attestation: {
-          id: globalThis.crypto.randomUUID(),
-          sourceName: sourceName.trim(),
-          basis,
-          ...(needsReference ? { permissionReference: permissionReference.trim() } : {}),
-          acknowledgedAt: new Date().toISOString(),
-          statementVersion: "local-personal-data-v1",
-          acknowledged: true,
+      const result = await stageUserFile(
+        file,
+        {
+          format,
+          instrument,
+          intervalMs,
+          priceSide: market === "fx" ? priceSide : "trade",
+          ...(format === "ohlcv_csv_v1" ? { timestampFormat, volumeSemantics } : {}),
+          attestation: {
+            id: globalThis.crypto.randomUUID(),
+            sourceName: sourceName.trim(),
+            basis,
+            ...(needsReference ? { permissionReference: permissionReference.trim() } : {}),
+            acknowledgedAt: new Date().toISOString(),
+            statementVersion: "local-personal-data-v1",
+            acknowledged: true,
+          },
         },
-      });
-      setPreview(result);
+        { signal: abort.current.signal, onProgress: setProgress },
+      );
+      staged.current = result;
+      setPreview(result.summary);
     } catch (e) {
       setError(explain(e));
     } finally {
@@ -254,10 +272,12 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
   }
 
   async function save() {
-    if (!preview) return;
+    const s = staged.current;
+    if (!s) return;
     setBusy(true);
     try {
-      await persistImportedSeries(preview);
+      await s.commit();
+      staged.current = null;
       toast.success("Dataset saved on this device");
       setPreview(null);
       setFile(null);
@@ -282,7 +302,7 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
         className="hidden"
         onChange={(event) => {
           setFile(event.target.files?.[0] ?? null);
-          setPreview(null);
+          void discardStaged();
           event.target.value = "";
         }}
       />
@@ -463,14 +483,18 @@ function ImportPanel({ onSaved }: { onSaved: () => Promise<void> }) {
               Cancel
             </Button>
           )}
-          {busy && progress && progress.total > 0 && (
+          {busy && progress && (
             <span role="status" className="ml-3 text-[13px] text-on-surface-variant">
-              {count(progress.done)} / {count(progress.total)} rows checked
+              {PHASE_LABEL[progress.phase]} · {Math.floor(progress.percent)}% ·{" "}
+              {count(progress.rows)} rows checked
+              {progress.rejected ? ` · ${count(progress.rejected)} rejected` : ""}
             </span>
           )}
         </div>
 
-        {preview && <ImportReport result={preview} busy={busy} onSave={save} />}
+        {preview && (
+          <ImportReport result={preview} busy={busy} onSave={save} onDiscard={discardStaged} />
+        )}
       </div>
     </Panel>
   );
@@ -480,21 +504,25 @@ function ImportReport({
   result,
   busy,
   onSave,
+  onDiscard,
 }: {
-  result: LocalImportResult;
+  result: ImportSummary;
   busy: boolean;
   onSave: () => void;
+  onDiscard: () => void;
 }) {
   const stats: [string, string][] = [
-    ["Accepted bars", count(result.bridge.candles.length)],
-    ["Rejected rows", count(result.rejected.length)],
-    ["Duplicates", count(result.quality.duplicates)],
-    ["Out of order", count(result.quality.outOfOrder)],
-    ["Genuine gaps", count(result.gapClassification.genuine.length)],
-    ["Market closures (expected)", count(result.gapClassification.expectedClosure.length)],
+    ["Rows read", count(result.rows)],
+    ["Usable bars", count(result.accepted)],
+    ["Rejected rows", count(result.rejectedCount)],
+    ["Duplicates", count(result.duplicates)],
+    ["Out of order", count(result.outOfOrder)],
+    ["Genuine gaps", count(result.genuineGaps) + (result.gapsCapped ? "+" : "")],
+    ["Market closures (expected)", count(result.expectedClosureGaps)],
     ["Prices", result.priceSide],
-    ["Unfinished bars", count(result.bridge.excluded.notFinal)],
+    ["Unfinished bars", count(result.notFinal)],
   ];
+  const reasons = Object.entries(result.reasonCounts).sort((a, b) => b[1] - a[1]);
   return (
     <div className="flex flex-col gap-4 rounded-lg border border-outline-variant p-4">
       <p className="flex items-center gap-2 font-medium text-on-surface">
@@ -504,6 +532,10 @@ function ImportReport({
           <AlertTriangle className="h-4 w-4 text-destructive" />
         )}
         Validation report — {result.fileName}
+      </p>
+      <p className="text-[12px] text-on-surface-variant">
+        Checked and held in a temporary area on this device. It is not a dataset until you save it;
+        discarding (or leaving the page) deletes it.
       </p>
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {stats.map(([k, v]) => (
@@ -516,23 +548,36 @@ function ImportReport({
       <p className="break-all text-[12px] text-on-surface-variant">
         SHA-256 {result.fileSha256} (a fingerprint of this exact file, not proof of its source)
       </p>
-      {!result.bridge.volumeIsTraded && (
+      {!result.volumeIsTraded && (
         <p className="text-[13px] text-on-surface-variant">
           Volume is not traded volume, so volume-based strategy rules will not see it.
         </p>
       )}
-      {result.rejected.length > 0 && (
+      {result.rejectedCount > 0 && (
         <div>
           <p className="mb-1 text-[13px] font-medium text-on-surface">
-            Rows to fix (first {Math.min(20, result.rejected.length)})
+            Rows to fix (showing {Math.min(20, result.rejectedSample.length)} of{" "}
+            {count(result.rejectedCount)})
           </p>
           <ul className="text-[12px] text-on-surface-variant">
-            {result.rejected.slice(0, 20).map((r) => (
+            {result.rejectedSample.slice(0, 20).map((r) => (
               <li key={r.line}>
                 Line {r.line}: {r.reason}
               </li>
             ))}
           </ul>
+          {reasons.length > 1 && (
+            <ul
+              className="mt-2 text-[12px] text-on-surface-variant"
+              aria-label="Rejections by reason"
+            >
+              {reasons.slice(0, 8).map(([reason, n]) => (
+                <li key={reason}>
+                  {count(n)} × {reason}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       {!result.canBacktest && (
@@ -540,16 +585,28 @@ function ImportReport({
           This file cannot be backtested as it stands. Fix the rows above and import it again.
         </p>
       )}
-      <div>
+      <div className="flex gap-2">
         <Button onClick={onSave} disabled={busy || !result.storageAllowed}>
           <Database className="mr-1 h-4 w-4" /> Save to this device
+        </Button>
+        <Button variant="ghost" onClick={onDiscard} disabled={busy}>
+          Discard
         </Button>
       </div>
     </div>
   );
 }
 
-function BacktestPanel({ dataset }: { dataset: LocalSeriesRecord }) {
+function toUtcMs(date: string, endOfDay: boolean): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
+  const t = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(t) ? t + (endOfDay ? 86_400_000 - 1 : 0) : undefined;
+}
+
+function BacktestPanel({ dataset }: { dataset: DatasetRecord }) {
+  const queryClient = useQueryClient();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const strategies = useQuery({
     queryKey: ["strategies", "list"],
     queryFn: () => strategyService.list(),
@@ -567,18 +624,24 @@ function BacktestPanel({ dataset }: { dataset: LocalSeriesRecord }) {
     if (!strategy) return setError("Choose a strategy.");
     setRunning(true);
     try {
-      const ownerUserId = await requireUserId();
-      const outcome = await runPersonalDatasetBacktest({
+      const fromMs = toUtcMs(from, false);
+      const toMs = toUtcMs(to, true);
+      const summary = await runSavedDatasetBacktest({
         datasetId: dataset.id,
-        ownerUserId,
-        store: new IndexedDbLocalSeriesStore(),
         strategy,
         initialCapital: Number(capital),
         riskPerTradePct: Number(risk),
+        ...(fromMs !== undefined || toMs !== undefined
+          ? {
+              range: {
+                ...(fromMs !== undefined ? { fromMs } : {}),
+                ...(toMs !== undefined ? { toMs } : {}),
+              },
+            }
+          : {}),
       });
-      const summary = summarise(outcome);
-      recordPersonalRun(window.localStorage, summary);
       setRun(summary);
+      await queryClient.invalidateQueries({ queryKey: ["personal-data", "runs"] });
       toast.success("Personal backtest complete");
     } catch (e) {
       setError(explain(e));
@@ -616,7 +679,16 @@ function BacktestPanel({ dataset }: { dataset: LocalSeriesRecord }) {
           onChange={setRisk}
           inputMode="decimal"
         />
+        <Field id="from" label="From (UTC date, optional)" value={from} onChange={setFrom} />
+        <Field id="to" label="To (UTC date, optional)" value={to} onChange={setTo} />
       </div>
+      <p className="mt-2 text-[12px] text-on-surface-variant">
+        {count(dataset.barCount)} bars stored
+        {dataset.firstOpenMs !== null && dataset.lastOpenMs !== null
+          ? ` · ${new Date(dataset.firstOpenMs).toISOString().slice(0, 10)} → ${new Date(dataset.lastOpenMs).toISOString().slice(0, 10)}`
+          : ""}
+        . Bars are read in batches for the chosen range only.
+      </p>
       {error && (
         <p role="alert" className="mt-3 flex items-center gap-2 text-[13px] text-destructive">
           <AlertTriangle className="h-4 w-4" /> {error}
@@ -673,6 +745,13 @@ function RunResult({ run }: { run: PersonalRunSummary }) {
             Period {p.periodStart} → {p.periodEnd}
           </li>
           <li>Input digest {p.inputDigest}</li>
+          {p.range && (
+            <li>
+              Range {p.range.fromMs !== null ? new Date(p.range.fromMs).toISOString() : "start"} →{" "}
+              {p.range.toMs !== null ? new Date(p.range.toMs).toISOString() : "end"} of{" "}
+              {count(p.datasetBars ?? 0)} stored bars
+            </li>
+          )}
           {p.executionAssumptions && (
             <li>
               Execution: {p.market} · {p.priceSide} prices · {p.executionAssumptions.assetClass}
@@ -697,7 +776,7 @@ function RunResult({ run }: { run: PersonalRunSummary }) {
 function RunHistory() {
   const history = useQuery({
     queryKey: ["personal-data", "runs"],
-    queryFn: async () => listPersonalRuns(window.localStorage, await requireUserId()),
+    queryFn: () => listSavedRuns(20),
     retry: false,
   });
   if (!history.data?.length) return null;
@@ -720,6 +799,113 @@ function RunHistory() {
           </li>
         ))}
       </ul>
+    </Panel>
+  );
+}
+
+const PHASE_LABEL: Record<ImportProgress["phase"], string> = {
+  preflight: "Checking",
+  reading: "Reading and validating",
+  staged: "Ready to review",
+  committing: "Saving",
+  complete: "Saved",
+};
+
+function mb(bytes: number | null): string {
+  return bytes === null ? "unknown" : `${(bytes / 1e6).toFixed(1)} MB`;
+}
+
+function StoragePanel({
+  status,
+  error,
+}: {
+  status: Awaited<ReturnType<typeof initialiseWorkspace>> | null;
+  error: unknown;
+}) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  if (error) {
+    return (
+      <Panel>
+        <p role="alert" className="text-[13px] text-destructive">
+          {explain(error)}
+        </p>
+      </Panel>
+    );
+  }
+  if (!status) return null;
+  const m = status.migration;
+  return (
+    <Panel>
+      <PanelHeader
+        title="Storage on this device"
+        subtitle="Browser storage for this site, shared by every account that signs in here"
+      />
+      <div className="flex flex-col gap-2 text-[13px] text-on-surface-variant" id="storage-status">
+        <p className="flex items-center gap-2">
+          <HardDrive className="h-4 w-4" /> Used {mb(status.usage)} of {mb(status.quota)} available
+          to this site ·{" "}
+          {status.persisted
+            ? "persistent storage granted (the browser may still clear it if you ask it to)"
+            : "not persistent: the browser may clear it under storage pressure"}
+        </p>
+        <p>
+          Not encrypted and not a security boundary: anyone using this browser profile can read it
+          with developer tools. Keep your original files.
+        </p>
+        {status.recoveredImports > 0 && (
+          <p>
+            Cleaned up {status.recoveredImports} unfinished import
+            {status.recoveredImports === 1 ? "" : "s"} from an earlier visit; nothing from them was
+            saved.
+          </p>
+        )}
+        {m && m.status !== "no_legacy_data" && (
+          <div id="migration-status">
+            <p>
+              Earlier saved data: {m.migrated.length} migrated, {m.alreadyPresent.length} already
+              present, {m.runsMigrated} runs moved
+              {m.quarantined.length
+                ? `, ${m.quarantined.length} could not be migrated and were left untouched`
+                : ""}
+              .
+            </p>
+            {m.quarantined.length > 0 && (
+              <ul className="text-[12px]">
+                {m.quarantined.slice(0, 10).map((q) => (
+                  <li key={q.legacyId}>
+                    {q.legacyId}: {q.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {m.migrated.length + m.alreadyPresent.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const out = await removeOldCopies();
+                    toast.success(
+                      `Removed ${out.removed.length} verified old cop${out.removed.length === 1 ? "y" : "ies"}`,
+                    );
+                    await queryClient.invalidateQueries({ queryKey: ["personal-data"] });
+                  } catch (e) {
+                    toast.error(explain(e));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Remove verified old copies
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
     </Panel>
   );
 }

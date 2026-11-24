@@ -80,7 +80,7 @@ export const DEFAULT_STREAM_LIMITS: Readonly<StreamLimits> = Object.freeze({
   sliceBytes: 1024 * 1024,
   rejectedSample: 100,
   maxReasons: 50,
-  expansionFactor: 4,
+  expansionFactor: 3,
   safetyMarginBytes: 16 * 1024 * 1024,
 });
 
