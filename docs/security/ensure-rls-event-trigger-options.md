@@ -1,12 +1,27 @@
 # `ensure_rls` event trigger: options
 
-**Status: PENDING OWNER DECISION.** Recommendation: option 2 (fail closed).
-Nothing in `supabase/migrations/` creates, alters or drops the trigger or its
-function until the owner picks an option. Migration 0018 only revokes EXECUTE
-on `public.rls_auto_enable()` where the function already exists (FFB-089).
+**Status: DECIDED — option 2 (fail closed), explicitly selected by the owner on
+19 Nov 2026** after reviewing the implemented and locally tested
+`supabase/migrations/0020_ensure_rls_fail_closed.sql` (branch
+`ccr-3406d4c6-7ca5we-ensure-rls`). The selection authorises a draft PR and applying 0020
+to **staging** only. Production promotion needs a separate, explicit approval.
 
-Draft SQL for option 2: [`supabase/proposals/ensure_rls_event_trigger.sql`](../../supabase/proposals/ensure_rls_event_trigger.sql).
-`supabase/proposals/` is not applied by `supabase db push`.
+| File                                                                                                                   | Role                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [`supabase/migrations/0020_ensure_rls_fail_closed.sql`](../../supabase/migrations/0020_ensure_rls_fail_closed.sql)     | The migration                                                                |
+| [`supabase/checks/0020_ensure_rls_fail_closed_check.sql`](../../supabase/checks/0020_ensure_rls_fail_closed_check.sql) | Read-only check, before and after                                            |
+| [`supabase/rollback/0020_rollback.sql`](../../supabase/rollback/0020_rollback.sql)                                     | §1 back to production's option-1 body; §2 (commented) back to no trigger     |
+| [`tests/sql/ensure_rls.sql`](../../tests/sql/ensure_rls.sql)                                                           | Behaviour, simulated failure, re-apply, production-shaped database, rollback |
+
+`supabase/proposals/ensure_rls_event_trigger.sql`, the option 2 draft, is now a
+pointer to 0020 (kept because 0018's header names that path). Migration 0018
+still only revokes EXECUTE on `public.rls_auto_enable()` where the function
+exists (FFB-089); 0020 makes the same revokes itself.
+
+The rest of this document is the record the decision was made on. It was
+written on 18 Nov 2026 (the option analysis), and the selection followed on
+19 Nov 2026; corrections are marked. [What 0020 changes](#what-0020-changes)
+at the end replaces the former "until the owner decides" section.
 
 ## What exists today (read-only catalogue queries, 2026-11-18)
 
@@ -48,6 +63,12 @@ readable through the Data API, because the platform's default privileges give
   connect as `postgres`, so either can apply it. A role without that right fails
   with `permission denied to create event trigger`; the proposal checks first
   and refuses with a clear message before changing anything.
+  _Correction (18 Nov 2026, verified on staging and rolled back before 0020 was
+  written): the hosted `postgres` role is not a superuser, yet it can create an
+  event trigger; the trigger is owned by `postgres` and fires for `postgres`'s
+  own `CREATE TABLE`. 0020 does not pre-check this right with a heuristic: a
+  role without it fails at `CREATE EVENT TRIGGER` with Postgres's own error,
+  and the migration's transaction rolls back._
 - **Inside `supabase db push`.** Each migration file is one transaction.
   `CREATE EVENT TRIGGER` and `CREATE FUNCTION` are transactional, so a failure
   anywhere in the file rolls all of it back and records no version in
@@ -60,7 +81,13 @@ readable through the Data API, because the platform's default privileges give
 - **Who it does not fire for.** supautils skips event triggers owned by a
   non-superuser while a superuser (e.g. `supabase_admin`) runs the DDL, so
   platform-created tables are not covered under any option. Temporary tables
-  and tables outside `public` are deliberately ignored.
+  and tables outside `public` are deliberately ignored. _As documented by
+  supautils, the skip also applies to its reserved roles
+  (`supautils.reserved_roles`; 0020's check prints the list). 0020 does not
+  work around it: the only way round is a superuser-owned trigger, which would
+  run the fail-closed body inside platform DDL on tables `postgres` cannot
+  alter, and break it. 0020 refuses an existing `ensure_rls` owned by anyone
+  but the role applying it._
 - **Privilege boundary.** The function is SECURITY DEFINER as `postgres` and
   runs `ALTER TABLE <new table> ENABLE ROW LEVEL SECURITY` and nothing else. Its
   only input is `pg_event_trigger_ddl_commands()`; the table name comes from
@@ -69,7 +96,12 @@ readable through the Data API, because the platform's default privileges give
   on, never off. `search_path=pg_catalog` is sufficient: the body calls only
   pg_catalog functions and declares only `record`, which PL/pgSQL resolves to
   `pg_catalog.record` even when the session has created a `pg_temp.record`
-  (tried).
+  (tried). _Refinement in 0020: with `pg_catalog` alone on the path, the
+  session's `pg_temp` is still searched first for relation and type names, so
+  0020's body schema-qualifies every reference (`pg_catalog.pg_class`,
+  `pg_catalog.regclass`, `pg_catalog.format`, ...) and names the table by its
+  oid (`objid::pg_catalog.regclass`), which prints schema-qualified and
+  quoted._
 
 ## The options
 
@@ -96,12 +128,20 @@ exists public.rls_auto_enable();` returns staging to today. On production
 - **Convergence.** Production unchanged; staging gains an identical trigger
   and function. Both end identical.
 
-### Option 2 — keep the protection, FAIL CLOSED (recommended, PENDING OWNER DECISION)
+### Option 2 — keep the protection, FAIL CLOSED (SELECTED by the owner, 19 Nov 2026; migration 0020)
 
 Same trigger, same tags, same SECURITY DEFINER and `search_path`, but no
 exception handler: if RLS cannot be enabled on a new table in `public`, the
-`CREATE TABLE` (and the whole transaction it is in) fails. Draft:
-`supabase/proposals/ensure_rls_event_trigger.sql`.
+`CREATE TABLE` (and the whole transaction it is in) fails. Implemented in
+`supabase/migrations/0020_ensure_rls_fail_closed.sql` (the draft that was in
+`supabase/proposals/` is superseded). 0020 goes beyond the draft in four ways:
+after the ALTER it reads `pg_class.relrowsecurity` for the table's oid and
+raises if RLS is not on; it names the table by oid rather than by
+`object_identity`; it keeps an existing `ensure_rls` exactly as it is,
+enabled state included, and refuses (rather than re-enables) one that is
+disabled, wired to other tags or another function, or owned by another role;
+and its body's md5 is `d6b07cc13b5928474108e2104dd39788` (the draft's
+`0386e89988f6299274d76b4c32612bfe` below is history).
 
 - **Operational impact.** Nothing changes for any table created by `postgres`
   — every migration, the SQL Editor, the dashboard — because `postgres` owns
@@ -120,12 +160,17 @@ exception handler: if RLS cannot be enabled on a new table in `public`, the
 - **Privilege boundary.** As above, minus the blanket `WHEN OTHERS`.
 - **Rollback.** To option 1: re-run option 1's `CREATE OR REPLACE` (one
   statement, trigger untouched). To staging's current state: drop trigger and
-  function as in option 1.
-- **Convergence.** Production: function body replaced in place, existing
-  trigger reused (not recreated). Staging: function and trigger created. Both
-  end byte-identical (body md5 `0386e89988f6299274d76b4c32612bfe`, one trigger,
-  enabled, EXECUTE only for `postgres` and `service_role`), verified locally
-  from both starting shapes. All SQL suites pass afterwards.
+  function as in option 1. Both are in `supabase/rollback/0020_rollback.sql`
+  (§1 live, §2 commented out).
+- **Convergence.** Migration 0020: Production's existing function is
+  replaced in place and its trigger is reused; Staging's function and trigger
+  are created. Both end byte-identical (body md5
+  `d6b07cc13b5928474108e2104dd39788`, one enabled trigger, EXECUTE only for
+  `postgres` and `service_role`). This exact 0020 convergence is asserted by
+  `tests/sql/ensure_rls.sql` on staging-shaped and production-shaped databases
+  (local PostgreSQL 17 + Supabase shims). The earlier proposal draft's body
+  md5 `0386e89988f6299274d76b4c32612bfe` is historical only; it is not the
+  function body installed by migration 0020.
 
 **Why this one.** The trigger exists to catch the mistake where a table is
 exposed. Option 1 detects that mistake and then lets it through; option 2 turns
@@ -169,11 +214,24 @@ public.rls_auto_enable();`. Staging: nothing. Both end with no trigger.
 The static test is worth adding under any option; it is not the decision this
 document asks for.
 
-## What happens until the owner decides
+## What 0020 changes
 
-- Production keeps its log-and-continue trigger. From 0018 on, `anon` and
-  `authenticated` can no longer EXECUTE its function (advisor lints 0028/0029
-  clear for it); the trigger fires exactly as before.
-- Staging still has no trigger; the environments still differ here.
-- `supabase/checks/0018_advisor_hardening_check.sql` query 3 lists every event
-  trigger and every `public` table without RLS, on either project, read-only.
+- **Production** (when 0020 is applied): the existing `ensure_rls` is kept —
+  same oid, still enabled `O`, owner `postgres` — and `public.rls_auto_enable()`
+  gets the fail-closed body in place (same oid, owner and ACL). EXECUTE is
+  revoked from PUBLIC, `anon` and `authenticated` (a no-op where 0018 already
+  did it).
+- **Staging, and any database built from this repo**: 0020 creates the
+  function and the trigger. The two environments stop differing here.
+- **Every later `create table` in `public`** run by `postgres` (migrations, the
+  SQL Editor) gets RLS from the trigger as well as from its own `enable row
+level security`; if the trigger cannot enable it, the statement and its
+  migration fail and roll back. Tables created by a superuser or a supautils
+  reserved role are still not covered (see above).
+- **0020 refuses, changing nothing,** if an `ensure_rls` exists that calls
+  another function, is disabled or replica-only, has other tags, or is owned by
+  a role other than the one applying 0020, or if another event trigger calls
+  `rls_auto_enable()`. Each is a decision for a person.
+- `supabase/checks/0020_ensure_rls_fail_closed_check.sql` reads all of this
+  back, read-only, on either project, before or after; 0018's check, query 3,
+  still lists every `public` table without RLS.

@@ -250,15 +250,32 @@ declare
   saved public.strategies;
   n bigint;
   refused boolean;
+  want text;
 begin
   -- Authorised: her own strategy.
-  saved := public.save_strategy_version(
-    'a0000000-0000-4000-8000-000000000001'::uuid, '{"name":"Alice renamed"}'::jsonb, 'priv test');
-  if saved.version <> 'v1.1' or saved.name <> 'Alice renamed' then
-    raise exception 'PRIV FAIL (alice): own save returned version % name %', saved.version, saved.name;
+  -- 0023 replaced the save with a form that names the edited-from version and a request
+  -- id; the 0009 form now refuses. Either way the privilege contract is the same.
+  if to_regprocedure('public.create_strategy(jsonb,text,jsonb,uuid)') is not null then
+    saved := jsonb_populate_record(null::public.strategies, public.save_strategy_version(
+      'a0000000-0000-4000-8000-000000000001'::uuid, '{"name":"Alice renamed"}'::jsonb, 'priv test',
+      (select v.id from public.strategy_versions v
+       where v.strategy_id = 'a0000000-0000-4000-8000-000000000001'
+         and public.strategy_version_label(v.version) = '1.0'),
+      gen_random_uuid(), null::jsonb) -> 'strategy');
+    -- 0023 bumps the CANONICAL label: the legacy 'v1.0' strategy saves '1.1' (G9).
+    want := '1.1';
+  else
+    saved := public.save_strategy_version(
+      'a0000000-0000-4000-8000-000000000001'::uuid, '{"name":"Alice renamed"}'::jsonb, 'priv test');
+    -- Before 0023 the 0009 save bumped the raw label, so 'v1.0' saved 'v1.1'. That is the
+    -- defect 0023 fixes; at 0017-0022 it is still the behaviour, asserted as such.
+    want := 'v1.1';
+  end if;
+  if saved.version <> want or saved.name <> 'Alice renamed' then
+    raise exception 'PRIV FAIL (alice): own save returned version % name % (wanted %)', saved.version, saved.name, want;
   end if;
   select count(*) into n from public.strategy_versions
-  where strategy_id = 'a0000000-0000-4000-8000-000000000001' and version = 'v1.1';
+  where strategy_id = 'a0000000-0000-4000-8000-000000000001' and version = want;
   if n <> 1 then raise exception 'PRIV FAIL (alice): own save wrote % version row(s), expected 1', n; end if;
 
   -- Not hers: allowed to call, but RLS makes Bob's strategy invisible.

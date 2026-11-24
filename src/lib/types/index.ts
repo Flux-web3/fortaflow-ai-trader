@@ -90,6 +90,15 @@ export interface RiskRules {
   stopLoss: string;
   takeProfit: string;
   positionSizing: string;
+  /**
+   * Time-based exits as typed values (Sprint 03, AC-SB-03). Optional so every definition
+   * saved before them keeps its exact meaning: absent means "not asked for", and the
+   * engine still also reads the older free-text forms ("after 10 bars", "end of day").
+   *   maxBarsInTrade   close at the close of the Nth bar after the entry bar.
+   *   flatAtUtcDayEnd  close at the close of the last bar of each UTC calendar day.
+   */
+  maxBarsInTrade?: number;
+  flatAtUtcDayEnd?: boolean;
 }
 
 /**
@@ -146,6 +155,30 @@ export interface StrategyVersion {
    * trader has no reason to doubt it.
    */
   definitionSource?: DefinitionSource;
+  /** The version row's id. Present on reads that select it (strategyService.get). */
+  id?: string;
+  /**
+   * How this version was authored (migration 0022): mode, interpreter, the trader's
+   * original text, the clarification conversation and attachment provenance. Kept as
+   * stored; its shape is src/lib/strategy/draft.ts AuthoringRecord.
+   */
+  /** The version this one was edited from (migration 0023). Absent for a first version. */
+  parentVersionId?: string;
+  /** "root" | "child"; absent = saved before lineage was recorded (not guessed). */
+  lineage?: "root" | "child";
+  /** md5 of the stored definition; a confirmation binds the same hash. */
+  definitionMd5?: string;
+  authoring?: Record<string, unknown>;
+  /**
+   * Present only when the trader explicitly confirmed this exact version. A version
+   * without it is saved but unconfirmed, and cannot be backtested.
+   */
+  confirmation?: {
+    id: string;
+    confirmedAt: string;
+    definitionMd5: string;
+    dispositions: { kind: string; subject: string; disposition: string }[];
+  };
 }
 
 export interface Strategy {

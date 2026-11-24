@@ -37,7 +37,7 @@ const GROUPS: { title: string; hint: string; kinds: AmbiguityKind[] }[] = [
   {
     title: "Cannot be measured from price",
     hint: "These stay out of the backtest, so the result will be looser than how you trade.",
-    kinds: ["untestable-rule", "unmeasurable-term"],
+    kinds: ["untestable-rule", "unmeasurable-term", "unsupported-time-rule"],
   },
   {
     title: "Needs a number",

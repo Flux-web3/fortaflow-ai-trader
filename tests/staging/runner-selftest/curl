@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# LOCAL SELF-TEST FAKE curl for scripts/staging/apply-0023.sh. Never contacts the internet.
+#   https://zmcuxkxtlnxqyigsxhdk.supabase.co/...  -> the LOCAL acceptance stack ($SELFTEST_STACK)
+#     (real PostgREST + real Postgres; the mock stack's auth), except the two GoTrue admin
+#     calls the mock stack lacks, which are emulated with psql on $STAGING_DATABASE_URL.
+#   https://<preview>.vercel.app/...               -> a fake Preview (FAKE_PREVIEW=ok|prod|nostaging|protected)
+REAL=$(type -ap curl | grep -vF "$(cd "$(dirname "$0")" && pwd)" | head -1)
+args=("$@"); url=""; data=""
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[$i]}" in
+    http*) url=${args[$i]} ;;
+    -d) data=${args[$((i + 1))]} ;;
+  esac
+done
+emit() { # body, http code: honour -o FILE and -w '%{http_code} %{time_total}'
+  local body=$1 code=$2 out="" w=""
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[$i]}" in -o) out=${args[$((i + 1))]} ;; -w) w=${args[$((i + 1))]} ;; esac
+  done
+  if [ -n "$out" ]; then printf '%s' "$body" >"$out"; else printf '%s' "$body"; fi
+  [ -n "$w" ] && printf '%s' "${w//\%\{http_code\}/$code}" | sed 's/%{time_total}/0.01/'
+  return 0
+}
+case "$url" in
+  https://zmcuxkxtlnxqyigsxhdk.supabase.co/auth/v1/admin/users)
+    email=$(printf '%s' "$data" | grep -oE '"email":"[^"]+"' | cut -d'"' -f4)
+    id=$(psql "$STAGING_DATABASE_URL" -X -At -c "insert into auth.users (id, email) values (gen_random_uuid(), '$email') returning id" | head -1)
+    emit "{\"id\":\"$id\",\"email\":\"$email\"}" 200 ;;
+  https://zmcuxkxtlnxqyigsxhdk.supabase.co/auth/v1/admin/users/*)
+    psql "$STAGING_DATABASE_URL" -X -q -c "delete from auth.users where id = '${url##*/}'"; emit '{}' 200 ;;
+  https://zmcuxkxtlnxqyigsxhdk.supabase.co/*)
+    rest=${url#https://zmcuxkxtlnxqyigsxhdk.supabase.co}
+    new=()
+    for a in "${args[@]}"; do
+      case "$a" in
+        https://zmcuxkxtlnxqyigsxhdk.supabase.co/*) new+=("$SELFTEST_STACK$rest") ;;
+        *'"password":"'*) new+=("$(printf '%s' "$a" | sed -E 's/"password":"[^"]*"/"password":"local-acceptance-pw"/')") ;;
+        *) new+=("$a") ;;
+      esac
+    done
+    # The local stack signs JWTs with its own key, so the anon key it expects is its own.
+    for ((i = 0; i < ${#new[@]}; i++)); do
+      case "${new[$i]}" in "apikey: "*) new[$i]="apikey: $SELFTEST_ANON" ;; esac
+    done
+    exec "$REAL" "${new[@]}" ;;
+  https://*.vercel.app/assets/*)
+    case "${FAKE_PREVIEW:-ok}" in
+      prod) emit 'createClient("https://zmcuxkxtlnxqyigsxhdk.supabase.co");prodFallback("https://mviixxdgkwjbkqnsozkr.supabase.co")' 200 ;;
+      nostaging) emit 'createClient("https://example.supabase.co")' 200 ;;
+      *) emit 'createClient("https://zmcuxkxtlnxqyigsxhdk.supabase.co")' 200 ;;
+    esac ;;
+  https://*.vercel.app/*)
+    [ "${FAKE_PREVIEW:-ok}" = protected ] && { emit 'Authentication Required' 401; exit 0; }
+    emit '<html><script type="module" src="/assets/index-abc.js"></script></html>' 200 ;;
+  *) echo "fake curl: unexpected $url" >&2; exit 6 ;;
+esac

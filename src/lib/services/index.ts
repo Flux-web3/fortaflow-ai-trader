@@ -15,6 +15,8 @@ import {
 } from "@/lib/analysis";
 import { backtestService } from "@/lib/services/backtestService";
 import { strategyService } from "@/lib/services/strategyService";
+import { instrumentSupport, instrumentsNamedIn } from "@/lib/markets/support";
+import type { DraftAssumption, DraftOrigin } from "@/lib/strategy/confirmation";
 
 /**
  * The service layer.
@@ -34,7 +36,7 @@ import { strategyService } from "@/lib/services/strategyService";
  * half of what used to live here is now coachService, which calls an actual model.
  */
 
-export { strategyService } from "@/lib/services/strategyService";
+export { strategyService, StaleVersionError } from "@/lib/services/strategyService";
 export { backtestService, type BacktestConfig } from "@/lib/services/backtestService";
 export { seedService } from "@/lib/services/seedService";
 export { alertService } from "@/lib/services/alertService";
@@ -116,7 +118,26 @@ export interface ParsedStrategyDraft {
   entryConditions: StrategyCondition[];
   exitConditions: StrategyCondition[];
   riskNotes: string[];
+  /**
+   * Values in this draft that the trader did not state. The draft's types need an
+   * instrument and a timeframe, so when the text names neither a placeholder is used —
+   * and recorded here, so the review can ask the trader to accept or change it rather
+   * than presenting it as something they said.
+   */
+  assumptions?: DraftAssumption[];
+  /** How the rules were produced. Absent on drafts from older callers: treat as text. */
+  origin?: DraftOrigin;
+  /** Things the parser saw but could only partly capture, reported for a disposition. */
+  parserNotes?: { kind: string; subject: string; detail: string }[];
 }
+
+/**
+ * Placeholders for a draft whose text names no instrument or timeframe. Never presented
+ * as the trader's choice: each use is recorded in `assumptions` and must be accepted or
+ * changed at review before the version can be confirmed.
+ */
+export const PLACEHOLDER_INSTRUMENT = "EUR/USD";
+export const PLACEHOLDER_TIMEFRAME: Timeframe = "H1";
 
 /** Stands in for model latency, so the thinking state in the builder is visible. */
 const wait = <T>(value: T, ms = 260) =>
@@ -148,24 +169,22 @@ const wait = <T>(value: T, ms = 260) =>
  */
 export const aiService = {
   async parseStrategy(input: string): Promise<ParsedStrategyDraft> {
-    const upper = input.toUpperCase();
-    const instrument = ["BTC", "ETH", "EUR", "GBP", "XAU", "US100", "NAS", "USD/JPY"].find((sym) =>
-      upper.includes(sym),
-    );
-    const symbol =
-      instrument === "BTC"
-        ? "BTC/USD"
-        : instrument === "ETH"
-          ? "ETH/USD"
-          : instrument === "EUR"
-            ? "EUR/USD"
-            : instrument === "GBP"
-              ? "GBP/USD"
-              : instrument === "XAU"
-                ? "XAU/USD"
-                : instrument === "US100" || instrument === "NAS"
-                  ? "US100"
-                  : "EUR/USD";
+    const assumptions: DraftAssumption[] = [];
+    const parserNotes: { kind: string; subject: string; detail: string }[] = [];
+    // The first supported instrument the text names. A second one is not dropped silently:
+    // the review reports the conflict (instrumentReviewItems). None named means a
+    // placeholder, recorded as an assumption the trader must accept or change.
+    const named = instrumentsNamedIn(input);
+    const symbol = named[0] ?? PLACEHOLDER_INSTRUMENT;
+    if (named.length === 0) {
+      assumptions.push({
+        field: "instrument",
+        value: symbol,
+        reason:
+          `Your description does not name an instrument FortaFlow supports, so ${symbol} was ` +
+          `filled in as a placeholder. Use it only if it is what you trade.`,
+      });
+    }
 
     const conditions: StrategyCondition[] = [
       {
@@ -197,7 +216,7 @@ export const aiService = {
     // word; `rules.ts` resolves any period, so passing the real one through is safe.
     const rsiPeriod = input.match(/\brsi\s*\(?\s*(\d{1,3})\s*\)?/i);
     const rsiThreshold = input.match(
-      /\brsi\b[^.!?]{0,40}?(above|over|greater than|below|under|less than|>|<)\s*(\d{1,3})/i,
+      /\brsi\b[^.!?]{0,40}?(crosses above|crosses over|crosses below|crosses under|above|over|greater than|below|under|less than|>|<)\s*(\d{1,3})/i,
     );
     if (rsiThreshold) {
       // Direction from the operator this rule actually used, not from a search of the
@@ -210,7 +229,15 @@ export const aiService = {
         id: "p3",
         category: "indicator",
         subject: `RSI(${period})`,
-        operator: /below|under|less than|</.test(comparator) ? "below" : "above",
+        // A cross is a different rule from a level: "crosses above 30" fires on the one bar
+        // RSI moves through 30, "above 30" on every bar it stays there. The compiler has both.
+        operator: /^crosses/.test(comparator)
+          ? /below|under/.test(comparator)
+            ? "crosses_below"
+            : "crosses_above"
+          : /below|under|less than|</.test(comparator)
+            ? "below"
+            : "above",
         value: rsiThreshold[2]!,
         join: "AND",
       });
@@ -226,12 +253,24 @@ export const aiService = {
         join: "AND",
       });
     }
+    const sessionsNamed = [
+      [/london/i, "London"],
+      [/new york|\bny\b/i, "New York"],
+      [/asia|tokyo/i, "Asia"],
+    ]
+      .filter(([pattern]) => (pattern as RegExp).test(input))
+      .map(([, label]) => label as string);
+    if (sessionsNamed.length > 1) {
+      parserNotes.push({
+        kind: "partial-session",
+        subject: sessionsNamed.join(" and "),
+        detail:
+          `Your description names ${sessionsNamed.join(" and ")} sessions; one session rule can ` +
+          `hold only one, so only ${sessionsNamed[0]} became a rule. Add or change it in the rules.`,
+      });
+    }
     if (/london|new york|asia|session/i.test(input)) {
-      const session = /london/i.test(input)
-        ? "London"
-        : /new york|ny/i.test(input)
-          ? "New York"
-          : "Asia";
+      const session = sessionsNamed[0] ?? "Asia";
       conditions.push({
         id: "p5",
         category: "session",
@@ -242,17 +281,30 @@ export const aiService = {
       });
     }
 
-    const timeframe: Timeframe = /1\s*min|m1/i.test(input)
-      ? "M1"
-      : /5\s*min|m5/i.test(input)
+    // Longest spelling first and word-bounded: "15 min" used to match the 5-minute
+    // pattern (and "1 min" inside it), so a 15-minute strategy was saved as M5.
+    const timeframe: Timeframe = /\b15\s*min|\bm15\b/i.test(input)
+      ? "M15"
+      : /\b5\s*min|\bm5\b/i.test(input)
         ? "M5"
-        : /15\s*min|m15/i.test(input)
-          ? "M15"
+        : /\b1\s*min|\bm1\b/i.test(input)
+          ? "M1"
           : /4\s*h|h4/i.test(input)
             ? "H4"
             : /daily|d1/i.test(input)
               ? "D1"
-              : "H1";
+              : /1\s*h|h1|hour/i.test(input)
+                ? "H1"
+                : PLACEHOLDER_TIMEFRAME;
+    if (timeframe === PLACEHOLDER_TIMEFRAME && !/1\s*h|h1|hour/i.test(input)) {
+      assumptions.push({
+        field: "timeframe",
+        value: timeframe,
+        reason:
+          `Your description does not say which chart this is, so ${timeframe} was filled in as a ` +
+          `placeholder. The same rules on another timeframe are a different strategy.`,
+      });
+    }
 
     /*
      * Exits and risk notes are found in the text now, or left empty.
@@ -303,7 +355,11 @@ export const aiService = {
     const riskNotes: string[] = [];
     const riskPct = input.match(/(\d+(?:\.\d+)?)\s*%\s*(?:of\s*)?(?:equity|account|balance|risk)/i);
     if (riskPct) riskNotes.push(`Risk ${riskPct[1]}% of equity per trade`);
-    const stop = input.match(/stop\s+(?:is\s+)?(?:placed\s+)?([^.,;]{3,60})/i);
+    // A decimal point inside the stop ("1.5x ATR") is part of it, not the end of the
+    // sentence: the old pattern stopped at any "." and silently dropped decimal stops.
+    const stop = input.match(
+      /stop(?:-loss)?\s+(?:is\s+)?(?:placed\s+)?((?:[^.,;]|\.(?=\d)){3,60})/i,
+    );
     if (stop) riskNotes.push(`Stop ${stop[1]!.trim()}`);
     if (/one (?:open )?position|max(?:imum)? one/i.test(input)) {
       riskNotes.push("Maximum one open position per instrument");
@@ -313,19 +369,15 @@ export const aiService = {
       {
         name: `${symbol} ${/break/i.test(input) ? "Breakout" : "Setup"} Model`,
         description: input.trim(),
-        market:
-          symbol.includes("BTC") || symbol.includes("ETH")
-            ? "Crypto"
-            : symbol === "US100"
-              ? "Indices"
-              : symbol === "XAU/USD"
-                ? "Metals"
-                : "Forex",
+        market: instrumentSupport(symbol)?.market ?? "Forex",
         instruments: [symbol],
         timeframe,
         entryConditions: conditions,
         exitConditions,
         riskNotes,
+        assumptions,
+        origin: { provenance: "text-parser", edited: false },
+        parserNotes,
       },
       1100,
     );

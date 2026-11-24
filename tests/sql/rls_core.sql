@@ -63,11 +63,14 @@ insert into public.strategies (id, user_id, name, timeframe)
 values ('a0000000-0000-4000-8000-000000000001', :'alice', 'Alice strategy', 'H1'),
        ('b0000000-0000-4000-8000-000000000001', :'bob',   'Bob strategy',   'H1');
 
+-- Version rows are labelled '1.0': saved versions never carry a leading "v" (the app
+-- has always written '1.0', and 0023 makes it a constraint). Only strategies.version and
+-- backtests.strategy_version may still hold the 0001 default 'v1.0'.
 insert into public.strategy_versions (id, strategy_id, user_id, version, definition)
 values ('a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000001',
-        :'alice', 'v1.0', '{}'::jsonb),
+        :'alice', '1.0', '{}'::jsonb),
        ('b0000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-000000000001',
-        :'bob',   'v1.0', '{}'::jsonb);
+        :'bob',   '1.0', '{}'::jsonb);
 
 insert into public.backtests
   (id, user_id, strategy_id, instrument, timeframe, period_start, period_end)

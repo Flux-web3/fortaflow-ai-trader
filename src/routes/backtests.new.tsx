@@ -34,6 +34,9 @@ import {
 } from "@/lib/validation/backtestConfig";
 import { strategyIdSearchSchema } from "@/lib/validation/routeSearch";
 import { toast } from "sonner";
+import { backtestEligibility } from "@/lib/backtest/eligibility";
+import { BacktestEligibilityNotice } from "@/components/backtest/BacktestEligibilityNotice";
+import { useRiskPrecedence } from "@/hooks/use-risk-precedence";
 
 export const Route = createFileRoute("/backtests/new")({
   validateSearch: strategyIdSearchSchema,
@@ -56,17 +59,13 @@ export const Route = createFileRoute("/backtests/new")({
 const AGGRESSIVE_RISK_PCT = 5;
 
 /**
- * What the two account fields open at before the profile has been read.
- *
- * Named rather than inlined because the seeding below compares against them: the
- * trader's own figures are applied only while a field still holds one of these, so a
- * number they have already typed is never overwritten by a query that resolves a
- * moment later. `RISK_FALLBACK` deliberately equals `DEFAULT_RISK_PCT` in
- * profileService — a trader with no stored preference should see the same 1% either
- * way, rather than one number before the query and another after it.
+ * What the capital field opens at before the profile has been read. Named because the
+ * seeding below compares against it: the trader's own balance is applied only while the
+ * field still holds this, so a number they have already typed is never overwritten by a
+ * query that resolves a moment later. Risk has no such constant any more: it is derived
+ * by `resolveRisk` (src/lib/backtest/riskPrecedence.ts), never seeded into state.
  */
 const CAPITAL_FALLBACK = "100000";
-const RISK_FALLBACK = "1";
 
 /** Native bubbles would preempt these, so the form carries `noValidate`. */
 function FieldError({ id, message }: { id: string; message?: string | undefined }) {
@@ -122,75 +121,42 @@ function NewBacktest() {
    * therefore left at the form default when nobody has set a balance, and the hint under the
    * field only appears when the number really did come from the profile.
    */
-  const { data: profileDefaults } = useQuery({
+  const { data: profileDefaults, isPending: profilePending } = useQuery({
     queryKey: ["backtest-form-defaults"],
     queryFn: async () => {
+      // Strict read: a failed read is "no profile risk", never a default dressed up as one.
       const [preferences, equity] = await Promise.all([
-        profileService.preferences(),
+        profileService.readPreferences().catch(() => null),
         profileService.startingEquityState(),
       ]);
       return {
-        riskPct: preferences.riskPct,
+        ...(preferences ? { riskPct: preferences.riskPct } : {}),
         ...(equity.isSet ? { capital: equity.value } : {}),
       };
     },
   });
 
   const [initialCapital, setInitialCapital] = useState(CAPITAL_FALLBACK);
-  const [riskPerTradePct, setRiskPerTradePct] = useState(RISK_FALLBACK);
 
   const selectedStrategy = strategies?.find((entry) => entry.id === strategyId);
 
   /**
-   * The risk field follows the chosen strategy, until the trader edits it.
+   * Risk per trade is DERIVED, not seeded (FFB-053). The order is override → the strategy's
+   * declared risk (the number its saved results were produced at) → the profile default →
+   * a labelled placeholder. Because nothing is written into state when a query resolves, a
+   * profile or strategy that arrives late can only change the value while the trader has
+   * not typed one, and switching strategy never replaces a number they typed. "Use the
+   * default" clears the override.
    *
-   * It used to open at a hardcoded 1% whatever the strategy said, so every template shipped
-   * with its own risk setting — 0.5% on one, 0.75% on another — was tested at twice or
-   * one-and-a-third times it by default, and the number on the strategy page was not the
-   * number that produced the result. Size is risk divided by stop distance, so that is not a
-   * cosmetic gap: it moves every P&L and drawdown figure the run reports. The engine now
-   * notes the override when one survives to a run, and this stops it happening by accident.
-   *
-   * Seeded during render against the id it was last seeded from rather than in an effect.
-   * The strategies arrive from a query, so an effect would paint 1% first and correct it
-   * afterwards; comparing here re-renders before anything commits. Editing the field does not
-   * change that id, so a trader's own number is never overwritten — only picking a different
-   * strategy re-seeds. A declared 0 is ignored because the form requires a positive number
-   * and seeding an invalid value would open the screen already in error.
-   */
-  const [riskSeededFrom, setRiskSeededFrom] = useState<string | null>(null);
-  if (selectedStrategy && riskSeededFrom !== selectedStrategy.id) {
-    setRiskSeededFrom(selectedStrategy.id);
-    if (selectedStrategy.risk.riskPerTradePct > 0) {
-      setRiskPerTradePct(String(selectedStrategy.risk.riskPerTradePct));
-    }
-  }
-
-  /**
-   * The profile seeds the same two fields, once, and always loses a contest.
-   *
-   * Same render-time technique and the same reason as above. The precedence is the point:
-   * a strategy's declared risk is the number its saved results were produced at, so it
-   * outranks a global preference, and the guard is `!selectedStrategy` rather than a check on
-   * the seeded value. Both blocks run in one render pass, where `riskPerTradePct` still holds
-   * its pre-update value, so comparing against the fallback would let this block fire in the
-   * very render the strategy block seeds and queue the later — losing — write. Asking whether
-   * a strategy is selected at all cannot race. When a strategy arrives after this has already
-   * seeded, the block above overwrites it, which is the same ordering by a different route.
-   *
-   * The fallback comparisons protect the trader's typing: the profile row can resolve after
-   * they have started filling the form in, and a field they have touched must not be replaced.
-   * There is no id to compare against here as there is for strategies, because there is only
-   * ever one profile — hence the plain once-only flag.
+   * The profile still seeds the capital field once, and only while it holds the fallback,
+   * so a balance the trader has started typing is never replaced. A balance nobody set
+   * (`isSet` false) is never presented as theirs.
    */
   const [profileSeeded, setProfileSeeded] = useState(false);
   if (profileDefaults && !profileSeeded) {
     setProfileSeeded(true);
     if (profileDefaults.capital !== undefined && initialCapital === CAPITAL_FALLBACK) {
       setInitialCapital(String(profileDefaults.capital));
-    }
-    if (!selectedStrategy && riskPerTradePct === RISK_FALLBACK) {
-      setRiskPerTradePct(String(profileDefaults.riskPct));
     }
   }
 
@@ -203,15 +169,31 @@ function NewBacktest() {
    */
   const capitalFromProfile =
     profileDefaults?.capital !== undefined && initialCapital === String(profileDefaults.capital);
-  const riskFromStrategy =
-    selectedStrategy !== undefined &&
-    riskPerTradePct === String(selectedStrategy.risk.riskPerTradePct);
-  const riskSource =
-    riskFromStrategy && selectedStrategy
-      ? `${selectedStrategy.name} declares this risk — it is what its saved results were run at.`
-      : profileDefaults !== undefined && riskPerTradePct === String(profileDefaults.riskPct)
-        ? "Your default risk. A strategy that declares its own replaces it."
-        : undefined;
+  const {
+    risk,
+    setOverride: setRiskOverride,
+    reset: resetRisk,
+  } = useRiskPrecedence({
+    strategyRisk: selectedStrategy?.risk.riskPerTradePct ?? null,
+    ...(selectedStrategy ? { strategyName: selectedStrategy.name } : {}),
+    profileRisk: profileDefaults?.riskPct ?? null,
+    profilePending,
+  });
+  const riskPerTradePct = risk.display;
+  const riskSource = risk.explanation;
+
+  /**
+   * Backtest eligibility: only a version the trader explicitly confirmed can be run
+   * (migration 0022). Read from the strategy's own version history so the form can say so
+   * before anything is fetched; backtestService and the database refuse it regardless, so
+   * a direct visit or a forged request meets the same rule.
+   */
+  const { data: selectedDetail, isLoading: eligibilityLoading } = useQuery({
+    queryKey: ["strategy", strategyId],
+    queryFn: () => strategyService.get(strategyId),
+    enabled: strategyId !== "",
+  });
+  const eligibility = backtestEligibility(strategyId, selectedDetail, eligibilityLoading);
 
   const [errors, setErrors] = useState<FieldErrors>({});
   const [running, setRunning] = useState(false);
@@ -267,6 +249,17 @@ function NewBacktest() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (running) return;
+
+    // The database refuses a run of an unconfirmed version (0022) and so does the service;
+    // saying so here, before price data is fetched, is the honest version of that refusal.
+    if (eligibility === "unconfirmed") {
+      setFailure(
+        "This strategy's current version has not been confirmed, so it cannot be backtested. " +
+          "Review and confirm it on the strategy page first.",
+      );
+      document.getElementById("strategy-eligibility")?.focus();
+      return;
+    }
 
     const parsed = configSchema.safeParse(raw);
     if (!parsed.success) {
@@ -395,6 +388,19 @@ function NewBacktest() {
                   </SelectContent>
                 </Select>
                 <FieldError id="strategyId-error" message={errors.strategyId} />
+                <BacktestEligibilityNotice
+                  eligibility={eligibility}
+                  version={selectedDetail?.version}
+                  confirmLink={
+                    <Link
+                      to="/strategies/$strategyId"
+                      params={{ strategyId }}
+                      className="text-primary underline underline-offset-2"
+                    >
+                      Review and confirm it
+                    </Link>
+                  }
+                />
                 {strategiesError ? (
                   /* An empty dropdown reads as "you have no strategies", which is the
                      wrong story when the read simply broke. */
@@ -540,7 +546,7 @@ function NewBacktest() {
                   step="0.1"
                   value={riskPerTradePct}
                   disabled={running}
-                  onChange={(e) => setRiskPerTradePct(e.target.value)}
+                  onChange={(e) => setRiskOverride(e.target.value)}
                   className={invalidStyles}
                   aria-invalid={Boolean(errors.riskPerTradePct)}
                   aria-describedby={describedBy(
@@ -550,10 +556,32 @@ function NewBacktest() {
                   )}
                 />
                 <FieldError id="riskPerTradePct-error" message={errors.riskPerTradePct} />
-                {riskSource && !errors.riskPerTradePct ? (
-                  <p id="riskPerTradePct-source" className="type-meta text-on-surface-variant">
+                {!errors.riskPerTradePct ? (
+                  <p
+                    id="riskPerTradePct-source"
+                    className="type-meta text-on-surface-variant"
+                    data-testid="risk-source"
+                    data-source={risk.source}
+                  >
                     {riskSource}
                   </p>
+                ) : null}
+                {risk.source === "override" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="self-start"
+                    onClick={() => {
+                      resetRisk();
+                      setErrors((current) => {
+                        const { riskPerTradePct: _cleared, ...rest } = current;
+                        return rest;
+                      });
+                    }}
+                  >
+                    Use the default
+                  </Button>
                 ) : null}
                 {riskIsAggressive && !errors.riskPerTradePct ? (
                   /* A caution, not a rejection. The engine will run it and the arithmetic
@@ -609,7 +637,11 @@ function NewBacktest() {
             {/* Enabled even while the form is invalid, on purpose. A dead button explains
                 nothing; submitting is what surfaces the messages and moves focus to the
                 first field that needs fixing. The run itself is blocked in handleSubmit. */}
-            <Button type="submit" disabled={running} className="mt-6 w-full">
+            <Button
+              type="submit"
+              disabled={running || eligibility === "unconfirmed"}
+              className="mt-6 w-full"
+            >
               <PlayCircle className="h-4 w-4" aria-hidden="true" />
               {running ? "Running backtest…" : "Run backtest"}
             </Button>
