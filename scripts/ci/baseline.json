@@ -1,0 +1,7 @@
+{
+  "measuredAt": "2026-11-24",
+  "measuredOn": ["main ce6fd36", "PR #27 head f9b4a26"],
+  "eslintProblems": 275,
+  "checkTestsErrors": 46,
+  "note": "Known debt on the default branch. CI fails if either count rises; lower the numbers when debt is paid down. New or changed files must be clean regardless."
+}

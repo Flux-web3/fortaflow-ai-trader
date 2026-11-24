@@ -88,6 +88,7 @@
     "fake-indexeddb": "6.0.1",
     "globals": "^15.15.0",
     "nitro": "3.0.260603-beta",
+    "playwright": "1.63.0",
     "prettier": "^3.7.3",
     "supabase": "^2.115.0",
     "typescript": "^5.8.3",
