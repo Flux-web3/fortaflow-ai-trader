@@ -341,6 +341,22 @@ class Parser {
     return out;
   }
 
+  /**
+   * Step over an indented block without parsing it: unsupported constructs (switch arms,
+   * loop bodies, type fields) may use syntax this parser does not model, and their
+   * contents are reported by the block's header only.
+   */
+  private skipBlock(): void {
+    this.next(); // newline
+    this.next(); // indent
+    let depth = 1;
+    while (depth > 0 && this.peek().kind !== "eof") {
+      const t = this.next();
+      if (t.kind === "indent") depth += 1;
+      else if (t.kind === "dedent") depth -= 1;
+    }
+  }
+
   private block(): Stmt[] {
     if (this.peek().kind === "newline") this.next();
     if (this.peek().kind !== "indent")
@@ -383,7 +399,7 @@ class Parser {
         const keyword = tok.value;
         // Consume the header and any block; recorded as unsupported, never interpreted.
         while (!["newline", "eof"].includes(this.peek().kind)) this.next();
-        if (this.peek().kind === "newline" && this.peek(1).kind === "indent") this.block();
+        if (this.peek().kind === "newline" && this.peek(1).kind === "indent") this.skipBlock();
         return { type: "unsupported", keyword, loc, endLine: this.lastLine() };
       }
       // Function definition: name(params) =>

@@ -193,7 +193,7 @@ describe("no lookahead in the engine", () => {
   test("a completed-daily rule fills no earlier than the first bar after that day closes", () => {
     const result = run(mtfSpec(), leakFixture());
     expect(result.trades.length).toBeGreaterThan(0);
-    const first = Date.parse(result.trades[0]!.entryTime);
+    const first = Date.parse(result.trades[0]!.entryTime!);
     // A developing-bar reading would have fired mid-day 20 (its running close passes the
     // SMA within hours). Confirmed-only fires at day 20's close: fill at 00:00 day 21.
     expect(first).toBeGreaterThanOrEqual(day21);
@@ -209,12 +209,12 @@ describe("no lookahead in the engine", () => {
   });
   test("offset 1 waits one further completed day", () => {
     const result = run(mtfSpec(1), leakFixture());
-    expect(Date.parse(result.trades[0]!.entryTime)).toBeGreaterThanOrEqual(day21 + D);
+    expect(Date.parse(result.trades[0]!.entryTime!)).toBeGreaterThanOrEqual(day21 + D);
   });
   test("an incomplete higher-timeframe bar (missing hour) is never read", () => {
     const result = run(mtfSpec(), leakFixture(5));
     // Day 20 is incomplete, so the first visible "above" day is day 21 (flat at 112).
-    expect(Date.parse(result.trades[0]!.entryTime)).toBeGreaterThanOrEqual(day21 + D);
+    expect(Date.parse(result.trades[0]!.entryTime!)).toBeGreaterThanOrEqual(day21 + D);
     expect(result.diagnostics.timeframes?.[0]?.incompleteBars).toBe(1); // day 20 only
   });
   test("without timeframe information the rule is reported as not applied, never assumed", () => {
@@ -283,7 +283,7 @@ describe("no lookahead in the engine", () => {
     };
     const result = run(s, leakFixture());
     expect(result.diagnostics.timeframes?.map((t) => t.timeframe).sort()).toEqual(["D1", "H4"]);
-    expect(Date.parse(result.trades[0]!.entryTime)).toBeGreaterThanOrEqual(day21);
+    expect(Date.parse(result.trades[0]!.entryTime!)).toBeGreaterThanOrEqual(day21);
   });
   test("single-timeframe definitions are unaffected (no timeframes in diagnostics)", () => {
     const s = mtfSpec();
