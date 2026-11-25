@@ -62,9 +62,22 @@ for (const name of ENGINES) {
     await page.locator("#password").fill(A.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
+    // Let the app's own post-login navigation settle before navigating elsewhere; Firefox
+    // and WebKit otherwise abort the next goto (NS_BINDING_ABORTED / "interrupted").
+    await page.waitForLoadState("networkidle");
   });
+  /** goto, retried once when another navigation (the app's own redirect) interrupted it. */
+  const go = async (url) => {
+    try {
+      await page.goto(url, { waitUntil: "networkidle" });
+    } catch (e) {
+      if (!/interrupted|NS_BINDING_ABORTED/.test(String(e?.message ?? e))) throw e;
+      await page.waitForLoadState("networkidle");
+      await page.goto(url, { waitUntil: "networkidle" });
+    }
+  };
   await check("three entry points", async () => {
-    await page.goto(`${APP}/strategies/new`, { waitUntil: "networkidle" });
+    await go(`${APP}/strategies/new`);
     for (const h of ["Build visually", "Describe strategy", "Import Pine Script"])
       await page.getByRole("heading", { name: h, exact: true }).waitFor();
   });
@@ -84,7 +97,7 @@ for (const name of ENGINES) {
     await page.screenshot({ path: join(OUT, `${name}-staged.png`), fullPage: true });
   });
   await check("Pine import is gated on the rights confirmation", async () => {
-    await page.goto(`${APP}/strategies/new`, { waitUntil: "networkidle" });
+    await go(`${APP}/strategies/new`);
     await page.getByRole("button", { name: "Import Pine Script", exact: true }).click();
     await page
       .getByLabel("Paste the script, or choose a file below")
