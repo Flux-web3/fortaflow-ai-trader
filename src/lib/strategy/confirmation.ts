@@ -33,7 +33,8 @@ import {
   unsupportedInstrumentMentions,
 } from "../markets/support";
 
-export type DraftProvenance = "text-parser" | "text-model" | "structured-builder" | "chart-model";
+export type DraftProvenance =
+  "text-parser" | "text-model" | "structured-builder" | "chart-model" | "pine-import";
 
 export interface DraftOrigin {
   provenance: DraftProvenance;
@@ -82,7 +83,9 @@ export function provenanceLabel(origin: DraftOrigin): string {
         ? "Interpreted from your text by a model — every rule checked by FortaFlow's validator"
         : origin.provenance === "chart-model"
           ? "Read from your chart image by a model — check every rule"
-          : "Built by you with the rule builder";
+          : origin.provenance === "pine-import"
+            ? "Imported from a Pine script by static analysis — the script was never run"
+            : "Built by you with the rule builder";
   return origin.edited && origin.provenance !== "structured-builder"
     ? `${base}, then edited by you`
     : base;
@@ -97,7 +100,9 @@ export function provenanceChangeSummary(origin: DraftOrigin): string {
         ? "Created from your description (model-assisted reading)"
         : origin.provenance === "chart-model"
           ? "Created from a chart image (model-assisted reading)"
-          : "Created with the rule builder";
+          : origin.provenance === "pine-import"
+            ? "Imported from a Pine script (static conversion)"
+            : "Created with the rule builder";
   return origin.edited && origin.provenance !== "structured-builder"
     ? `${base}, edited by hand`
     : base;

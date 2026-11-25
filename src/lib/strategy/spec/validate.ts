@@ -42,6 +42,20 @@ export type ValidationStatus =
   | "validated"
   | "ready-for-backtesting";
 
+/** Plain labels for the validation states, as the builder shows them. */
+export const VALIDATION_STATUS_LABEL: Record<ValidationStatus, string> = {
+  "structurally-invalid": "Structurally invalid",
+  "needs-clarification": "Needs clarification",
+  "conversion-review-required": "Conversion review required",
+  "semantically-invalid": "Semantically invalid",
+  "timeframe-incompatible": "Timeframe incompatible",
+  "potential-lookahead-bias": "Potential lookahead bias",
+  unsupported: "Unsupported",
+  incomplete: "Incomplete",
+  validated: "Validated",
+  "ready-for-backtesting": "Ready for backtesting",
+};
+
 export interface Diagnostic {
   stage: ValidationStage;
   severity: "error" | "warning" | "info";

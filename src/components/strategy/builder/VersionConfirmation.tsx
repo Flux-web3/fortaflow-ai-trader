@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/ui/panel";
 import { StrategyReview } from "@/components/strategy/builder/StrategyReview";
+import { SpecReviewPanel } from "@/components/strategy/v1/SpecReviewPanel";
 import { strategyService } from "@/lib/services";
 import { draftFromDefinition, reviewFor } from "@/lib/strategy/draft";
 import type { Strategy } from "@/lib/types";
@@ -64,6 +65,33 @@ export function VersionConfirmation({ strategy }: { strategy: Strategy }) {
           <p className="text-[12.5px] text-on-surface-variant">
             This version has no stored definition to confirm.
           </p>
+        ) : open && current.definition.spec ? (
+          // A V1 strategy: review the canonical spec stored in THIS version's snapshot, so
+          // a staged workflow is reviewed as stages, never as its flat display list.
+          <SpecReviewPanel
+            spec={current.definition.spec}
+            busy={busy}
+            error={error}
+            allowUnconfirmed={false}
+            confirmLabel={`Confirm version ${current.version}`}
+            onSave={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await strategyService.confirmVersion(current.id!, current.definition!, []);
+                toast.success(`Version ${current.version} confirmed. It can now be backtested.`);
+                await queryClient.invalidateQueries({ queryKey: ["strategy", strategy.id] });
+                await queryClient.invalidateQueries({ queryKey: ["strategies"] });
+                setOpen(false);
+              } catch (e) {
+                setError(
+                  `Not confirmed: ${e instanceof Error ? e.message : "the confirmation failed"}.`,
+                );
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
         ) : open ? (
           <StrategyReview
             definition={{

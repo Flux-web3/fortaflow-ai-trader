@@ -238,7 +238,7 @@ export function convertPine(source: string, options: ConvertOptions): ConvertRes
   for (const e of parsed.errors) add("manual", "SYNTAX", e.message, [e.line, e.line]);
 
   const version = parsed.version;
-  if (version === null) {
+  if (typeof version !== "number") {
     add(
       "unsupported",
       "VERSION",

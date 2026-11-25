@@ -52,6 +52,9 @@ const optionalSearchText = searchText.optional().catch(undefined);
 /** /backtests/new and /alerts/new: preselect the strategy being tested or watched. */
 export const strategyIdSearchSchema = z.object({ strategyId: optionalSearchText });
 
+/** /strategies/new: open a saved staged strategy in the staged builder (saves a new version). */
+export const strategyBuilderSearchSchema = z.object({ edit: optionalSearchText });
+
 /** /accounts/connect. See the route module for why each field exists. */
 export const accountsConnectSearchSchema = z.object({
   /** Preselects a provider. Set by "Reconnect" on a broken connection. */

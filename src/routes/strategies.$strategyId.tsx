@@ -32,6 +32,7 @@ import type { Strategy, StrategyCondition } from "@/lib/types";
 import { StaleVersionError } from "@/lib/services/strategyService";
 import { toast } from "sonner";
 import { VersionConfirmation } from "@/components/strategy/builder/VersionConfirmation";
+import { describeSpec } from "@/lib/strategy/spec/describe";
 import { currentVersionRow } from "@/lib/strategy/versionLabel";
 
 /*
@@ -455,7 +456,13 @@ function StrategyDetail() {
                     ? "Saving records a new version. Backtests already run keep the rules they ran on."
                     : `On v${strategy.version}. Editing a rule saves a new version rather than changing this one.`}
                 </p>
-                {editing ? null : (
+                {editing ? null : strategy.spec?.workflow ? (
+                  <Button asChild variant="outline" size="sm">
+                    <Link to="/strategies/new" search={{ edit: strategy.id }}>
+                      <Pencil className="h-4 w-4" /> Edit in the staged builder
+                    </Link>
+                  </Button>
+                ) : (
                   <Button
                     variant="outline"
                     size="sm"
@@ -498,7 +505,23 @@ function StrategyDetail() {
                 </div>
               ) : null}
 
-              <div className="grid gap-6 xl:grid-cols-2">
+              {strategy.spec?.workflow ? (
+                <Panel>
+                  <PanelHeader
+                    title="Top-down workflow"
+                    subtitle="Setup → confluence → entry, on one instrument, evaluated on completed bars"
+                  />
+                  <ol
+                    className="flex flex-col gap-1 pt-4 text-[13px] text-on-surface"
+                    data-testid="staged-description"
+                  >
+                    {describeSpec(strategy.spec).map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ol>
+                </Panel>
+              ) : null}
+              <div className={strategy.spec?.workflow ? "hidden" : "grid gap-6 xl:grid-cols-2"}>
                 <Panel>
                   <PanelHeader
                     title="Entry conditions"

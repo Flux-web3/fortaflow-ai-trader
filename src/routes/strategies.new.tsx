@@ -1,7 +1,16 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Blocks, ImageUp, MessageSquareText, RotateCcw } from "lucide-react";
+import {
+  ArrowLeft,
+  Blocks,
+  FileCode2,
+  ImageUp,
+  Layers,
+  MessageSquareText,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/panel";
@@ -10,12 +19,25 @@ import { ChartImportPanel } from "@/components/strategy/ChartImportPanel";
 import { GuidedBuilder, type GuidedStep } from "@/components/strategy/builder/GuidedBuilder";
 import { StrategyConversation } from "@/components/strategy/builder/StrategyConversation";
 import { StrategyReview } from "@/components/strategy/builder/StrategyReview";
+import { PineImportPanel, type PineResult } from "@/components/strategy/v1/PineImportPanel";
+import { SpecReviewPanel } from "@/components/strategy/v1/SpecReviewPanel";
+import { StagedWorkflowBuilder } from "@/components/strategy/v1/StagedWorkflowBuilder";
+import { strategyDraftService } from "@/lib/services/strategyDraftService";
+import { compileSpec } from "@/lib/strategy/spec/compile";
+import {
+  emptyStaged,
+  specFromStaged,
+  stagedFromSpec,
+  type StagedModel,
+} from "@/lib/strategy/spec/stagedModel";
+import type { StrategySpec } from "@/lib/strategy/spec/types";
 import { strategyService, type ParsedStrategyDraft } from "@/lib/services";
 import { invalidateAfterStrategyChange } from "@/lib/queryInvalidation";
 import {
   provenanceChangeSummary,
   provenanceLabel,
   type Disposition,
+  type DraftOrigin,
 } from "@/lib/strategy/confirmation";
 import {
   authoringForStorage,
@@ -28,6 +50,8 @@ import {
   type StrategyDraft,
 } from "@/lib/strategy/draft";
 import { startInterview, type InterviewState } from "@/lib/strategy/interview";
+import { currentVersionRow } from "@/lib/strategy/versionLabel";
+import { strategyBuilderSearchSchema } from "@/lib/validation/routeSearch";
 
 export const Route = createFileRoute("/strategies/new")({
   head: () => ({
@@ -45,6 +69,7 @@ export const Route = createFileRoute("/strategies/new")({
       },
     ],
   }),
+  validateSearch: strategyBuilderSearchSchema,
   component: StrategyBuilder,
 });
 
@@ -63,13 +88,15 @@ export const Route = createFileRoute("/strategies/new")({
  * Unsaved work is kept in this browser (localStorage) until it is saved or discarded, and
  * leaving the page with unsaved work asks first.
  */
-type Stage = "choose" | "guided" | "text" | "text-review";
+type Stage = "choose" | "guided" | "text" | "text-review" | "staged" | "pine" | "spec";
 
 interface Saved {
   version: 1;
   stage: Stage;
   step: GuidedStep;
   interview: InterviewState;
+  /** Strategy Builder V1: the staged top-down model, when that builder is in use. */
+  staged?: StagedModel;
 }
 
 const STORAGE_KEY = "fortaflow:strategy-builder-draft:v1";
@@ -93,6 +120,50 @@ function StrategyBuilder() {
     startInterview(emptyDraft("text")),
   );
   const [recovered, setRecovered] = useState<Saved | null>(null);
+  // Strategy Builder V1 state: the staged builder's model, a Pine import, a reopened draft.
+  const [staged, setStaged] = useState<StagedModel>(() => emptyStaged());
+  const [stagedText, setStagedText] = useState(false);
+  const [pine, setPine] = useState<PineResult | null>(null);
+  const [openSpec, setOpenSpec] = useState<StrategySpec | null>(null);
+  const [draftId, setDraftId] = useState<string | null>(null);
+  // Editing a saved staged strategy: the version the edit started from (stale = conflict).
+  const [editTarget, setEditTarget] = useState<{
+    id: string;
+    name: string;
+    baseVersionId: string | null;
+  } | null>(null);
+  const search = Route.useSearch();
+  useEffect(() => {
+    const id = search.edit;
+    if (!id) return;
+    let cancelled = false;
+    void strategyService.get(id).then((s) => {
+      if (cancelled || !s) return;
+      const m = s.spec ? stagedFromSpec(s.spec) : null;
+      if (!m) {
+        setError("This strategy cannot be edited in the staged builder.");
+        return;
+      }
+      const current = currentVersionRow(s);
+      setEditTarget({
+        id: s.id,
+        name: s.name,
+        baseVersionId: current.ok ? (current.row.id ?? null) : null,
+      });
+      setStaged(m);
+      setStagedText(false);
+      setStage("staged");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [search.edit]);
+  const drafts = useQuery({
+    queryKey: ["strategy-drafts"],
+    queryFn: () => strategyDraftService.list(),
+    enabled: stage === "choose",
+    retry: false,
+  });
   const [fromChart, setFromChart] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -116,11 +187,20 @@ function StrategyBuilder() {
 
   useEffect(() => {
     if (!dirty) return;
+    // A Pine source is never written to this browser's storage: only the staged model and
+    // the older interview state are kept here.
+    if (stage === "pine" || stage === "spec") return;
     window.localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ version: 1, stage, step, interview } satisfies Saved),
+      JSON.stringify({
+        version: 1,
+        stage,
+        step,
+        interview,
+        ...(stage === "staged" ? { staged } : {}),
+      } satisfies Saved),
     );
-  }, [dirty, stage, step, interview]);
+  }, [dirty, stage, step, interview, staged]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -139,6 +219,162 @@ function StrategyBuilder() {
     setInterview(startInterview(emptyDraft(mode)));
     setStep("basics");
     setStage(mode === "guided" ? "guided" : "text");
+  }
+
+  function startStaged(withText: boolean) {
+    setRecovered(null);
+    window.localStorage.removeItem(STORAGE_KEY);
+    setStaged(emptyStaged());
+    setStagedText(withText);
+    setDraftId(null);
+    setStage("staged");
+  }
+
+  function startPine() {
+    setRecovered(null);
+    setPine(null);
+    setDraftId(null);
+    setStage("pine");
+  }
+
+  /** The spec the current V1 stage would save. */
+  function currentSpec(): StrategySpec | null {
+    if (stage === "staged")
+      return specFromStaged(staged, stagedText ? "natural-language" : "visual");
+    if (stage === "pine") return pine?.spec ?? null;
+    if (stage === "spec") return openSpec;
+    return null;
+  }
+
+  async function saveDraft() {
+    const spec = currentSpec();
+    if (!spec) return;
+    try {
+      const d = await strategyDraftService.save({
+        ...(draftId ? { id: draftId } : {}),
+        method: spec.creation.method,
+        spec,
+      });
+      setDraftId(d.id);
+      if (stage === "pine" && pine && !draftId) {
+        await strategyDraftService.recordImport({
+          report: pine.report,
+          sourceBytes: pine.sourceBytes,
+          rightsConfirmedAt: pine.rightsConfirmedAt,
+          draftId: d.id,
+        });
+      }
+      await queryClient.invalidateQueries({ queryKey: ["strategy-drafts"] });
+      toast.success(
+        "Draft saved to your account. It is not a strategy version and cannot be backtested.",
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "The draft could not be saved.");
+    }
+  }
+
+  /**
+   * Save a canonical spec as a strategy (create_strategy: strategy + immutable first
+   * version), then optionally confirm that exact version. Same contract as the older modes.
+   */
+  async function saveSpec(spec: StrategySpec, confirm: boolean) {
+    setBusy(true);
+    setError(null);
+    const compiled = compileSpec(spec);
+    if (!compiled.ok || !compiled.definition) {
+      setError("This definition cannot be saved yet: answer the open questions first.");
+      setBusy(false);
+      return;
+    }
+    const def = compiled.definition;
+    const origin: DraftOrigin = {
+      provenance:
+        spec.creation.method === "pine"
+          ? "pine-import"
+          : spec.creation.method === "natural-language"
+            ? "text-parser"
+            : "structured-builder",
+      edited: false,
+    };
+    const authoring = { ...origin, method: spec.creation.method, builder: "strategy-builder-v1" };
+    const changeSummary = provenanceChangeSummary(origin);
+    if (editTarget) {
+      try {
+        const updated = await strategyService.saveVersion(
+          editTarget.id,
+          { ...def, spec, ...(def.workflow ? { workflow: def.workflow } : {}) },
+          "Edited in the staged builder",
+          {
+            expectedVersionId: editTarget.baseVersionId,
+            requestId: requestIdFor(JSON.stringify(["edit", editTarget.id, spec])),
+            authoring,
+          },
+        );
+        setSaved(true);
+        window.localStorage.removeItem(STORAGE_KEY);
+        const current = currentVersionRow(updated);
+        if (confirm && current.ok && current.row.id && current.row.definition) {
+          await strategyService.confirmVersion(current.row.id, current.row.definition, []);
+          toast.success(`Saved and confirmed version ${updated.version}.`);
+        } else toast.success(`Saved version ${updated.version} (unconfirmed).`);
+        await invalidateAfterStrategyChange(queryClient);
+        navigate({ to: "/strategies/$strategyId", params: { strategyId: updated.id } });
+      } catch (e) {
+        setError(
+          `Not saved: ${e instanceof Error ? e.message : "the version could not be saved"}.`,
+        );
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    let created;
+    try {
+      const input = { ...def, spec, ...(def.workflow ? { workflow: def.workflow } : {}) };
+      created = await strategyService.create(input, {
+        changeSummary,
+        authoring,
+        requestId: requestIdFor(JSON.stringify([input, changeSummary, authoring])),
+      });
+    } catch (e) {
+      setError(
+        `Not saved: ${e instanceof Error ? e.message : "the strategy could not be saved"}. Your work is kept here.`,
+      );
+      setBusy(false);
+      return;
+    }
+    setSaved(true);
+    window.localStorage.removeItem(STORAGE_KEY);
+    if (stage === "pine" && pine) {
+      try {
+        await strategyDraftService.recordImport({
+          report: pine.report,
+          sourceBytes: pine.sourceBytes,
+          rightsConfirmedAt: pine.rightsConfirmedAt,
+          draftId,
+        });
+      } catch {
+        toast.error("The strategy was saved, but the import record could not be stored.");
+      }
+    }
+    if (draftId) await strategyDraftService.remove(draftId).catch(() => undefined);
+    const version = created.versions[0];
+    if (confirm && version?.id && version.definition) {
+      try {
+        await strategyService.confirmVersion(version.id, version.definition, []);
+        toast.success(`Saved and confirmed version ${created.version}. It can now be backtested.`);
+      } catch (e) {
+        toast.error(
+          `Saved as unconfirmed — confirmation failed (${e instanceof Error ? e.message : "unknown error"}). Confirm it from the strategy page.`,
+        );
+      }
+    } else {
+      toast.success(
+        "Saved as an unconfirmed strategy. It cannot be backtested until you confirm it.",
+      );
+    }
+    await invalidateAfterStrategyChange(queryClient);
+    navigate({ to: "/strategies/$strategyId", params: { strategyId: created.id } });
   }
 
   function switchToBlocks(target: GuidedStep = "basics") {
@@ -294,6 +530,7 @@ function StrategyBuilder() {
               onClick={() => {
                 setInterview(recovered.interview);
                 setStep(recovered.step);
+                if (recovered.staged) setStaged(recovered.staged);
                 setStage(recovered.stage);
                 setRecovered(null);
               }}
@@ -314,38 +551,170 @@ function StrategyBuilder() {
         ) : null}
 
         {stage === "choose" ? (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-3">
             <Panel>
               <div className="flex h-full flex-col gap-3 p-1">
                 <Blocks className="h-6 w-6 text-primary" aria-hidden />
                 <h2 className="font-display text-lg font-semibold text-on-surface">
-                  Build with blocks
+                  Build visually
                 </h2>
                 <p className="text-[13px] text-on-surface-variant">
-                  Step by step: instrument and timeframe, sessions, entry and exit rules from the
-                  engine’s own indicator catalogue, stop, target and risk. No writing needed.
+                  Pick rules from the engine’s own indicator and pattern catalogue. Use single-stage
+                  rules, or a top-down sequence: a higher-timeframe setup, lower-timeframe
+                  confluence, then a separate entry trigger.
                 </p>
-                <Button className="mt-auto" onClick={() => start("guided")}>
-                  Build with blocks
-                </Button>
+                <div className="mt-auto flex flex-col gap-2">
+                  <Button onClick={() => start("guided")}>Build visually</Button>
+                  <Button variant="outline" onClick={() => startStaged(false)}>
+                    <Layers className="h-4 w-4" /> Top-down: setup → confluence → entry
+                  </Button>
+                </div>
               </div>
             </Panel>
             <Panel>
               <div className="flex h-full flex-col gap-3 p-1">
                 <MessageSquareText className="h-6 w-6 text-primary" aria-hidden />
                 <h2 className="font-display text-lg font-semibold text-on-surface">
-                  Describe your strategy
+                  Describe strategy
                 </h2>
                 <p className="text-[13px] text-on-surface-variant">
-                  Explain it in your own words, add chart images if they help, and answer the
-                  questions FortaFlow asks about anything unclear or missing.
+                  Explain it in your own words and answer FortaFlow’s questions about anything
+                  unclear or missing. Nothing you did not say is filled in.
                 </p>
-                <Button className="mt-auto" onClick={() => start("text")}>
-                  Describe your strategy
+                <div className="mt-auto flex flex-col gap-2">
+                  <Button onClick={() => start("text")}>Describe strategy</Button>
+                  <Button variant="outline" onClick={() => startStaged(true)}>
+                    <Layers className="h-4 w-4" /> Describe a top-down setup
+                  </Button>
+                </div>
+              </div>
+            </Panel>
+            <Panel>
+              <div className="flex h-full flex-col gap-3 p-1">
+                <FileCode2 className="h-6 w-6 text-primary" aria-hidden />
+                <h2 className="font-display text-lg font-semibold text-on-surface">
+                  Import Pine Script
+                </h2>
+                <p className="text-[13px] text-on-surface-variant">
+                  Paste or upload a Pine v5/v6 strategy. It is analysed statically, never run, and
+                  you get a line-by-line report of what was converted and what was not.
+                </p>
+                <Button className="mt-auto" onClick={startPine}>
+                  Import Pine Script
                 </Button>
               </div>
             </Panel>
+            {drafts.data?.length ? (
+              <Panel className="lg:col-span-3">
+                <div className="flex flex-col gap-2 p-1">
+                  <h2 className="font-display text-[15px] font-semibold">Your saved drafts</h2>
+                  <ul className="flex flex-col gap-2">
+                    {drafts.data.map((d) => (
+                      <li key={d.id} className="flex flex-wrap items-center gap-3 text-[13px]">
+                        <span className="font-medium">{d.title || "Untitled draft"}</span>
+                        <span className="text-on-surface-variant">
+                          {d.method} · {d.validationStatus} ·{" "}
+                          {new Date(d.updatedAt).toLocaleString()}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setDraftId(d.id);
+                            const m = stagedFromSpec(d.spec);
+                            if (m) {
+                              setStaged(m);
+                              setStagedText(d.method === "natural-language");
+                              setStage("staged");
+                            } else {
+                              setOpenSpec(d.spec);
+                              setStage("spec");
+                            }
+                          }}
+                        >
+                          Resume
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Delete draft ${d.title}`}
+                          onClick={async () => {
+                            await strategyDraftService.remove(d.id);
+                            await queryClient.invalidateQueries({ queryKey: ["strategy-drafts"] });
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </Panel>
+            ) : null}
           </div>
+        ) : null}
+
+        {stage === "staged" ? (
+          <div className="flex flex-col gap-4">
+            {editTarget ? (
+              <p className="text-[13px] text-on-surface-variant" role="status">
+                Editing {editTarget.name}. Saving records a new version; backtests already run keep
+                the rules they ran on.
+              </p>
+            ) : null}
+            <Panel>
+              <StagedWorkflowBuilder
+                model={staged}
+                onChange={setStaged}
+                startWithText={stagedText}
+              />
+            </Panel>
+            <Panel>
+              <SpecReviewPanel
+                spec={specFromStaged(staged, stagedText ? "natural-language" : "visual")}
+                busy={busy}
+                error={error}
+                onSave={(confirm) =>
+                  void saveSpec(
+                    specFromStaged(staged, stagedText ? "natural-language" : "visual"),
+                    confirm,
+                  )
+                }
+                onSaveDraft={() => void saveDraft()}
+              />
+            </Panel>
+          </div>
+        ) : null}
+
+        {stage === "pine" ? (
+          <div className="flex flex-col gap-4">
+            <Panel>
+              <PineImportPanel result={pine} onResult={setPine} />
+            </Panel>
+            {pine?.spec ? (
+              <Panel>
+                <SpecReviewPanel
+                  spec={pine.spec}
+                  busy={busy}
+                  error={error}
+                  onSave={(confirm) => pine.spec && void saveSpec(pine.spec, confirm)}
+                  onSaveDraft={() => void saveDraft()}
+                />
+              </Panel>
+            ) : null}
+          </div>
+        ) : null}
+
+        {stage === "spec" && openSpec ? (
+          <Panel>
+            <SpecReviewPanel
+              spec={openSpec}
+              busy={busy}
+              error={error}
+              onSave={(confirm) => void saveSpec(openSpec, confirm)}
+              onSaveDraft={() => void saveDraft()}
+            />
+          </Panel>
         ) : null}
 
         {stage === "guided" ? (
