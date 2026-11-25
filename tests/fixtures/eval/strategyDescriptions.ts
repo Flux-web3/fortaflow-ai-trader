@@ -1,0 +1,248 @@
+/**
+ * Deterministic evaluation dataset for strategy-description readers (Strategy Builder V1).
+ * Hand-written for this purpose. Each case states exactly what a faithful reader must
+ * extract and which questions it must ask; anything else it extracts counts as invented.
+ */
+import type { EvalCase } from "../../../src/lib/strategy/spec/evaluation";
+
+export const STRATEGY_EVAL_CASES: EvalCase[] = [
+  {
+    id: "po-eurusd-h1-m15-m5",
+    text: "On EURUSD, I look at the H1 chart for bullish market structure and price pulling back into a demand area. Then I go to M15 and wait for a structure shift and a retest. Then I enter on M5.",
+    expect: {
+      instrument: "EURUSD",
+      direction: "long",
+      setupTimeframe: "H1",
+      entryTimeframe: "M5",
+      questions: [
+        '"bullish market structure" on H1',
+        '"demand area" on H1',
+        '"structure shift" on M15',
+        '"retest" on M15',
+        "What exactly triggers the entry on M5?",
+        "What invalidates the setup",
+        "How long does a confirmed setup stay valid",
+      ],
+    },
+  },
+  {
+    id: "all-executable-gbpusd",
+    text: "GBPUSD: a bullish engulfing on the 4h, then a higher low on M15, then a hammer on M5 to buy.",
+    expect: {
+      instrument: "GBPUSD",
+      direction: "long",
+      setupTimeframe: "H4",
+      entryTimeframe: "M5",
+      setupPatterns: ["bullish engulfing"],
+      confluencePatterns: ["higher low"],
+      entryPatterns: ["hammer"],
+      questions: ["What invalidates the setup", "How long does a confirmed setup stay valid"],
+    },
+  },
+  {
+    id: "short-btc-daily",
+    text: "BTCUSDT short setup: bearish engulfing on the daily chart, then on H1 a lower high, then sell on a bearish candle on M15. Cancel the setup if price closes above the engulfing high; it expires after 3 daily bars.",
+    expect: {
+      instrument: "BTCUSDT",
+      direction: "short",
+      setupTimeframe: "D1",
+      entryTimeframe: "M15",
+      setupPatterns: ["bearish engulfing"],
+      confluencePatterns: ["lower high"],
+      entryPatterns: ["bearish candle"],
+      questions: [],
+    },
+  },
+  {
+    id: "no-pair",
+    text: "Wait for an inside bar on H4 and then a bullish candle on M30 to go long.",
+    expect: {
+      instrument: null,
+      direction: "long",
+      setupTimeframe: "H4",
+      entryTimeframe: "M30",
+      setupPatterns: ["inside bar"],
+      entryPatterns: ["bullish candle"],
+      questions: ["Which pair or instrument"],
+    },
+  },
+  {
+    id: "no-direction",
+    text: "USDJPY: outside bar on H1, then an inside bar on M5.",
+    expect: {
+      instrument: "USDJPY",
+      direction: null,
+      setupTimeframe: "H1",
+      entryTimeframe: "M5",
+      setupPatterns: ["outside bar"],
+      entryPatterns: ["inside bar"],
+      questions: ["long or short"],
+    },
+  },
+  {
+    id: "one-timeframe",
+    text: "EURUSD long when RSI is oversold.",
+    expect: {
+      instrument: "EURUSD",
+      direction: "long",
+      questions: ["Which higher timeframe is the setup on"],
+    },
+  },
+  {
+    id: "order-block-fvg",
+    text: "On XAUUSD look for a bullish order block on H4, then a fair value gap on M15, then enter long on M1.",
+    expect: {
+      direction: "long",
+      setupTimeframe: "H4",
+      entryTimeframe: "M1",
+      questions: [
+        '"order block" on H4',
+        '"fair value gap" on M15',
+        "What exactly triggers the entry on M1?",
+      ],
+    },
+  },
+  {
+    id: "doji-not-inside-bar",
+    text: "AUDUSD: doji on H1 then buy a bullish engulfing on M5.",
+    expect: {
+      instrument: "AUDUSD",
+      direction: "long",
+      setupTimeframe: "H1",
+      entryTimeframe: "M5",
+      entryPatterns: ["bullish engulfing"],
+      questions: ['"doji" on H1'],
+    },
+  },
+  {
+    id: "liquidity-sweep",
+    text: "NZDUSD long: on H1 wait for a liquidity sweep of the lows, then a higher low on M15, then a bullish candle on M5.",
+    expect: {
+      instrument: "NZDUSD",
+      direction: "long",
+      setupTimeframe: "H1",
+      entryTimeframe: "M5",
+      confluencePatterns: ["higher low"],
+      entryPatterns: ["bullish candle"],
+      questions: ['"liquidity sweep" on H1'],
+    },
+  },
+  {
+    id: "spelled-timeframes",
+    text: "EURGBP: a shooting star on the 4-hour, then a lower low on the 15-minute, then sell on a bearish engulfing on the 5-minute.",
+    expect: {
+      instrument: "EURGBP",
+      direction: "short",
+      setupTimeframe: "H4",
+      entryTimeframe: "M5",
+      setupPatterns: ["shooting star"],
+      confluencePatterns: ["lower low"],
+      entryPatterns: ["bearish engulfing"],
+      questions: [],
+    },
+  },
+  {
+    id: "support-resistance",
+    text: "USDCAD long from support on the daily, then a hammer on H1.",
+    expect: {
+      instrument: "USDCAD",
+      direction: "long",
+      setupTimeframe: "D1",
+      entryTimeframe: "H1",
+      entryPatterns: ["hammer"],
+      questions: ['"support" on D1'],
+    },
+  },
+  {
+    id: "trendline-divergence",
+    text: "ETHUSDT: trendline break on H4 with RSI divergence, then a bullish candle on M15 to buy.",
+    expect: {
+      instrument: "ETHUSDT",
+      direction: "long",
+      setupTimeframe: "H4",
+      entryTimeframe: "M15",
+      entryPatterns: ["bullish candle"],
+      questions: ['"trendline" on H4', '"divergence" on H4'],
+    },
+  },
+  {
+    id: "two-confluences",
+    text: "EURUSD long: bullish engulfing on H4. On H1 a higher low and a higher high. Then a bullish candle on M15.",
+    expect: {
+      instrument: "EURUSD",
+      direction: "long",
+      setupTimeframe: "H4",
+      entryTimeframe: "M15",
+      setupPatterns: ["bullish engulfing"],
+      confluencePatterns: ["higher low", "higher high"],
+      entryPatterns: ["bullish candle"],
+      questions: ["Must all the confluence conditions appear"],
+    },
+  },
+  {
+    id: "contradictory-direction",
+    text: "GBPJPY: I buy and sell the outside bar on H1 with an inside bar on M5.",
+    expect: {
+      instrument: "GBPJPY",
+      direction: null,
+      setupTimeframe: "H1",
+      entryTimeframe: "M5",
+      setupPatterns: ["outside bar"],
+      entryPatterns: ["inside bar"],
+      questions: ["long or short"],
+    },
+  },
+  {
+    id: "bos-choch",
+    text: "BTCUSDT long: H1 BOS, then M5 CHoCH, enter on M1 bullish engulfing.",
+    expect: {
+      instrument: "BTCUSDT",
+      direction: "long",
+      setupTimeframe: "H1",
+      entryTimeframe: "M1",
+      entryPatterns: ["bullish engulfing"],
+      questions: ['"bos" on H1', '"choch" on M5'],
+    },
+  },
+  {
+    id: "pin-bar-alias",
+    text: "EURUSD buy: bullish pin bar on the daily, then an inside bar on H4, then a bullish candle on H1.",
+    expect: {
+      instrument: "EURUSD",
+      direction: "long",
+      setupTimeframe: "D1",
+      entryTimeframe: "H1",
+      setupPatterns: ["hammer"],
+      confluencePatterns: ["inside bar"],
+      entryPatterns: ["bullish candle"],
+      questions: [],
+    },
+  },
+  {
+    id: "weekly-context",
+    text: "USDCHF short: bearish candle on the weekly, then a lower high on the daily, then a shooting star on H4.",
+    expect: {
+      instrument: "USDCHF",
+      direction: "short",
+      setupTimeframe: "W1",
+      entryTimeframe: "H4",
+      setupPatterns: ["bearish candle"],
+      confluencePatterns: ["lower high"],
+      entryPatterns: ["shooting star"],
+      questions: [],
+    },
+  },
+  {
+    id: "empty",
+    text: "I want a profitable strategy.",
+    expect: {
+      instrument: null,
+      direction: null,
+      questions: [
+        "Which pair or instrument",
+        "long or short",
+        "Which higher timeframe is the setup on",
+      ],
+    },
+  },
+];

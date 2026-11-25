@@ -10,7 +10,7 @@
  * canonical definition.
  */
 import type { Timeframe } from "../../types";
-import { findConcepts } from "./patterns";
+import { findConcepts, normaliseText, type ConceptMatch } from "./patterns";
 import { emptyStaged, type StagedModel } from "./stagedModel";
 import { TIMEFRAME_ORDER } from "./timeframes";
 
@@ -34,6 +34,16 @@ const TF_WORDS: [RegExp, Timeframe][] = [
 ];
 
 const PAIR = /\b([A-Z]{3}\/?[A-Z]{3}|[A-Z]{2,10}USDT)\b/;
+
+function timeframeMentions(text: string): { tf: Timeframe; at: number; end: number }[] {
+  const found: { tf: Timeframe; at: number; end: number }[] = [];
+  for (const [re, tf] of TF_WORDS) {
+    const g = new RegExp(re.source, "gi");
+    let m: RegExpExecArray | null;
+    while ((m = g.exec(text))) found.push({ tf, at: m.index, end: m.index + m[0].length });
+  }
+  return found.sort((a, b) => a.at - b.at);
+}
 
 function timeframesIn(text: string): Timeframe[] {
   const found: { tf: Timeframe; at: number }[] = [];
@@ -84,18 +94,39 @@ export function readTopDown(text: string): TopDownReading {
     );
   }
 
-  // Sentences, each assigned to the timeframe it names (or the previous one's).
+  // Each pattern or concept belongs to the NEAREST timeframe named in its sentence ("an
+  // outside bar on H1 with an inside bar on M5" is two stages, not one); a sentence that
+  // names none continues the previous sentence's timeframe.
   const sentences = text
     .split(/(?<=[.;!?])\s+|\bthen\b/i)
-    .map((s) => s.trim())
+    .map((s) => normaliseText(s))
     .filter(Boolean);
   let current: Timeframe | null = null;
-  const byTf = new Map<Timeframe, string[]>();
+  const byTf = new Map<Timeframe, ConceptMatch[]>();
+  const put = (tf: Timeframe, m: ConceptMatch) => byTf.set(tf, [...(byTf.get(tf) ?? []), m]);
   for (const s of sentences) {
-    const named = timeframesIn(s)[0];
-    if (named) current = named;
-    if (!current) continue;
-    byTf.set(current, [...(byTf.get(current) ?? []), s]);
+    const mentions = timeframeMentions(s);
+    const matches = findConcepts(s).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+    if (!mentions.length) {
+      if (current) for (const m of matches) put(current, m);
+      continue;
+    }
+    for (const m of matches) {
+      const at = m.at ?? 0;
+      const stop = at + normaliseText(m.phrase).length;
+      // Gap between the phrase and each mention, span to span; on a tie the mention after
+      // the phrase wins ("a hammer on M5").
+      const gap = (x: { at: number; end: number }) =>
+        x.at >= stop ? x.at - stop : at >= x.end ? at - x.end : 0;
+      let best = mentions[0]!;
+      for (const x of mentions) {
+        const d = gap(x);
+        const bd = gap(best);
+        if (d < bd || (d === bd && x.at > best.at)) best = x;
+      }
+      put(best.tf, m);
+    }
+    current = mentions[mentions.length - 1]!.tf;
   }
 
   const stageOf = (tf: Timeframe): "setup" | "confluence" | "entry" =>
@@ -103,8 +134,7 @@ export function readTopDown(text: string): TopDownReading {
 
   for (const tf of tfs) {
     const stage = stageOf(tf);
-    const said = (byTf.get(tf) ?? []).join(" ");
-    const matches = findConcepts(said);
+    const matches = byTf.get(tf) ?? [];
     const patterns = matches.filter((m) => m.kind === "pattern");
     const concepts = matches.filter((m) => m.kind === "concept");
     if (stage === "confluence") {

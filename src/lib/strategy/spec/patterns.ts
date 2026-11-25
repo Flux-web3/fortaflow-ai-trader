@@ -277,8 +277,15 @@ const norm = (s: string) =>
     .trim();
 
 export type ConceptMatch =
-  | { kind: "pattern"; pattern: ExecutablePattern; phrase: string }
-  | { kind: "concept"; concept: Concept; phrase: string };
+  | { kind: "pattern"; pattern: ExecutablePattern; phrase: string; at?: number }
+  | { kind: "concept"; concept: Concept; phrase: string; at?: number };
+
+/** The normal form `findConcepts` matches in; positions it reports refer to it. */
+export const normaliseText = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 
 /**
  * Every pattern or concept named in a piece of text, longest phrase first, so "bullish
@@ -314,7 +321,8 @@ export function findConcepts(text: string): ConceptMatch[] {
       from = at + 1;
       if (taken.some(([s, e]) => span[0] < e - 1 && span[1] - 1 > s)) continue;
       taken.push(span);
-      out.push(match);
+      // Position of the phrase in norm(text): the needle starts with the space before it.
+      out.push({ ...match, at });
       break;
     }
   }

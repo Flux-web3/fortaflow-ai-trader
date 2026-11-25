@@ -11,3 +11,4 @@ export * from "./patterns";
 export * from "./instruments";
 export * from "./stagedModel";
 export * from "./topDownText";
+export * from "./evaluation";
