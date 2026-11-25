@@ -171,7 +171,7 @@ Also reported, never approximated: other symbols, `gaps_on`, `request.security_l
 - **Browser E2E** (Chromium, real auth, no interception):
   - strategy builder 13/13, including a staged EURUSD M5 personal run and the cross-pair refusal;
   - research workspace 32/32.
-- **Firefox/WebKit:** a smoke script was added to CI and validated on Chromium. It has not been run on those engines yet.
+- **Firefox/WebKit:** the CI smoke passed 12/12 on Firefox and WebKit (PR #30, commit 15b7262), alongside all other CI steps.
 - **Evaluation:** 18 hand-written descriptions, scored on the keyword reader: 0 invented, 0 missed questions, recall 1.0. This is in-sample.
 
 ## Limitations
