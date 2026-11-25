@@ -100,6 +100,7 @@ jobs:
             nohup npx vite dev --host 127.0.0.1 --port 4319 > vite.log 2>&1 &
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4319/login && break; sleep 2; done
           node scripts/e2e/research-workspace.mjs e2e-out
+          node scripts/e2e/strategy-builder.mjs e2e-sb1-out
       - name: Mocked UI regression (labelled mocked; no Supabase)
         if: always()
         run: |
@@ -114,6 +115,7 @@ jobs:
           name: e2e-evidence
           path: |
             e2e-out
+            e2e-sb1-out
             e2e-mock-out
           retention-days: 14
       - name: Stop local Supabase

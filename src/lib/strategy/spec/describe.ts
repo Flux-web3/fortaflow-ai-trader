@@ -159,7 +159,7 @@ export function describeWorkflow(spec: StrategySpec): string[] {
       ? "Expiry: not decided yet."
       : ex.kind === "none"
         ? "Expiry: none (chosen)."
-        : `Expiry: ${ex.bars ?? "?"} ${tf(ex.context)} bars after confirmation. One entry per setup.`,
+        : `Expiry: ${ex.bars ?? "?"} bars on ${tf(ex.context)} after confirmation. One entry per setup.`,
   );
   return lines;
 }
