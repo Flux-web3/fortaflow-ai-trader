@@ -26,12 +26,13 @@ describe("backtests replay the version they name", () => {
     expect(src).toMatch(/strategyVersion: resolved\.version,/);
     expect(src).toMatch(/const rules = rulesOfVersion\(resolved\.definition\)/);
   });
-  test("runBacktest is given those rules, never the live strategy row", () => {
-    const call = /runBacktest\(\{([\s\S]*?)\}\)/.exec(src)?.[1] ?? "";
-    expect(call).toMatch(/strategy: rules,/);
+  test("the engine is given those rules, never the live strategy row", () => {
+    const call = /replayRules\(\{([\s\S]*?)\}\)/.exec(src)?.[1] ?? "";
+    expect(call).toMatch(/^\s*rules,\s*$/m);
+    expect(call).toMatch(/strategyTimeframe: resolved\.definition\.timeframe,/);
     expect(call).not.toMatch(/^\s*strategy,\s*$/m);
   });
-  test("there is exactly one engine call site in src", () => {
+  test("there is exactly one engine call site in src: the replay module", () => {
     const hits = execSync("grep -rln 'runBacktest(' src --include=*.ts --include=*.tsx", {
       cwd: new URL("../../", import.meta.url).pathname,
     })
@@ -39,7 +40,21 @@ describe("backtests replay the version they name", () => {
       .trim()
       .split("\n")
       .filter((f) => !f.endsWith("engine.ts"));
-    expect(hits).toEqual(["src/lib/services/backtestService.ts"]);
+    expect(hits).toEqual(["src/lib/backtest/replay.ts"]);
+  });
+  test("a staged version's workflow reaches the engine (not just its flat trigger list)", () => {
+    expect(read("src/lib/backtest/versionRules.ts")).toMatch(
+      /definition\.workflow \? \{ workflow: definition\.workflow \}/,
+    );
+  });
+  test("personal backtests replay a saved version's rules, not the live row", () => {
+    const data = read("src/routes/data.tsx");
+    expect(data).toMatch(/const current = full \? currentVersionRow\(full\) : null;/);
+    expect(data).toMatch(/\.\.\.rulesOfVersion\(definition\),/);
+    expect(data).toMatch(/versionId: current\.row\.id/);
+    for (const f of ["src/lib/vie/personalBacktest.ts", "src/lib/vie/personal.ts"]) {
+      expect(read(f)).toMatch(/replayRules\(\{/);
+    }
   });
 });
 

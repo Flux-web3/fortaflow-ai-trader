@@ -104,6 +104,38 @@ async function seedUser(u) {
   });
   if (strat.status !== 201 && strat.status !== 200)
     throw new Error(`strategy for ${u.email}: HTTP ${strat.status} ${JSON.stringify(strat.body)}`);
+  // Its first version, as create_strategy would have written it (0023: a backtest replays a
+  // version row's own definition). Versions are immutable, so a re-seed leaves an existing
+  // row alone instead of updating it.
+  const row = strat.body[0];
+  const definition = {
+    name: row.name,
+    description: row.description,
+    market: row.market,
+    instruments: row.instruments,
+    timeframe: row.timeframe,
+    sessions: row.sessions,
+    entryConditions: row.entry_conditions,
+    exitConditions: row.exit_conditions,
+    actions: row.actions,
+    risk: row.risk,
+  };
+  const ver = await call(`/rest/v1/strategy_versions?on_conflict=id`, {
+    method: "POST",
+    headers: { prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify({
+      id: u.strategyId.replace("-5555-", "-6666-"),
+      strategy_id: u.strategyId,
+      user_id: u.id,
+      version: row.version,
+      change_summary: "Local seed version (synthetic test fixture).",
+      definition,
+      definition_source: "snapshot",
+      lineage: "root",
+    }),
+  });
+  if (ver.status !== 201 && ver.status !== 200)
+    throw new Error(`version for ${u.email}: HTTP ${ver.status} ${JSON.stringify(ver.body)}`);
   return state;
 }
 

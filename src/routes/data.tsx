@@ -27,6 +27,9 @@ import {
 } from "@/components/ui/select";
 import { count, dateTime, percent, ratio } from "@/lib/format";
 import { strategyService } from "@/lib/services";
+import { rulesOfVersion } from "@/lib/backtest/versionRules";
+import { sameInstrumentRef } from "@/lib/strategy/spec/instruments";
+import { currentVersionRow, formatVersion } from "@/lib/strategy/versionLabel";
 import { requireUserId } from "@/lib/supabase/client";
 import { EntitlementDenied } from "@/lib/vie/entitlements";
 import type { TimestampFormat } from "@/lib/vie/localImport";
@@ -620,10 +623,41 @@ function BacktestPanel({ dataset }: { dataset: DatasetRecord }) {
 
   async function start() {
     setError(null);
-    const strategy = strategies.data?.find((s) => s.id === strategyId);
-    if (!strategy) return setError("Choose a strategy.");
+    if (!strategies.data?.some((s) => s.id === strategyId)) return setError("Choose a strategy.");
     setRunning(true);
     try {
+      // Replay the strategy's current SAVED version (its stored definition), never the
+      // live row: the run is then reproducible from the snapshot it names (FFB-006).
+      const full = await strategyService.get(strategyId);
+      const current = full ? currentVersionRow(full) : null;
+      if (!full || !current?.ok || !current.row.definition) {
+        setError(
+          "This strategy has no saved version to replay. Save it once, then run the backtest.",
+        );
+        return;
+      }
+      const definition = current.row.definition;
+      // A staged strategy reads one pair across its timeframes (AC-002.21 / AC-006.10):
+      // running it on another instrument's bars would test something nobody wrote.
+      if (
+        definition.workflow &&
+        definition.instruments.length &&
+        !definition.instruments.some((i) => sameInstrumentRef(i, dataset.instrumentId))
+      ) {
+        setError(
+          `This staged strategy is for ${definition.instruments.join(", ")}, but this dataset is ` +
+            `${dataset.instrumentId}. Every stage must read the same pair, so the run was not started.`,
+        );
+        return;
+      }
+      const strategy = {
+        ...rulesOfVersion(definition),
+        id: full.id,
+        version: current.row.version,
+        ...(current.row.id ? { versionId: current.row.id } : {}),
+        versionConfirmed: Boolean(current.row.confirmation),
+        timeframe: definition.timeframe,
+      };
       const fromMs = toUtcMs(from, false);
       const toMs = toUtcMs(to, true);
       const summary = await runSavedDatasetBacktest({
@@ -663,7 +697,10 @@ function BacktestPanel({ dataset }: { dataset: DatasetRecord }) {
           value={strategyId}
           onChange={setStrategyId}
           placeholder={strategies.isLoading ? "Loading…" : "Choose a strategy"}
-          options={(strategies.data ?? []).map((s) => [s.id, `${s.name} (${s.version})`])}
+          options={(strategies.data ?? []).map((s) => [
+            s.id,
+            `${s.name} (${formatVersion(s.version)})`,
+          ])}
         />
         <Field
           id="capital"

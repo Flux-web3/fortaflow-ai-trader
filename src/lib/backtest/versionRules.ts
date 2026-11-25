@@ -16,5 +16,7 @@ export function rulesOfVersion(definition: StrategyDefinition): StrategyRules {
     exitConditions: definition.exitConditions ?? [],
     actions: definition.actions ?? [],
     risk: definition.risk,
+    // A staged version runs as stages. Dropping this would test the entry trigger alone.
+    ...(definition.workflow ? { workflow: definition.workflow } : {}),
   };
 }

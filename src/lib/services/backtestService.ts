@@ -8,7 +8,8 @@ import {
   toBacktestTradeInserts,
   type BacktestRow,
 } from "@/lib/supabase/rows";
-import { runBacktest } from "@/lib/backtest/engine";
+import { TIMEFRAMES } from "@/lib/backtest/calendar";
+import { replayRules } from "@/lib/backtest/replay";
 import { rulesOfVersion } from "@/lib/backtest/versionRules";
 import { buildBacktestSummary } from "@/lib/backtest/summary";
 import { marketDataService } from "@/lib/services/marketDataService";
@@ -187,8 +188,10 @@ export const backtestService = {
     // the shortfall recorded in diagnostics.
     const effectiveStart = series.clampedFrom ?? config.periodStart;
 
-    const result = runBacktest({
-      strategy: rules,
+    const result = replayRules({
+      rules,
+      strategyTimeframe: resolved.definition.timeframe,
+      executionMs: TIMEFRAMES[config.timeframe].durationMs,
       candles: series.candles,
       instrument: config.instrument,
       initialCapital: config.initialCapital,

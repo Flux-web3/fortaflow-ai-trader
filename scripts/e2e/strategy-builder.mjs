@@ -121,6 +121,71 @@ async function openBuilder() {
   await page.goto(`${APP}/strategies/new`, { waitUntil: "networkidle" });
 }
 
+// ------------------------------------------------------------------ personal data (synthetic)
+const M5 = 300_000;
+const nyFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  weekday: "short",
+  hour: "numeric",
+  hourCycle: "h23",
+});
+function fxClosed(t) {
+  const p = nyFmt.formatToParts(new Date(t));
+  const wd = p.find((x) => x.type === "weekday").value;
+  const h = Number(p.find((x) => x.type === "hour").value);
+  return wd === "Sat" || (wd === "Fri" && h >= 17) || (wd === "Sun" && h < 17);
+}
+function m5Csv({ start, days, fx, seed }) {
+  let price = fx ? 1.1 : 100;
+  let s = seed;
+  const rand = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const rows = [];
+  for (let i = 0; i < days * 288; i += 1) {
+    const t = start + i * M5;
+    if (fx && fxClosed(t)) continue;
+    const o = price;
+    price = price * (1 + (rand() - 0.5) * (fx ? 0.002 : 0.01));
+    const d = fx ? 5 : 2;
+    rows.push(
+      [
+        t,
+        o.toFixed(d),
+        (Math.max(o, price) * 1.0005).toFixed(d),
+        (Math.min(o, price) * 0.9995).toFixed(d),
+        price.toFixed(d),
+        (10 + rand() * 90).toFixed(2),
+      ].join(","),
+    );
+  }
+  return `timestamp,open,high,low,close,volume\n${rows.join("\n")}\n`;
+}
+async function pick(triggerId, optionText) {
+  await page.locator(`#${triggerId}`).click();
+  await page.getByRole("option", { name: optionText, exact: true }).click();
+}
+async function importM5({ fx, name, body }) {
+  await page.goto(`${APP}/data`, { waitUntil: "networkidle" });
+  await pick("market", fx ? "FX spot (OTC)" : "Crypto (exchange)");
+  if (fx) await page.locator("#pair").fill("EURUSD");
+  await pick("interval-shared", "5 minutes");
+  await page.locator("#source").fill("My own synthetic export");
+  if ((await page.locator("#ack").getAttribute("data-state")) !== "checked")
+    await page.locator("#ack").click();
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(body) });
+  await page.getByRole("button", { name: "Validate file" }).click();
+  await page.getByText("Validation report").waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Save to this device" }).click();
+}
+async function personalRun(instrumentId, strategyLabel) {
+  const row = page.locator("li", { hasText: instrumentId }).first();
+  await row.waitFor({ timeout: 20_000 });
+  await row.getByRole("button", { name: "Backtest" }).click();
+  await pick("strategy", strategyLabel);
+  await page.getByRole("button", { name: "Run personal backtest" }).click();
+}
+
 await signIn(USERS.a);
 
 await step(
@@ -250,6 +315,52 @@ await step(
       "confirmation not bound to this definition",
     );
     return "workflow H1 → M15 → M5, expiry 4 H1 bars, confirmation bound to definition_md5";
+  },
+);
+
+const STAGED_LABEL = () => `E2E top-down ${STAMP} (v1.0)`;
+await step("F1. synthetic EURUSD and BTCUSDT M5 files import as personal datasets", async () => {
+  const start = Date.UTC(2026, 6, 6); // Monday
+  await importM5({
+    fx: true,
+    name: "eurusd-m5.csv",
+    body: m5Csv({ start, days: 7, fx: true, seed: 11 }),
+  });
+  await page
+    .locator("li", { hasText: "fx_otc:fx_spot:EURUSD" })
+    .first()
+    .waitFor({ timeout: 20_000 });
+  await importM5({
+    fx: false,
+    name: "btcusdt-m5.csv",
+    body: m5Csv({ start, days: 7, fx: false, seed: 5 }),
+  });
+  await page
+    .locator("li", { hasText: "binance:spot:BTCUSDT" })
+    .first()
+    .waitFor({ timeout: 20_000 });
+});
+
+await step("F2. the staged EURUSD strategy is refused on another pair's bars", async () => {
+  await personalRun("binance:spot:BTCUSDT", STAGED_LABEL());
+  await page
+    .getByText(/Every stage must read the same pair, so the run was not started/)
+    .waitFor({ timeout: 20_000 });
+  await shot("F2-same-pair-refused");
+});
+
+await step(
+  "F3. the staged strategy runs on its own pair's M5 bars, replaying its saved version",
+  async () => {
+    await page.goto(`${APP}/data`, { waitUntil: "networkidle" });
+    await personalRun("fx_otc:fx_spot:EURUSD", STAGED_LABEL());
+    await page.getByText("Run provenance").waitFor({ timeout: 60_000 });
+    const alerts = await page.getByRole("alert").allTextContents();
+    assert(
+      !alerts.some((a) => /not started|cannot|refused/i.test(a)),
+      `alerts: ${alerts.join(" / ")}`,
+    );
+    await shot("F3-staged-personal-run");
   },
 );
 

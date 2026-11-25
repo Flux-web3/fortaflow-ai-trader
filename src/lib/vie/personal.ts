@@ -7,7 +7,8 @@
  * Dataset Terms §4.1, "algorithmic historical backtesting for purely personal non-production
  * research"). The local profile uses a fixed local scope label, not a verified account identity. It is not an authentication boundary; hosted callers must derive identity from a verified Supabase session.
  */
-import { type BacktestRunResult, runBacktest, type StrategyRules } from "../backtest/engine";
+import type { BacktestRunResult, StrategyRules } from "../backtest/engine";
+import { replayRules } from "../backtest/replay";
 import { mapKlineCsv } from "./adapters/binance";
 import { type BridgeResult, toEngineCandles } from "./bridge";
 import { decimal } from "./decimal";
@@ -102,8 +103,10 @@ export function runPersonalVisionBacktest(o: PersonalVisionBacktest): PersonalVi
   });
   const first = bridge.candles[0];
   const last = bridge.candles[bridge.candles.length - 1];
-  const result = runBacktest({
-    strategy: o.strategy,
+  const result = replayRules({
+    rules: o.strategy,
+    executionMs: intervalMs,
+    productType: "spot",
     candles: bridge.candles,
     instrument: o.symbol,
     initialCapital: o.initialCapital,

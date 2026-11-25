@@ -8,7 +8,8 @@
  * results are uploaded. Run summaries (metrics and provenance, never bars) may be kept in a
  * bounded, per-user local history so a run can be compared and reproduced.
  */
-import { type BacktestRunResult, runBacktest, type StrategyRules } from "../backtest/engine";
+import type { BacktestRunResult, StrategyRules } from "../backtest/engine";
+import { replayRules } from "../backtest/replay";
 import { instrumentSpec, type InstrumentSpec } from "../backtest/instrument";
 import type { PriceSide } from "./events";
 import { toEngineCandles, type BridgeResult } from "./bridge";
@@ -20,16 +21,31 @@ import {
 } from "./localStore";
 import { EntitlementDenied } from "./entitlements";
 import type { Candle } from "../marketData/types";
+import type { Timeframe } from "../types";
 import { IncrementalSha256 } from "./fingerprint";
 import { classifyGaps } from "./fx";
 import { ResearchStoreError, type ResearchStore } from "./researchStore";
 import { SeriesTracker } from "./seriesTracker";
 
+/**
+ * The rules to replay. Callers pass a saved version's own rules (rulesOfVersion of its
+ * stored definition), with that version's id, label, timeframe and confirmation state, so
+ * the run is reproducible from the snapshot it names.
+ */
+export type ReplayStrategy = StrategyRules & {
+  id?: string;
+  version?: string;
+  versionId?: string;
+  versionConfirmed?: boolean;
+  timeframe?: Timeframe;
+};
+
 export interface PersonalBacktestRequest {
   datasetId: string;
   ownerUserId: string;
   store: LocalSeriesStore;
-  strategy: StrategyRules & { id?: string; version?: string };
+  strategy: ReplayStrategy;
+
   initialCapital: number;
   riskPerTradePct: number;
   costs?: Partial<InstrumentSpec>;
@@ -57,6 +73,9 @@ export interface PersonalRunProvenance {
   strategyId: string | null;
   strategyName: string;
   strategyVersion: string | null;
+  /** The saved version row replayed, and whether the trader had confirmed it (V1). */
+  strategyVersionId?: string | null;
+  strategyVersionConfirmed?: boolean | null;
   /** SHA-256 over the exact engine input bars: same digest + same strategy ⇒ same result. */
   inputDigest: string;
   initialCapital: number;
@@ -198,8 +217,11 @@ export async function runPersonalDatasetBacktest(
   const market = record.productType === "fx_spot" ? "fx" : "crypto";
   const priceSide: PriceSide = record.priceSide ?? "trade";
 
-  const result = runBacktest({
-    strategy: req.strategy,
+  const result = replayRules({
+    rules: req.strategy,
+    executionMs: record.intervalMs,
+    productType: record.productType,
+    ...(req.strategy.timeframe ? { strategyTimeframe: req.strategy.timeframe } : {}),
     candles: bridge.candles,
     instrument: symbol,
     initialCapital: req.initialCapital,
@@ -237,6 +259,8 @@ export async function runPersonalDatasetBacktest(
       strategyId: req.strategy.id ?? null,
       strategyName: req.strategy.name,
       strategyVersion: req.strategy.version ?? null,
+      strategyVersionId: req.strategy.versionId ?? null,
+      strategyVersionConfirmed: req.strategy.versionConfirmed ?? null,
       inputDigest: await sha256Hex(JSON.stringify(bridge.candles)),
       initialCapital: req.initialCapital,
       riskPerTradePct: req.riskPerTradePct,
@@ -322,7 +346,7 @@ export interface ResearchBacktestRequest {
   datasetId: string;
   ownerUserId: string;
   store: ResearchStore;
-  strategy: StrategyRules & { id?: string; version?: string };
+  strategy: ReplayStrategy;
   initialCapital: number;
   riskPerTradePct: number;
   costs?: Partial<InstrumentSpec>;
@@ -423,8 +447,11 @@ export async function runResearchDatasetBacktest(
   const symbol = record.instrumentId.split(":")[2] ?? record.instrumentId;
   const market = record.productType === "fx_spot" ? "fx" : "crypto";
   const priceSide: PriceSide = record.priceSide ?? "trade";
-  const result = runBacktest({
-    strategy: req.strategy,
+  const result = replayRules({
+    rules: req.strategy,
+    executionMs: record.intervalMs,
+    productType: record.productType,
+    ...(req.strategy.timeframe ? { strategyTimeframe: req.strategy.timeframe } : {}),
     candles,
     instrument: symbol,
     initialCapital: req.initialCapital,
@@ -473,6 +500,8 @@ export async function runResearchDatasetBacktest(
       strategyId: req.strategy.id ?? null,
       strategyName: req.strategy.name,
       strategyVersion: req.strategy.version ?? null,
+      strategyVersionId: req.strategy.versionId ?? null,
+      strategyVersionConfirmed: req.strategy.versionConfirmed ?? null,
       inputDigest: candleDigest(candles),
       initialCapital: req.initialCapital,
       riskPerTradePct: req.riskPerTradePct,
