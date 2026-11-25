@@ -62,24 +62,26 @@ for (const name of ENGINES) {
     await page.locator("#password").fill(A.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
-    // Let the app's own post-login navigation settle before navigating elsewhere; Firefox
-    // and WebKit otherwise abort the next goto (NS_BINDING_ABORTED / "interrupted").
-    await page.waitForLoadState("networkidle");
+    await page.getByRole("button", { name: "Account menu" }).waitFor({ timeout: 30_000 });
   });
-  /** goto, retried once when another navigation (the app's own redirect) interrupted it. */
+  /**
+   * Navigate and prove we STAY there. Deliberately no retry: the next step navigates
+   * straight after sign-in, the exact moment the late SIGNED_IN update used to re-navigate
+   * to /dashboard and abort this goto (PR #30 Firefox CI). A late redirect fails here.
+   */
   const go = async (url) => {
-    try {
-      await page.goto(url, { waitUntil: "networkidle" });
-    } catch (e) {
-      if (!/interrupted|NS_BINDING_ABORTED/.test(String(e?.message ?? e))) throw e;
-      await page.waitForLoadState("networkidle");
-      await page.goto(url, { waitUntil: "networkidle" });
-    }
+    await page.goto(url, { waitUntil: "load" });
+    await page.waitForLoadState("networkidle");
+    const at = new URL(page.url()).pathname;
+    if (at !== new URL(url).pathname)
+      throw new Error(`expected ${new URL(url).pathname}, ended on ${at}`);
   };
   await check("three entry points", async () => {
     await go(`${APP}/strategies/new`);
     for (const h of ["Build visually", "Describe strategy", "Import Pine Script"])
       await page.getByRole("heading", { name: h, exact: true }).waitFor();
+    const at = new URL(page.url()).pathname;
+    if (at !== "/strategies/new") throw new Error(`redirected away to ${at} after rendering`);
   });
   await check("staged builder native controls and the keyword reader", async () => {
     await page.getByRole("button", { name: "Describe a top-down setup" }).click();

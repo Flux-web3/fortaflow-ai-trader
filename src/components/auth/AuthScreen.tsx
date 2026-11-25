@@ -1,7 +1,8 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Eye, EyeOff, LineChart, Loader2, MailCheck, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthProvider";
+import { authScreenRedirect } from "@/lib/auth/authRedirect";
 import type { OAuthProvider } from "@/lib/services/authService";
 import { TooSoonError, formatWait } from "@/lib/services/authService";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
@@ -115,11 +116,28 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
   // confusing result, and an OAuth press is about to navigate away regardless.
   const busy = pending !== null;
 
+  // The pending location: it changes the moment a navigation starts, so a late user update
+  // arriving while the next route loads cannot redirect again (see authRedirect.ts).
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const redirected = useRef(false);
+  /** Send the visitor on once; every path out of this screen goes through here. */
+  const leave = useCallback(
+    (to: "/dashboard" | "/onboarding", replace = false) => {
+      redirected.current = true;
+      navigate({ to, replace });
+    },
+    [navigate],
+  );
+
   useEffect(() => {
-    if (!isLoading && user) {
-      navigate({ to: user.onboarded ? "/dashboard" : "/onboarding", replace: true });
-    }
-  }, [user, isLoading, navigate]);
+    const to = authScreenRedirect({
+      pathname,
+      isLoading,
+      user,
+      alreadyRedirected: redirected.current,
+    });
+    if (to) leave(to, true);
+  }, [user, isLoading, pathname, leave]);
 
   // Counts the resend cooldown down to zero, one second per tick.
   useEffect(() => {
@@ -134,7 +152,7 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
     try {
       if (mode === "signin") {
         const account = await signInWithEmail(email, password);
-        navigate({ to: account.onboarded ? "/dashboard" : "/onboarding" });
+        leave(account.onboarded ? "/dashboard" : "/onboarding");
         return;
       }
 
@@ -147,7 +165,7 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
         setPassword("");
         return;
       }
-      navigate({ to: result.user.onboarded ? "/dashboard" : "/onboarding" });
+      leave(result.user.onboarded ? "/dashboard" : "/onboarding");
     } catch (error) {
       // Signing up again with an address that already has an unconfirmed account
       // makes Supabase resend the code rather than object, so being refused for
@@ -173,7 +191,7 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
     setPending("code");
     try {
       const account = await confirmSignUpCode(email, code);
-      navigate({ to: account.onboarded ? "/dashboard" : "/onboarding" });
+      leave(account.onboarded ? "/dashboard" : "/onboarding");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not confirm that code");
       setCode("");
