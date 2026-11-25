@@ -9,3 +9,5 @@ export * from "./fingerprint";
 export * from "./sessions";
 export * from "./patterns";
 export * from "./instruments";
+export * from "./stagedModel";
+export * from "./topDownText";
