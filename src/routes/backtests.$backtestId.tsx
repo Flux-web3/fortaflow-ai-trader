@@ -27,6 +27,15 @@ import { count, currency, percent, ratio, shortDate, rMultiple, toneFor } from "
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
+const CAVEAT_LABEL = {
+  cagr: "CAGR",
+  sharpe: "Sharpe",
+  sortino: "Sortino",
+  calmar: "Calmar",
+  profitFactor: "Profit factor",
+  riskReward: "Risk / reward",
+} as const;
+
 const EXIT_REASON_LABEL: Record<string, string> = {
   stop: "Stop",
   "stop-same-bar-as-target": "Stop (bar also hit target)",
@@ -313,10 +322,16 @@ function BacktestDetail() {
           <MetricCard
             label="Profit factor"
             value={mt("profitFactor", ratio(m.profitFactor)).text}
-            {...(mt("profitFactor", "").note ? { hint: mt("profitFactor", "").note } : {})}
+            // The full reason is in the caveats under "Risk-adjusted return"; a long hint here
+            // is shrink-0 and would squeeze the value itself out of the tile.
+            {...(!mt("profitFactor", "").available ? { hint: "undefined" } : {})}
           />
-          <MetricCard label="Win rate" value={percent(m.winRate)} />
-          <MetricCard label="Max drawdown" value={percent(m.maxDrawdownPct)} tone="negative" />
+          <MetricCard label="Win rate" value={mt("winRate", percent(m.winRate)).text} />
+          <MetricCard
+            label="Max drawdown"
+            value={mt("maxDrawdownPct", percent(m.maxDrawdownPct)).text}
+            tone={mt("maxDrawdownPct", "").available ? "negative" : "neutral"}
+          />
           <MetricCard label="Trades" value={count(m.totalTrades)} hint="in the sample" />
         </div>
 
@@ -474,7 +489,8 @@ function BacktestDetail() {
                   .filter(([, v]) => v.note)
                   .map(([k, v]) => (
                     <li key={k}>
-                      <span className="font-semibold text-on-surface">{k}:</span> {v.note}
+                      <span className="font-semibold text-on-surface">{CAVEAT_LABEL[k]}:</span>{" "}
+                      {v.note}
                     </li>
                   ))}
               </ul>

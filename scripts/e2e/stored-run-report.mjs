@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+/**
+ * REAL-AUTH browser check of a STORED run's report, comparison and stress pages (SPR-06/07).
+ * Run seed-stored-runs.ts first; it prints {"base": id, "wider": id}.
+ *
+ *   node scripts/e2e/stored-run-report.mjs <outDir> '<ids json>' [chromium|firefox|webkit]
+ *
+ * No request interception. The local stack has no market-data function, so the chart and
+ * the stress page must say they cannot load the data — never show a reconstruction as the
+ * evaluated input.
+ */
+import { createRequire } from "node:module";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const require = createRequire(import.meta.url);
+const pw = require("playwright");
+const OUT = process.argv[2] ?? "e2e-stored-out";
+const IDS = JSON.parse(process.argv[3] ?? "{}");
+const ENGINE = process.argv[4] ?? "chromium";
+mkdirSync(OUT, { recursive: true });
+const APP = process.env.E2E_APP_URL ?? "http://127.0.0.1:4319";
+const SB = process.env.LOCAL_SUPABASE_URL ?? "";
+if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(SB) || !IDS.base || !IDS.wider) {
+  console.error("LOCAL_SUPABASE_URL (loopback) and the two run ids are required");
+  process.exit(2);
+}
+const results = [];
+const browser = await pw[ENGINE].launch();
+const page = await (
+  await browser.newContext({ viewport: { width: 1400, height: 1100 } })
+).newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+const check = async (label, fn) => {
+  try {
+    const detail = await fn();
+    results.push({ label, pass: true, detail });
+    console.log(`PASS  ${label}${detail ? ` — ${detail}` : ""}`);
+  } catch (e) {
+    await page
+      .screenshot({ path: join(OUT, `FAIL-${label.slice(0, 24)}.png`), fullPage: true })
+      .catch(() => {});
+    results.push({ label, pass: false, detail: String(e?.message ?? e).split("\n")[0] });
+    console.log(`FAIL  ${label} — ${String(e?.message ?? e).split("\n")[0]}`);
+  }
+};
+
+await check("sign in", async () => {
+  await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
+  await page.locator("#email").fill("trader.a@fortaflow.example.test");
+  await page.locator("#password").fill("local-only-trader-a-1");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
+});
+
+await check("report: assumptions and reproducibility panel from the stored records", async () => {
+  await page.goto(`${APP}/backtests/${IDS.wider}`, { waitUntil: "networkidle" });
+  const panel = page.getByTestId("run-assumptions");
+  await panel.waitFor({ timeout: 30_000 });
+  const text = (await panel.textContent()) ?? "";
+  for (const want of [
+    "Contract (EURUSD@1), lots floored to the step",
+    "USD (your choice)",
+    "2.5 pips round trip (your value)",
+    "per side (default)",
+    "FinancingNot modelled",
+    "fm-1",
+    "Not retained",
+    "engine 1.5.0 · ir-1 · cm-1 · fm-1 · sz-1",
+  ])
+    if (!text.includes(want)) throw new Error(`missing "${want}"`);
+  await page
+    .getByText(/not a prediction, a guarantee or advice/)
+    .first()
+    .waitFor();
+  await page.screenshot({ path: join(OUT, `${ENGINE}-report.png`), fullPage: true });
+});
+
+await check("report: undefined metrics read n/a, never a stand-in number", async () => {
+  // 0 trades over a 60-day window: profit factor, Sharpe, CAGR are not defined.
+  // The tile's value element itself must read n/a (a truncated value is a failure).
+  for (const label of ["Profit factor", "Win rate", "Max drawdown"]) {
+    const tile = page.locator("div.h-24", { has: page.getByText(label, { exact: true }) });
+    const value = (await tile.locator("span.type-metric").textContent())?.trim();
+    if (value !== "n/a") throw new Error(`${label} tile shows "${value}"`);
+  }
+  for (const label of ["CAGR", "Sharpe", "Sortino", "Calmar"]) {
+    const row = page.locator("div", { has: page.getByText(label, { exact: true }) }).last();
+    const t = (await row.textContent()) ?? "";
+    if (!t.includes("n/a")) throw new Error(`${label} shows "${t}"`);
+  }
+  const body = (await page.locator("main").textContent()) ?? "";
+  if (/NaN|Infinity|∞/.test(body)) throw new Error("non-finite value on the page");
+  return "profit factor, win rate, max drawdown tiles and CAGR, Sharpe, Sortino, Calmar: n/a";
+});
+
+await check(
+  "report: the chart does not present a re-fetch it could not make as the input",
+  async () => {
+    await page.getByText("The chart could not load price history.").waitFor({ timeout: 30_000 });
+    if (await page.getByTestId("input-verification").count())
+      throw new Error("verification shown without data");
+  },
+);
+
+await check("compare: cost differences are separated from strategy differences", async () => {
+  await page.goto(`${APP}/backtests/compare?ids=${IDS.base},${IDS.wider}`, {
+    waitUntil: "networkidle",
+  });
+  const diff = page.getByTestId("assumption-differences");
+  await diff.waitFor({ timeout: 30_000 });
+  const t = (await diff.textContent()) ?? "";
+  // The page lists runs newest first, so the direction depends on run order; both values
+  // and the cost label must be present.
+  if (
+    !/differs in costs \(spread (1\.2 pips round trip → 2\.5|2\.5 pips round trip → 1\.2) pips round trip\)/.test(
+      t,
+    )
+  )
+    throw new Error(t);
+  if (/strategy version/.test(t)) throw new Error("strategy version listed as a difference");
+  await page.screenshot({ path: join(OUT, `${ENGINE}-compare.png`), fullPage: true });
+  return t.trim().slice(0, 160);
+});
+
+await check("stress: no score; unavailable data is said, not guessed", async () => {
+  await page.goto(`${APP}/backtests/${IDS.base}/stress-test`, { waitUntil: "networkidle" });
+  await page.getByText("The scenarios could not run").waitFor({ timeout: 30_000 });
+  const body = (await page.locator("main").textContent()) ?? "";
+  if (/robustness score|\/ ?100|Overfit|Robust\b/i.test(body))
+    throw new Error("score language present");
+  await page.screenshot({ path: join(OUT, `${ENGINE}-stress.png`), fullPage: true });
+});
+
+results.push({
+  label: "no uncaught page errors",
+  pass: errors.length === 0,
+  detail: errors.slice(0, 2).join(" | "),
+});
+await browser.close();
+writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 2));
+const failed = results.filter((r) => !r.pass);
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+process.exit(failed.length ? 1 : 0);
