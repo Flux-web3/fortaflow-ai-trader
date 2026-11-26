@@ -715,15 +715,16 @@ function StrategyDetail() {
                       </div>
                       <Progress value={dna.consistencyScore} className="mt-2" />
                     </div>
-                    <div>
-                      <div className="flex items-center justify-between type-value">
-                        <span className="text-on-surface-variant">Robustness</span>
-                        <span className="data-mono tabular-nums text-on-surface">
-                          {dna.robustnessScore}/100
-                        </span>
-                      </div>
-                      <Progress value={dna.robustnessScore} className="mt-2" />
-                    </div>
+                    {/* FFB-013: the composite "robustness /100" was withdrawn — its weights and
+                        multipliers had no basis. Robustness is examined per scenario instead. */}
+                    <p
+                      className="type-meta text-on-surface-variant"
+                      data-testid="robustness-withdrawn"
+                    >
+                      Robustness is not scored. Open a backtest&rsquo;s stress scenarios to see how
+                      it changes under doubled costs, late entries, missed signals and each half of
+                      the data.
+                    </p>
                     <div className="divide-y divide-outline-variant">
                       <StatRow label="Best session" value={dna.bestSession} />
                       <StatRow label="Best timeframe" value={dna.bestTimeframe} />

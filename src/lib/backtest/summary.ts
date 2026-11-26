@@ -84,9 +84,16 @@ export function buildBacktestSummary(input: SummaryInput): string {
     );
   }
 
+  // FFB-012: a metric the audit marks undefined is described, never printed as its stored
+  // stand-in (a profit factor with no losing trades is stored as the cap 100).
+  const audit = d.metricAudit?.metrics;
+  const defined = (key: string) => !audit || audit[key]?.status === "ok";
   parts.push(
-    `${headline}, winning ${pct(m.winRate)} of them for a ${m.profitFactor.toFixed(2)} profit ` +
-      `factor and ${m.netReturnPct >= 0 ? "+" : ""}${pct(m.netReturnPct)} on capital.`,
+    `${headline}, winning ${pct(m.winRate)} of them for ` +
+      (defined("profitFactor")
+        ? `a ${m.profitFactor.toFixed(2)} profit factor`
+        : "an undefined profit factor (no losing trades)") +
+      ` and ${m.netReturnPct >= 0 ? "+" : ""}${pct(m.netReturnPct)} on capital.`,
   );
 
   if (m.totalTrades < MEANINGFUL_SAMPLE) {
@@ -98,8 +105,10 @@ export function buildBacktestSummary(input: SummaryInput): string {
   }
 
   parts.push(
-    `Expectancy is ${m.expectancy >= 0 ? "+" : ""}${m.expectancy.toFixed(2)}R per trade, with ` +
-      `an average winner of ${m.riskReward.toFixed(2)}x the average loser.`,
+    `Expectancy is ${m.expectancy >= 0 ? "+" : ""}${m.expectancy.toFixed(2)}R per trade` +
+      (defined("riskReward")
+        ? `, with an average winner of ${m.riskReward.toFixed(2)}x the average loser.`
+        : "; the winner-to-loser ratio is undefined because one side has no trades."),
   );
 
   // Drawdown framed against return rather than in isolation. 12% is comfortable next
@@ -110,11 +119,11 @@ export function buildBacktestSummary(input: SummaryInput): string {
     parts.push(
       ratio >= 2
         ? `The worst drawdown on closed trades was ${pct(m.maxDrawdownPct)}, comfortably less ` +
-            `than half the return — the curve earned its risk.`
+            `than half the return in this sample.`
         : ratio > 0
           ? `The worst drawdown was ${pct(m.maxDrawdownPct)} against a ${pct(m.netReturnPct)} ` +
             `return, so the equity curve gave back a large share of what it made. A smaller ` +
-            `position size would make the same edge easier to hold.`
+            `position size would make the same results easier to hold.`
           : `The worst drawdown was ${pct(m.maxDrawdownPct)} and the period ended down, so ` +
             `there is no return to weigh it against.`,
     );
@@ -138,7 +147,7 @@ export function buildBacktestSummary(input: SummaryInput): string {
 
   if (m.maxLosingStreak >= 6) {
     parts.push(
-      `The longest losing run was ${m.maxLosingStreak} trades. Whatever the edge, that is the ` +
+      `The longest losing run was ${m.maxLosingStreak} trades. Whatever the average result, that is the ` +
         `stretch that has to be sat through, so size for it.`,
     );
   }
@@ -151,5 +160,8 @@ export function buildBacktestSummary(input: SummaryInput): string {
     );
   }
 
+  parts.push(
+    "This is a historical simulation under the recorded assumptions, not a prediction or a guarantee.",
+  );
   return parts.join(" ");
 }

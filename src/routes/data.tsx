@@ -29,6 +29,8 @@ import { count, dateTime, percent, ratio } from "@/lib/format";
 import { strategyService } from "@/lib/services";
 import { rulesOfVersion } from "@/lib/backtest/versionRules";
 import { ACCOUNT_CURRENCIES, DEFAULT_ACCOUNT_CURRENCY } from "@/lib/backtest/instruments";
+import type { MetricKey } from "@/lib/backtest/metricAudit";
+import { metricText } from "@/lib/backtest/metricView";
 import { sameInstrumentRef } from "@/lib/strategy/spec/instruments";
 import { currentVersionRow, formatVersion } from "@/lib/strategy/versionLabel";
 import { requireUserId } from "@/lib/supabase/client";
@@ -822,13 +824,17 @@ function RunResult({ run }: { run: PersonalRunSummary }) {
   const m = run.metrics;
   const p = run.provenance;
   const sizing = p.records?.sizing;
+  // FFB-012: shown through the run's metric audit, so an undefined metric reads "n/a".
+  const audit = p.records?.metricAudit;
+  const show = (key: MetricKey, formatted: string) =>
+    audit ? metricText(audit, key, formatted).text : formatted;
   const cells: [string, string][] = [
     ["Trades", count(run.trades)],
-    ["Net return", percent(m.netReturnPct, { sign: true })],
-    ["Win rate", percent(m.winRate)],
-    ["Profit factor", ratio(m.profitFactor)],
-    ["Max drawdown", percent(m.maxDrawdownPct)],
-    ["Sharpe", ratio(m.sharpe)],
+    ["Net return", show("netReturnPct", percent(m.netReturnPct, { sign: true }))],
+    ["Win rate", show("winRate", percent(m.winRate))],
+    ["Profit factor", show("profitFactor", ratio(m.profitFactor))],
+    ["Max drawdown", show("maxDrawdownPct", percent(m.maxDrawdownPct))],
+    ["Sharpe", show("sharpe", ratio(m.sharpe))],
   ];
   return (
     <div className="mt-5 flex flex-col gap-3 rounded-lg border border-outline-variant p-4">
