@@ -64,7 +64,16 @@
 | cross-browser smoke                                | 6/6    |
 | personal-data (mocked)                             | 19/19  |
 
-**Firefox and WebKit** are only available in CI. Results are recorded in the PR once the run completes.
+**CI** (GitHub Actions, head 2a15369, run 45881500810), all checks green, confirmed from the job log:
+
+- tests, types, edge, build and quality gate;
+- migrations, Auth/RLS 20/20, SQL suites and rollback parity;
+- Chromium research workspace 34/34 and strategy builder 13/13;
+- Firefox/WebKit smoke 12/12;
+- stored-run report 7/7 in each of Chromium, Firefox and WebKit;
+- mocked personal data 19/19.
+
+**Defect found by CI and fixed.** On the first head (a8046f8), WebKit's stored-run check failed 4/7: a second navigation to /dashboard after sign-in interrupted the next page load. The cause was in the product, not the test. The SIGNED_IN listener can deliver the user before `signInWithPassword` resolves, so both the effect and the submit handler navigated. `leaveOnce()` (src/lib/auth/authRedirect.ts, unit-tested) makes every exit from the sign-in screen once-only. The same code is on PR #30's branch, so #30 has the same latent race; this fix should be carried there.
 
 ## Limitations
 
