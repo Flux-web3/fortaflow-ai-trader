@@ -39,7 +39,11 @@ const check = async (label, fn) => {
     console.log(`PASS  ${label}${detail ? ` — ${detail}` : ""}`);
   } catch (e) {
     await page
-      .screenshot({ path: join(OUT, `FAIL-${label.slice(0, 24)}.png`), fullPage: true })
+      // Artifact paths may not contain ":" and similar characters.
+      .screenshot({
+        path: join(OUT, `FAIL-${label.slice(0, 24).replace(/[^a-z0-9-]+/gi, "-")}.png`),
+        fullPage: true,
+      })
       .catch(() => {});
     results.push({ label, pass: false, detail: String(e?.message ?? e).split("\n")[0] });
     console.log(`FAIL  ${label} — ${String(e?.message ?? e).split("\n")[0]}`);
@@ -52,10 +56,20 @@ await check("sign in", async () => {
   await page.locator("#password").fill("local-only-trader-a-1");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
+  // The signed-in app has rendered, so the sign-in navigation is over (as in the smoke).
+  await page.getByRole("button", { name: "Account menu" }).waitFor({ timeout: 30_000 });
 });
 
+/** Navigate and prove we stay there — no retry, so a stray redirect fails the check. */
+async function go(url) {
+  await page.goto(url, { waitUntil: "networkidle" });
+  const at = new URL(page.url()).pathname;
+  if (at !== new URL(url).pathname)
+    throw new Error(`expected ${new URL(url).pathname}, ended on ${at}`);
+}
+
 await check("report: assumptions and reproducibility panel from the stored records", async () => {
-  await page.goto(`${APP}/backtests/${IDS.wider}`, { waitUntil: "networkidle" });
+  await go(`${APP}/backtests/${IDS.wider}`);
   const panel = page.getByTestId("run-assumptions");
   await panel.waitFor({ timeout: 30_000 });
   const text = (await panel.textContent()) ?? "";
@@ -105,9 +119,7 @@ await check(
 );
 
 await check("compare: cost differences are separated from strategy differences", async () => {
-  await page.goto(`${APP}/backtests/compare?ids=${IDS.base},${IDS.wider}`, {
-    waitUntil: "networkidle",
-  });
+  await go(`${APP}/backtests/compare?ids=${IDS.base},${IDS.wider}`);
   const diff = page.getByTestId("assumption-differences");
   await diff.waitFor({ timeout: 30_000 });
   const t = (await diff.textContent()) ?? "";
@@ -125,7 +137,7 @@ await check("compare: cost differences are separated from strategy differences",
 });
 
 await check("stress: no score; unavailable data is said, not guessed", async () => {
-  await page.goto(`${APP}/backtests/${IDS.base}/stress-test`, { waitUntil: "networkidle" });
+  await go(`${APP}/backtests/${IDS.base}/stress-test`);
   await page.getByText("The scenarios could not run").waitFor({ timeout: 30_000 });
   const body = (await page.locator("main").textContent()) ?? "";
   if (/robustness score|\/ ?100|Overfit|Robust\b/i.test(body))

@@ -4,7 +4,7 @@
  * to /dashboard and aborted the visitor's next navigation).
  */
 import { describe, expect, test } from "bun:test";
-import { authScreenRedirect } from "../../../src/lib/auth/authRedirect";
+import { authScreenRedirect, leaveOnce } from "../../../src/lib/auth/authRedirect";
 
 const onboarded = { onboarded: true };
 
@@ -77,5 +77,29 @@ describe("authScreenRedirect", () => {
         alreadyRedirected: false,
       }),
     ).toBeNull();
+  });
+});
+
+describe("leaveOnce", () => {
+  test("the SIGNED_IN effect and the submit handler cannot both navigate", () => {
+    const calls: [string, boolean][] = [];
+    const exit = leaveOnce<"/dashboard" | "/onboarding">((to, replace) =>
+      calls.push([to, replace]),
+    );
+    // The listener delivers the user first: the effect leaves (replace).
+    expect(exit.leave("/dashboard", true)).toBe(true);
+    // signInWithPassword then resolves and the submit handler tries to leave too.
+    expect(exit.leave("/dashboard")).toBe(false);
+    expect(calls).toEqual([["/dashboard", true]]);
+    expect(exit.left).toBe(true);
+  });
+
+  test("whichever path is first wins, and later targets are ignored", () => {
+    const calls: string[] = [];
+    const exit = leaveOnce<"/dashboard" | "/onboarding">((to) => calls.push(to));
+    expect(exit.left).toBe(false);
+    exit.leave("/onboarding");
+    exit.leave("/dashboard", true);
+    expect(calls).toEqual(["/onboarding"]);
   });
 });

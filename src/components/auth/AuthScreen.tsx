@@ -2,7 +2,7 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Eye, EyeOff, LineChart, Loader2, MailCheck, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthProvider";
-import { authScreenRedirect } from "@/lib/auth/authRedirect";
+import { authScreenRedirect, leaveOnce } from "@/lib/auth/authRedirect";
 import type { OAuthProvider } from "@/lib/services/authService";
 import { TooSoonError, formatWait } from "@/lib/services/authService";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
@@ -119,14 +119,19 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
   // The pending location: it changes the moment a navigation starts, so a late user update
   // arriving while the next route loads cannot redirect again (see authRedirect.ts).
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const redirected = useRef(false);
-  /** Send the visitor on once; every path out of this screen goes through here. */
+  // Every path out of this screen goes through one once-only navigator (leaveOnce), so the
+  // SIGNED_IN effect and the submit handler cannot both navigate.
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  // Created once (lazy initialiser), not on every render.
+  const [exit] = useState(() =>
+    leaveOnce<"/dashboard" | "/onboarding">((to, replace) => navigateRef.current({ to, replace })),
+  );
   const leave = useCallback(
     (to: "/dashboard" | "/onboarding", replace = false) => {
-      redirected.current = true;
-      navigate({ to, replace });
+      exit.leave(to, replace);
     },
-    [navigate],
+    [exit],
   );
 
   useEffect(() => {
@@ -134,10 +139,10 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
       pathname,
       isLoading,
       user,
-      alreadyRedirected: redirected.current,
+      alreadyRedirected: exit.left,
     });
     if (to) leave(to, true);
-  }, [user, isLoading, pathname, leave]);
+  }, [user, isLoading, pathname, leave, exit]);
 
   // Counts the resend cooldown down to zero, one second per tick.
   useEffect(() => {
