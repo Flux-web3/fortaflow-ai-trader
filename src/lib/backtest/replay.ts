@@ -81,7 +81,12 @@ export function replayRules(input: ReplayInput): BacktestRunResult {
     }
     timeframes = { executionMs, calendar };
   }
-  return runBacktest({ ...rest, strategy: rules, ...(timeframes ? { timeframes } : {}) });
+  return runBacktest({
+    ...rest,
+    strategy: rules,
+    ...(productType ? { productType } : {}),
+    ...(timeframes ? { timeframes } : {}),
+  });
 }
 
 /** A version's stored definition, replayed: the rules are exactly that snapshot's. */

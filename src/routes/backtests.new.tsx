@@ -21,9 +21,12 @@ import { marketDataService } from "@/lib/services/marketDataService";
 import { invalidateAfterBacktestRun } from "@/lib/queryInvalidation";
 import { count, shortDate } from "@/lib/format";
 import type { Timeframe } from "@/lib/types";
+import { ACCOUNT_CURRENCIES, DEFAULT_ACCOUNT_CURRENCY } from "@/lib/backtest/instruments";
 import {
   collectErrors,
   configSchema,
+  conversionNeeded,
+  costUnitFor,
   FIELD_ORDER,
   instruments,
   timeframeLabels,
@@ -195,6 +198,17 @@ function NewBacktest() {
   });
   const eligibility = backtestEligibility(strategyId, selectedDetail, eligibilityLoading);
 
+  // FFB-009 / FFB-010: account currency, conversion rate and cost overrides. Strings in
+  // state like every other numeric field; empty cost boxes mean "use the default".
+  const [accountCurrency, setAccountCurrency] = useState<string>(DEFAULT_ACCOUNT_CURRENCY);
+  const [accountCurrencyChosen, setAccountCurrencyChosen] = useState(false);
+  const [conversionRate, setConversionRate] = useState("");
+  const [spread, setSpread] = useState("");
+  const [slippage, setSlippage] = useState("");
+  const [commissionPct, setCommissionPct] = useState("");
+  const costUnit = costUnitFor(instrument);
+  const needsRate = conversionNeeded(instrument, accountCurrency);
+
   const [errors, setErrors] = useState<FieldErrors>({});
   const [running, setRunning] = useState(false);
   const [stageIndex, setStageIndex] = useState(0);
@@ -209,6 +223,11 @@ function NewBacktest() {
     periodEnd,
     initialCapital,
     riskPerTradePct,
+    accountCurrency,
+    conversionRate: needsRate ? conversionRate : "",
+    spread,
+    slippage,
+    commissionPct,
   };
 
   const riskValue = Number(riskPerTradePct);
@@ -299,6 +318,24 @@ function NewBacktest() {
         periodEnd: config.periodEnd,
         initialCapital: config.initialCapital,
         riskPerTradePct: config.riskPerTradePct,
+        account: {
+          currency: config.accountCurrency,
+          currencySource: accountCurrencyChosen ? "user" : "default",
+          ...(config.conversionRate !== null
+            ? {
+                fixedRate: {
+                  rate: config.conversionRate,
+                  source: `entered by the trader on the run form (${needsRate?.pair ?? "rate"})`,
+                  asOf: today(),
+                },
+              }
+            : {}),
+        },
+        costs: {
+          spread: config.spread,
+          slippage: config.slippage,
+          commissionPct: config.commissionPct,
+        },
       });
 
       toast.success("Backtest complete");
@@ -605,11 +642,97 @@ function NewBacktest() {
               </div>
             </fieldset>
 
+            <fieldset className="mt-5 grid gap-4 sm:grid-cols-2" disabled={running}>
+              <legend className="label-caps mb-2 text-on-surface-variant">Account and costs</legend>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="accountCurrency" className="text-on-surface-variant">
+                  Account currency
+                </Label>
+                <Select
+                  value={accountCurrency}
+                  onValueChange={(v) => {
+                    setAccountCurrency(v);
+                    setAccountCurrencyChosen(true);
+                  }}
+                >
+                  <SelectTrigger id="accountCurrency" aria-describedby="accountCurrency-hint">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ACCOUNT_CURRENCIES.map((c) => (
+                      <SelectItem key={c} value={c}>
+                        {c}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p id="accountCurrency-hint" className="type-meta text-on-surface-variant">
+                  {accountCurrencyChosen
+                    ? "Your choice."
+                    : "Default (USD) — change it if your account is in another currency."}{" "}
+                  Money is exact only for instruments with a registered contract; otherwise it is
+                  labelled indicative.
+                </p>
+              </div>
+              {needsRate ? (
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="conversionRate" className="text-on-surface-variant">
+                    {needsRate.quote} to {accountCurrency} rate ({needsRate.pair})
+                  </Label>
+                  <Input
+                    id="conversionRate"
+                    inputMode="decimal"
+                    placeholder="e.g. 1.25"
+                    value={conversionRate}
+                    onChange={(e) => setConversionRate(e.target.value)}
+                    className={invalidStyles}
+                    aria-invalid={Boolean(errors.conversionRate)}
+                    aria-describedby={describedBy("conversionRate", "conversionRate-hint")}
+                  />
+                  <FieldError id="conversionRate-error" message={errors.conversionRate} />
+                  <p id="conversionRate-hint" className="type-meta text-on-surface-variant">
+                    Neither currency of this pair is {accountCurrency}. One fixed rate is applied to
+                    every trade; leave it empty and money is labelled indicative.
+                  </p>
+                </div>
+              ) : null}
+              {(
+                [
+                  ["spread", `Spread (${costUnit.plural}, round trip)`, spread, setSpread],
+                  ["slippage", `Slippage (${costUnit.plural} per side)`, slippage, setSlippage],
+                  ["commissionPct", "Commission (% per side)", commissionPct, setCommissionPct],
+                ] as const
+              ).map(([field, label, value, set]) => (
+                <div key={field} className="flex flex-col gap-2">
+                  <Label htmlFor={field} className="text-on-surface-variant">
+                    {label}
+                  </Label>
+                  <Input
+                    id={field}
+                    inputMode="decimal"
+                    placeholder="Default"
+                    value={value}
+                    onChange={(e) => set(e.target.value)}
+                    className={invalidStyles}
+                    aria-invalid={Boolean(errors[field])}
+                    aria-describedby={describedBy(field)}
+                  />
+                  <FieldError id={`${field}-error`} message={errors[field]} />
+                </div>
+              ))}
+            </fieldset>
+
             <div className="mt-5">
               <CostPreview
                 instrument={instrument}
                 initialCapital={capitalForPreview}
                 riskPerTradePct={riskValue}
+                accountCurrency={accountCurrency}
+                costs={{
+                  spread: spread.trim() === "" ? null : Number(spread),
+                  slippage: slippage.trim() === "" ? null : Number(slippage),
+                  commissionPct: commissionPct.trim() === "" ? null : Number(commissionPct),
+                }}
               />
             </div>
 

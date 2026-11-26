@@ -19,6 +19,8 @@ import { Button } from "@/components/ui/button";
 import { DrawdownChart, EquityCurveChart, RDistributionChart } from "@/components/charts";
 import { ProvenanceUnavailable, RunProvenance } from "@/components/backtest/RunProvenance";
 import { TradeChartPanel } from "@/components/backtest/TradeChartPanel";
+import { RunAssumptions } from "@/components/backtest/RunAssumptions";
+import { auditFor, metricText, moneyLabel } from "@/lib/backtest/metricView";
 import { backtestService } from "@/lib/services";
 import { runIntegrityNotices, type RunNotice } from "@/lib/backtest/runIntegrity";
 import { count, currency, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
@@ -179,6 +181,15 @@ function BacktestDetail() {
   const m = data.metrics;
   const d = data.diagnostics;
   const thinSample = m.totalTrades < MEANINGFUL_SAMPLE;
+  // FFB-012: every metric is rendered through its audit, so an undefined metric reads "n/a"
+  // with its reason instead of the stand-in number stored for it.
+  const audit = auditFor(data);
+  const mt = (key: Parameters<typeof metricText>[1], formatted: string) =>
+    metricText(audit, key, formatted);
+  const accountCcy = d?.sizing?.accountCurrency ?? null;
+  const moneyIndicative = d?.sizing?.indicative ?? true;
+  const money = (v: number) =>
+    moneyLabel(v, accountCcy, (x) => currency(x)) + (moneyIndicative ? " (indicative)" : "");
 
   // Whether this row is a trustworthy record of the run it describes. Two independent things
   // can be wrong — the write sequence and the saved trade log — so this is a list, and it is
@@ -286,7 +297,11 @@ function BacktestDetail() {
             value={percent(m.netReturnPct, { sign: true })}
             tone={m.netReturnPct >= 0 ? "positive" : "negative"}
           />
-          <MetricCard label="Profit factor" value={ratio(m.profitFactor)} />
+          <MetricCard
+            label="Profit factor"
+            value={mt("profitFactor", ratio(m.profitFactor)).text}
+            {...(mt("profitFactor", "").note ? { hint: mt("profitFactor", "").note } : {})}
+          />
           <MetricCard label="Win rate" value={percent(m.winRate)} />
           <MetricCard label="Max drawdown" value={percent(m.maxDrawdownPct)} tone="negative" />
           <MetricCard label="Trades" value={count(m.totalTrades)} hint="in the sample" />
@@ -329,6 +344,7 @@ function BacktestDetail() {
         </Panel>
 
         {provenanceFirst ? provenance : null}
+        {d ? <RunAssumptions diagnostics={d} /> : null}
 
         {/*
           The price chart sits above the equity curve deliberately. The equity curve says
@@ -383,8 +399,16 @@ function BacktestDetail() {
                   value={rMultiple(m.avgR)}
                   tone={m.avgR >= 0 ? "positive" : "negative"}
                 />
-                <StatRow label="Average win" value={currency(m.avgWin)} tone="positive" />
-                <StatRow label="Average loss" value={currency(m.avgLoss)} tone="negative" />
+                <StatRow
+                  label="Average win"
+                  value={mt("avgWin", money(m.avgWin)).text}
+                  tone="positive"
+                />
+                <StatRow
+                  label="Average loss"
+                  value={mt("avgLoss", money(m.avgLoss)).text}
+                  tone="negative"
+                />
                 {/* Expectancy is carried in R by lib/backtest/metrics.ts, not in account
                     currency. It used to render through currency(), which stamped a dollar
                     sign on an R-multiple — the same number reading as $0.24 rather than
@@ -394,7 +418,10 @@ function BacktestDetail() {
                   value={expectancyR(m.expectancy)}
                   tone={m.expectancy >= 0 ? "positive" : "negative"}
                 />
-                <StatRow label="Risk / reward" value={`1 : ${ratio(m.riskReward)}`} />
+                <StatRow
+                  label="Risk / reward"
+                  value={mt("riskReward", `1 : ${ratio(m.riskReward)}`).text}
+                />
                 <StatRow label="Max winning streak" value={count(m.maxWinningStreak)} />
                 <StatRow label="Max losing streak" value={count(m.maxLosingStreak)} />
               </div>
@@ -413,16 +440,31 @@ function BacktestDetail() {
               <div className="divide-y divide-outline-variant pt-2">
                 <StatRow
                   label="CAGR"
-                  value={percent(m.cagr, { sign: true })}
-                  tone={m.cagr >= 0 ? "positive" : "negative"}
+                  value={mt("cagr", percent(m.cagr, { sign: true })).text}
+                  tone={
+                    mt("cagr", "").available ? (m.cagr >= 0 ? "positive" : "negative") : "neutral"
+                  }
                 />
                 {/* Calmar divides CAGR by max drawdown, so a run that never drew down makes
                     it unbounded. ratio() prints that as ∞ rather than the literal Infinity
                     a bare toFixed(2) would throw at the reader. */}
-                <StatRow label="Sharpe" value={ratio(m.sharpe)} />
-                <StatRow label="Sortino" value={ratio(m.sortino)} />
-                <StatRow label="Calmar" value={ratio(m.calmar)} />
+                <StatRow label="Sharpe" value={mt("sharpe", ratio(m.sharpe)).text} />
+                <StatRow label="Sortino" value={mt("sortino", ratio(m.sortino)).text} />
+                <StatRow label="Calmar" value={mt("calmar", ratio(m.calmar)).text} />
               </div>
+              <ul
+                className="mt-3 flex flex-col gap-1 type-meta text-on-surface-variant"
+                data-testid="metric-caveats"
+              >
+                {(["cagr", "sharpe", "sortino", "calmar", "profitFactor", "riskReward"] as const)
+                  .map((k) => [k, mt(k, "")] as const)
+                  .filter(([, v]) => v.note)
+                  .map(([k, v]) => (
+                    <li key={k}>
+                      <span className="font-semibold text-on-surface">{k}:</span> {v.note}
+                    </li>
+                  ))}
+              </ul>
               <p className="mt-3 type-meta text-on-surface-variant">
                 Sortino counts only losing days in the denominator, so it reads higher than Sharpe
                 for a strategy whose good days are the volatile ones. Calmar divides CAGR by the

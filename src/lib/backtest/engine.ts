@@ -199,6 +199,12 @@ export interface BacktestRunInput {
   account?: AccountSettings;
   /** The data's product type when known, so a perpetual never resolves to a spot contract. */
   productType?: string;
+  /**
+   * The symbol the registry contract is resolved from, when it is not the display
+   * instrument — e.g. the provider's own BTCUSDT for a run labelled "BTC/USD". Identity,
+   * not inference: it is the ticker that actually served the bars.
+   */
+  contractSymbol?: string;
   /** Deterministic stress variants of the fill model (FFB-013). Absent = the normal model. */
   execution?: { entryDelayBars?: number; skipEveryNthSignal?: number };
   /**
@@ -397,7 +403,8 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
 
   // Sizing (FFB-009). Contract mode needs all three: an account, a registry contract and a
   // conversion; otherwise the legacy risk-normalised sizing runs and the money is indicative.
-  const contract = resolveContract(instrument, input.productType);
+  const contractSymbol = input.contractSymbol ?? instrument;
+  const contract = resolveContract(contractSymbol, input.productType);
   const conversion: ConversionRecord | null =
     contract && input.account ? conversionFor(contract, input.account) : null;
   const contractMode = Boolean(contract && conversion && conversion.kind !== "unavailable");
@@ -972,7 +979,7 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       ...(workflow ? { workflow: workflow.provenance() } : {}),
       instrumentContract: contract ? { ...contract } : null,
       sizing,
-      costModel: costModelRecord(instrument, spec, input.costSources),
+      costModel: costModelRecord(contractSymbol, spec, input.costSources),
       fillModel: fillModelRecord({
         entryDelayBars,
         skipEveryNthSignal: skipEvery,
