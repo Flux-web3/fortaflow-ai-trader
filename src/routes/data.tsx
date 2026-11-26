@@ -28,6 +28,7 @@ import {
 import { count, dateTime, percent, ratio } from "@/lib/format";
 import { strategyService } from "@/lib/services";
 import { rulesOfVersion } from "@/lib/backtest/versionRules";
+import { ACCOUNT_CURRENCIES, DEFAULT_ACCOUNT_CURRENCY } from "@/lib/backtest/instruments";
 import { sameInstrumentRef } from "@/lib/strategy/spec/instruments";
 import { currentVersionRow, formatVersion } from "@/lib/strategy/versionLabel";
 import { requireUserId } from "@/lib/supabase/client";
@@ -42,6 +43,7 @@ import {
   listSavedRuns,
   removeOldCopies,
   runSavedDatasetBacktest,
+  verifySavedRun,
   stageUserFile,
 } from "@/lib/vie/localDataService";
 import type { DatasetRecord } from "@/lib/vie/researchStore";
@@ -617,6 +619,8 @@ function BacktestPanel({ dataset }: { dataset: DatasetRecord }) {
   const [strategyId, setStrategyId] = useState("");
   const [capital, setCapital] = useState("10000");
   const [risk, setRisk] = useState("1");
+  const [accountCurrency, setAccountCurrency] = useState<string>(DEFAULT_ACCOUNT_CURRENCY);
+  const [accountChosen, setAccountChosen] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [run, setRun] = useState<PersonalRunSummary | null>(null);
@@ -665,6 +669,7 @@ function BacktestPanel({ dataset }: { dataset: DatasetRecord }) {
         strategy,
         initialCapital: Number(capital),
         riskPerTradePct: Number(risk),
+        account: { currency: accountCurrency, currencySource: accountChosen ? "user" : "default" },
         ...(fromMs !== undefined || toMs !== undefined
           ? {
               range: {
@@ -716,6 +721,17 @@ function BacktestPanel({ dataset }: { dataset: DatasetRecord }) {
           onChange={setRisk}
           inputMode="decimal"
         />
+        <Choice
+          id="accountCurrency"
+          label="Account currency"
+          value={accountCurrency}
+          onChange={(v) => {
+            setAccountCurrency(v);
+            setAccountChosen(true);
+          }}
+          placeholder="USD"
+          options={ACCOUNT_CURRENCIES.map((c) => [c, c])}
+        />
         <Field id="from" label="From (UTC date, optional)" value={from} onChange={setFrom} />
         <Field id="to" label="To (UTC date, optional)" value={to} onChange={setTo} />
       </div>
@@ -741,9 +757,71 @@ function BacktestPanel({ dataset }: { dataset: DatasetRecord }) {
   );
 }
 
+/** FFB-007: replay a stored personal run from its retained dataset and compare. */
+function VerifyRun({ run }: { run: PersonalRunSummary }) {
+  const p = run.provenance;
+  const [state, setState] = useState<{ state: string; detail: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!p.manifest) return null;
+  async function verify() {
+    setBusy(true);
+    try {
+      const full = p.strategyId ? await strategyService.get(p.strategyId) : undefined;
+      const row = full?.versions.find((v) => v.id === p.strategyVersionId);
+      if (!full || !row?.definition || !row.id) {
+        setState({
+          state: "unverifiable",
+          detail: "The strategy version this run used is no longer available.",
+        });
+        return;
+      }
+      setState(
+        await verifySavedRun(run, {
+          ...rulesOfVersion(row.definition),
+          id: full.id,
+          version: row.version,
+          versionId: row.id,
+          versionConfirmed: Boolean(row.confirmation),
+          timeframe: row.definition.timeframe,
+        }),
+      );
+    } catch (e) {
+      setState({ state: "unverifiable", detail: explain(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <Button size="sm" variant="outline" onClick={verify} disabled={busy} className="self-start">
+        {busy ? "Verifying…" : "Verify reproducibility"}
+      </Button>
+      {state ? (
+        <p
+          data-testid="run-verification"
+          data-state={state.state}
+          className="text-[12px] text-on-surface-variant"
+        >
+          <span className="font-semibold text-on-surface">
+            {state.state === "identical"
+              ? "Reproduced exactly."
+              : state.state === "data-changed"
+                ? "The dataset changed since this run."
+                : state.state === "result-differs"
+                  ? "Same data, different result."
+                  : "Could not verify."}
+          </span>{" "}
+          {state.detail}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function RunResult({ run }: { run: PersonalRunSummary }) {
   const m = run.metrics;
   const p = run.provenance;
+  const sizing = p.records?.sizing;
   const cells: [string, string][] = [
     ["Trades", count(run.trades)],
     ["Net return", percent(m.netReturnPct, { sign: true })],
@@ -762,6 +840,15 @@ function RunResult({ run }: { run: PersonalRunSummary }) {
           </div>
         ))}
       </dl>
+      {sizing ? (
+        <p data-testid="personal-sizing" className="text-[12px] text-on-surface-variant">
+          {sizing.mode === "contract"
+            ? `Sized from the ${sizing.contract?.specVersion} contract in ${sizing.accountCurrency} (${sizing.accountCurrencySource === "user" ? "your choice" : "default"}).`
+            : `Money is indicative: ${sizing.reasons.join(" ")}`}{" "}
+          {p.manifest?.disclosure}
+        </p>
+      ) : null}
+      <VerifyRun run={run} />
       <details className="text-[12px] text-on-surface-variant">
         <summary className="cursor-pointer text-on-surface">Run provenance</summary>
         <ul className="mt-2 flex flex-col gap-1 break-all">
@@ -782,6 +869,13 @@ function RunResult({ run }: { run: PersonalRunSummary }) {
             Period {p.periodStart} → {p.periodEnd}
           </li>
           <li>Input digest {p.inputDigest}</li>
+          {p.manifest ? (
+            <li>
+              Input fingerprint ({p.manifest.input.version}) {p.manifest.input.hex} · engine{" "}
+              {p.manifest.versions.engine} · {p.manifest.versions.costModel} ·{" "}
+              {p.manifest.versions.fillModel} · {p.manifest.versions.instrumentRegistry}
+            </li>
+          ) : null}
           {p.range && (
             <li>
               Range {p.range.fromMs !== null ? new Date(p.range.fromMs).toISOString() : "start"} →{" "}

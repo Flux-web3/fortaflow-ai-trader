@@ -22,6 +22,9 @@ import {
   recordResearchRun,
   runResearchDatasetBacktest,
   summarise,
+  verifyResearchRun,
+  type ReplayStrategy,
+  type RunVerification,
   type PersonalRunSummary,
   type ResearchBacktestRequest,
 } from "./personalBacktest";
@@ -129,6 +132,18 @@ export async function runSavedDatasetBacktest(
   const summary = summarise(outcome);
   await recordResearchRun(researchStore(), summary);
   return summary;
+}
+
+/** FFB-007: replay a stored run from its retained dataset and compare (owner-scoped). */
+export async function verifySavedRun(
+  summary: PersonalRunSummary,
+  strategy: ReplayStrategy,
+): Promise<RunVerification> {
+  const ownerUserId = await requireUserId();
+  if (summary.provenance.ownerUserId !== ownerUserId) {
+    return { state: "unverifiable", detail: "This run belongs to another user." };
+  }
+  return verifyResearchRun(researchStore(), summary, strategy);
 }
 
 export async function listSavedRuns(limit = 20): Promise<PersonalRunSummary[]> {
