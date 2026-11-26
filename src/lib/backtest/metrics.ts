@@ -224,7 +224,7 @@ export function buildSessionBreakdown(
  * would silently shorten the series and change the ratio far more. A fresh run is never affected
  * — the engine always sets it.
  */
-function dailyReturns(trades: BacktestTrade[], initialCapital: number): number[] {
+export function dailyReturns(trades: BacktestTrade[], initialCapital: number): number[] {
   if (trades.length < 2 || initialCapital <= 0) return [];
 
   const byDay = new Map<number, number>();

@@ -63,7 +63,21 @@ const TIMEFRAMES_MS = Object.fromEntries(
 ) as Record<Timeframe, number>;
 import { aggregate, alignAsOf, htfCandles, MtfError } from "./mtf";
 import { CLOSE, HIGH, LOW, OPEN, OPEN_TIME, VOLUME } from "../marketData/types";
-import { describeFatalFindings, inspectCandles } from "./dataQuality";
+import { dataQualityRecord, describeFatalFindings, inspectCandles } from "./dataQuality";
+import { costModelRecord } from "./costs";
+import { fillModelRecord } from "./fillModel";
+import { fingerprintCandles } from "./inputFingerprint";
+import {
+  conversionFor,
+  INSTRUMENT_REGISTRY_VERSION,
+  quoteToAccount,
+  resolveContract,
+  SIZING_VERSION,
+  sizePosition,
+  type AccountSettings,
+} from "./instruments";
+import { auditMetrics } from "./metricAudit";
+import type { ConversionRecord, CostSource, SizingRecord } from "../types/quant";
 import { buildExitPlan, describeExitPlan, type ExitPlan } from "./exits";
 import { describeCosts, instrumentSpec, type InstrumentSpec } from "./instrument";
 import {
@@ -120,7 +134,12 @@ export type { BacktestBar, BacktestDiagnostics } from "../types";
  * can legitimately disagree with one from 1.2.0. Nothing reconstructs those runs — the
  * stamp is what lets a trader see why the numbers moved.
  */
-export const ENGINE_VERSION = "1.4.0";
+export const ENGINE_VERSION = "1.5.0";
+// 1.5.0 (SPR-06/07): optional contract sizing in the account currency (instruments.ts),
+// deterministic stress variants (entry delay, skipped signals), and versioned records of the
+// instrument contract, sizing, costs, fill model, input fingerprint, data quality and metric
+// audit in diagnostics. A run with no `account` and no `execution` produces exactly the
+// trades and metrics 1.4.0 did; only diagnostics gained fields.
 // 1.3.0 (Strategy Builder V1): conditions may carry a higher `timeframe`, evaluated on HTF
 // bars aggregated from the execution bars and read only once completed (see mtf.ts). A
 // definition with no such condition runs exactly as under 1.2.0.
@@ -169,6 +188,19 @@ export interface BacktestRunInput {
   periodEnd: string;
   /** Override the inferred spread, slippage or commission. */
   costs?: Partial<InstrumentSpec>;
+  /** Which cost items the trader set (recorded in the cost model); the rest are defaults. */
+  costSources?: Partial<Record<"spread" | "slippage" | "commission", CostSource>>;
+  /**
+   * The account the money is denominated in. With it, and an instrument the registry has a
+   * contract for, positions are sized in lots/coins and P&L is converted to this currency.
+   * Without it (or without a contract or a conversion rate), sizing is the legacy
+   * risk-normalised kind and every money value is labelled indicative.
+   */
+  account?: AccountSettings;
+  /** The data's product type when known, so a perpetual never resolves to a spot contract. */
+  productType?: string;
+  /** Deterministic stress variants of the fill model (FFB-013). Absent = the normal model. */
+  execution?: { entryDelayBars?: number; skipEveryNthSignal?: number };
   /**
    * Needed only when a condition names a higher timeframe: the execution bar length and
    * the market calendar the higher-timeframe bars are aggregated on. Without it such a
@@ -307,6 +339,8 @@ interface Position {
   stopDist: number;
 }
 
+const MAX_ENTRY_DELAY_BARS = 3;
+
 export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   const { strategy, candles, instrument, initialCapital, riskPerTradePct } = input;
 
@@ -342,6 +376,49 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
 
   const inferred = instrumentSpec(instrument);
   const spec: InstrumentSpec = { ...inferred, ...input.costs };
+  for (const key of ["spread", "slippage", "commissionRate"] as const) {
+    if (!(Number.isFinite(spec[key]) && spec[key] >= 0)) {
+      throw new BacktestError(
+        `The ${key === "commissionRate" ? "commission" : key} cost must be a non-negative number.`,
+      );
+    }
+  }
+
+  const entryDelayBars = Math.trunc(input.execution?.entryDelayBars ?? 0);
+  const skipEvery = input.execution?.skipEveryNthSignal ?? null;
+  if (entryDelayBars < 0 || entryDelayBars > MAX_ENTRY_DELAY_BARS) {
+    throw new BacktestError(`An entry delay must be between 0 and ${MAX_ENTRY_DELAY_BARS} bars.`);
+  }
+  if (skipEvery !== null && !(Number.isInteger(skipEvery) && skipEvery >= 2)) {
+    throw new BacktestError(
+      "Skipping every Nth signal needs N to be a whole number of at least 2.",
+    );
+  }
+
+  // Sizing (FFB-009). Contract mode needs all three: an account, a registry contract and a
+  // conversion; otherwise the legacy risk-normalised sizing runs and the money is indicative.
+  const contract = resolveContract(instrument, input.productType);
+  const conversion: ConversionRecord | null =
+    contract && input.account ? conversionFor(contract, input.account) : null;
+  const contractMode = Boolean(contract && conversion && conversion.kind !== "unavailable");
+  const sizingReasons: string[] = [];
+  if (!contractMode) {
+    if (!input.account) sizingReasons.push("No account currency was given for this run.");
+    if (!contract)
+      sizingReasons.push(
+        `"${instrument}" has no contract in instrument registry ${INSTRUMENT_REGISTRY_VERSION}, so lot size, step and minimum are unknown.`,
+      );
+    if (conversion?.kind === "unavailable")
+      sizingReasons.push(
+        `${conversion.source}, so money cannot be stated in ${input.account!.currency}.`,
+      );
+  }
+  let declinedBelowMinimum = 0;
+  let clampedToMaximum = 0;
+  const realisedRiskPct: number[] = [];
+  /** Quote -> account at a price: 1 in risk-normalised mode (legacy arithmetic, unchanged). */
+  const toAccount = (price: number): number =>
+    contractMode ? (quoteToAccount(conversion!, price) ?? Number.NaN) : 1;
   const cache = new SeriesCache(bars, spec.pipSize);
 
   const mtf = buildContexts(candles, strategy, spec.pipSize, input.timeframes);
@@ -539,6 +616,11 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   let equity = initialCapital;
   let position: Position | null = null;
   let pendingDir: 1 | -1 | null = null;
+  /** Bar the pending signal closed on, and bars still to wait (stress entry delay). */
+  let pendingSignalIndex = -1;
+  let pendingWait = 0;
+  let signalsSeen = 0;
+  let signalsSkippedByVariant = 0;
   let signalsSkippedForCost = 0;
 
   const dayOf = (ms: number) => Math.floor(ms / 86_400_000);
@@ -557,7 +639,8 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     const exitFill = price - p.dir * perSideCost;
     const gross = p.dir * (exitFill - p.entryFill) * p.units;
     const commission = spec.commissionRate * p.units * (p.entryFill + exitFill);
-    const pnl = gross - commission;
+    // Quote-currency P&L converted to the account at the exit (1 in risk-normalised mode).
+    const pnl = (gross - commission) * toAccount(exitFill);
 
     equity += pnl;
     /**
@@ -621,15 +704,46 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       dayBlocked = false;
     }
 
-    // 1. Fill a signal from the previous bar's close, at this bar's open.
+    // 1. Fill a signal from the previous bar's close, at this bar's open (or, in the
+    // entry-delay stress variant, at the open `entryDelayBars` bars later).
     let entryBar = false;
-    if (!position && pendingDir) {
+    let filledNow = false;
+    if (!position && pendingDir && pendingWait > 0) {
+      pendingWait -= 1;
+    } else if (!position && pendingDir) {
+      filledNow = true;
       const dir = pendingDir;
+      const signalIndex = pendingSignalIndex;
+      signalsSeen += 1;
+      const skipped = skipEvery !== null && signalsSeen % skipEvery === 0;
       const entryFill = open + dir * perSideCost;
-      const stopDist = stopDistanceAt(i, entryFill, dir);
+      const stopDist = skipped ? Number.NaN : stopDistanceAt(i, entryFill, dir);
+      let declineDetail: string | null = null;
 
-      if (Number.isFinite(stopDist) && stopDist >= minStopDistance) {
-        const units = (equity * riskPerTradePct) / 100 / stopDist;
+      if (skipped) {
+        signalsSkippedByVariant += 1;
+        declineDetail = `Skipped by the stress variant (every ${skipEvery}th signal is not filled).`;
+      } else if (Number.isFinite(stopDist) && stopDist >= minStopDistance) {
+        let units = (equity * riskPerTradePct) / 100 / stopDist;
+        if (contractMode) {
+          const sized = sizePosition({
+            contract: contract!,
+            conversion: conversion!,
+            equity,
+            riskPct: riskPerTradePct,
+            entryPrice: entryFill,
+            stopDistance: stopDist,
+          });
+          if (sized.ok) {
+            units = sized.baseUnits;
+            if (sized.clampedToMaximum) clampedToMaximum += 1;
+            realisedRiskPct.push((sized.riskAmount / equity) * 100);
+          } else {
+            units = Number.NaN;
+            declinedBelowMinimum += 1;
+            declineDetail = `Declined: ${sized.detail}.`;
+          }
+        }
         if (Number.isFinite(units) && units > 0) {
           const stop = entryFill - dir * stopDist;
           position = {
@@ -655,17 +769,18 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
         // `position` was null on entry to this block, so it is set exactly when the fill opened.
         const opened = (position as Position | null) !== null;
         workflow.recordFill(
-          i - 1,
+          signalIndex,
           opened,
           opened
-            ? `Filled at the open of the next bar (${Number(entryFill.toFixed(spec.precision))}).`
-            : Number.isFinite(stopDist)
-              ? "Declined: the stop would sit inside the trading costs."
-              : "Declined: the stop distance could not be measured yet.",
+            ? `Filled at the open of ${entryDelayBars ? `bar +${entryDelayBars + 1}` : "the next bar"} (${Number(entryFill.toFixed(spec.precision))}).`
+            : (declineDetail ??
+                (Number.isFinite(stopDist)
+                  ? "Declined: the stop would sit inside the trading costs."
+                  : "Declined: the stop distance could not be measured yet.")),
         );
       }
     }
-    pendingDir = null;
+    if (filledNow) pendingDir = null;
 
     // 2. Manage the open position against this bar.
     if (position) {
@@ -731,7 +846,9 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     }
 
     // 3. Mark to market, so the reported drawdown includes open trades.
-    const openPnl = position ? position.dir * (close - position.entryFill) * position.units : 0;
+    const openPnl = position
+      ? position.dir * (close - position.entryFill) * position.units * toAccount(close)
+      : 0;
     const mtm = equity + openPnl;
     peakMtm = Math.max(peakMtm, mtm);
     if (peakMtm > 0) {
@@ -744,15 +861,23 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       // expiry are tracked in real time; it only signals when an entry is possible.
       const sessionOk =
         !sessionsFilter || sessionsFilter.some((session) => inSession(time, session));
-      const signal = workflow.step(i, { canEnter: !position && !dayBlocked && sessionOk });
-      if (signal) pendingDir = signal;
-    } else if (!position && !dayBlocked) {
+      const signal = workflow.step(i, {
+        canEnter: !position && !pendingDir && !dayBlocked && sessionOk,
+      });
+      if (signal) {
+        pendingDir = signal;
+        pendingSignalIndex = i;
+        pendingWait = entryDelayBars;
+      }
+    } else if (!position && !pendingDir && !dayBlocked) {
       const sessionOk =
         !sessionsFilter || sessionsFilter.some((session) => inSession(time, session));
       if (sessionOk) {
         for (const group of groups) {
           if (group.conditions.every((condition) => condition.test(i))) {
             pendingDir = group.dir;
+            pendingSignalIndex = i;
+            pendingWait = entryDelayBars;
             break;
           }
         }
@@ -761,6 +886,59 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   }
 
   const metrics = computeMetrics(trades, initialCapital, input.periodStart, input.periodEnd);
+
+  if (!contractMode) {
+    notes.push(
+      `Money values in this run are indicative: ${sizingReasons.join(" ")} Positions were sized as ` +
+        `risk divided by stop distance, so R multiples, win rate and percentage returns are ` +
+        `meaningful, but quantities are not real lot sizes and P&L is in ${contract?.quote ?? "the instrument's quote currency"} treated as the account currency.`,
+    );
+  }
+  if (declinedBelowMinimum > 0) {
+    notes.push(
+      `${declinedBelowMinimum} signal${declinedBelowMinimum === 1 ? " was" : "s were"} declined because the risk-based size was below the contract's minimum quantity or order value. Rounding up would have risked more than the run's risk per trade.`,
+    );
+  }
+  if (clampedToMaximum > 0) {
+    notes.push(
+      `${clampedToMaximum} position${clampedToMaximum === 1 ? " was" : "s were"} capped at the contract's maximum quantity, so ${clampedToMaximum === 1 ? "it" : "they"} risked less than the run's risk per trade.`,
+    );
+  }
+  if (entryDelayBars || skipEvery !== null) {
+    notes.push(
+      `Stress variant of the fill model: ${entryDelayBars ? `entries filled ${entryDelayBars} bar${entryDelayBars === 1 ? "" : "s"} later than normal` : ""}${entryDelayBars && skipEvery !== null ? "; " : ""}${skipEvery !== null ? `every ${skipEvery}th signal not filled (${signalsSkippedByVariant} skipped)` : ""}.`,
+    );
+  }
+
+  const sizing: SizingRecord = {
+    version: SIZING_VERSION,
+    mode: contractMode ? "contract" : "risk-normalised",
+    indicative: !contractMode,
+    reasons: sizingReasons,
+    accountCurrency: input.account?.currency ?? null,
+    accountCurrencySource: input.account?.currencySource ?? null,
+    conversion,
+    contract: contract
+      ? {
+          symbol: contract.symbol,
+          specVersion: contract.specVersion,
+          registryVersion: INSTRUMENT_REGISTRY_VERSION,
+        }
+      : null,
+    rounding: contractMode ? "floor-to-quantity-step" : "none",
+    declinedBelowMinimum,
+    clampedToMaximum,
+    actualRiskPct: realisedRiskPct.length
+      ? {
+          min: Math.round(Math.min(...realisedRiskPct) * 1e4) / 1e4,
+          max: Math.round(Math.max(...realisedRiskPct) * 1e4) / 1e4,
+          mean:
+            Math.round(
+              (realisedRiskPct.reduce((a, b) => a + b, 0) / realisedRiskPct.length) * 1e4,
+            ) / 1e4,
+        }
+      : null,
+  };
 
   const directions = new Set(trades.map((trade) => trade.direction));
   const declaredSet = new Set(groups.map((group) => (group.dir > 0 ? "long" : "short")));
@@ -792,6 +970,24 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       signalsSkippedForCost,
       ...(mtf.provenance.length ? { timeframes: mtf.provenance } : {}),
       ...(workflow ? { workflow: workflow.provenance() } : {}),
+      instrumentContract: contract ? { ...contract } : null,
+      sizing,
+      costModel: costModelRecord(instrument, spec, input.costSources),
+      fillModel: fillModelRecord({
+        entryDelayBars,
+        skipEveryNthSignal: skipEvery,
+      }),
+      input: fingerprintCandles(candles),
+      dataQuality: dataQualityRecord(quality),
+      metricAudit: auditMetrics({
+        metrics,
+        trades,
+        initialCapital,
+        periodStart: input.periodStart,
+        periodEnd: input.periodEnd,
+        moneyIndicative: !contractMode,
+      }),
+      ...(signalsSkippedByVariant ? { signalsSkippedByVariant } : {}),
     },
   };
 }

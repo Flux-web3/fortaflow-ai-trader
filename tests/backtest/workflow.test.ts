@@ -204,7 +204,7 @@ describe("staged workflow: setup → confluence → entry", () => {
       entriesTriggered: 1,
       entriesFilled: 1,
     });
-    expect(r.diagnostics.engineVersion).toBe("1.4.0");
+    expect(r.diagnostics.engineVersion).toBe("1.5.0");
     expect(r.diagnostics.timeframes?.map((t) => t.timeframe).sort()).toEqual(["H1", "M15"]);
   });
 

@@ -339,7 +339,17 @@ describe("normal market data is not mistaken for a fault", () => {
   test("an empty series produces nothing rather than throwing", () => {
     // The engine rejects a short series before it gets here, but the gate is exported and
     // a zero-length array must not divide by its own length.
-    expect(inspectCandles([])).toEqual({ fatal: [], advisory: [] });
+    expect(inspectCandles([])).toEqual({
+      fatal: [],
+      advisory: [],
+      stats: {
+        intervalMs: 0,
+        expectedClosureGaps: 0,
+        unexplainedGaps: 0,
+        flatBars: 0,
+        volumeReported: false,
+      },
+    });
   });
 });
 
