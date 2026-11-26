@@ -27,6 +27,18 @@ import { count, currency, percent, ratio, shortDate, rMultiple, toneFor } from "
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
+const EXIT_REASON_LABEL: Record<string, string> = {
+  stop: "Stop",
+  "stop-same-bar-as-target": "Stop (bar also hit target)",
+  target: "Target",
+  "gap-through-stop": "Gap through stop",
+  "gap-through-target": "Gap through target",
+  "time-exit": "Time exit",
+  "day-end": "Day end",
+  "exit-rule": "Exit rule",
+  "end-of-data": "End of data",
+};
+
 export const Route = createFileRoute("/backtests/$backtestId")({
   head: () => ({
     meta: [
@@ -184,6 +196,7 @@ function BacktestDetail() {
   // FFB-012: every metric is rendered through its audit, so an undefined metric reads "n/a"
   // with its reason instead of the stand-in number stored for it.
   const audit = auditFor(data);
+  const detailById = new Map((d?.tradeDetails ?? []).map((t) => [t.id, t]));
   const mt = (key: Parameters<typeof metricText>[1], formatted: string) =>
     metricText(audit, key, formatted);
   const accountCcy = d?.sizing?.accountCurrency ?? null;
@@ -534,10 +547,21 @@ function BacktestDetail() {
               </div>
             ) : (
               <div className="max-h-[420px] overflow-auto">
-                <table className="w-full min-w-[680px] text-left">
+                <table className="w-full min-w-[980px] text-left">
                   <thead className="sticky top-0 bg-surface-raised">
                     <tr className="border-y border-outline-variant">
-                      {["Date", "Instrument", "Side", "Entry", "Exit", "R", "P&L"].map((h) => (
+                      {[
+                        "Date",
+                        "Instrument",
+                        "Side",
+                        "Entry",
+                        "Exit",
+                        "Why closed",
+                        "Size",
+                        "Costs",
+                        "R",
+                        "P&L",
+                      ].map((h) => (
                         <th
                           key={h}
                           className="label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant"
@@ -558,6 +582,7 @@ function BacktestDetail() {
                   <tbody>
                     {data.trades.map((trade) => {
                       const selected = trade.id === selectedTradeId;
+                      const detail = detailById.get(trade.id);
                       const toggle = () => setSelectedTradeId(selected ? null : trade.id);
                       return (
                         <tr
@@ -616,6 +641,23 @@ function BacktestDetail() {
                           </td>
                           <td className="data-mono px-5 py-2.5 type-value text-on-surface-variant">
                             {trade.exit}
+                          </td>
+                          {/* AC-009.5: why the trade closed, its size and its costs. Runs before
+                              engine 1.5.0 did not record them, so the cells say "—". */}
+                          <td className="whitespace-nowrap px-5 py-2.5 type-meta text-on-surface-variant">
+                            {detail
+                              ? (EXIT_REASON_LABEL[detail.exitReason] ?? detail.exitReason)
+                              : "—"}
+                          </td>
+                          <td className="data-mono whitespace-nowrap px-5 py-2.5 type-meta text-on-surface-variant">
+                            {detail?.quantity != null
+                              ? `${detail.quantity} ${detail.quantityUnit === "lot" ? "lots" : "coins"}`
+                              : detail
+                                ? "indicative"
+                                : "—"}
+                          </td>
+                          <td className="data-mono whitespace-nowrap px-5 py-2.5 type-meta text-on-surface-variant">
+                            {detail ? money(detail.spreadAndSlippage + detail.commission) : "—"}
                           </td>
                           <td
                             className={cn(

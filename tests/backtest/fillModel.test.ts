@@ -230,3 +230,48 @@ describe(`fill model ${FILL_MODEL_VERSION}`, () => {
     );
   });
 });
+
+describe("trade-level output (AC-009.5)", () => {
+  const reasonOf = (r: ReturnType<typeof run>) => r.diagnostics.tradeDetails?.[0]?.exitReason;
+  test("each exit path records its reason", () => {
+    const entry = bar(2001, 2001.5, 2000.5, 2001.2);
+    expect(reasonOf(run(series([entry, bar(2002, 2005.5, 2001.5, 2005)])))).toBe("target");
+    expect(reasonOf(run(series([entry, bar(2001.2, 2001.4, 1998, 1998.5)])))).toBe("stop");
+    expect(reasonOf(run(series([entry, bar(2001.2, 2006, 1998, 2003)])))).toBe(
+      "stop-same-bar-as-target",
+    );
+    expect(reasonOf(run(series([entry, bar(1995, 1996, 1994, 1995.5)])))).toBe("gap-through-stop");
+    expect(reasonOf(run(series([entry, bar(2008, 2009, 2007.5, 2008.5)])))).toBe(
+      "gap-through-target",
+    );
+    expect(reasonOf(run(series([entry, ...inside(2001.5, 5)]), {}, { maxBarsInTrade: 2 }))).toBe(
+      "time-exit",
+    );
+    expect(reasonOf(run(series([entry, ...inside(2001.7, 30)])))).toBe("end-of-data");
+  });
+
+  test("records size and costs in account money", () => {
+    // units 500 (see the fees case); spread 0.4 + slippage 0.1 -> 0.3 per side -> 0.6 x 500 = 300.
+    const r = run(series([bar(2001, 2001.5, 2000.5, 2001.2), bar(2001.2, 2006, 2001, 2005.8)]), {
+      costs: { ...NO_COSTS, spread: 0.4, slippage: 0.1, commissionRate: 0.0001 },
+    });
+    const d = r.diagnostics.tradeDetails![0]!;
+    expect(d.id).toBe(r.trades[0]!.id);
+    expect(d.baseUnits).toBeCloseTo(500, 9);
+    expect(d.spreadAndSlippage).toBeCloseTo(300, 2);
+    // 0.0001 x 500 x (2001.3 + 2005) = 200.315
+    expect(d.commission).toBeCloseTo(200.32, 2);
+    expect(d.quantity).toBeNull(); // XAUUSD has no registry contract: risk-normalised
+  });
+});
+
+describe("no silent cost preset for an unrecognised instrument (AC-007.7)", () => {
+  test("refused unless the trader states spread and slippage", () => {
+    const c = series([bar(2001, 2001.5, 2000.5, 2001.2)]);
+    expect(() => run(c, { instrument: "WIDGET-9", costs: { commissionRate: 0 } })).toThrow(
+      "not an instrument FortaFlow has cost defaults for",
+    );
+    const ok = run(c, { instrument: "WIDGET-9", costs: { ...NO_COSTS, spread: 0.1, slippage: 0 } });
+    expect(ok.diagnostics.costModel?.items[0]?.value).toBe(0.1);
+  });
+});

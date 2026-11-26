@@ -347,6 +347,30 @@ interface Position {
 
 const MAX_ENTRY_DELAY_BARS = 3;
 
+/** Why a position closed (FFB-011 / AC-009.5). */
+export type ExitReason =
+  | "stop"
+  | "stop-same-bar-as-target"
+  | "target"
+  | "gap-through-stop"
+  | "gap-through-target"
+  | "time-exit"
+  | "day-end"
+  | "exit-rule"
+  | "end-of-data";
+
+export interface TradeDetail {
+  id: string;
+  exitReason: ExitReason;
+  /** Lots or coins (contract mode); null when sizing was risk-normalised. */
+  quantity: number | null;
+  quantityUnit: "lot" | "coin" | null;
+  baseUnits: number;
+  /** Account money. */
+  spreadAndSlippage: number;
+  commission: number;
+}
+
 export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   const { strategy, candles, instrument, initialCapital, riskPerTradePct } = input;
 
@@ -380,7 +404,18 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   const bars = toBars(candles);
   const n = bars.time.length;
 
-  const inferred = instrumentSpec(instrument);
+  const inferred = instrumentSpec(input.contractSymbol ?? instrument);
+  // AC-007.7: an instrument the cost table does not recognise must not silently take the
+  // tightest (forex) preset. The trader has to state its spread and slippage.
+  if (
+    !inferred.classified &&
+    (input.costs?.spread === undefined || input.costs?.slippage === undefined)
+  ) {
+    throw new BacktestError(
+      `"${instrument}" is not an instrument FortaFlow has cost defaults for, so a spread and slippage ` +
+        `would have to be guessed. Enter this instrument's spread and slippage to run it.`,
+    );
+  }
   const spec: InstrumentSpec = { ...inferred, ...input.costs };
   for (const key of ["spread", "slippage", "commissionRate"] as const) {
     if (!(Number.isFinite(spec[key]) && spec[key] >= 0)) {
@@ -629,6 +664,7 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   let signalsSeen = 0;
   let signalsSkippedByVariant = 0;
   let signalsSkippedForCost = 0;
+  const tradeDetails: TradeDetail[] = [];
 
   const dayOf = (ms: number) => Math.floor(ms / 86_400_000);
   let currentDay = dayOf(bars.time[0]!);
@@ -641,13 +677,25 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
   const sessionsFilter = strategy.sessions.length ? strategy.sessions : null;
 
   /** Close the open position at `price`, booking costs and recording the trade. */
-  function closePosition(price: number, index: number) {
+  function closePosition(price: number, index: number, reason: ExitReason) {
     const p = position!;
     const exitFill = price - p.dir * perSideCost;
     const gross = p.dir * (exitFill - p.entryFill) * p.units;
     const commission = spec.commissionRate * p.units * (p.entryFill + exitFill);
     // Quote-currency P&L converted to the account at the exit (1 in risk-normalised mode).
-    const pnl = (gross - commission) * toAccount(exitFill);
+    const rate = toAccount(exitFill);
+    const pnl = (gross - commission) * rate;
+    const round = (v: number) => Math.round(v * 100) / 100;
+    tradeDetails.push({
+      id: `bt-${p.entryIndex}-${index}`,
+      exitReason: reason,
+      quantity: contractMode ? Number((p.units / contract!.contractSize).toPrecision(12)) : null,
+      quantityUnit: contractMode ? contract!.quantityUnit : null,
+      baseUnits: p.units,
+      // Spread and slippage paid on both fills, and commission, in account money.
+      spreadAndSlippage: round(2 * perSideCost * p.units * rate),
+      commission: round(commission * rate),
+    });
 
     equity += pnl;
     /**
@@ -793,20 +841,31 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     if (position) {
       const p = position;
       let exitPrice: number | null = null;
+      let exitReason: ExitReason = "end-of-data";
 
       // A gap past a level fills at the open, not at the level. Skipped on the entry
       // bar, where the open *is* the entry price.
       if (!entryBar) {
-        if (p.dir > 0 ? open <= p.stop : open >= p.stop) exitPrice = open;
-        else if (p.dir > 0 ? open >= p.target : open <= p.target) exitPrice = open;
+        if (p.dir > 0 ? open <= p.stop : open >= p.stop) {
+          exitPrice = open;
+          exitReason = "gap-through-stop";
+        } else if (p.dir > 0 ? open >= p.target : open <= p.target) {
+          exitPrice = open;
+          exitReason = "gap-through-target";
+        }
       }
 
       if (exitPrice === null) {
         const stopHit = p.dir > 0 ? low <= p.stop : high >= p.stop;
         const targetHit = p.dir > 0 ? high >= p.target : low <= p.target;
         // Stop before target when the bar contains both — see rule 2 in the header.
-        if (stopHit) exitPrice = p.stop;
-        else if (targetHit) exitPrice = p.target;
+        if (stopHit) {
+          exitPrice = p.stop;
+          exitReason = targetHit ? "stop-same-bar-as-target" : "stop";
+        } else if (targetHit) {
+          exitPrice = p.target;
+          exitReason = "target";
+        }
       }
 
       // Exits decided at the close, in the order a trader would apply them.
@@ -818,10 +877,17 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
           group.every((condition) => condition.test(i)),
         );
 
-        if (plan.maxBars !== null && heldBars >= plan.maxBars) exitPrice = close;
-        else if (plan.exitAtDayEnd && dayEnds) exitPrice = close;
-        else if (signalledOut) exitPrice = close;
-        else if (i === n - 1) {
+        if (plan.maxBars !== null && heldBars >= plan.maxBars) {
+          exitPrice = close;
+          exitReason = "time-exit";
+        } else if (plan.exitAtDayEnd && dayEnds) {
+          exitPrice = close;
+          exitReason = "day-end";
+        } else if (signalledOut) {
+          exitPrice = close;
+          exitReason = "exit-rule";
+        } else if (i === n - 1) {
+          exitReason = "end-of-data";
           // The data ran out with the trade still open. Closing at the last price is
           // the only honest option: dropping it would hide a loss that the strategy
           // was actually carrying at the end of the window.
@@ -830,7 +896,7 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
       }
 
       if (exitPrice !== null) {
-        closePosition(exitPrice, i);
+        closePosition(exitPrice, i, exitReason);
       } else {
         // Stop management happens at the close, after this bar's range has been
         // tested against the stop it had on entry to the bar. Tightening first and
@@ -995,6 +1061,7 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
         moneyIndicative: !contractMode,
       }),
       ...(signalsSkippedByVariant ? { signalsSkippedByVariant } : {}),
+      tradeDetails,
     },
   };
 }

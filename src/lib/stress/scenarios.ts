@@ -17,6 +17,7 @@
 import type { BacktestRunResult } from "../backtest/engine";
 import { replayRules, type ReplayInput } from "../backtest/replay";
 import type { Candle } from "../marketData/types";
+import { MIN_TRADES_FOR_RATES } from "../backtest/metricAudit";
 
 export const STRESS_SUITE_VERSION = "st-1";
 /** Each half of a split must have at least this many bars (indicator warm-up + a test). */
@@ -45,15 +46,26 @@ const UNCHANGED_ALL =
 
 export const SCENARIOS: readonly ScenarioDefinition[] = Object.freeze([
   {
-    id: "costs-x2",
-    name: "Costs doubled",
-    assumption: "Spread, slippage and commission are each twice what the run used.",
-    why: "Backtests usually understate trading costs; a result that only survives at the assumed costs is fragile.",
-    how: "Each cost item in the run's cost model is multiplied by 2 and the engine re-runs.",
-    unchanged: `${UNCHANGED_ALL}; signals are the same, though some may now be declined as uneconomic.`,
+    id: "spread-x2",
+    name: "Spread shock (x2)",
+    assumption: "The round-trip spread is twice what the run used.",
+    why: "Spreads widen in fast markets and at rollover; a result that only survives at the assumed spread is fragile.",
+    how: "spread' = 2 x spread (the run's own value, from its cost model); the engine re-runs.",
+    unchanged: `${UNCHANGED_ALL}; slippage and commission unchanged. Some signals may now be declined as uneconomic.`,
     compared: COMPARED,
     limitations:
-      "A uniform doubling; real costs vary by session and volatility, which this does not model.",
+      "A uniform doubling; real spreads vary by session and volatility, which this does not model.",
+  },
+  {
+    id: "slippage-x2",
+    name: "Slippage shock (x2)",
+    assumption: "Slippage per side is twice what the run used.",
+    why: "Stops and market orders often fill worse than modelled.",
+    how: "slippage' = 2 x slippage (per side, applied to entry and exit fills); the engine re-runs. Unavailable when the run used zero slippage.",
+    unchanged: `${UNCHANGED_ALL}; spread and commission unchanged.`,
+    compared: COMPARED,
+    limitations:
+      "Applies the same adverse amount to every fill; it does not model slippage that grows with gap size.",
   },
   {
     id: "entry-delay-1",
@@ -122,6 +134,8 @@ export interface StressSuiteResult {
   baseline: ScenarioMetrics;
   /** The baseline re-run reproduced the stored result exactly (same metrics). */
   baselineMatchesStored: boolean | null;
+  /** Fewer baseline trades than the metric audit's minimum: every comparison is low-sample. */
+  lowSample: boolean;
   outcomes: ScenarioOutcome[];
 }
 
@@ -182,16 +196,15 @@ export function runStressSuite(
     let input: ReplayInput | null = null;
     let unavailable: string | null = null;
     switch (s.id) {
-      case "costs-x2":
-        input = {
-          ...base,
-          costs: {
-            ...costs,
-            spread: applied.spread * 2,
-            slippage: applied.slippage * 2,
-            commissionRate: applied.commissionRate * 2,
-          },
-        };
+      case "spread-x2":
+        if (!(applied.spread > 0))
+          unavailable = "The run used no spread, so there is nothing to shock.";
+        else input = { ...base, costs: { ...costs, ...applied, spread: applied.spread * 2 } };
+        break;
+      case "slippage-x2":
+        if (!(applied.slippage > 0))
+          unavailable = "The run used no slippage, so there is nothing to shock.";
+        else input = { ...base, costs: { ...costs, ...applied, slippage: applied.slippage * 2 } };
         break;
       case "entry-delay-1":
         input = { ...base, execution: { ...(base.execution ?? {}), entryDelayBars: 1 } };
@@ -247,6 +260,7 @@ export function runStressSuite(
     engineVersion: baselineRun.diagnostics.engineVersion ?? "",
     baseline,
     baselineMatchesStored,
+    lowSample: baseline.trades < MIN_TRADES_FOR_RATES,
     outcomes,
   };
 }

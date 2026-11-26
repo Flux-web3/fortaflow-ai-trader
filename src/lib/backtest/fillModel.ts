@@ -67,6 +67,18 @@ export const FILL_RULES: FillModelRecord["rules"] = Object.freeze([
     rule: "Commission = rate x base units x (entry fill + exit fill), deducted from the trade's P&L; P&L is converted to the account currency at the exit.",
   },
   {
+    id: "partial-fills",
+    rule: "Partial fills are not modelled: every entry and exit fills in full at the stated price.",
+  },
+  {
+    id: "sessions",
+    rule: "Entries are taken only on signals from bars inside the strategy's sessions (UTC); exits are managed on every bar regardless of session.",
+  },
+  {
+    id: "exit-reason",
+    rule: "Every trade records why it closed (stop, stop on a bar that also reached the target, target, gap through either, time exit, day end, exit rule, end of data), its size and its costs.",
+  },
+  {
     id: "one-position",
     rule: "At most one position is open at a time; signals while a position is open are ignored.",
   },

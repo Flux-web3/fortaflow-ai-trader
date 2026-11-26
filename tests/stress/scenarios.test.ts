@@ -62,7 +62,8 @@ describe("stress suite st-1", () => {
       }
     }
     expect(SCENARIOS.map((s) => s.id)).toEqual([
-      "costs-x2",
+      "spread-x2",
+      "slippage-x2",
       "entry-delay-1",
       "missed-signals-10",
       "first-half",
@@ -81,7 +82,14 @@ describe("stress suite st-1", () => {
     const text = JSON.stringify(suite);
     expect(text).not.toMatch(/score|band|verdict|robust|pass|fail/i);
     expect(Object.keys(suite).sort()).toEqual(
-      ["baseline", "baselineMatchesStored", "engineVersion", "outcomes", "version"].sort(),
+      [
+        "baseline",
+        "baselineMatchesStored",
+        "engineVersion",
+        "lowSample",
+        "outcomes",
+        "version",
+      ].sort(),
     );
   });
 
@@ -95,14 +103,32 @@ describe("stress suite st-1", () => {
     return o;
   };
 
-  test("costs-x2 changes only costs: same or fewer trades, lower net return", () => {
-    const o = ran("costs-x2");
-    expect(o.metrics.trades).toBeLessThanOrEqual(suite.baseline.trades);
-    expect(o.metrics.netReturnPct).toBeLessThan(suite.baseline.netReturnPct);
-    expect(o.delta.netReturnPct).toBeCloseTo(
-      o.metrics.netReturnPct - suite.baseline.netReturnPct,
-      1,
-    );
+  test("spread-x2 and slippage-x2 each change one cost: same or fewer trades, lower net return", () => {
+    for (const id of ["spread-x2", "slippage-x2"]) {
+      const o = ran(id);
+      expect(o.metrics.trades).toBeLessThanOrEqual(suite.baseline.trades);
+      expect(o.metrics.netReturnPct).toBeLessThan(suite.baseline.netReturnPct);
+      expect(o.delta.netReturnPct).toBeCloseTo(
+        o.metrics.netReturnPct - suite.baseline.netReturnPct,
+        1,
+      );
+    }
+    // Spread x2 is exactly the engine run with only the spread doubled.
+    const direct = replayRules({ ...input, costs: { ...input.costs, spread: 0.6 } });
+    expect(ran("spread-x2").metrics.netReturnPct).toBe(direct.metrics.netReturnPct);
+  });
+
+  test("a cost the run did not charge cannot be shocked", () => {
+    const s = runStressSuite({ ...input, costs: { ...input.costs, slippage: 0 } });
+    expect(s.outcomes.find((o) => o.id === "slippage-x2")?.status).toBe("unavailable");
+  });
+
+  test("low samples are flagged", () => {
+    expect(suite.lowSample).toBe(suite.baseline.trades < 30);
+    // A run cut to its first 250 bars has few trades: the flag must say so.
+    const few = runStressSuite(base(wave(250)));
+    expect(few.baseline.trades).toBeLessThan(30);
+    expect(few.lowSample).toBe(true);
   });
 
   test("entry-delay-1 re-runs with the fill model variant", () => {

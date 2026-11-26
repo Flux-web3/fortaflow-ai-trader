@@ -611,6 +611,16 @@ export interface BacktestDiagnostics {
   signalsSkippedByVariant?: number;
   /** The reproducibility manifest (service layer). */
   manifest?: RunManifest;
+  /** Per-trade exit reason, size and costs (AC-009.5), keyed by trade id. */
+  tradeDetails?: {
+    id: string;
+    exitReason: string;
+    quantity: number | null;
+    quantityUnit: "lot" | "coin" | null;
+    baseUnits: number;
+    spreadAndSlippage: number;
+    commission: number;
+  }[];
 }
 
 export type BacktestStatus = "queued" | "running" | "complete" | "failed";

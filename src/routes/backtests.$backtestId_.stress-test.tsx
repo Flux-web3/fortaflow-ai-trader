@@ -189,6 +189,16 @@ function StressPage() {
                 engine {data.suite.engineVersion}
               </p>
               <MetricCells m={data.suite.baseline} />
+              {data.suite.lowSample ? (
+                <p
+                  className="mt-3 rounded-md border border-warning p-3 type-meta text-on-surface-variant"
+                  data-testid="stress-low-sample"
+                >
+                  <span className="font-semibold text-on-surface">Small sample.</span> The baseline
+                  has {count(data.suite.baseline.trades)} trades (fewer than 30), so every
+                  difference below can come from a handful of trades.
+                </p>
+              ) : null}
             </div>
           ) : (
             <p
