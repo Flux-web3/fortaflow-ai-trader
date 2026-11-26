@@ -7,6 +7,8 @@
  * absent means the run predates it — never "the current default applied".
  */
 
+import type { BacktestMetrics } from "./index";
+
 /** FFB-009: one instrument's versioned contract, as the registry declared it. */
 export interface InstrumentContract {
   /** Canonical symbol, e.g. "EURUSD", "BTCUSDT". */
@@ -148,7 +150,7 @@ export interface MetricAuditRecord {
   sample: { trades: number; wins: number; losses: number; days: number; windowDays: number };
   /** True when fewer trades than the documented minimum: every rate is shown with a caveat. */
   lowSample: boolean;
-  metrics: Record<string, MetricAssessment>;
+  metrics: Partial<Record<keyof BacktestMetrics, MetricAssessment>>;
 }
 
 /** FFB-007: the reproducibility manifest stored with every run. */

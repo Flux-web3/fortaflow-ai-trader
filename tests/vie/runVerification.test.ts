@@ -14,6 +14,8 @@ import {
   type ReplayStrategy,
 } from "../../src/lib/vie/personalBacktest";
 import { ResearchStore } from "../../src/lib/vie/researchStore";
+import { decimal } from "../../src/lib/vie/decimal";
+import type { CandleEvent } from "../../src/lib/vie/events";
 import { bytesByteSource, stageStreamingImport } from "../../src/lib/vie/streamingImport";
 import { crossUp, longStrategy, NO_COSTS } from "../backtest/fixtures";
 import { binanceSpot } from "./fixtures";
@@ -120,16 +122,21 @@ describe("verifyResearchRun", () => {
   test("data-changed: a store whose bars differ from the evaluated input is detected", async () => {
     const { store, strategy, summary } = await setup();
     const tampered = Object.create(store) as ResearchStore;
+    // A provider-style revision of ONE bar: its close moves up 0.1% (high widened to keep
+    // the bar valid). Prices are decimal strings, so the revised values are too.
     tampered.readRange = async function* (...args: Parameters<ResearchStore["readRange"]>) {
       let first = true;
       for await (const batch of store.readRange(...args)) {
-        if (first && batch.length) {
+        const e = batch[0];
+        if (first && e) {
           first = false;
-          const [e, ...rest] = batch;
-          yield [
-            { ...e!, close: e!.close * 1.001, high: Math.max(e!.high, e!.close * 1.001) },
-            ...rest,
-          ];
+          const close = Number(e.close) * 1.001;
+          const revised: CandleEvent = {
+            ...e,
+            close: decimal(close.toFixed(8)),
+            high: decimal(Math.max(Number(e.high), close).toFixed(8)),
+          };
+          yield [revised, ...batch.slice(1)];
         } else yield batch;
       }
     };

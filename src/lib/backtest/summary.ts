@@ -87,7 +87,7 @@ export function buildBacktestSummary(input: SummaryInput): string {
   // FFB-012: a metric the audit marks undefined is described, never printed as its stored
   // stand-in (a profit factor with no losing trades is stored as the cap 100).
   const audit = d.metricAudit?.metrics;
-  const defined = (key: string) => !audit || audit[key]?.status === "ok";
+  const defined = (key: "profitFactor" | "riskReward") => !audit || audit[key]?.status === "ok";
   parts.push(
     `${headline}, winning ${pct(m.winRate)} of them for ` +
       (defined("profitFactor")

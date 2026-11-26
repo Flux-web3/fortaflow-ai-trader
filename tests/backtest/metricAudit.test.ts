@@ -61,7 +61,7 @@ describe("definitions and edge cases", () => {
       "maxDrawdownPct",
       "sharpe",
       "sortino",
-    ]) {
+    ] as const) {
       expect(a.metrics[k]?.status).toBe("undefined");
     }
     expect(a.metrics.totalTrades?.status).toBe("ok");
@@ -97,7 +97,7 @@ describe("definitions and edge cases", () => {
     const mixed = Array.from({ length: 40 }, (_, i) => trade(i, i % 3 ? 30 : -20, i % 20));
     const { metrics, audit: a } = audit(mixed, 30);
     expect(Number.isFinite(metrics.cagr)).toBe(true); // stored, but...
-    for (const k of ["cagr", "sharpe", "sortino", "calmar"])
+    for (const k of ["cagr", "sharpe", "sortino", "calmar"] as const)
       expect(a.metrics[k]?.status).toBe("not-meaningful");
     expect(a.metrics.cagr?.reason).toContain("30 days");
   });
