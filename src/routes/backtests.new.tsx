@@ -22,6 +22,7 @@ import { invalidateAfterBacktestRun } from "@/lib/queryInvalidation";
 import { count, shortDate } from "@/lib/format";
 import type { Timeframe } from "@/lib/types";
 import { ACCOUNT_CURRENCIES, DEFAULT_ACCOUNT_CURRENCY } from "@/lib/backtest/instruments";
+import { validateCosts } from "@/lib/backtest/costs";
 import {
   collectErrors,
   configSchema,
@@ -207,6 +208,16 @@ function NewBacktest() {
   const [slippage, setSlippage] = useState("");
   const [commissionPct, setCommissionPct] = useState("");
   const costUnit = costUnitFor(instrument);
+  // Cost typos are reported while typing, not only on submit (FFB-010): the same validator
+  // the schema and the service use, so the three can never disagree.
+  const typedCost = (v: string) => (v.trim() === "" ? null : Number(v));
+  const liveCost = validateCosts(instrument, {
+    spread: typedCost(spread),
+    slippage: typedCost(slippage),
+    commissionPct: typedCost(commissionPct),
+  });
+  const liveCostError = (field: "spread" | "slippage" | "commissionPct") =>
+    liveCost.ok ? undefined : liveCost.errors.find((e) => e.field === field)?.message;
   const needsRate = conversionNeeded(instrument, accountCurrency);
 
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -714,10 +725,13 @@ function NewBacktest() {
                     value={value}
                     onChange={(e) => set(e.target.value)}
                     className={invalidStyles}
-                    aria-invalid={Boolean(errors[field])}
+                    aria-invalid={Boolean(errors[field] ?? liveCostError(field))}
                     aria-describedby={describedBy(field)}
                   />
-                  <FieldError id={`${field}-error`} message={errors[field]} />
+                  <FieldError
+                    id={`${field}-error`}
+                    message={errors[field] ?? liveCostError(field)}
+                  />
                 </div>
               ))}
             </fieldset>

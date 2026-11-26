@@ -817,6 +817,27 @@ await step(
 );
 
 await step(
+  "21a. SPR-06/07: EURUSD sized from the registry contract; the run verifies by replay",
+  async () => {
+    const sizing = await page.getByTestId("personal-sizing").first().textContent();
+    if (!/Sized from the EURUSD@1 contract in USD \(default\)/.test(sizing ?? ""))
+      throw new Error(`sizing: ${sizing}`);
+    if (!/not a prediction/.test(sizing ?? "")) throw new Error("no simulation disclosure");
+    await page.getByRole("button", { name: "Verify reproducibility" }).first().click();
+    const v = page.getByTestId("run-verification").first();
+    await v.waitFor({ timeout: 60_000 });
+    const state = await v.getAttribute("data-state");
+    if (state !== "identical") throw new Error(`verification: ${state} — ${await v.textContent()}`);
+    await page
+      .getByText(/Input fingerprint \(cf-1\) [0-9a-f]{64} · engine 1\.5\.0 · cm-1 · fm-1 · ir-1/)
+      .waitFor();
+    await shot("07b-verified");
+    return (await v.textContent())?.trim();
+  },
+  "backtest",
+);
+
+await step(
   "22. a date-range backtest reads only that range",
   async () => {
     await page.locator("#from").fill("2026-07-13");
@@ -842,6 +863,17 @@ await step(
     await pick("strategy", USERS.a.strategy);
     await page.getByRole("button", { name: "Run personal backtest" }).click();
     await page.getByText("Run provenance").waitFor({ timeout: 60_000 });
+    // SPR-06: ETHUSDT on the default USD account has no USDT->USD rate: money is indicative.
+    const indicative = await page.getByTestId("personal-sizing").first().textContent();
+    if (!/Money is indicative: No USDT->USD rate was supplied/.test(indicative ?? ""))
+      throw new Error(`expected indicative money, got: ${indicative}`);
+    // Choosing USDT as the account currency makes it exact (identity conversion).
+    await pick("accountCurrency", "USDT");
+    await page.getByRole("button", { name: "Run personal backtest" }).click();
+    await page
+      .getByText(/Sized from the ETHUSDT@1 contract in USDT \(your choice\)/)
+      .first()
+      .waitFor({ timeout: 60_000 });
   },
   "migration",
 );
@@ -858,6 +890,34 @@ await step(
       .locator("li", { hasText: "fx_otc:fx_spot:EURUSD" })
       .first()
       .waitFor({ timeout: 20_000 });
+  },
+  "workflow",
+);
+
+await step(
+  "24a. SPR-06: the run form takes account currency, a conversion rate and validated costs",
+  async () => {
+    await page.goto(`${APP}/backtests/new`, { waitUntil: "networkidle" });
+    await pick("strategyId", USERS.a.strategy);
+    await page.locator("#spread").fill("1.5");
+    const preview = await page.getByTestId("cost-preview").textContent();
+    if (!/1\.5 pips round trip \(your value\)/.test(preview ?? ""))
+      throw new Error(`preview: ${preview}`);
+    if (!/Overnight financingNot modelled/.test(preview ?? ""))
+      throw new Error("financing not stated");
+    // EUR/USD on a GBP account: neither currency is the account's, so a rate is asked for.
+    await pick("accountCurrency", "GBP");
+    await page.getByLabel("USD to GBP rate (USDGBP)").waitFor();
+    await page.locator("#spread").fill("60");
+    await page
+      .getByText("Spread (pips, round trip) above 50 looks like a typo; enter at most 50.")
+      .waitFor();
+    if ((await page.locator("#spread").getAttribute("aria-invalid")) !== "true")
+      throw new Error("spread not marked invalid");
+    // The seeded versions are unconfirmed, so the run itself stays blocked (0022).
+    if (!(await page.getByRole("button", { name: "Run backtest" }).isDisabled()))
+      throw new Error("an unconfirmed version could be run");
+    await shot("08-run-form-costs");
   },
   "workflow",
 );
