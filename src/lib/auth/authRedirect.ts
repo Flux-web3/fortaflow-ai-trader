@@ -29,3 +29,29 @@ export function authScreenRedirect(input: {
   if (!AUTH_SCREEN_PATHS.has(pathname)) return null;
   return user.onboarded ? "/dashboard" : "/onboarding";
 }
+
+/**
+ * A navigator that leaves the auth screen at most once, whichever path gets there first.
+ *
+ * Two paths race after a sign-in: the effect that reacts to the SIGNED_IN listener (which
+ * can deliver the user BEFORE signInWithPassword resolves) and the submit handler itself.
+ * Each used to navigate, so the screen sent the visitor to /dashboard twice; the second
+ * navigation could interrupt a navigation the visitor (or a test) had already started —
+ * WebKit CI on PR #31: "interrupted by another navigation to /dashboard".
+ */
+export function leaveOnce<T extends string>(
+  navigate: (to: T, replace: boolean) => void,
+): { leave: (to: T, replace?: boolean) => boolean; readonly left: boolean } {
+  let left = false;
+  return {
+    leave(to: T, replace = false) {
+      if (left) return false;
+      left = true;
+      navigate(to, replace);
+      return true;
+    },
+    get left() {
+      return left;
+    },
+  };
+}
