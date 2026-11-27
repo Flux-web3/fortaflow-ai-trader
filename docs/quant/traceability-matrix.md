@@ -86,10 +86,12 @@
 
 ## Browser coverage
 
-| Journey                                     | Chromium (local) | Firefox / WebKit                                    |
-| ------------------------------------------- | ---------------- | --------------------------------------------------- |
-| research-workspace (34, incl. 21a, 23, 24a) | 34/34            | Chromium in CI; not run on Firefox or WebKit        |
-| stored-run-report (7)                       | 7/7              | CI (added in this branch)                           |
-| strategy-builder (13)                       | 13/13            | Chromium in CI; Firefox/WebKit covered by the smoke |
-| cross-browser smoke (6 per engine)          | 6/6              | CI                                                  |
-| personal-data (mocked, 19)                  | 19/19            | —                                                   |
+| Journey                                                            | Chromium (local) | CI, heads 8cc289e and 8450a66 (from job logs) |
+| ------------------------------------------------------------------ | ---------------- | --------------------------------------------- |
+| research-workspace (34, incl. 21a, 23, 24a)                        | 34/34            | 34/34 (Chromium only)                         |
+| stored-run-report (7; synthetic stored runs, no external provider) | 7/7              | 7/7 on each of Chromium, Firefox and WebKit   |
+| strategy-builder (13)                                              | 13/13            | 13/13 (Chromium)                              |
+| cross-browser smoke (6 per engine)                                 | 6/6              | 12/12 (Firefox + WebKit)                      |
+| personal-data (mocked, 19)                                         | 19/19            | 19/19                                         |
+
+Unit tests in CI: 2,368 pass, 22 skip, 0 fail. Locally, with the Supabase environment loaded, 2,386 pass, because environment-dependent tests run there. See `spr-06-07-record.md` for the full evidence ledger.

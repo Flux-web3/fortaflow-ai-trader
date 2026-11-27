@@ -2,7 +2,7 @@
 
 **Scope:** FFB-007 to FFB-013.
 **Branch:** `ccr-3406d4c6-7ca5we-quant-reliability`. It is stacked on PR #30 (`ccr-3406d4c6-7ca5we-strategy-builder-v1`).
-**Status:** implemented and verified locally. **Not deployed.** There are no migrations, nothing hosted was changed, and there is no Staging or Production acceptance.
+**Status:** implemented; verified locally and in CI. Vercel builds an automatic **Preview** of each pushed head (see the evidence ledger). There is **no Staging or Production deployment** of this work, no hosted migration, and no Staging or Production acceptance. This branch adds no migrations.
 
 ## What changed
 
@@ -36,44 +36,80 @@
 4. **Server bars are not retained.** No retention or redistribution right is established. The fingerprint detects provider revisions, and the UI never presents a re-fetch as the evaluated input.
 5. **Stress requires exact reproduction.** If the bars or the baseline do not reproduce, the scenarios are unavailable rather than computed against something else.
 
-## Verification (local)
+## Verification — evidence ledger (reconciled 27 Nov 2026)
 
-**Unit and integration tests**
+Each row names exactly where the evidence comes from. Local results and CI results are not mixed.
 
-- `bun test tests`: 2,366 pass, 0 fail, 22 skip.
+### CI (GitHub Actions; counts copied from the job logs)
+
+| Head              | Run         | Result     | Notes                                                                                |
+| ----------------- | ----------- | ---------- | ------------------------------------------------------------------------------------ |
+| a8046f8           | 45879922715 | **failed** | WebKit stored-run check 4/7. This exposed the sign-in double-navigation bug (below). |
+| 2a15369           | 45881500810 | green      | First green head after the fix.                                                      |
+| 8cc289e           | 45882579490 | green      | Docs-only head. Unit tests: 2,368 pass, 22 skip, 0 fail (2,390 tests in 111 files).  |
+| 8450a66 (current) | 45992003121 | green      | Merge of PR #30's 86c1a91; the tree is identical to 8cc289e. Same counts as 8cc289e. |
+
+The two green heads with a stored count, 8cc289e and 8450a66, show the same per-check results:
+
+| Check                                 | Result                                                                           |
+| ------------------------------------- | -------------------------------------------------------------------------------- |
+| Unit and integration tests            | 2,368 pass, 22 skip, 0 fail                                                      |
+| Quality gate                          | ESLint 274/274; check:tests 51/51                                                |
+| Real Auth and two-user RLS tests      | 20 pass, 0 fail                                                                  |
+| Rollback parity                       | 4/4 PASS (confirmation at 0021, evidence at 0020, lineage at 0022, spec at 0023) |
+| Chromium research workspace           | 34/34                                                                            |
+| Chromium strategy builder             | 13/13                                                                            |
+| Firefox + WebKit smoke                | 12/12                                                                            |
+| Stored-run report, compare and stress | 7/7 in each of Chromium, Firefox and WebKit                                      |
+| Mocked personal data                  | 19/19                                                                            |
+
+**SQL suites in CI are recorded as they ran:**
+
+- Passed: `evidence_immutability`, `fk_indexes`, `function_privileges`, `parent_ownership`, `rls`, `rls_core`, `strategy_spec`, `version_confirmation`, `version_lineage`.
+- Known environment differences, **not passes**:
+  - `advisor_hardening`: §3D's event trigger is skipped for the reserved role `authenticated`.
+  - `ensure_rls`: §3 is not run because local Postgres is not a superuser; §1–§2 passed.
+- `parent_ownership_migration` is **not run**: it needs a database at migration 0015.
+- The four rollback-parity suites are not run in the main pass and do run in the parity step (4/4 PASS).
+
+### Local only (this workstation; not CI)
+
+- `bun test tests` with the local Supabase environment loaded: 2,386 pass, 0 fail. Environment-dependent tests skip in CI and run locally, so this count is higher than CI's 2,368 and is not comparable to it.
 - 109 new tests across 8 new files: instruments 29, costs 9, fill model 23, data quality 7, fingerprint 6, metric audit 17, run verification 5, stress 13.
-- Config-schema tests updated.
+- Real Auth/RLS 20/20 on a freshly seeded stack. A first run failed 2 tests because earlier journeys had left extra strategies behind; this is order-dependent local state, not a code defect.
+- Chromium:
+  - research workspace 34/34;
+  - stored-run report 7/7;
+  - strategy builder 13/13;
+  - smoke 6/6;
+  - mocked personal data 19/19.
 
-**Static gates**
+### What the browser tests do and do not prove
 
-- `typecheck`, `check:edge` and `build` pass.
-- Quality gate passes against the parent: ESLint 274/274, check:tests 51/51, changed files clean.
+- **The stored-run checks use synthetic runs.** `seed-stored-runs.ts` replays the saved version on **synthetic EUR/USD bars** and stores the result through user A's own token. No external market-data provider was called; the local stack has no market-data function.
+- The chart's "matches the evaluated input" and "changed" states, and the stress suite on real provider data, are **unit-tested only**. In the browser, only their unavailable paths were exercised.
 
-**Local Supabase**
+### Deployments (Vercel)
 
-- Real Auth and RLS tests pass 20/20 on a freshly seeded stack. A first run failed 2 tests because earlier journeys had added strategies; this is order-dependent state, not a defect.
-- SQL suites: unchanged results, including the 2 documented environment differences. The parity suites do not apply (no migrations).
+| Deployment                         | Target     | State | Recorded source                                                    |
+| ---------------------------------- | ---------- | ----- | ------------------------------------------------------------------ |
+| `dpl_7ArsHLGGRcd22Jh5PVw24C4S86JN` | Preview    | READY | `ccr-3406d4c6-7ca5we-quant-reliability` @ 8cc289e                  |
+| `dpl_GLNQFPrbWL27qwaJ2RDjb9NmAVQ9` | Preview    | READY | same branch @ 8450a66 (current head)                               |
+| `dpl_ESLLkErotrNjRUFUNsqYeR9mVGcS` | Preview    | READY | PR #30 branch @ 86c1a91                                            |
+| Latest Production                  | production | READY | `main` @ ce6fd36 (merge of PR #11); **does not contain this work** |
 
-**Browser, Chromium, real auth, no interception**
+The SHAs are the ones Vercel records as each deployment's Git source. The Preview's runtime configuration (which Supabase project it points at) was not inspected, so no hosted-behaviour claim is made. **No Staging deployment, Production deployment or hosted migration of this work exists.**
 
-| Journey                                            | Result |
-| -------------------------------------------------- | ------ |
-| research-workspace (including new 21a, 23 and 24a) | 34/34  |
-| stored-run-report (new)                            | 7/7    |
-| strategy-builder                                   | 13/13  |
-| cross-browser smoke                                | 6/6    |
-| personal-data (mocked)                             | 19/19  |
+### Defect found by CI and fixed
 
-**CI** (GitHub Actions, head 2a15369, run 45881500810), all checks green, confirmed from the job log:
+On the first head (a8046f8), WebKit's stored-run check failed 4/7: a second navigation to /dashboard after sign-in interrupted the next page load. The cause was in the product, not the test:
 
-- tests, types, edge, build and quality gate;
-- migrations, Auth/RLS 20/20, SQL suites and rollback parity;
-- Chromium research workspace 34/34 and strategy builder 13/13;
-- Firefox/WebKit smoke 12/12;
-- stored-run report 7/7 in each of Chromium, Firefox and WebKit;
-- mocked personal data 19/19.
+1. The SIGNED_IN listener can deliver the user before `signInWithPassword` resolves.
+2. Both the effect and the submit handler then navigated.
 
-**Defect found by CI and fixed.** On the first head (a8046f8), WebKit's stored-run check failed 4/7: a second navigation to /dashboard after sign-in interrupted the next page load. The cause was in the product, not the test. The SIGNED_IN listener can deliver the user before `signInWithPassword` resolves, so both the effect and the submit handler navigated. `leaveOnce()` (src/lib/auth/authRedirect.ts, unit-tested) makes every exit from the sign-in screen once-only. The same code is on PR #30's branch, so #30 has the same latent race; this fix should be carried there.
+`leaveOnce()` (`src/lib/auth/authRedirect.ts`, unit-tested) makes every exit from the sign-in screen once-only.
+
+**Carried to PR #30** as 86c1a91, a new commit with identical file contents; no history was rewritten. CI on 86c1a91 (run 45991982048) is green: unit 2,253 pass and 22 skip, Auth/RLS 20/20, parity 4/4, Chromium research workspace 32/32, strategy builder 13/13, Firefox/WebKit smoke 12/12, mocked 19/19. PR #30 was then merged into this branch (8450a66). That merge changes no files, so the fix is neither duplicated nor reverted.
 
 ## Limitations
 
