@@ -149,9 +149,9 @@ describe("validation fails closed on bad metadata", () => {
 describe("effective-dated versions (AC-9)", () => {
   test("resolution picks the version in effect at the instant, never the nearest", () => {
     expect(registry.resolve(BROKER_XAUUSD_V1.id, XAU_CHANGE_MS - 1)?.contractSize.value).toBe(
-      "100",
+      d("100"),
     );
-    expect(registry.resolve(BROKER_XAUUSD_V1.id, XAU_CHANGE_MS)?.contractSize.value).toBe("10");
+    expect(registry.resolve(BROKER_XAUUSD_V1.id, XAU_CHANGE_MS)?.contractSize.value).toBe(d("10"));
     expect(registry.resolve(BROKER_XAUUSD_V1.id, T0 - 1)).toBeNull();
   });
   test("overlapping versions of one identity are refused", () => {

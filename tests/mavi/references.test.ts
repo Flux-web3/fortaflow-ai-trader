@@ -26,6 +26,7 @@ import {
   SI_MAR27,
   SIL_DEC26,
   T0,
+  d,
 } from "./fixtures";
 
 const registry = new MaviRegistry(ALL_FIXTURES);
@@ -58,8 +59,8 @@ describe("AC-10: cross-market references stay separate instruments and series", 
   });
 
   test("each side keeps its own contract, multiplier, quotation and session", () => {
-    expect(BROKER_XAUUSD_V1.contractSize.value).toBe("100");
-    expect(GC_DEC26.contractSize.value).toBe("100");
+    expect(BROKER_XAUUSD_V1.contractSize.value).toBe(d("100"));
+    expect(GC_DEC26.contractSize.value).toBe(d("100"));
     // Equal sizes do NOT make them the same instrument: different venue, product, session.
     expect(BROKER_XAUUSD_V1.id).not.toBe(GC_DEC26.id);
     expect(BROKER_XAUUSD_V1.session.value.timezone).not.toBe(GC_DEC26.session.value.timezone);
@@ -172,7 +173,7 @@ describe("AC-13: the crypto VIE contract is unchanged", () => {
     const dir = join(import.meta.dir, "../../src/lib/mavi");
     for (const f of readdirSync(dir)) {
       const src = readFileSync(join(dir, f), "utf8");
-      const vieImports = [...src.matchAll(/from "\.\.\/vie\/([a-z]+)"/g)].map((m) => m[1]);
+      const vieImports = [...src.matchAll(/from "\.\.\/vie\/([a-z]+)"/g)].map((m) => m[1]!);
       for (const mod of vieImports) expect(["decimal", "entitlements", "events"]).toContain(mod);
     }
   });

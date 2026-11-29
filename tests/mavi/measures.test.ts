@@ -116,7 +116,7 @@ describe("AC-1/AC-2: typed measures only", () => {
 
   test("an untyped/generic 'volume' observation is rejected", () => {
     for (const t of ["VOLUME", "volume", "", "TICK_VOLUME", "EXECUTED"]) {
-      expect(reasons(input(BROKER_EURUSD, { measureType: t }), BROKER_EURUSD)).toContain(
+      expect(reasons(input(BROKER_EURUSD, { measureType: t as never }), BROKER_EURUSD)).toContain(
         "untyped or unknown measure",
       );
     }
@@ -304,7 +304,7 @@ describe("AC-5/AC-11: missing is never zero; states stay distinct", () => {
   test("storage boundary: lossless round trip, null stays null, 0 stays '0'", () => {
     for (const o of all) expect(fromStored(toStored(o))).toEqual(o);
     expect(fromStored(toStored(all[2]!)).value).toBeNull();
-    expect(fromStored(toStored(all[1]!)).value).toBe("0");
+    expect(fromStored(toStored(all[1]!)).value).toBe(d("0"));
     expect(() => fromStored(JSON.stringify({ ...all[0], schemaVersion: "mavi-obs-0" }))).toThrow(
       "unsupported observation schema",
     );
@@ -385,6 +385,8 @@ describe("AC-6: buy/sell is not aggressor side without evidence", () => {
           aggressorAvailable: true,
           classification: "documented_source_field",
           evidenceRef: "doc#side",
+          buy: d("5"),
+          sell: d("3"),
         }),
         GC_DEC26,
       ),
@@ -396,6 +398,8 @@ describe("AC-6: buy/sell is not aggressor side without evidence", () => {
             aggressorAvailable: true,
             classification: "documented_source_field",
             evidenceRef: "doc#side",
+            buy: d("5"),
+            sell: d("3"),
           },
           "validated_fixture",
         ),
@@ -408,6 +412,8 @@ describe("AC-6: buy/sell is not aggressor side without evidence", () => {
           aggressorAvailable: true,
           classification: "exchange_aggressor_flag",
           evidenceRef: "venue spec",
+          buy: d("5"),
+          sell: d("3"),
         }),
         GC_DEC26,
       ).side.classification,
