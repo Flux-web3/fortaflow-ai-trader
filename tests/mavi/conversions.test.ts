@@ -171,8 +171,8 @@ describe("AC-8: futures notional uses the dated multiplier, quotation and settle
     const n = futuresNotional(d(contracts), inst, d(price));
     expect(n.amount).toBe(d(expected));
     expect(n.currency).toBe("USD");
-    // Contract size is verified; quotation is not yet → the result says so.
-    expect(n.basis).toBe("unverified_metadata");
+    // FFB-106: contract size and quotation are verified on CME's specification page.
+    expect(n.basis).toBe("verified");
   });
   test("GC and MGC differ only by multiplier (100 vs 10 oz); SI vs SIL by 5000 vs 1000", () => {
     const gc = futuresNotional(d("1"), GC_DEC26, d("2000")).amount;
@@ -317,7 +317,7 @@ describe("sessions and timezones (DST-aware)", () => {
   });
 });
 
-describe("futures expiry and roll (illustrative dates)", () => {
+describe("futures expiry and roll (dates derived from CME rules; holidays not modelled)", () => {
   const policy: RollPolicy = {
     daysBeforeLastTrade: 3,
     provenance: "synthetic",
@@ -325,7 +325,8 @@ describe("futures expiry and roll (illustrative dates)", () => {
   };
   test("the active contract changes at the roll boundary, not at expiry", () => {
     const [boundary] = rollBoundaries([GC_FEB27, GC_DEC26], policy);
-    expect(boundary).toBe(Date.parse("2026-12-25T17:30:00Z"));
+    // GC Dec-26 last trade 29 Dec 2026 12:30 CT (18:30Z, per the CME rule) minus 3 days.
+    expect(boundary).toBe(Date.parse("2026-12-26T18:30:00Z"));
     expect(activeContract([GC_DEC26, GC_FEB27], boundary! - 1, policy).id).toBe(GC_DEC26.id);
     expect(activeContract([GC_DEC26, GC_FEB27], boundary!, policy).id).toBe(GC_FEB27.id);
   });

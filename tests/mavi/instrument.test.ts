@@ -166,16 +166,12 @@ describe("effective-dated versions (AC-9)", () => {
 });
 
 describe("field provenance is visible", () => {
-  test("futures: only contract size is verified; broker fixtures are synthetic", () => {
+  test("futures: CME-verified specs; expiry derived, lot limits synthetic; broker fixtures synthetic", () => {
     expect(GC_DEC26.contractSize.provenance).toBe("verified");
-    expect(unverifiedFields(GC_DEC26)).toEqual([
-      "quotation",
-      "tickSize",
-      "quantity.min",
-      "quantity.step",
-      "session",
-      "expiry",
-    ]);
+    expect(unverifiedFields(GC_DEC26)).toEqual(["quantity.min", "quantity.step", "expiry"]);
+    for (const f of ["contractSize", "quotation", "tickSize", "session"] as const)
+      expect(GC_DEC26[f].provenance).toBe("verified");
+    expect(GC_DEC26.expiry!.provenance).toBe("unverified");
     expect(unverifiedFields(BROKER_XAGUSD)).toContain("contractSize");
     expect(BROKER_XAGUSD.contractSize.provenance).toBe("synthetic");
   });

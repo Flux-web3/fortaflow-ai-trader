@@ -112,105 +112,167 @@ export function seriesKey(instrumentId: string, measureType: string, unit: strin
 
 // ── Reference-product templates ────────────────────────────────────────────────────────
 //
-// Contract sizes below are `verified` against the MAVI Product & Technical Specification
-// (Notion, 25 Nov 2026), which cites CME Group's published specifications. CME's own pages
-// could not be reached from this build environment (DNS failure), so every other field —
-// quotation, tick size, session hours, listed months, last-trade rules — is `unverified`
-// and must be confirmed against CME before use (FFB-106 / FFB-133).
+// FFB-106: every field below was read on CME Group's own contract-specification page on
+// 30 Nov 2026 (fetched through a rendering proxy because cmegroup.com does not resolve from
+// this build environment). The page URL is the `ref`. What CME publishes as a *rule* — the
+// listing cycle and the termination of trading — is recorded as text; a concrete last-trade
+// date derived from it is NOT verified, because the exchange holiday calendar is not modelled.
 
-const MAVI_SPEC_REF =
-  "MAVI Product & Technical Specification §2 (Notion 41e1ae14…210b), citing CME specs";
-const UNVERIFIED_REF = "CME product page not reachable from build; to verify in FFB-106";
+const CME_READ = "read 2026-11-30";
+const cmeRef = (path: string): string => `https://www.cmegroup.com/markets/${path} (${CME_READ})`;
 
 export interface ReferenceProductTemplate {
-  root: string; // product code as published
+  root: string; // CME Globex product code as published
   venueId: "cme" | "comex";
   base: string;
   quote: string;
   contractSize: Sourced<Decimal>;
   contractSizeUnit: string;
   quotation: Sourced<Quotation>;
-  /** No tick size is asserted: it must be supplied per contract from a verified source. */
+  /** Outright minimum price fluctuation on CME Globex, and its value per contract in USD. */
+  minimumTick: Sourced<{ tick: Decimal; valueUsd: Decimal }>;
   session: Sourced<SessionSpec>;
+  /** Published rules, verbatim in substance. Concrete dates derived from them are unverified. */
+  listingRule: Sourced<string>;
+  terminationRule: Sourced<string>;
+  settlement: Sourced<"deliverable">;
+  rulebookChapter: string | null;
 }
 
-const exchangeSession = (desc: string): Sourced<SessionSpec> => ({
-  value: { timezone: "America/Chicago", tradingDayStartHour: 17, description: desc },
-  provenance: "unverified",
-  ref: UNVERIFIED_REF,
+const verified = <T>(value: T, path: string): Sourced<T> => ({
+  value,
+  provenance: "verified",
+  ref: cmeRef(path),
+});
+
+const METALS_SESSION =
+  "CME Globex Sun–Fri 5:00 p.m.–4:00 p.m. CT, 60-minute break daily from 4:00 p.m. CT";
+
+const template = (
+  t: Omit<
+    ReferenceProductTemplate,
+    | "contractSize"
+    | "contractSizeUnit"
+    | "quotation"
+    | "minimumTick"
+    | "session"
+    | "listingRule"
+    | "terminationRule"
+    | "settlement"
+  > & {
+    path: string;
+    size: string;
+    sizeUnit: string;
+    pricedUnit: string;
+    tick: string;
+    tickValueUsd: string;
+    sessionText: string;
+    listing: string;
+    termination: string;
+  },
+): ReferenceProductTemplate => ({
+  root: t.root,
+  venueId: t.venueId,
+  base: t.base,
+  quote: t.quote,
+  contractSize: verified(decimal(t.size), t.path),
+  contractSizeUnit: t.sizeUnit,
+  quotation: verified({ priceCurrency: "USD", pricedUnit: t.pricedUnit }, t.path),
+  minimumTick: verified({ tick: decimal(t.tick), valueUsd: decimal(t.tickValueUsd) }, t.path),
+  session: verified(
+    { timezone: "America/Chicago", tradingDayStartHour: 17, description: t.sessionText },
+    t.path,
+  ),
+  listingRule: verified(t.listing, t.path),
+  terminationRule: verified(t.termination, t.path),
+  settlement: verified("deliverable", t.path),
+  rulebookChapter: t.rulebookChapter,
 });
 
 export const REFERENCE_PRODUCTS: Readonly<
   Record<"6E" | "GC" | "MGC" | "SI" | "SIL", ReferenceProductTemplate>
 > = Object.freeze({
-  "6E": {
+  "6E": template({
     root: "6E",
     venueId: "cme",
     base: "EUR",
     quote: "USD",
-    contractSize: { value: decimal("125000"), provenance: "verified", ref: MAVI_SPEC_REF },
-    contractSizeUnit: "EUR",
-    quotation: {
-      value: { priceCurrency: "USD", pricedUnit: "EUR" },
-      provenance: "unverified",
-      ref: UNVERIFIED_REF,
-    },
-    session: exchangeSession("CME Globex FX futures session (unverified)"),
-  },
-  GC: {
+    path: "fx/g10/euro-fx/specs",
+    size: "125000",
+    sizeUnit: "EUR",
+    pricedUnit: "EUR",
+    tick: "0.00005",
+    tickValueUsd: "6.25",
+    sessionText:
+      "CME Globex Sun–Fri 5:00 p.m.–4:00 p.m. CT, 60-minute break daily from 4:00 p.m. CT",
+    listing:
+      "Quarterly (Mar, Jun, Sep, Dec) for 20 consecutive quarters; serial contracts for 16 months",
+    termination: "9:16 a.m. CT, 2 business days prior to the third Wednesday of the contract month",
+    rulebookChapter: null,
+  }),
+  GC: template({
     root: "GC",
     venueId: "comex",
     base: "XAU",
     quote: "USD",
-    contractSize: { value: decimal("100"), provenance: "verified", ref: MAVI_SPEC_REF },
-    contractSizeUnit: "troy_oz",
-    quotation: {
-      value: { priceCurrency: "USD", pricedUnit: "troy_oz" },
-      provenance: "unverified",
-      ref: UNVERIFIED_REF,
-    },
-    session: exchangeSession("COMEX metals Globex session (unverified)"),
-  },
-  MGC: {
+    path: "metals/precious/gold/specs",
+    size: "100",
+    sizeUnit: "troy_oz",
+    pricedUnit: "troy_oz",
+    tick: "0.1",
+    tickValueUsd: "10",
+    sessionText: METALS_SESSION,
+    listing: "Monthly for 26 consecutive months; any Jun and Dec in the nearest 72 months",
+    termination: "12:30 p.m. CT on the third last business day of the contract month",
+    rulebookChapter: "COMEX 113",
+  }),
+  MGC: template({
     root: "MGC",
     venueId: "comex",
     base: "XAU",
     quote: "USD",
-    contractSize: { value: decimal("10"), provenance: "verified", ref: MAVI_SPEC_REF },
-    contractSizeUnit: "troy_oz",
-    quotation: {
-      value: { priceCurrency: "USD", pricedUnit: "troy_oz" },
-      provenance: "unverified",
-      ref: UNVERIFIED_REF,
-    },
-    session: exchangeSession("COMEX metals Globex session (unverified)"),
-  },
-  SI: {
+    path: "metals/precious/e-micro-gold/specs",
+    size: "10",
+    sizeUnit: "troy_oz",
+    pricedUnit: "troy_oz",
+    tick: "0.1",
+    tickValueUsd: "1",
+    sessionText: METALS_SESSION,
+    listing: "Any Feb, Apr, Jun, Aug, Oct and Dec in the nearest 24 months",
+    termination: "Third last business day of the contract month (time not stated on the page)",
+    rulebookChapter: "COMEX 120",
+  }),
+  SI: template({
     root: "SI",
     venueId: "comex",
     base: "XAG",
     quote: "USD",
-    contractSize: { value: decimal("5000"), provenance: "verified", ref: MAVI_SPEC_REF },
-    contractSizeUnit: "troy_oz",
-    quotation: {
-      value: { priceCurrency: "USD", pricedUnit: "troy_oz" },
-      provenance: "unverified",
-      ref: UNVERIFIED_REF,
-    },
-    session: exchangeSession("COMEX metals Globex session (unverified)"),
-  },
-  SIL: {
+    path: "metals/precious/silver/specs",
+    size: "5000",
+    sizeUnit: "troy_oz",
+    pricedUnit: "troy_oz",
+    tick: "0.005",
+    tickValueUsd: "25",
+    sessionText: METALS_SESSION,
+    listing: "Monthly for 26 consecutive months; any Jul and Dec in the nearest 60 months",
+    termination: "12:25 p.m. CT on the third last business day of the contract month",
+    rulebookChapter: "COMEX 112",
+  }),
+  SIL: template({
     root: "SIL",
     venueId: "comex",
     base: "XAG",
     quote: "USD",
-    contractSize: { value: decimal("1000"), provenance: "verified", ref: MAVI_SPEC_REF },
-    contractSizeUnit: "troy_oz",
-    quotation: {
-      value: { priceCurrency: "USD", pricedUnit: "troy_oz" },
-      provenance: "unverified",
-      ref: UNVERIFIED_REF,
-    },
-    session: exchangeSession("COMEX metals Globex session (unverified)"),
-  },
+    path: "metals/precious/1000-oz-silver/specs",
+    size: "1000",
+    sizeUnit: "troy_oz",
+    pricedUnit: "troy_oz",
+    tick: "0.005",
+    tickValueUsd: "5",
+    sessionText: METALS_SESSION,
+    listing:
+      "Monthly for 3 consecutive months; any Jan, Mar, May, Jul, Sep and Dec within the nearest 12 months",
+    termination: "Third last business day of the contract month (time not stated on the page)",
+    rulebookChapter: "COMEX 121",
+  }),
 });

@@ -184,6 +184,8 @@ describe("read-only boundary: no execution capability in MAVI", () => {
     const dir = join(import.meta.dir, "../../src/lib/mavi");
     for (const f of readdirSync(dir)) {
       const src = readFileSync(join(dir, f), "utf8")
+        // Data strings first (a URL contains "//"; a vendor channel may be named "WebSocket").
+        .replace(/"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""')
         .replace(/\/\*[\s\S]*?\*\//g, "")
         .replace(/\/\/.*$/gm, "");
       expect(src).not.toMatch(
