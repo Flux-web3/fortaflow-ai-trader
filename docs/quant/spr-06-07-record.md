@@ -48,9 +48,10 @@ Each row names exactly where the evidence comes from. Local results and CI resul
 | 2a15369           | 45881500810 | green      | First green head after the fix.                                                      |
 | 8cc289e           | 45882579490 | green      | Docs-only head. Unit tests: 2,368 pass, 22 skip, 0 fail (2,390 tests in 111 files).  |
 | 8450a66           | 45992003121 | green      | PR #30 code integrated into this branch's history; PR #30 itself remains open/Draft/unmerged. |
-| 44baddd (current) | 45993733215 | green      | Documentation-only head; current-head CI passed with the same code/test results. |
+| 44baddd           | 45993733215 | green      | Last completed green documentation-only checkpoint; same code/test results. |
+| bf7d044 (current) | 46418143831 | queued     | Documentation-only head; run pending with no jobs assigned at 30 Nov update. |
 
-The green code heads 8cc289e, 8450a66 and the documentation-only current head 44baddd show the same per-check results:
+The green code heads 8cc289e and 8450a66 plus the last green documentation-only checkpoint 44baddd show the same per-check results. The newer documentation-only head bf7d044 has run 46418143831 queued; do not assert its checks passed until jobs run and conclude:
 
 | Check                                 | Result                                                                           |
 | ------------------------------------- | -------------------------------------------------------------------------------- |
