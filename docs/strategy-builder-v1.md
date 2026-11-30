@@ -168,10 +168,10 @@ Also reported, never approximated: other symbols, `gaps_on`, `request.security_l
   - all four rollback-parity suites pass at their versions (`stack.sh parity`);
   - the other suites pass, except two documented local environment differences.
 - **Real two-user Data API tests:** 20/20.
-- **Browser E2E** (Chromium, real auth, no interception):
+- **Browser E2E** (Chromium, real auth, no interception; implementation-era snapshot):
   - strategy builder 13/13, including a staged EURUSD M5 personal run and the cross-pair refusal;
-  - research workspace 32/32.
-- **Firefox/WebKit:** the CI smoke passed 12/12 on Firefox and WebKit (PR #30, commit 15b7262), alongside all other CI steps.
+  - research workspace 32/32. The later current-head CI run 45991982048 reports 34/34 for the expanded research-workspace journey.
+- **Firefox/WebKit:** the later current-head CI smoke passed 12/12 on Firefox and WebKit on PR #30 head 86c1a911 (run 45991982048).
 - **Evaluation:** 18 hand-written descriptions, scored on the keyword reader: 0 invented, 0 missed questions, recall 1.0. This is in-sample.
 
 ## Limitations
@@ -184,3 +184,10 @@ Also reported, never approximated: other symbols, `gaps_on`, `request.security_l
   - Personal (on-device) backtests replay the current saved version and record whether it was confirmed, but do not require confirmation.
   - Server-stored backtests still require it, as before.
 - **Release dependency.** The 0024 migration has to be applied before this code reaches an environment, as with the 0016–0023 stack already on this branch.
+
+
+## Current CI verification — 30 November 2026
+
+The current Strategy Builder code head remains `86c1a911335f61d71e13920606260a0c1823f6f9`, PR #30 CI run `45991982048`: unit/integration 2,253 pass / 0 fail / 22 skipped; real local Auth/RLS 20/20; research workspace E2E 34/34; Strategy Builder E2E 13/13; Firefox/WebKit smoke 12/12; rollback parity 4/4; mocked regression 19/19. The local SQL job records its environment differences explicitly: the reserved-role event-trigger check is skipped, and the superuser-only `ensure_rls` section 3 is not run (sections 1–2 pass).
+
+The once-only `leaveOnce()` auth-navigation guard is present on this PR #30 head and is inherited by PR #31. PR #30 remains open/Draft/unmerged. Migration 0024 is local only; these CI results are not Staging/Production acceptance.
