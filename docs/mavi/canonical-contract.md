@@ -115,10 +115,20 @@ e.g. mavi|mt5|broker:example|example-live01|broker_cfd|XAUUSD|-
 
 1. **Owner approval** of this logical contract and its fixtures (FFB-105 "Next verification").
 2. **FFB-106:** provider rights and exact specs.
-   - Verify CME/COMEX tick, quotation, sessions, listed months and last-trade rules against CME's pages. They were unreachable from this build, so those fields are `unverified`.
+   - **Done in FFB-106 (30 Nov):** CME/COMEX contract size, quotation, tick and tick value, session, listing and termination rules were read on CME's pages and are now `verified` in `REFERENCE_PRODUCTS`. Concrete last-trade dates stay `unverified` (no holiday calendar).
    - Record commercial rights before any adapter.
 3. **Broker specs:** the user's actual MT5 server symbol properties. All broker fixtures here are synthetic.
 4. **Persistence:** a table/schema for observations. It needs a separately approved migration; none is added here.
 5. **Engine and UI wiring:** Strategy Builder predicates (FFR-091), explorer and labels.
 6. **Symbol-rename successor mappings** between identities.
 7. **Holiday calendars:** not modelled. Sessions cover timezone and trading-day start only.
+
+## 8. Addendum — FFB-106 qualification ledger (30 Nov 2026)
+
+`src/lib/mavi/qualification.ts` adds a **qualification ledger**: provider × product × instrument × venue × dataset × channel, with a per-operation rights state and dated evidence. It deliberately **is not** an entitlement system:
+
+- It reuses VIE's `OPERATIONS` vocabulary.
+- It has no conversion to a `vie/entitlements` record, and no runtime module imports it (a test enforces this).
+- The runtime gate stays the VIE entitlement registry, which denies by default.
+
+Its measure semantics are this contract's `MEASURE_TYPES`. See [ffb-106-provider-qualification.md](ffb-106-provider-qualification.md).

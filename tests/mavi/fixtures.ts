@@ -188,20 +188,25 @@ function swfx(symbol: string, base: string): MaviInstrument {
 }
 export const SWFX_XAUUSD = swfx("XAUUSD", "XAU");
 
-/** One futures contract month from a reference template; tick/expiry are illustrative. */
+/**
+ * One futures contract month from a CME-verified reference template (FFB-106). Contract
+ * size, quotation, tick and session come from the template (`verified`). The last-trade
+ * instant is derived by hand from CME's published termination rule and is `unverified`:
+ * the exchange holiday calendar is not modelled, and MGC/SIL publish no time of day.
+ */
 export function future(
   root: keyof typeof REFERENCE_PRODUCTS,
   monthCode: string,
   contractMonth: string,
   lastTradeIso: string,
-  tick: string,
   precision: number,
+  lastTradeNote = "derived from the CME termination rule; holiday calendar not verified",
 ): MaviInstrument {
   const t = REFERENCE_PRODUCTS[root];
   const illustrative = <T>(value: T): Sourced<T> => ({
     value,
     provenance: "synthetic",
-    ref: "illustrative fixture value; verify against CME",
+    ref: "illustrative fixture value (CME publishes no lot limits for this use)",
   });
   return defineMaviInstrument({
     sourceId: "cme_globex",
@@ -219,7 +224,7 @@ export function future(
     contractSize: t.contractSize,
     contractSizeUnit: t.contractSizeUnit,
     quotation: t.quotation,
-    tickSize: illustrative(decimal(tick)),
+    tickSize: { ...t.minimumTick, value: t.minimumTick.value.tick },
     pricePrecision: precision,
     quantity: {
       unit: "contracts",
@@ -228,24 +233,37 @@ export function future(
       step: illustrative(decimal("1")),
     },
     session: t.session,
-    expiry: illustrative({ contractMonth, lastTradeMs: Date.parse(lastTradeIso) }),
+    expiry: {
+      value: { contractMonth, lastTradeMs: Date.parse(lastTradeIso) },
+      provenance: "unverified",
+      ref: `${t.terminationRule.value} — ${lastTradeNote}`,
+    },
     effectiveFromMs: T0,
     effectiveToMs: null,
     symbolMapVersion: SYMBOL_MAP,
     specVersion: `cme-${root.toLowerCase()}-${contractMonth}-v1`,
     entitlement: { status: "synthetic_only", entitlementId: "ent-synthetic" },
-    notes: ["Contract size verified via MAVI spec; tick and expiry illustrative."],
+    notes: [
+      "Contract size, quotation, tick and session verified on CME's specification page (FFB-106).",
+      "Provider is a synthetic fixture: no CME data or licence is involved.",
+    ],
   });
 }
 
-export const E6_DEC26 = future("6E", "Z6", "2026-12", "2026-12-14T14:16:00Z", "0.00005", 5);
-export const E6_MAR27 = future("6E", "H7", "2027-03", "2027-03-15T14:16:00Z", "0.00005", 5);
-export const GC_DEC26 = future("GC", "Z6", "2026-12", "2026-12-28T17:30:00Z", "0.1", 1);
-export const GC_FEB27 = future("GC", "G7", "2027-02", "2027-02-24T17:30:00Z", "0.1", 1);
-export const MGC_DEC26 = future("MGC", "Z6", "2026-12", "2026-12-28T17:30:00Z", "0.1", 1);
-export const SI_DEC26 = future("SI", "Z6", "2026-12", "2026-12-28T17:25:00Z", "0.005", 3);
-export const SI_MAR27 = future("SI", "H7", "2027-03", "2027-03-29T17:25:00Z", "0.005", 3);
-export const SIL_DEC26 = future("SIL", "Z6", "2026-12", "2026-12-28T17:25:00Z", "0.005", 3);
+// Last-trade instants per CME rules (CT → UTC: CST = UTC−6, CDT = UTC−5 from 14 Mar 2027).
+// 6E: 9:16 CT two business days before the third Wednesday. GC: 12:30 CT, SI: 12:25 CT on the
+// third last business day. MGC/SIL: third last business day; time not published — GC/SI time
+// assumed.
+const NO_TIME =
+  "derived from the CME termination rule; time of day not published (GC/SI time assumed)";
+export const E6_DEC26 = future("6E", "Z6", "2026-12", "2026-12-14T15:16:00Z", 5);
+export const E6_MAR27 = future("6E", "H7", "2027-03", "2027-03-15T14:16:00Z", 5);
+export const GC_DEC26 = future("GC", "Z6", "2026-12", "2026-12-29T18:30:00Z", 1);
+export const GC_FEB27 = future("GC", "G7", "2027-02", "2027-02-24T18:30:00Z", 1);
+export const MGC_DEC26 = future("MGC", "Z6", "2026-12", "2026-12-29T18:30:00Z", 1, NO_TIME);
+export const SI_DEC26 = future("SI", "Z6", "2026-12", "2026-12-29T18:25:00Z", 3);
+export const SI_MAR27 = future("SI", "H7", "2027-03", "2027-03-29T17:25:00Z", 3);
+export const SIL_DEC26 = future("SIL", "Z6", "2026-12", "2026-12-29T18:25:00Z", 3, NO_TIME);
 
 export const ALL_FIXTURES: readonly MaviInstrument[] = [
   BROKER_EURUSD,
