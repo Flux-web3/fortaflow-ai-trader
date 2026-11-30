@@ -89,6 +89,8 @@ jobs:
         run: scripts/local-supabase/stack.sh reset
       - name: Real Auth + two-user RLS tests, then the repo SQL suites
         run: scripts/local-supabase/stack.sh test
+      - name: Rollback parity (each suite at the migration before its own, then back to latest)
+        run: scripts/local-supabase/stack.sh parity
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
       - name: Real-auth browser E2E against the local stack
@@ -98,6 +100,12 @@ jobs:
             nohup npx vite dev --host 127.0.0.1 --port 4319 > vite.log 2>&1 &
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4319/login && break; sleep 2; done
           node scripts/e2e/research-workspace.mjs e2e-out
+          node scripts/e2e/strategy-builder.mjs e2e-sb1-out
+      - name: Firefox and WebKit smoke (Strategy Builder, real auth)
+        run: |
+          npx playwright install --with-deps firefox webkit
+          eval "$(scripts/local-supabase/stack.sh env)"
+          node scripts/e2e/cross-browser-smoke.mjs e2e-xb-out firefox,webkit
       - name: Mocked UI regression (labelled mocked; no Supabase)
         if: always()
         run: |
@@ -112,6 +120,8 @@ jobs:
           name: e2e-evidence
           path: |
             e2e-out
+            e2e-sb1-out
+            e2e-xb-out
             e2e-mock-out
           retention-days: 14
       - name: Stop local Supabase

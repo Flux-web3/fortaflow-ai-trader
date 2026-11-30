@@ -64,7 +64,7 @@ Without `LOCAL_SUPABASE_*` set, the suite is **skipped visibly**. With `REQUIRE_
 
 ## Policies and grants (inspected on the local DB)
 
-- All 27 `public` tables have RLS enabled; none use FORCE.
+- All `public` tables have RLS enabled. Only `strategy_drafts` and `strategy_imports` (0024) also use FORCE, as defence in depth.
 - Owner tables use `own rows` (ALL) with `auth.uid() = user_id` in both `using` and `with check`.
 - Provider read surfaces are SELECT-only.
 - Profiles have separate select, insert and update policies.
@@ -81,6 +81,9 @@ Without `LOCAL_SUPABASE_*` set, the suite is **skipped visibly**. With `REQUIRE_
 | function_privileges.sql        | PASS                                                                                                                              |
 | fk_indexes.sql                 | PASS                                                                                                                              |
 | parent_ownership_migration.sql | NOT RUN. It needs a database at 0015.                                                                                             |
+| strategy_spec.sql (0024)       | PASS (38 checks: legacy definitions unchanged, staged spec snapshots, write guard, shape checks, two-user drafts/imports, grants) |
+| `*_rollback_parity.sql`        | NOT RUN by `stack.sh sql` (they need the migration before their own). `stack.sh parity` runs each at its version: all 4 PASS.     |
+| ensure_rls.sql                 | **KNOWN-ENV-DIFF**: §1–§2 pass; §3 needs a superuser (local `postgres` is not). Identical at 0023, before 0024.                   |
 | advisor_hardening.sql          | **KNOWN-ENV-DIFF**, not a pass. Details below.                                                                                    |
 
 **`advisor_hardening.sql` in detail:**

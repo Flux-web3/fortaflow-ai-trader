@@ -87,6 +87,36 @@ const strategyRow = {
   updated_at: "2026-11-01T00:00:00Z",
   strategy_versions: [],
 };
+// Its saved version, as 0023 guarantees one exists: the data page replays a version's own
+// definition (never the live row), so the mock serves the snapshot of these same rules.
+strategyRow.strategy_versions = [
+  {
+    id: "aaaaaaaa-6666-4000-8000-00000000000a",
+    version: "1.0",
+    change_summary: "Mocked version (labelled mocked E2E)",
+    win_rate_snapshot: null,
+    net_return_snapshot: null,
+    created_at: "2026-11-01T00:00:00Z",
+    definition: {
+      name: strategyRow.name,
+      description: strategyRow.description,
+      market: strategyRow.market,
+      instruments: strategyRow.instruments,
+      timeframe: strategyRow.timeframe,
+      sessions: strategyRow.sessions,
+      entryConditions: strategyRow.entry_conditions,
+      exitConditions: strategyRow.exit_conditions,
+      actions: strategyRow.actions,
+      risk: strategyRow.risk,
+    },
+    definition_source: "snapshot",
+    authoring: null,
+    parent_version_id: null,
+    lineage: "root",
+    definition_md5: "mocked",
+    strategy_version_confirmations: [],
+  },
+];
 
 /** FX week: closed Fri 17:00 → Sun 17:00 America/New_York. */
 const ny = new Intl.DateTimeFormat("en-US", {

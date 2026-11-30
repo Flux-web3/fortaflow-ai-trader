@@ -1,7 +1,8 @@
 import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
-import { toStrategyDefinition, toStrategyInsert } from "@/lib/supabase/rows";
+import { strategyService } from "@/lib/services/strategyService";
 import { starterStrategies } from "@/lib/templates/strategies";
+import { starterRequestId } from "@/lib/strategy/requestId";
 
 /**
  * Puts a starter library into a brand-new account.
@@ -25,10 +26,10 @@ import { starterStrategies } from "@/lib/templates/strategies";
  * account is one the user produced by pressing Run Backtest, and the engine measured
  * it over real bars. An empty backtest list is honest and takes one click to fill.
  *
- * Ids are generated here rather than by the database. gen_random_uuid() would mean
- * inserting the strategies and then reading back which id landed on which row before
- * the version-history rows that reference them could be written. Minting the uuids up
- * front turns that into two writes with no read-back at all.
+ * Each starter strategy and its first version are written in one call to
+ * `create_strategy` (migration 0023). Its request id is DERIVED from the user and the
+ * template rather than random, so two sign-ins racing past the `hasLibrary` check (two
+ * tabs, a retried request) replay the same creates instead of seeding the library twice.
  */
 
 function fail(action: string, error: PostgrestError): never {
@@ -41,8 +42,6 @@ async function hasLibrary(): Promise<boolean> {
   if (error) fail("check your library", error);
   return (data ?? []).length > 0;
 }
-
-const INITIAL_VERSION = "1.0";
 
 export const seedService = {
   /**
@@ -57,61 +56,26 @@ export const seedService = {
     const userId = await requireUserId();
     if (await hasLibrary()) return 0;
 
-    const supabase = getSupabase();
-
-    // One timestamp for the whole seed. These strategies came into existence when this
-    // account did, and dating them from a constant in the source would put a
-    // "created 18 months ago" on the first screen a new user sees.
-    const now = new Date().toISOString();
-
-    const rows = starterStrategies.map((template) => {
+    // Each starter strategy is written with its first version in ONE transaction
+    // (create_strategy, migration 0023), so a failure part-way can never leave a strategy
+    // without its rules on file. Sequential on purpose: the library is a handful of rows.
+    let written = 0;
+    for (const [index, template] of starterStrategies.entries()) {
       const { changeSummary, ...strategy } = template;
-      return {
-        id: crypto.randomUUID(),
-        changeSummary,
-        insert: toStrategyInsert(
-          {
-            ...strategy,
-            version: INITIAL_VERSION,
-            createdAt: now,
-            updatedAt: now,
-            // Zeroed on purpose. The library card shows dashes until the strategy has
-            // been backtested, at which point backtestService writes the measured
-            // figures here.
-            stats: { trades: 0, winRate: 0, profitFactor: 0, netReturnPct: 0, expectancyR: 0 },
-          },
-          userId,
-        ),
-      };
-    });
-
-    const { error: strategyError } = await supabase
-      .from("strategies")
-      .insert(rows.map((row) => ({ id: row.id, ...row.insert })));
-    if (strategyError) fail("create your starter strategies", strategyError);
-
-    const { error: versionError } = await supabase.from("strategy_versions").insert(
-      rows.map((row) => ({
-        strategy_id: row.id,
-        user_id: userId,
-        version: INITIAL_VERSION,
-        change_summary: row.changeSummary,
-        created_at: now,
-        // No snapshots: a version's win rate is what a backtest of that version
-        // measured, and nothing has been measured yet.
-        win_rate_snapshot: null,
-        net_return_snapshot: null,
-        // The rules this v1.0 is, frozen (migration 0009). Taken from the same
-        // payload that was just written to strategies, so the two cannot disagree.
-        // Without this the insert fails outright — the column is `not null`, on
-        // purpose, because a version row without rules is the defect 0009 exists to
-        // stop and seeding four of them into every new account would be a poor start.
-        definition: toStrategyDefinition(row.insert),
-        definition_source: "snapshot",
-      })),
-    );
-    if (versionError) fail("create your version history", versionError);
-
-    return rows.length;
+      const created = await strategyService.create(
+        {
+          ...strategy,
+          // Zeroed on purpose: the library card shows dashes until the strategy has been
+          // backtested, at which point backtestService writes the measured figures here.
+          stats: { trades: 0, winRate: 0, profitFactor: 0, netReturnPct: 0, expectancyR: 0 },
+        },
+        { changeSummary, requestId: await starterRequestId(userId, index, strategy.name) },
+      );
+      // create_strategy always starts a draft; the template's library status is filing,
+      // not rules, so it is set directly (allowed by 0023's write guard) without a version.
+      if (strategy.status !== "draft") await strategyService.setStatus(created.id, strategy.status);
+      written += 1;
+    }
+    return written;
   },
 };
