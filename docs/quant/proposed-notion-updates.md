@@ -1,6 +1,8 @@
-# Proposed Notion updates — NOT APPLIED
+# Historical Notion update proposals — superseded by the 30 November 2026 reconciliation
 
-The directive did not authorise changes to the canonical requirements, roadmap, sprint statuses or backlog, so none were made. These are proposals for the owner to accept or reject.
+This file records the update proposals drafted when the SPR-06/07 work was first documented. The “NOT APPLIED” label was accurate at that time, but is no longer the current state: the canonical Notion requirements, Strategy Builder, Security Architecture, FPDI/FFB-131, FFB-132, Risk Register and audit records were reconciled on 30 November 2026.
+
+This historical proposal table is retained as provenance, not as a live action list. The Product Backlog and Sprint Registry remain the sole sources of task/sprint state. No task was marked Done or Verified solely because local CI passed, no sprint was completed, and the proposed new backlog items at the bottom were not automatically created.
 
 | Page / item                 | Proposed change                                                                                                                                                               | Evidence                            |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
@@ -14,4 +16,9 @@ The directive did not authorise changes to the canonical requirements, roadmap, 
 | New backlog item (proposed) | "Review or withdraw the DNA consistency /100 composite" (FFR-020/026 scope).                                                                                                  | `metrics-methodology.md`            |
 | New backlog item (proposed) | "Cost inputs on personal runs; swap/funding model" (FFR-008 remainder).                                                                                                       | idem                                |
 | New backlog item (proposed) | "Provider retention rights → retained server datasets" (FFR-006 006.2/006.7 remainder).                                                                                       | `provenance-and-data-quality.md`    |
-| SPR-06 / SPR-07             | Status → "Implemented in Draft PR (child of #30); awaiting CI Firefox/WebKit and review". **Not** "Done" and **not** MVP-ready.                                               | PR                                  |
+| SPR-06 / SPR-07             | Historical proposal; current PR #31 CI run 45993733215 passed on 30 Nov. PR #31 remains open/Draft/unmerged; not Done or MVP-ready.                                               | PR                                  |
+
+
+## Reconciliation — 30 November 2026
+
+The current Notion source pages and the 30 November audit have been updated. This does not mean every proposal in the table was accepted: no new tasks were created for the DNA consistency score, personal-run costs/swap/funding or server data retention; these remain separate backlog/scope decisions. No task/sprint status was promoted because of this documentation work.
