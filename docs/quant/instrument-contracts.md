@@ -101,7 +101,6 @@ These are reconciled against the standard pip-value formula. They were **not** c
   - realised risk percentage (minimum, maximum, mean).
 - `diagnostics.tradeDetails[]`: per trade, the quantity and unit, base units, exit reason and costs in account money.
 
-
 ## FFB-009 scope boundary versus MAVI
 
 IR-1 is the explicit allow-list for the FFB-009/SPR-06/07 sizing work. It is not a declaration that metals are excluded from FortaFlow MVP overall. MAVI's approved first-release instrument set remains EURUSD, XAUUSD and XAGUSD. Do not infer broker symbols, lot sizes, contract multipliers, volume units or source entitlements from this registry; MAVI must qualify each source/instrument pair independently under FFB-105–107 and its downstream release gates.
