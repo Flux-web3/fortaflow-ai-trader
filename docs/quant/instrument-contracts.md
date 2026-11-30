@@ -28,7 +28,7 @@ The registry is an **explicit allow-list**. A specification is never inferred fr
 
 **Not in the registry:**
 
-- metals and indices (MAVI EURUSD/XAUUSD/XAGUSD is out of scope and is not claimed);
+- metals and indices are not entries in this FFB-009 IR-1 registry. **This is not a MAVI product-scope exclusion.** The approved, bounded read-only MAVI MVP includes EURUSD, XAUUSD and XAGUSD, with XAUUSD and XAGUSD mandatory first-release instruments. MAVI has its own source-aware contract and implementation path under FFB-105 and the MAVI specification; this PR does not add those instruments to IR-1.
 - equities;
 - other crypto;
 - every perpetual.
@@ -100,3 +100,8 @@ These are reconciled against the standard pip-value formula. They were **not** c
   - declined and capped counts;
   - realised risk percentage (minimum, maximum, mean).
 - `diagnostics.tradeDetails[]`: per trade, the quantity and unit, base units, exit reason and costs in account money.
+
+
+## FFB-009 scope boundary versus MAVI
+
+IR-1 is the explicit allow-list for the FFB-009/SPR-06/07 sizing work. It is not a declaration that metals are excluded from FortaFlow MVP overall. MAVI's approved first-release instrument set remains EURUSD, XAUUSD and XAGUSD. Do not infer broker symbols, lot sizes, contract multipliers, volume units or source entitlements from this registry; MAVI must qualify each source/instrument pair independently under FFB-105–107 and its downstream release gates.
