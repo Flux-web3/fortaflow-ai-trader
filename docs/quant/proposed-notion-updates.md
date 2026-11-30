@@ -16,7 +16,7 @@ This historical proposal table is retained as provenance, not as a live action l
 | New backlog item (proposed) | "Review or withdraw the DNA consistency /100 composite" (FFR-020/026 scope).                                                                                                  | `metrics-methodology.md`            |
 | New backlog item (proposed) | "Cost inputs on personal runs; swap/funding model" (FFR-008 remainder).                                                                                                       | idem                                |
 | New backlog item (proposed) | "Provider retention rights → retained server datasets" (FFR-006 006.2/006.7 remainder).                                                                                       | `provenance-and-data-quality.md`    |
-| SPR-06 / SPR-07             | Historical proposal; current PR #31 CI run 45993733215 passed on 30 Nov. PR #31 remains open/Draft/unmerged; not Done or MVP-ready.                                               | PR                                  |
+| SPR-06 / SPR-07             | Historical proposal; last completed green CI checkpoint was 44baddd / 45993733215. Current docs-only head bf7d044 / run 46418143831 was queued with no jobs assigned at the time of the note. PR #31 remains open/Draft/unmerged; not Done or MVP-ready.                                               | PR                                  |
 
 
 ## Reconciliation — 30 November 2026
