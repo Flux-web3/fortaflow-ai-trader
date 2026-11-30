@@ -42,16 +42,17 @@ Each row names exactly where the evidence comes from. Local results and CI resul
 
 ### CI (GitHub Actions; counts copied from the job logs)
 
-| Head              | Run         | Result     | Notes                                                                                |
-| ----------------- | ----------- | ---------- | ------------------------------------------------------------------------------------ |
-| a8046f8           | 45879922715 | **failed** | WebKit stored-run check 4/7. This exposed the sign-in double-navigation bug (below). |
-| 2a15369           | 45881500810 | green      | First green head after the fix.                                                      |
-| 8cc289e           | 45882579490 | green      | Docs-only head. Unit tests: 2,368 pass, 22 skip, 0 fail (2,390 tests in 111 files).  |
-| 8450a66           | 45992003121 | green      | PR #30 code integrated into this branch's history; PR #30 itself remains open/Draft/unmerged. |
-| 44baddd           | 45993733215 | green      | Last completed green documentation-only checkpoint; same code/test results. |
-| bf7d044           | 46418143831 | pending    | Documentation-only head at last status check; run queued with no jobs assigned. Further docs-only commits may advance the branch; use live PR #31 for the current SHA and Actions state. |
+| Head     | Run         | Result     | Notes                                                                                                                                                |
+| -------- | ----------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a8046f8  | 45879922715 | **failed** | WebKit stored-run check 4/7. This exposed the sign-in double-navigation bug (below).                                                                 |
+| 2a15369  | 45881500810 | green      | First green head after the fix.                                                                                                                      |
+| 8cc289e  | 45882579490 | green      | Docs-only head. Unit tests: 2,368 pass, 22 skip, 0 fail (2,390 tests in 111 files).                                                                  |
+| 8450a66  | 45992003121 | green      | PR #30 code integrated into this branch's history; PR #30 itself remains open/Draft/unmerged.                                                        |
+| 44baddd  | 45993733215 | green      | Last completed green documentation-only checkpoint; same code/test results.                                                                          |
+| ceef3138 | 46419160522 | not green  | Unit, type, edge and build steps passed; quality gate failed on Prettier in four Markdown files. Local-Supabase job was still running at last check. |
+| bf7d044  | 46418143831 | cancelled  | Documentation-only head; run cancelled after supersession by a newer docs-only commit.                                                               |
 
-The green code heads 8cc289e and 8450a66 plus the last completed green documentation-only checkpoint 44baddd show the same per-check results. Subsequent changes to the PR #31 branch have been documentation-only. Later PR-triggered runs were queued without jobs at the time checked; use the live PR #31 page for the newest branch SHA and Actions status. Do not infer green CI for a docs-only head from the previous completed run:
+The green code heads 8cc289e and 8450a66 plus the last completed green documentation-only checkpoint 44baddd show the same per-check results. The subsequent docs-only head ceef3138 was tested in run 46419160522: the unit/type/edge/build steps passed, but the quality gate failed because Prettier found formatting differences in `instrument-contracts.md`, `proposed-notion-updates.md`, `spr-06-07-record.md` and `traceability-matrix.md`. The local-Supabase job was still running at the last check. Do not infer a green result for ceef3138. This note is a dated checkpoint; use the live PR #31 page for any later head/run status:
 
 | Check                                 | Result                                                                           |
 | ------------------------------------- | -------------------------------------------------------------------------------- |
