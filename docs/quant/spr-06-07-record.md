@@ -49,9 +49,9 @@ Each row names exactly where the evidence comes from. Local results and CI resul
 | 8cc289e           | 45882579490 | green      | Docs-only head. Unit tests: 2,368 pass, 22 skip, 0 fail (2,390 tests in 111 files).  |
 | 8450a66           | 45992003121 | green      | PR #30 code integrated into this branch's history; PR #30 itself remains open/Draft/unmerged. |
 | 44baddd           | 45993733215 | green      | Last completed green documentation-only checkpoint; same code/test results. |
-| bf7d044 (current) | 46418143831 | queued     | Documentation-only head; run pending with no jobs assigned at 30 Nov update. |
+| bf7d044           | 46418143831 | pending    | Documentation-only head at last status check; run queued with no jobs assigned. Further docs-only commits may advance the branch; use live PR #31 for the current SHA and Actions state. |
 
-The green code heads 8cc289e and 8450a66 plus the last green documentation-only checkpoint 44baddd show the same per-check results. The newer documentation-only head bf7d044 has run 46418143831 queued; do not assert its checks passed until jobs run and conclude:
+The green code heads 8cc289e and 8450a66 plus the last completed green documentation-only checkpoint 44baddd show the same per-check results. Subsequent changes to the PR #31 branch have been documentation-only. Later PR-triggered runs were queued without jobs at the time checked; use the live PR #31 page for the newest branch SHA and Actions status. Do not infer green CI for a docs-only head from the previous completed run:
 
 | Check                                 | Result                                                                           |
 | ------------------------------------- | -------------------------------------------------------------------------------- |
