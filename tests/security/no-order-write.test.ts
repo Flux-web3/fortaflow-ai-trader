@@ -16,7 +16,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
-const TREES = ["src", "supabase/functions", "connector/fortaflow_connector"];
+const TREES = ["src", "supabase/functions", "connector/fortaflow_connector", "gateway"];
 
 const FORBIDDEN: { venue: string; pattern: RegExp; sample: string }[] = [
   { venue: "MT5 (python)", pattern: /\border_send\s*\(/, sample: "mt5.order_send(request)" },
@@ -24,6 +24,23 @@ const FORBIDDEN: { venue: string; pattern: RegExp; sample: string }[] = [
     venue: "MT5 (python)",
     pattern: /getattr\([^)]*["']order_send["']/,
     sample: 'getattr(mt5, "order_send")',
+  },
+  // FFB-134: the FortaFlow-managed MT5 gateway and its MQL5 bridge. MQL5 trade functions and
+  // the standard-library trade class; MQL4 equivalents so a future MT4 bridge is covered too.
+  {
+    venue: "MQL5",
+    pattern: /\b(OrderSend|OrderSendAsync|OrderCheck)\s*\(/,
+    sample: "OrderSend(request, result);",
+  },
+  {
+    venue: "MQL5",
+    pattern: /#include\s*<Trade\\|\bCTrade\b|\bCPositionInfo\b.*\.(Close|Modify)\(/,
+    sample: "#include <Trade\\Trade.mqh>",
+  },
+  {
+    venue: "MQL4",
+    pattern: /\b(OrderClose|OrderCloseBy|OrderModify|OrderDelete)\s*\(/,
+    sample: "OrderClose(ticket, lots, Bid, 3);",
   },
   {
     venue: "MetaApi",
@@ -73,7 +90,7 @@ function files(dir: string): string[] {
     if (name === "node_modules" || name.startsWith(".")) continue;
     const path = join(dir, name);
     if (statSync(path).isDirectory()) out.push(...files(path));
-    else if (/\.(ts|tsx|js|mjs|py)$/.test(name)) out.push(path);
+    else if (/\.(ts|tsx|js|mjs|py|mq5|mq4|mqh)$/.test(name)) out.push(path);
   }
   return out;
 }
@@ -103,6 +120,9 @@ describe("no live order-write path (R-64)", () => {
     expect(all.some((f) => f.includes("/supabase/functions/broker/"))).toBe(true);
     expect(all.some((f) => f.includes("/supabase/functions/integrations/providers/"))).toBe(true);
     expect(all.some((f) => f.endsWith("mt5_readonly.py"))).toBe(true);
+    // FFB-134: the managed gateway and its first-party MQL5 bridge are scanned too.
+    expect(all.some((f) => f.endsWith("gateway/mql5/FortaFlowBridge.mq5"))).toBe(true);
+    expect(all.some((f) => f.endsWith("gateway/src/worker.ts"))).toBe(true);
     expect(all.length).toBeGreaterThan(100);
   });
 
@@ -125,6 +145,12 @@ describe("no live order-write path (R-64)", () => {
       '"/api/v5/trade/orders-history-archive"',
       '"/0/private/ClosedOrders"',
       '"/api/v3/brokerage/orders/historical/batch"',
+      // MQL5 reads the bridge uses must not trip the MQL patterns.
+      "HistoryOrderGetTicket(i)",
+      "OrderGetTicket(i)",
+      "OrdersTotal()",
+      "HistorySelect(from, to)",
+      "PositionGetTicket(i)",
     ]) {
       expect(FORBIDDEN.filter(({ pattern }) => pattern.test(read)).map((f) => f.venue)).toEqual([]);
     }
