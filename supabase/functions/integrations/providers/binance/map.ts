@@ -570,7 +570,9 @@ export function toDepositTransaction(record: DepositRecord): Transaction {
   return {
     kind: "deposit",
     externalId:
-      record.id ?? record.txId ?? `deposit-${record.insertTime ?? 0}-${record.coin}-${record.amount}`,
+      record.id ??
+      record.txId ??
+      `deposit-${record.insertTime ?? 0}-${record.coin}-${record.amount}`,
     // Positive: value arrived.
     amount: numOr0(record.amount),
     asset: record.coin.toUpperCase(),
@@ -606,7 +608,9 @@ export function toWithdrawalTransaction(record: WithdrawRecord): Transaction {
     amount: -numOr0(record.amount),
     asset: record.coin.toUpperCase(),
     occurredAt:
-      isoFromBinanceTime(record.completeTime) ?? isoFromBinanceTime(record.applyTime) ?? isoFromMs(0),
+      isoFromBinanceTime(record.completeTime) ??
+      isoFromBinanceTime(record.applyTime) ??
+      isoFromMs(0),
     status: statusOf(WITHDRAW_STATUS, record.status),
     description: record.info ?? "",
     network: record.network ?? null,
@@ -798,7 +802,8 @@ export function toKeyPermissions(restrictions: ApiRestrictions): KeyPermissions 
     trade: TRADE_FLAGS.some((flag) => restrictions[flag] === true),
     withdraw: restrictions.enableWithdrawals === true,
     transfer:
-      restrictions.enableInternalTransfer === true || restrictions.permitsUniversalTransfer === true,
+      restrictions.enableInternalTransfer === true ||
+      restrictions.permitsUniversalTransfer === true,
     scopes,
     introspected: true,
   };
@@ -818,7 +823,10 @@ export function toKeyPermissions(restrictions: ApiRestrictions): KeyPermissions 
  * What is worth interrupting them over is `Enable Withdrawals`, which FortaFlow never
  * uses and which turns a leaked key from an information loss into a theft.
  */
-export function permissionWarnings(permissions: KeyPermissions, restrictions: ApiRestrictions): string[] {
+export function permissionWarnings(
+  permissions: KeyPermissions,
+  restrictions: ApiRestrictions,
+): string[] {
   const warnings: string[] = [];
   if (permissions.withdraw) {
     warnings.push(

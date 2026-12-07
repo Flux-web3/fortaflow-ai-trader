@@ -93,9 +93,9 @@ export interface KrakenOrder {
  * every order type "ends in `other` rather than in a guess".
  */
 const ORDER_TYPES: Readonly<Record<string, OrderType>> = {
-  "market": "market",
-  "limit": "limit",
-  "iceberg": "limit",
+  market: "market",
+  limit: "limit",
+  iceberg: "limit",
   "stop-loss": "stop",
   "take-profit": "takeProfit",
   "stop-loss-limit": "stopLimit",
@@ -325,10 +325,7 @@ export function toOrder(txid: string, order: KrakenOrder, symbols: KrakenSymbolT
  * a schema change surfaces as a failed sync with a named order id instead of a history
  * that is quietly short by one.
  */
-export function toOrders(
-  orders: Record<string, KrakenOrder>,
-  symbols: KrakenSymbolTable,
-): Order[] {
+export function toOrders(orders: Record<string, KrakenOrder>, symbols: KrakenSymbolTable): Order[] {
   return Object.entries(orders)
     .filter(([, order]) => order && typeof order === "object")
     .map(([txid, order]) => toOrder(txid, order, symbols))

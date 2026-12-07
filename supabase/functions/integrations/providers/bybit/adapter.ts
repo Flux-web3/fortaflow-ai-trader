@@ -97,7 +97,13 @@ const MAX_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * endpoints with the lower caps, so each read clamps to its own maximum — which is what
  * `SyncWindow.pageLimit` being "a hint" is asking the adapter to do.
  */
-const PAGE_MAX = { executions: 100, orders: 50, positions: 200, transactions: 50, instruments: 1000 } as const;
+const PAGE_MAX = {
+  executions: 100,
+  orders: 50,
+  positions: 200,
+  transactions: 50,
+  instruments: 1000,
+} as const;
 
 /**
  * The settle coins linear reads have to be asked for one at a time.
@@ -241,8 +247,7 @@ interface WalkState {
  * without escaping. Split on the first separator only, so a future cursor format
  * containing a pipe still round-trips.
  */
-const encodeCursor = (state: WalkState): string =>
-  `${state.windowEndMs}|${state.pageCursor ?? ""}`;
+const encodeCursor = (state: WalkState): string => `${state.windowEndMs}|${state.pageCursor ?? ""}`;
 
 const decodeCursor = (cursor: string | undefined, fallbackEndMs: number): WalkState => {
   if (!cursor) return { windowEndMs: fallbackEndMs };
@@ -519,8 +524,7 @@ class BybitAdapter implements ProviderAdapter {
         // Spot has no positions: `/v5/position/list` accepts linear, inverse and option
         // only. Declaring `positions` here would have the engine call a method that
         // Bybit answers with `10001`, once per sync, forever.
-        capabilities:
-          category === "spot" ? perCategory : [...perCategory, "positions"],
+        capabilities: category === "spot" ? perCategory : [...perCategory, "positions"],
         raw: { category },
       })),
     ];
@@ -770,7 +774,12 @@ class BybitAdapter implements ProviderAdapter {
    * where inside it — which is what `encodeCursor` packs.
    */
   async #walkWindow<T>(
-    spec: { path: string; query: Record<string, QueryValue>; capability: Capability; limit: number },
+    spec: {
+      path: string;
+      query: Record<string, QueryValue>;
+      capability: Capability;
+      limit: number;
+    },
     window: SyncWindow,
   ): Promise<{ rows: T[]; page: Omit<Page<never>, "items"> }> {
     const fromMs = epochMs(window.from, "start");
@@ -800,7 +809,10 @@ class BybitAdapter implements ProviderAdapter {
 
     // Still inside this window: hand back Bybit's cursor with the same boundary.
     if (pageCursor && rows.length > 0) {
-      return { rows, page: { cursor: encodeCursor({ windowEndMs: endMs, pageCursor }), done: false } };
+      return {
+        rows,
+        page: { cursor: encodeCursor({ windowEndMs: endMs, pageCursor }), done: false },
+      };
     }
 
     // Window exhausted. The next one ends exactly where this one started rather than a
@@ -824,7 +836,12 @@ class BybitAdapter implements ProviderAdapter {
     await this.#instrumentsFor(category);
 
     const { rows, page } = await this.#walkWindow<BybitOrderRow>(
-      { path: "/v5/order/history", query: { category }, capability: "orders", limit: PAGE_MAX.orders },
+      {
+        path: "/v5/order/history",
+        query: { category },
+        capability: "orders",
+        limit: PAGE_MAX.orders,
+      },
       window,
     );
 
@@ -904,7 +921,9 @@ class BybitAdapter implements ProviderAdapter {
     // actually present in this page are loaded, so a wallet that never traded inverse never
     // pays for the inverse instrument list.
     const seen = new Set(
-      kept.map((row) => asCategory(row.category)).filter((c): c is BybitCategory => c !== undefined),
+      kept
+        .map((row) => asCategory(row.category))
+        .filter((c): c is BybitCategory => c !== undefined),
     );
     await Promise.all([...seen].map((category) => this.#instrumentsFor(category)));
 

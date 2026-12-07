@@ -63,10 +63,7 @@ const SECTION_11 = {
  */
 const ALSO_SCOPED = ["provider_instruments"] as const;
 
-const ALL_TABLES: readonly string[] = [
-  ...Object.values(SECTION_11).flat(),
-  ...ALSO_SCOPED,
-];
+const ALL_TABLES: readonly string[] = [...Object.values(SECTION_11).flat(), ...ALSO_SCOPED];
 
 /** The one table no client role may reach at all, by policy and by design. */
 const DENY_ALL = "provider_credentials";
@@ -135,8 +132,9 @@ const policiesFor = (table: string): Policy[] => {
 };
 
 const rlsEnabledTables = (): string[] =>
-  [...SQL.matchAll(/alter\s+table\s+public\.(\w+)\s+enable\s+row\s+level\s+security/gi)]
-    .map((match) => match[1] ?? "");
+  [...SQL.matchAll(/alter\s+table\s+public\.(\w+)\s+enable\s+row\s+level\s+security/gi)].map(
+    (match) => match[1] ?? "",
+  );
 
 describe("§11 layer one: row-level security, as the migration declares it", () => {
   test("the list of tables this file guards is the whole set the schema protects", () => {
@@ -233,9 +231,7 @@ describe("§11 layer one: provider_connections is readable but not writable", ()
   test("a client-role SELECT of its own rows is still permitted", () => {
     // The over-block direction. A table nobody can read is not secure, it is broken, and it
     // would be found by a trader whose connection list renders empty.
-    expect(policiesFor("provider_connections").map((policy) => policy.command)).toEqual([
-      "select",
-    ]);
+    expect(policiesFor("provider_connections").map((policy) => policy.command)).toEqual(["select"]);
   });
 });
 

@@ -200,9 +200,8 @@ function groupPositions(positions: Record<string, KrakenPosition>): PositionGrou
     group.net = addOptional(group.net, num(entry.net));
     const seconds = num(entry.time);
     if (seconds !== null && seconds > 0) {
-      group.openedAtSeconds = group.openedAtSeconds === null
-        ? seconds
-        : Math.min(group.openedAtSeconds, seconds);
+      group.openedAtSeconds =
+        group.openedAtSeconds === null ? seconds : Math.min(group.openedAtSeconds, seconds);
     }
     group.txids.push(txid);
     group.entries.push({ txid, ...entry });
@@ -243,7 +242,7 @@ export function toPositions(
       providerSymbol: group.pair,
       symbol: parts.normalised,
       instrumentKind: parts.kind,
-      externalId: group.txids.length === 1 ? group.txids[0] ?? null : null,
+      externalId: group.txids.length === 1 ? (group.txids[0] ?? null) : null,
       side: group.side,
       quantity: remaining,
       entryPrice: quotient(group.cost, group.vol),
@@ -275,7 +274,7 @@ export function toPositions(
   return rows.sort((left, right) =>
     left.providerSymbol === right.providerSymbol
       ? left.side.localeCompare(right.side)
-      : left.providerSymbol.localeCompare(right.providerSymbol)
+      : left.providerSymbol.localeCompare(right.providerSymbol),
   );
 }
 

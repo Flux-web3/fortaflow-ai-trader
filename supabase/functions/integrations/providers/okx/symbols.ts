@@ -314,7 +314,10 @@ export class OkxSymbolTable {
   }
 
   /** `SymbolRef` for any row that names a market, resolved or not. */
-  ref(instId: string, instType?: string): {
+  ref(
+    instId: string,
+    instType?: string,
+  ): {
     providerSymbol: string;
     symbol: string;
     instrumentKind: InstrumentKind;
@@ -362,13 +365,14 @@ export function parseInstId(instId: string, instType?: string): SymbolParts {
   const quote = segments[1] ?? "";
   const third = segments[2];
 
-  const kind: InstrumentKind = segments.length >= 5
-    ? "option"
-    : third === "SWAP"
-      ? "perp"
-      : third !== undefined && /^\d{6}$/.test(third)
-        ? "future"
-        : kindOf(instType);
+  const kind: InstrumentKind =
+    segments.length >= 5
+      ? "option"
+      : third === "SWAP"
+        ? "perp"
+        : third !== undefined && /^\d{6}$/.test(third)
+          ? "future"
+          : kindOf(instType);
 
   const expiry = third !== undefined ? expiryFromSuffix(third) : undefined;
   // Inverse contracts on OKX are quoted in USD and settled in the base asset; linear

@@ -22,7 +22,12 @@
  * connection is live or demo, and `client.ts` refuses the third value rather than guessing.
  */
 
-import type { AuthField, AuthSpec, ProviderDescriptor, RateLimitProfile } from "../../core/capabilities.ts";
+import type {
+  AuthField,
+  AuthSpec,
+  ProviderDescriptor,
+  RateLimitProfile,
+} from "../../core/capabilities.ts";
 import { HISTORY_HORIZON_DAYS, LIMITER_BUDGET_PER_WINDOW, LIMITER_WINDOW_MS } from "./endpoints.ts";
 
 export const PROVIDER_ID = "okx";

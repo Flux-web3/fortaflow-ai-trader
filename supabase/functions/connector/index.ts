@@ -254,7 +254,10 @@ function errorResponse(error: unknown, requestId: string): Response {
   if (isIntegrationError(error)) {
     const status = STATUS[error.kind] ?? 500;
     log({ level: "warn", requestId, event: "error", kind: error.kind, status });
-    return json({ error: { kind: error.kind, message: redact(error.message), retryable: error.retryable } }, status);
+    return json(
+      { error: { kind: error.kind, message: redact(error.message), retryable: error.retryable } },
+      status,
+    );
   }
   log({
     level: "error",
@@ -287,7 +290,9 @@ export async function handleRequest(request: Request): Promise<Response> {
     const body = await readBody(request);
     const action = readAction(request, body);
     if (!(ACTIONS as readonly string[]).includes(action)) {
-      throw badRequest(`"${action}" is not something this function does. It answers: ${ACTIONS.join(", ")}.`);
+      throw badRequest(
+        `"${action}" is not something this function does. It answers: ${ACTIONS.join(", ")}.`,
+      );
     }
 
     const db = serviceClient(readConfig());

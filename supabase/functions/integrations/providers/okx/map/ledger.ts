@@ -128,8 +128,7 @@ function describe(row: OkxBillRow): string {
  * that report a component without a balance change — both are signed the same way, so no
  * negation happens anywhere in this file.
  */
-const amountOf = (row: OkxBillRow): number =>
-  num(row.balChg) ?? num(row.pnl) ?? numOr(row.fee, 0);
+const amountOf = (row: OkxBillRow): number => num(row.balChg) ?? num(row.pnl) ?? numOr(row.fee, 0);
 
 /**
  * One bill as a `Transaction`, or `undefined` when it duplicates an execution.

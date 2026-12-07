@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useAuth } from "./AuthProvider";
+import { useAuth } from "./context";
 import { FortaFlowMark, FortaFlowWordmark } from "@/components/brand/FortaFlowLogo";
 import type { AuthUser } from "@/lib/types";
 

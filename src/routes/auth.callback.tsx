@@ -6,7 +6,7 @@ import {
   FortaFlowMark,
   FortaFlowWordmark,
 } from "@/components/brand/FortaFlowLogo";
-import { useAuth } from "@/lib/auth/AuthProvider";
+import { useAuth } from "@/lib/auth/context";
 import { Button } from "@/components/ui/button";
 
 /**

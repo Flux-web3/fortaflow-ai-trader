@@ -43,7 +43,12 @@ import type {
   SyncWindow,
   VerifyResult,
 } from "../../core/types.ts";
-import type { AccountRef, AdapterContext, ProviderAdapter, ProviderModule } from "../../core/adapter.ts";
+import type {
+  AccountRef,
+  AdapterContext,
+  ProviderAdapter,
+  ProviderModule,
+} from "../../core/adapter.ts";
 import type { ProviderDescriptor } from "../../core/capabilities.ts";
 import { environmentOf, requireCredential } from "../../core/adapter.ts";
 import { dataIntegrityError } from "../../core/errors.ts";
@@ -247,10 +252,7 @@ export class CoinbaseAdapter implements ProviderAdapter {
   /** Open derivatives positions. Spot holdings are balances, not positions. */
   async fetchPositions(account: AccountRef): Promise<Position[]> {
     const response = await this.#client.portfolioBreakdown(account.externalId);
-    return toPositions(
-      response.breakdown?.perp_positions,
-      response.breakdown?.futures_positions,
-    );
+    return toPositions(response.breakdown?.perp_positions, response.breakdown?.futures_positions);
   }
 
   /**

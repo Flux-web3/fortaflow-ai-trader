@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Plus, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth/AuthProvider";
+import { useAuth } from "@/lib/auth/context";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 import { ProviderPicker } from "@/components/integrations/ProviderPicker";
 import { useProviders } from "@/components/integrations/queries";

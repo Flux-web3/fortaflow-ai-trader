@@ -100,10 +100,7 @@ function timeInForceOf(value: string | undefined): TimeInForce {
  * taken and read, without needing to know which of the dozen names it has. Anything that is
  * not an object is ignored rather than coerced.
  */
-function configField(
-  configuration: Record<string, unknown> | undefined,
-  field: string,
-): unknown {
+function configField(configuration: Record<string, unknown> | undefined, field: string): unknown {
   if (!configuration) return undefined;
   for (const value of Object.values(configuration)) {
     if (value !== null && typeof value === "object" && field in value) {

@@ -47,7 +47,8 @@ const WRITE_CHUNK = 300;
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
-  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
+  for (let index = 0; index < items.length; index += size)
+    out.push(items.slice(index, index + size));
   return out;
 }
 
@@ -62,10 +63,13 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 export async function upsertAccount(db: Db, device: Device, row: Row): Promise<string> {
   const query = db
     .from("provider_accounts")
-    .upsert({ ...row, user_id: device.userId, connection_id: device.connectionId }, {
-      onConflict: "user_id,connection_id,external_id",
-      ignoreDuplicates: false,
-    })
+    .upsert(
+      { ...row, user_id: device.userId, connection_id: device.connectionId },
+      {
+        onConflict: "user_id,connection_id,external_id",
+        ignoreDuplicates: false,
+      },
+    )
     .select("id")
     .limit(1);
   const rows = unwrap("upsert", "provider_accounts", (await query) as Result<Row[]>) ?? [];

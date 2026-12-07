@@ -264,7 +264,3 @@ export class KrakenClient {
     return body.result;
   }
 }
-
-
-
-

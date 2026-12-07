@@ -168,5 +168,3 @@ export const tradeFlags = (trade: KrakenTrade): Set<string> => flags(trade.misc)
 /** Kraken's verbatim decimal for a field, for a reconciliation that must not round. */
 export const tradeDecimal = (trade: KrakenTrade, field: "vol" | "price" | "cost" | "fee") =>
   decimal(trade[field]);
-
-

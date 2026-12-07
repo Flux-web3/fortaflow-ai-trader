@@ -17,6 +17,7 @@ import {
 import type { AdherenceTrendPoint, EquityPoint, RBucket } from "@/lib/types";
 import { compactCurrency, shortDate } from "@/lib/format";
 import { axisStyle, gridProps, tooltipStyle } from "./chrome";
+import { comparisonColors } from "./colors";
 
 export function EquityCurveChart({ data, height = 300 }: { data: EquityPoint[]; height?: number }) {
   return (
@@ -206,12 +207,6 @@ export function VolatilityScatter({
     </ResponsiveContainer>
   );
 }
-
-export const comparisonColors = [
-  "var(--color-primary)",
-  "var(--color-secondary)",
-  "var(--color-warning)",
-];
 
 /** Overlays several equity curves normalised to % growth so runs of different sizes compare fairly. */
 export function ComparisonEquityChart({

@@ -135,5 +135,3 @@ export function toBalancesSimple(
   }
   return balances;
 }
-
-

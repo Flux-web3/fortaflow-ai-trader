@@ -59,7 +59,7 @@ import type {
   TradeOutcome,
   UnplaceableTrade,
 } from "@/lib/backtest/chart";
-import { useTheme } from "@/lib/theme/ThemeProvider";
+import { useTheme } from "@/lib/theme/context";
 import { cn } from "@/lib/utils";
 
 /**

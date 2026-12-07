@@ -43,12 +43,7 @@ import {
 } from "../../core/errors.ts";
 import type { CdpSigningKey } from "./jwt.ts";
 import { importCdpKey, signCdpJwt } from "./jwt.ts";
-import {
-  BASE_URL,
-  KEY_ID_CREDENTIAL,
-  PRIVATE_KEY_CREDENTIAL,
-  PROVIDER_ID,
-} from "./descriptor.ts";
+import { BASE_URL, KEY_ID_CREDENTIAL, PRIVATE_KEY_CREDENTIAL, PROVIDER_ID } from "./descriptor.ts";
 import type {
   GetAccountsResponse,
   GetPortfolioBreakdownResponse,

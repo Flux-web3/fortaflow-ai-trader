@@ -46,14 +46,9 @@ import type {
   SyncWindow,
   Transaction,
 } from "../../supabase/functions/integrations/core/types.ts";
-import {
-  CURSOR_COLUMNS,
-  TABLES,
-} from "../../supabase/functions/integrations/repo/tables.ts";
-import {
-  DAY_MS,
-  RESYNC_OVERLAP_DAYS,
-} from "../../supabase/functions/integrations/sync/cursor.ts";
+import type { Repo, ScopedRepo } from "../../supabase/functions/integrations/repo/port.ts";
+import { CURSOR_COLUMNS, TABLES } from "../../supabase/functions/integrations/repo/tables.ts";
+import { DAY_MS, RESYNC_OVERLAP_DAYS } from "../../supabase/functions/integrations/sync/cursor.ts";
 import {
   createEngine,
   type SyncRequest,
@@ -70,9 +65,12 @@ const ACCOUNT = "acct-1";
 /** Shorter than `FIRST_SYNC_DAYS`, so a window proves the horizon won rather than tying. */
 const HORIZON_DAYS = 365;
 
-/** The port's shape, satisfied structurally by the double. Same trick as jobs.test.ts. */
-// deno-lint-ignore no-explicit-any
-const asRepo = (repo: unknown): any => repo;
+/**
+ * The double, checked against the port it stands in for. An identity with a declared
+ * type rather than a cast: if `InMemoryRepo` ever stops implementing `Repo`, this is a
+ * type error under `check:tests` instead of a silent mismatch.
+ */
+const asRepo = (repo: Repo): Repo => repo;
 
 /**
  * Every entity capability, so a fixture is limited by which methods it attaches rather
@@ -105,8 +103,7 @@ type FetchName =
   | "fetchOrders"
   | "fetchTransactions";
 
-// deno-lint-ignore no-explicit-any
-type Handler = (window: SyncWindow | undefined) => Promise<any>;
+type Handler = (window: SyncWindow | undefined) => Promise<unknown>;
 
 interface Fake {
   adapter: ProviderAdapter;
@@ -168,7 +165,9 @@ const hits = (fake: Fake, name: FetchName): number => callsTo(fake, name).length
  * internal counter would hand run two a different page set and the test would prove
  * nothing about conflict keys.
  */
-function pagesByCursor<T>(pages: Array<Page<T>>): (window: SyncWindow | undefined) => Promise<Page<T>> {
+function pagesByCursor<T>(
+  pages: Array<Page<T>>,
+): (window: SyncWindow | undefined) => Promise<Page<T>> {
   const tokenOf = (index: number): string => `p${String(index + 1)}`;
   return (window) => {
     const token = window?.cursor;
@@ -200,7 +199,7 @@ function engineFor(
     clock?: ReturnType<typeof fakeClock>;
     maxPages?: number;
     /** A wrapper around the store, for the tests that make a write fail. */
-    repo?: unknown;
+    repo?: Repo;
   } = {},
 ) {
   const store = options.store ?? inMemoryRepo();
@@ -395,15 +394,13 @@ describe("running the same sync twice", () => {
  * designed around, and it is the only way to observe which of the two orders the engine
  * actually uses: both orders behave identically until something fails in the gap.
  */
-// deno-lint-ignore no-explicit-any
-function failingUpsert(store: InMemoryRepo, table: string, onCall: number): any {
+function failingUpsert(store: InMemoryRepo, table: string, onCall: number): Repo {
   return {
     scoped: (userId: string) => {
       const inner = store.scoped(userId);
       let seen = 0;
       // Prototype delegation, so every method except `upsert` is the double's own.
-      // deno-lint-ignore no-explicit-any
-      const handle: any = Object.create(inner);
+      const handle: ScopedRepo = Object.create(inner);
       handle.upsert = (name: string, rows: Row[], conflict: readonly string[]) => {
         if (name !== table) return inner.upsert(name, rows, conflict);
         seen += 1;
@@ -523,13 +520,19 @@ describe("planning the window for a capability that has been synced before", () 
     const { store, clock, run } = engineFor(fake);
     seedAccount(store);
     const reachedAt = new Date(Date.parse("2026-01-05T09:00:00.000Z") - DAY_MS).toISOString();
-    seedCursor(store, { cursor: "a-token-from-2024", reached_at: reachedAt, completed_at: reachedAt });
+    seedCursor(store, {
+      cursor: "a-token-from-2024",
+      reached_at: reachedAt,
+      completed_at: reachedAt,
+    });
 
     await run(requestFor({ mode: "incremental" }));
 
     const asked = callsTo(fake, "fetchExecutions")[0];
     expect(asked?.cursor).toBeUndefined();
-    expect(Date.parse(asked?.from ?? "")).toBe(Date.parse(reachedAt) - RESYNC_OVERLAP_DAYS * DAY_MS);
+    expect(Date.parse(asked?.from ?? "")).toBe(
+      Date.parse(reachedAt) - RESYNC_OVERLAP_DAYS * DAY_MS,
+    );
     expect(Date.parse(asked?.to ?? "")).toBe(clock.now());
   });
 });
@@ -638,8 +641,7 @@ describe("an adapter that breaks the paging contract", () => {
 
   test("stops when the same cursor comes back a second time", async () => {
     const fake = fakeAdapter({
-      fetchExecutions: () =>
-        Promise.resolve({ items: [fill("f-1")], done: false, cursor: "same" }),
+      fetchExecutions: () => Promise.resolve({ items: [fill("f-1")], done: false, cursor: "same" }),
     });
     const { store, run } = engineFor(fake);
     seedAccount(store);

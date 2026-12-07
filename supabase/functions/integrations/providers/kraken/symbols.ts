@@ -329,8 +329,9 @@ export function parsePairShape(pairKey: string): SymbolParts {
   const suffix = QUOTE_SUFFIXES.find(
     (candidate) => pairKey.endsWith(candidate) && pairKey.length > candidate.length,
   );
-  const base = parseAsset(suffix ? pairKey.slice(0, pairKey.length - suffix.length) : pairKey)
-    .normalised;
+  const base = parseAsset(
+    suffix ? pairKey.slice(0, pairKey.length - suffix.length) : pairKey,
+  ).normalised;
   const quote = suffix ? parseAsset(suffix).normalised : "";
   return {
     base,
@@ -405,10 +406,3 @@ export class KrakenSymbolTable {
     return this.parse(pairKey).normalised;
   }
 }
-
-
-
-
-
-
-

@@ -195,6 +195,24 @@ const dedupe = (rows: readonly Row[], conflict: readonly string[]): Row[] => {
 };
 
 /**
+ * The part of PostgREST's query builder this module uses after a query is built: the
+ * three filters, and awaiting it. Every call site awaits the result and casts it to its
+ * own `Result<T>`, so nothing else is needed.
+ *
+ * The builder is viewed through this interface in exactly one place, `applyWhere`, by a
+ * cast rather than a structural check. That is deliberate: the table is named at runtime
+ * (`string`), and asking TypeScript whether PostgREST's builder satisfies any interface
+ * sends it through PostgREST's per-column filter-value types for an unknown table, which
+ * fails with TS2589 ("excessively deep"). The cast replaces an `any` that hid the same
+ * fact less precisely: from here on, every method call is checked against this surface.
+ */
+interface FilterQuery extends PromiseLike<unknown> {
+  eq(column: string, value: unknown): FilterQuery;
+  is(column: string, value: null): FilterQuery;
+  in(column: string, values: readonly unknown[]): FilterQuery;
+}
+
+/**
  * Apply a `Where` to a PostgREST builder.
  *
  * `null` becomes `is.null` rather than `eq.null`: in SQL nothing equals null, so
@@ -207,9 +225,8 @@ const dedupe = (rows: readonly Row[], conflict: readonly string[]): Row[] => {
  * variable, and the alternative is a filter that quietly is not applied: a `delete`
  * meant for one account would take the whole table.
  */
-// deno-lint-ignore no-explicit-any
-const applyWhere = <T extends { eq: any; is: any }>(builder: T, where: Where, table: string): T => {
-  let scoped = builder;
+const applyWhere = (builder: PromiseLike<unknown>, where: Where, table: string): FilterQuery => {
+  let scoped = builder as FilterQuery;
   for (const [column, value] of Object.entries(where)) {
     if (value === undefined) {
       throw new Error(
@@ -374,7 +391,9 @@ abstract class SupabaseHandle implements RepoHandle {
     }
     if (rows.length === 0) return { inserted: 0, updated: 0 };
 
-    const stamped = rows.map((row) => forWrite({ ...this.guardTenancy("upsert", table, row), ...this.tenancy }));
+    const stamped = rows.map((row) =>
+      forWrite({ ...this.guardTenancy("upsert", table, row), ...this.tenancy }),
+    );
     for (const row of stamped) {
       for (const column of conflict) {
         if (row[column] === undefined || row[column] === null) {
@@ -425,8 +444,7 @@ abstract class SupabaseHandle implements RepoHandle {
   ): Promise<Set<string>> {
     const found = new Set<string>();
     for (const batch of chunk(rows, READ_KEY_CHUNK)) {
-      // deno-lint-ignore no-explicit-any
-      let query: any = applyWhere(
+      let query = applyWhere(
         this.client.from(table).select(conflict.join(",")),
         this.tenancy,
         table,

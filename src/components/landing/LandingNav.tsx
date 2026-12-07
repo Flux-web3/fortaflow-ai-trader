@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Menu, X } from "lucide-react";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/lib/auth/AuthProvider";
+import { useAuth } from "@/lib/auth/context";
 import { cn } from "@/lib/utils";
 import { AnchorLink, NAV_SECTIONS } from "./_shared";
 

@@ -64,20 +64,27 @@ export const RATE_LIMIT_BACKOFF_MS = 2_000;
 const AUTH_MESSAGES: Record<string, string> = {
   // The passphrase is the field a Binance or Bybit user does not expect to exist, so
   // it is the field most often left blank or filled with the account login password.
-  "50104": "OKX needs the passphrase you chose when you created the API key. Reconnect and enter it.",
-  "50105": "That passphrase is not the one set on this API key. It is the phrase you typed when creating the key, not your account password.",
+  "50104":
+    "OKX needs the passphrase you chose when you created the API key. Reconnect and enter it.",
+  "50105":
+    "That passphrase is not the one set on this API key. It is the phrase you typed when creating the key, not your account password.",
   "50103": "The API key did not reach OKX. Reconnect the account and paste the key again.",
-  "50111": "OKX does not recognise that API key. Check it was copied in full, and that it has not been deleted at OKX.",
-  "50113": "OKX rejected the signature on our request. If the key and secret were pasted with no stray spaces, this is our fault and not yours.",
+  "50111":
+    "OKX does not recognise that API key. Check it was copied in full, and that it has not been deleted at OKX.",
+  "50113":
+    "OKX rejected the signature on our request. If the key and secret were pasted with no stray spaces, this is our fault and not yours.",
   "50114": "OKX refused the authorisation on this key.",
   // Not a credential fault at all: the key exists but was made on the other side of
   // the live/demo divide. Saying so is the difference between a trader re-pasting a
   // correct key ten times and them ticking the right box once.
-  "50101": "That API key belongs to OKX's other environment. A demo key cannot read a live account, or the reverse.",
-  "50110": "OKX is blocking our server's IP address for this key. If you set an IP allowlist when creating the key, this app's address is not on it — the simplest fix is to create the key with no IP restriction.",
+  "50101":
+    "That API key belongs to OKX's other environment. A demo key cannot read a live account, or the reverse.",
+  "50110":
+    "OKX is blocking our server's IP address for this key. If you set an IP allowlist when creating the key, this app's address is not on it — the simplest fix is to create the key with no IP restriction.",
   // Clock, not credential. Worth its own sentence because the message OKX sends reads
   // like a signing failure and sends people into the wrong code.
-  "50102": "OKX rejected our request as out of date, which means this server's clock has drifted from theirs. Nothing is wrong with your key.",
+  "50102":
+    "OKX rejected our request as out of date, which means this server's clock has drifted from theirs. Nothing is wrong with your key.",
   "50112": "OKX rejected the timestamp on our request. Nothing is wrong with your key.",
 };
 
@@ -115,11 +122,7 @@ const TIMEOUT_CODES = new Set(["50004"]);
  * placeholder braces (`Your IP {param0} is not...`), and rendering a raw template to
  * a trader is worse than saying nothing. The verbatim text still reaches the log.
  */
-export function mapOkxError(
-  code: string,
-  msg: string,
-  capability?: Capability,
-): IntegrationError {
+export function mapOkxError(code: string, msg: string, capability?: Capability): IntegrationError {
   const options = {
     providerCode: code,
     providerId: OKX_PROVIDER_ID,
@@ -169,10 +172,7 @@ export function mapOkxError(
  * sync of zero rows, which is exactly the silent hole this whole file exists to
  * prevent.
  */
-export function unwrap<T>(
-  body: unknown,
-  capability?: Capability,
-): T[] {
+export function unwrap<T>(body: unknown, capability?: Capability): T[] {
   if (body === null || typeof body !== "object") {
     throw dataIntegrityError("OKX returned a response that was not a JSON object.", {
       providerId: OKX_PROVIDER_ID,

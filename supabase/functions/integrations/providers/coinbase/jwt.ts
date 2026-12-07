@@ -402,15 +402,16 @@ export async function signCdpJwt(options: JwtOptions): Promise<string> {
     uri: requestUri(options.method, options.host, options.path),
   };
 
-  const signingInput = `${base64UrlEncode(encoder.encode(JSON.stringify(header)))}.${
-    base64UrlEncode(encoder.encode(JSON.stringify(claims)))
-  }`;
+  const signingInput = `${base64UrlEncode(encoder.encode(JSON.stringify(header)))}.${base64UrlEncode(
+    encoder.encode(JSON.stringify(claims)),
+  )}`;
 
   // ECDSA returns `r || s` raw, which is precisely the JWS ES256 signature encoding —
   // no ASN.1 unwrapping, unlike the DER sequence a command-line OpenSSL would produce.
-  const parameters: EcdsaParams | AlgorithmIdentifier = options.signing.algorithm === "ES256"
-    ? { name: "ECDSA", hash: "SHA-256" }
-    : { name: "Ed25519" };
+  const parameters: EcdsaParams | AlgorithmIdentifier =
+    options.signing.algorithm === "ES256"
+      ? { name: "ECDSA", hash: "SHA-256" }
+      : { name: "Ed25519" };
 
   const signature = await crypto.subtle.sign(
     parameters,

@@ -34,8 +34,18 @@ const VENUE_SUFFIXES = new Set(["INTX", "CDE", "CBE"]);
 
 /** Month abbreviations in a dated futures id, as Coinbase spells them. */
 const MONTHS: Record<string, number> = {
-  JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5,
-  JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11,
+  JAN: 0,
+  FEB: 1,
+  MAR: 2,
+  APR: 3,
+  MAY: 4,
+  JUN: 5,
+  JUL: 6,
+  AUG: 7,
+  SEP: 8,
+  OCT: 9,
+  NOV: 10,
+  DEC: 11,
 };
 
 /**
@@ -53,9 +63,7 @@ export function parseExpiry(field: string): string | undefined {
   if (day === undefined || month === undefined || year === undefined) return undefined;
   const monthIndex = MONTHS[month];
   if (monthIndex === undefined) return undefined;
-  return new Date(
-    Date.UTC(2000 + Number(year), monthIndex, Number(day), 16, 0, 0),
-  ).toISOString();
+  return new Date(Date.UTC(2000 + Number(year), monthIndex, Number(day), 16, 0, 0)).toISOString();
 }
 
 /**

@@ -84,7 +84,10 @@ export function toIntegrationError(
 ): IntegrationError {
   const code = isErrorBody(body) ? body.code : undefined;
   const msg = isErrorBody(body) ? body.msg : undefined;
-  const options = { providerId: BINANCE_ID, providerCode: code === undefined ? undefined : String(code) };
+  const options = {
+    providerId: BINANCE_ID,
+    providerCode: code === undefined ? undefined : String(code),
+  };
 
   switch (code) {
     case -1003:
@@ -121,7 +124,11 @@ export function toIntegrationError(
         options,
       );
     case -1099:
-      return new IntegrationError("permission", "Binance says this record is not visible to this key.", options);
+      return new IntegrationError(
+        "permission",
+        "Binance says this record is not visible to this key.",
+        options,
+      );
     default:
       break;
   }

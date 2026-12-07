@@ -406,8 +406,9 @@ export class ScopedRepo extends RepoHandle {
    *
    * Returns how many rows went, so a purge can assert it cleared what it meant to.
    */
-  async clearCursor(accountId: string, capability: string): Promise<number> {
-    return this.delete(TABLES.cursors, { account_id: accountId, capability });
+  /** `Promise<void>`, as in the port and `repo/db.ts`: callers get no row count. */
+  async clearCursor(accountId: string, capability: string): Promise<void> {
+    await this.delete(TABLES.cursors, { account_id: accountId, capability });
   }
 }
 

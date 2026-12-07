@@ -42,8 +42,7 @@ function SkipToContent() {
     <a
       href="#main-content"
       onClick={() => {
-        const target =
-          document.getElementById("main-content") ?? document.querySelector("main");
+        const target = document.getElementById("main-content") ?? document.querySelector("main");
         if (!(target instanceof HTMLElement)) return;
         target.tabIndex = -1;
         target.focus();

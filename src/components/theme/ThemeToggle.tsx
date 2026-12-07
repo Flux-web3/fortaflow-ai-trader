@@ -1,6 +1,7 @@
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 
-import { useTheme, type ThemeChoice } from "@/lib/theme/ThemeProvider";
+import { useTheme } from "@/lib/theme/context";
+import type { ThemeChoice } from "@/lib/theme/ThemeProvider";
 import { cn } from "@/lib/utils";
 
 const CHOICES: { value: ThemeChoice; label: string; icon: typeof Sun }[] = [

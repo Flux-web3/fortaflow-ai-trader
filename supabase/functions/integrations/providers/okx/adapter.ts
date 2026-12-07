@@ -134,7 +134,9 @@ function ledgerCursor(raw: string | undefined): LedgerCursor {
   try {
     const parsed = JSON.parse(raw) as Partial<LedgerCursor>;
     const stage = LEDGER_STAGES.find((candidate) => candidate === parsed.stage) ?? "bills";
-    return typeof parsed.after === "string" && parsed.after ? { stage, after: parsed.after } : { stage };
+    return typeof parsed.after === "string" && parsed.after
+      ? { stage, after: parsed.after }
+      : { stage };
   } catch {
     return { stage: "bills" };
   }
@@ -274,10 +276,10 @@ export class OkxAdapter implements ProviderAdapter {
     const ts = await this.#client.serverTime();
     const parsed = Number(ts);
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      throw dataIntegrityError(
-        "OKX's /public/time response carried no readable timestamp.",
-        { providerId: "okx", capability: "serverTime" },
-      );
+      throw dataIntegrityError("OKX's /public/time response carried no readable timestamp.", {
+        providerId: "okx",
+        capability: "serverTime",
+      });
     }
     return parsed;
   }
@@ -644,7 +646,8 @@ function describe(error: unknown): string {
  * and a factory that reached for a key or a socket would fail that check. Credentials are read
  * in `verify()` and per request in `client.ts`.
  */
-export const createOkxAdapter = (context: AdapterContext): ProviderAdapter => new OkxAdapter(context);
+export const createOkxAdapter = (context: AdapterContext): ProviderAdapter =>
+  new OkxAdapter(context);
 
 /**
  * The registry entry.

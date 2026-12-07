@@ -28,21 +28,32 @@
  * forgets fails loudly with "Cannot find module", which is a clear failure rather than a
  * silent pass, so nothing is masked by declaring the module here.
  *
- * The builder returned by `from()` is intentionally `any`. Modelling PostgREST's fluent
- * builder faithfully would mean restating a third-party API surface in this repository and
- * would couple these tests to a version of it; `db.ts` casts every result to its own
- * `Result<T>` anyway, so a more precise type here would buy nothing and would break on the
- * next supabase-js upgrade. The members named below are exactly the ones `db.ts` calls
- * (`from` and `rpc`), so an upgrade that removed either would still surface as a type
- * error in `db.ts` itself.
+ * The builder returned by `from()` is declared as the surface `repo/db.ts` uses and no
+ * more: `select`, `insert`, `upsert`, `update`, `delete`, `limit`, `single`, the three
+ * filters `applyWhere` applies, and awaiting the result. It is deliberately not a faithful
+ * model of PostgREST's generic builder: `db.ts` casts every awaited result to its own
+ * `Result<T>`, and restating supabase-js's types here would couple these tests to one
+ * version of them. A call in `db.ts` to a method missing below is a type error under
+ * `check:tests`, so this list cannot drift silently.
  */
 
 declare module "npm:@supabase/supabase-js@2.112.3" {
+  export interface QueryBuilder extends PromiseLike<unknown> {
+    select(columns?: string, options?: Record<string, unknown>): QueryBuilder;
+    insert(values: unknown, options?: Record<string, unknown>): QueryBuilder;
+    upsert(values: unknown, options?: Record<string, unknown>): QueryBuilder;
+    update(values: unknown, options?: Record<string, unknown>): QueryBuilder;
+    delete(options?: Record<string, unknown>): QueryBuilder;
+    limit(count: number): QueryBuilder;
+    single(): QueryBuilder;
+    eq(column: string, value: unknown): QueryBuilder;
+    is(column: string, value: null): QueryBuilder;
+    in(column: string, values: readonly unknown[]): QueryBuilder;
+  }
+
   export interface SupabaseClient {
-    // deno-lint-ignore no-explicit-any
-    from(table: string): any;
-    // deno-lint-ignore no-explicit-any
-    rpc(name: string, args?: Record<string, unknown>): any;
+    from(table: string): QueryBuilder;
+    rpc(name: string, args?: Record<string, unknown>): PromiseLike<unknown>;
   }
 
   export function createClient(

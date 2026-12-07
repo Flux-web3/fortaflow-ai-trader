@@ -45,12 +45,7 @@
 import type { Row } from "../repo/port.ts";
 import { CONFLICT_KEYS, TABLES } from "../repo/tables.ts";
 import type { ConnectorDeviceRow } from "../repo/connector.ts";
-import {
-  findDevice,
-  mintPairing,
-  readConnectorDevices,
-  revokeDevice,
-} from "../repo/connector.ts";
+import { findDevice, mintPairing, readConnectorDevices, revokeDevice } from "../repo/connector.ts";
 import type { RuntimeContext } from "../runtime.ts";
 import { loadAccounts, loadConnection, openAdapter, storeCredential } from "../runtime.ts";
 import type { ProviderDescriptor } from "../core/capabilities.ts";
@@ -457,7 +452,9 @@ async function persist(
 
   const connectionId = String(connection["id"] ?? "");
   if (connectionId === "") {
-    throw dataIntegrityError("A connection was stored without an id, so nothing can be hung off it.");
+    throw dataIntegrityError(
+      "A connection was stored without an id, so nothing can be hung off it.",
+    );
   }
 
   try {
@@ -514,9 +511,7 @@ async function writeAccounts(
   const rows = result.accounts.map((account) =>
     accountRow(connectionId, account, result.providerName),
   );
-  await ctx.repo
-    .scoped(ctx.caller.userId)
-    .upsert(TABLES.accounts, rows, CONFLICT_KEYS.accounts);
+  await ctx.repo.scoped(ctx.caller.userId).upsert(TABLES.accounts, rows, CONFLICT_KEYS.accounts);
 }
 
 /* ------------------------------------------------------------------ */
