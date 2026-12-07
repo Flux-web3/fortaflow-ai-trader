@@ -141,131 +141,136 @@ describe("per-account worker process (ChildProcessRunner)", () => {
   });
 });
 
-describe("WineMt5Runtime supervisor (fake terminal — not MetaTrader)", () => {
-  const PW = "inv-Wine-S3cret!";
-  function template(): string {
-    const t = mkdtempSync(join(tmpdir(), "ffgw-tpl-"));
-    writeFileSync(join(t, "terminal64.exe"), "fake");
-    writeFileSync(
-      join(t, "fake-broker.json"),
-      JSON.stringify({ login: "5551234", server: SERVER, investorPassword: PW }),
-    );
-    mkdirSync(join(t, "MQL5/Experts/FortaFlow"), { recursive: true });
-    return t;
-  }
-  const rt = (dataRoot: string, tpl: string) =>
-    new WineMt5Runtime({
-      wine: [process.execPath, join(ROOT, "tests/gateway/fake-terminal.ts")],
-      templateDir: tpl,
-      dataRoot,
-      pollMs: 20,
-      helloTimeoutMs: 10_000,
-      readTimeoutMs: 10_000,
-    });
-
-  test("startup config is read-only by construction", () => {
-    const ini = startupIni({ server: SERVER, login: "1", investorPassword: "p" }, "EURUSD");
-    expect(ini).toContain("AllowLiveTrading=0");
-    expect(ini).toContain("AllowDllImport=0");
-    expect(ini).toContain("KeepPrivate=0");
-    expect(() =>
-      startupIni(
-        { server: SERVER, login: "1", investorPassword: "p\r\nAllowLiveTrading=1" },
-        "EURUSD",
-      ),
-    ).toThrow();
-  });
-
-  test("login → read → stop: credential leaves the disk at hello; terminal env is minimal", async () => {
-    const dataRoot = mkdtempSync(join(tmpdir(), "ffgw-data-"));
-    const r = new Redactor();
-    const runtime = rt(dataRoot, template());
-    const t0 = performance.now();
-    const outcome = await runAccountJob({
-      job: {
-        jobId: "j1",
-        kind: "validate",
-        connectionId: CONN,
-        expected: { server: SERVER, login: "5551234" },
-        windows: [{ from: Date.now() - 86_400_000, to: Date.now() }],
-        workDir: join(dataRoot, CONN),
-        timeoutMs: 20_000,
-      },
-      credential: { server: SERVER, login: "5551234", investorPassword: PW },
-      deviceToken: "d".repeat(40),
-      runtime,
-      ingest: {
-        heartbeat: async () => {},
-        ingest: async () => ({ accepted: { account: 1, positions: 0, orders: 0, deals: 0 } }),
-      },
-      log: logger(r, () => {}),
-      redactor: r,
-      newId: () => crypto.randomUUID(),
-    });
-    const ms = Math.round(performance.now() - t0);
-    expect(outcome.ok).toBe(true);
-    const dir = join(dataRoot, CONN);
-    const seen = JSON.parse(readFileSync(join(dir, "fake-seen.json"), "utf8")) as Record<
-      string,
-      unknown
-    >;
-    expect(seen).toMatchObject({
-      login: "5551234",
-      server: SERVER,
-      allowLiveTrading: "0",
-      keepPrivate: "0",
-    });
-    expect(seen["env"]).toEqual(["HOME", "PATH", "WINEDEBUG", "WINEPREFIX"]);
-    expect(existsSync(join(dir, "config/fortaflow-start.ini"))).toBe(false);
-    // No file anywhere in the instance still contains the password.
-    const walk = (d: string): string[] =>
-      readdirSync(d, { withFileTypes: true }).flatMap((e) =>
-        e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)],
+// The managed gateway runs on Linux hosts only (Wine, POSIX process groups via `kill(-pid)`).
+// On a Windows developer machine this suite is reported as skipped, not failed; Linux CI runs it.
+describe.skipIf(process.platform === "win32")(
+  "WineMt5Runtime supervisor (fake terminal — not MetaTrader)",
+  () => {
+    const PW = "inv-Wine-S3cret!";
+    function template(): string {
+      const t = mkdtempSync(join(tmpdir(), "ffgw-tpl-"));
+      writeFileSync(join(t, "terminal64.exe"), "fake");
+      writeFileSync(
+        join(t, "fake-broker.json"),
+        JSON.stringify({ login: "5551234", server: SERVER, investorPassword: PW }),
       );
-    // (fake-broker.json is the FAKE broker's own record of the password, i.e. test scaffolding.)
-    for (const f of walk(dir).filter((f) => !f.endsWith("fake-broker.json"))) {
-      expect(readFileSync(f).toString("utf8")).not.toContain(PW);
+      mkdirSync(join(t, "MQL5/Experts/FortaFlow"), { recursive: true });
+      return t;
     }
-    console.log(
-      `[measure] fake-terminal validate job ${ms} ms (process spawn + file IPC only; NOT MT5 startup)`,
-    );
-    await runtime.purge(CONN);
-    expect(existsSync(dir)).toBe(false);
-  }, 30_000);
+    const rt = (dataRoot: string, tpl: string) =>
+      new WineMt5Runtime({
+        wine: [process.execPath, join(ROOT, "tests/gateway/fake-terminal.ts")],
+        templateDir: tpl,
+        dataRoot,
+        pollMs: 20,
+        helloTimeoutMs: 10_000,
+        readTimeoutMs: 10_000,
+      });
 
-  test("a wrong password is detected from the UTF-16 journal as auth_failed; config scrubbed", async () => {
-    const dataRoot = mkdtempSync(join(tmpdir(), "ffgw-data-"));
-    const r = new Redactor();
-    const outcome = await runAccountJob({
-      job: {
-        jobId: "j2",
-        kind: "validate",
-        connectionId: CONN,
-        expected: { server: SERVER, login: "5551234" },
-        windows: [],
-        workDir: join(dataRoot, CONN),
-        timeoutMs: 20_000,
-      },
-      credential: { server: SERVER, login: "5551234", investorPassword: "wrong-password" },
-      deviceToken: "d".repeat(40),
-      runtime: rt(dataRoot, template()),
-      ingest: {
-        heartbeat: async () => {},
-        ingest: async () => ({ accepted: { account: 0, positions: 0, orders: 0, deals: 0 } }),
-      },
-      log: logger(r, () => {}),
-      redactor: r,
-      newId: () => crypto.randomUUID(),
+    test("startup config is read-only by construction", () => {
+      const ini = startupIni({ server: SERVER, login: "1", investorPassword: "p" }, "EURUSD");
+      expect(ini).toContain("AllowLiveTrading=0");
+      expect(ini).toContain("AllowDllImport=0");
+      expect(ini).toContain("KeepPrivate=0");
+      expect(() =>
+        startupIni(
+          { server: SERVER, login: "1", investorPassword: "p\r\nAllowLiveTrading=1" },
+          "EURUSD",
+        ),
+      ).toThrow();
     });
-    expect(outcome).toMatchObject({ ok: false, code: "auth_failed", retryable: false });
-    expect(existsSync(join(dataRoot, CONN, "config/fortaflow-start.ini"))).toBe(false);
-  }, 30_000);
 
-  test("instance paths are derived only from a UUID connection id", () => {
-    const runtime = rt(mkdtempSync(join(tmpdir(), "ffgw-")), template());
-    expect(() => runtime.dirFor("../../etc")).toThrow();
-  });
-});
+    test("login → read → stop: credential leaves the disk at hello; terminal env is minimal", async () => {
+      const dataRoot = mkdtempSync(join(tmpdir(), "ffgw-data-"));
+      const r = new Redactor();
+      const runtime = rt(dataRoot, template());
+      const t0 = performance.now();
+      const outcome = await runAccountJob({
+        job: {
+          jobId: "j1",
+          kind: "validate",
+          connectionId: CONN,
+          expected: { server: SERVER, login: "5551234" },
+          windows: [{ from: Date.now() - 86_400_000, to: Date.now() }],
+          workDir: join(dataRoot, CONN),
+          timeoutMs: 20_000,
+        },
+        credential: { server: SERVER, login: "5551234", investorPassword: PW },
+        deviceToken: "d".repeat(40),
+        runtime,
+        ingest: {
+          heartbeat: async () => {},
+          ingest: async () => ({ accepted: { account: 1, positions: 0, orders: 0, deals: 0 } }),
+        },
+        log: logger(r, () => {}),
+        redactor: r,
+        newId: () => crypto.randomUUID(),
+      });
+      const ms = Math.round(performance.now() - t0);
+      expect(outcome.ok).toBe(true);
+      const dir = join(dataRoot, CONN);
+      const seen = JSON.parse(readFileSync(join(dir, "fake-seen.json"), "utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(seen).toMatchObject({
+        login: "5551234",
+        server: SERVER,
+        allowLiveTrading: "0",
+        keepPrivate: "0",
+      });
+      expect(seen["env"]).toEqual(["HOME", "PATH", "WINEDEBUG", "WINEPREFIX"]);
+      expect(existsSync(join(dir, "config/fortaflow-start.ini"))).toBe(false);
+      // No file anywhere in the instance still contains the password.
+      const walk = (d: string): string[] =>
+        readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+          e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)],
+        );
+      // (fake-broker.json is the FAKE broker's own record of the password, i.e. test scaffolding.)
+      for (const f of walk(dir).filter((f) => !f.endsWith("fake-broker.json"))) {
+        expect(readFileSync(f).toString("utf8")).not.toContain(PW);
+      }
+      console.log(
+        `[measure] fake-terminal validate job ${ms} ms (process spawn + file IPC only; NOT MT5 startup)`,
+      );
+      await runtime.purge(CONN);
+      expect(existsSync(dir)).toBe(false);
+    }, 30_000);
+
+    test("a wrong password is detected from the UTF-16 journal as auth_failed; config scrubbed", async () => {
+      const dataRoot = mkdtempSync(join(tmpdir(), "ffgw-data-"));
+      const r = new Redactor();
+      const outcome = await runAccountJob({
+        job: {
+          jobId: "j2",
+          kind: "validate",
+          connectionId: CONN,
+          expected: { server: SERVER, login: "5551234" },
+          windows: [],
+          workDir: join(dataRoot, CONN),
+          timeoutMs: 20_000,
+        },
+        credential: { server: SERVER, login: "5551234", investorPassword: "wrong-password" },
+        deviceToken: "d".repeat(40),
+        runtime: rt(dataRoot, template()),
+        ingest: {
+          heartbeat: async () => {},
+          ingest: async () => ({ accepted: { account: 0, positions: 0, orders: 0, deals: 0 } }),
+        },
+        log: logger(r, () => {}),
+        redactor: r,
+        newId: () => crypto.randomUUID(),
+      });
+      expect(outcome).toMatchObject({ ok: false, code: "auth_failed", retryable: false });
+      expect(existsSync(join(dataRoot, CONN, "config/fortaflow-start.ini"))).toBe(false);
+    }, 30_000);
+
+    test("instance paths are derived only from a UUID connection id", () => {
+      const runtime = rt(mkdtempSync(join(tmpdir(), "ffgw-")), template());
+      expect(() => runtime.dirFor("../../etc")).toThrow();
+    });
+  },
+);
 
 describe("HttpIngestPort", () => {
   test("401 is a non-retryable revoke; 5xx/429 retryable; other 4xx rejected", async () => {

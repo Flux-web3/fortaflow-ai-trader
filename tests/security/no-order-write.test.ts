@@ -90,7 +90,8 @@ function files(dir: string): string[] {
     if (name === "node_modules" || name.startsWith(".")) continue;
     const path = join(dir, name);
     if (statSync(path).isDirectory()) out.push(...files(path));
-    else if (/\.(ts|tsx|js|mjs|py|mq5|mq4|mqh)$/.test(name)) out.push(path);
+    // "/"-separated on every platform, so the coverage checks below hold on Windows too.
+    else if (/\.(ts|tsx|js|mjs|py|mq5|mq4|mqh)$/.test(name)) out.push(path.replace(/\\/g, "/"));
   }
   return out;
 }
