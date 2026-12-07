@@ -263,7 +263,7 @@ export class FakeIngest implements IngestPort {
     this.bodies.push(body);
     const now = new Date(NOW).toISOString();
     const k = (...parts: unknown[]) => [d.userId, d.connectionId, ...parts].join("|");
-    let accepted = { account: 0, positions: 0, orders: 0, deals: 0 };
+    const accepted = { account: 0, positions: 0, orders: 0, deals: 0 };
     if (body.account) {
       const row = accountRow(body.account, now);
       if (row) {

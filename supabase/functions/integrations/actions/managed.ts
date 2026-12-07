@@ -18,17 +18,18 @@
  * `auth.uid()` of the caller's JWT (migration 0025). No user id is read from the body.
  */
 import { badRequest, IntegrationError } from "../core/errors.ts";
-import {
-  importGatewayPublicKey,
-  sealForGateway,
-  type GatewaySealed,
-} from "../core/gatewaySeal.ts";
+import { importGatewayPublicKey, sealForGateway, type GatewaySealed } from "../core/gatewaySeal.ts";
 
 export const MANAGED_CONSENT_VERSION = "mt-managed-readonly-v1";
 
 /** User-scoped database operations (each runs with the caller's JWT). */
 export interface ManagedGatewayPort {
-  create(input: { server: string; login: string; consentVersion: string; label: string }): Promise<string>;
+  create(input: {
+    server: string;
+    login: string;
+    consentVersion: string;
+    label: string;
+  }): Promise<string>;
   storeCredential(connectionId: string, sealed: GatewaySealed): Promise<void>;
   revoke(connectionId: string): Promise<boolean>;
   remove(connectionId: string): Promise<boolean>;
@@ -48,6 +49,9 @@ export interface ManagedConnectResult {
 }
 
 const FORBIDDEN_FIELDS = ["password", "masterPassword", "tradingPassword", "mainPassword"];
+
+/** C0 control characters (U+0000–U+001F): never valid in a trade-server name. */
+const hasControlChar = (v: string) => [...v].some((ch) => ch.charCodeAt(0) < 0x20);
 
 function text(body: Record<string, unknown>, key: string): string {
   const v = body[key];
@@ -76,11 +80,15 @@ export async function managedConnectAction(ctx: ManagedContext): Promise<Managed
   const label = text(ctx.body, "label").slice(0, 80);
   const raw = ctx.body["investorPassword"];
   let investorPassword = typeof raw === "string" ? raw : "";
-  if (server.length < 1 || server.length > 128 || /[\u0000-\u001f]/.test(server)) {
+  if (server.length < 1 || server.length > 128 || hasControlChar(server)) {
     throw badRequest("Enter the exact broker trade-server name, as MetaTrader shows it.");
   }
   if (!/^\d{1,20}$/.test(login)) throw badRequest("The account number must be digits only.");
-  if (investorPassword.length < 4 || investorPassword.length > 128 || /[\r\n]/.test(investorPassword)) {
+  if (
+    investorPassword.length < 4 ||
+    investorPassword.length > 128 ||
+    /[\r\n]/.test(investorPassword)
+  ) {
     throw badRequest("Enter the account's investor (read-only) password.");
   }
   if (ctx.body["consent"] !== true) {
@@ -88,15 +96,24 @@ export async function managedConnectAction(ctx: ManagedContext): Promise<Managed
   }
 
   const recipient = await importGatewayPublicKey(JSON.parse(jwk) as JsonWebKey);
-  const connectionId = await ctx.port.create({ server, login, consentVersion: MANAGED_CONSENT_VERSION, label });
+  const connectionId = await ctx.port.create({
+    server,
+    login,
+    consentVersion: MANAGED_CONSENT_VERSION,
+    label,
+  });
   try {
-    const sealed = await sealForGateway(recipient, { investorPassword }, {
-      connectionId,
-      userId: ctx.caller.userId,
-      server,
-      login,
-      purpose: "mt5-investor-readonly",
-    });
+    const sealed = await sealForGateway(
+      recipient,
+      { investorPassword },
+      {
+        connectionId,
+        userId: ctx.caller.userId,
+        server,
+        login,
+        purpose: "mt5-investor-readonly",
+      },
+    );
     investorPassword = "";
     await ctx.port.storeCredential(connectionId, sealed);
   } catch (error) {
@@ -105,13 +122,17 @@ export async function managedConnectAction(ctx: ManagedContext): Promise<Managed
     await ctx.port.remove(connectionId).catch(() => undefined);
     throw error instanceof IntegrationError
       ? error
-      : new IntegrationError("unknown", "The connection could not be saved. Nothing was stored.", { retryable: true });
+      : new IntegrationError("unknown", "The connection could not be saved. Nothing was stored.", {
+          retryable: true,
+        });
   }
   ctx.log.info("A managed MetaTrader connection was created.", { connectionId });
   return { connectionId, state: "pending" };
 }
 
-export async function managedRevokeAction(ctx: ManagedContext): Promise<{ revoked: true; purged: boolean }> {
+export async function managedRevokeAction(
+  ctx: ManagedContext,
+): Promise<{ revoked: true; purged: boolean }> {
   const connectionId = text(ctx.body, "connectionId");
   if (!/^[0-9a-f-]{36}$/i.test(connectionId)) throw badRequest("That connection does not exist.");
   const purge = ctx.body["purge"] === true;

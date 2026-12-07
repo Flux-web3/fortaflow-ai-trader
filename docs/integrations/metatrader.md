@@ -1,5 +1,10 @@
 # MetaTrader — MT5 through a connector the trader runs
 
+> **Superseded for new customers (FFB-134, 2026-12-07).** New MetaTrader 5 connections use the
+> FortaFlow-managed gateway: the customer installs nothing. See
+> [`mt-managed-gateway.md`](./mt-managed-gateway.md). This document is kept for already-paired
+> connectors and as history; it no longer describes what `/accounts` offers.
+
 Every other provider in this layer is an exchange with a documented HTTP API and a key the
 trader creates themselves. MetaTrader is neither, and almost every decision here follows from
 one fact: there is no API to call.

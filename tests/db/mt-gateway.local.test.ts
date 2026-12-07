@@ -17,7 +17,12 @@ import {
   importGatewayPublicKey,
   sealForGateway,
 } from "../../supabase/functions/integrations/core/gatewaySeal";
-import type { HeartbeatBody, IngestBody, IngestPort, IngestReceipt } from "../../gateway/src/ingest";
+import type {
+  HeartbeatBody,
+  IngestBody,
+  IngestPort,
+  IngestReceipt,
+} from "../../gateway/src/ingest";
 import { GatewayManager } from "../../gateway/src/manager";
 import { DEFAULT_LIMITS, GatewayError } from "../../gateway/src/model";
 import { PostgrestControlPlane } from "../../gateway/src/postgrest";
@@ -70,7 +75,14 @@ class DbIngest implements IngestPort {
   async ingest(token: string, body: IngestBody): Promise<IngestReceipt> {
     const device = await this.device(token);
     this.bodies.push({ device, body });
-    return { accepted: { account: 1, positions: body.positions?.length ?? 0, orders: body.orders.length, deals: body.deals.length } };
+    return {
+      accepted: {
+        account: 1,
+        positions: body.positions?.length ?? 0,
+        orders: body.orders.length,
+        deals: body.deals.length,
+      },
+    };
   }
 }
 
@@ -95,12 +107,31 @@ describe.skipIf(!configured)("managed MT gateway on the local stack (simulated b
     const priv = await importGatewayPrivateKey(pair.privateJwk);
 
     // 1. Customer (browser JWT): create + seal + store. Nothing else from the customer.
-    const created = await alice.rpc("mt_gateway_create", { p_server: SERVER, p_login: LOGIN, p_consent_version: "mt-managed-readonly-v1" });
+    const created = await alice.rpc("mt_gateway_create", {
+      p_server: SERVER,
+      p_login: LOGIN,
+      p_consent_version: "mt-managed-readonly-v1",
+    });
     expect(created.error).toBeNull();
     connectionId = String(created.data);
     const { data: me } = await alice.auth.getUser();
-    const sealed = await sealForGateway(pub, { investorPassword: PW }, { connectionId, userId: me.user!.id, server: SERVER, login: LOGIN, purpose: "mt5-investor-readonly" });
-    const stored = await alice.rpc("mt_gateway_store_credential", { p_connection_id: connectionId, p_ciphertext: sealed.ciphertext, p_iv: sealed.iv, p_key_version: sealed.keyVersion });
+    const sealed = await sealForGateway(
+      pub,
+      { investorPassword: PW },
+      {
+        connectionId,
+        userId: me.user!.id,
+        server: SERVER,
+        login: LOGIN,
+        purpose: "mt5-investor-readonly",
+      },
+    );
+    const stored = await alice.rpc("mt_gateway_store_credential", {
+      p_connection_id: connectionId,
+      p_ciphertext: sealed.ciphertext,
+      p_iv: sealed.iv,
+      p_key_version: sealed.keyVersion,
+    });
     expect(stored.error).toBeNull();
     // The browser can never read the credential back.
     const peek = await alice.from("mt_gateway_credentials").select("*");
@@ -109,13 +140,30 @@ describe.skipIf(!configured)("managed MT gateway on the local stack (simulated b
     // 2. FortaFlow's gateway, with the real SQL control plane.
     const broker = new SimulatedBroker();
     broker.addServer(SERVER, 7200);
-    broker.addAccount({ server: SERVER, login: LOGIN, investorPassword: PW, masterPassword: "m-pass-xx", currency: "USD", balance: 1000, equity: 1000, positions: [], openOrders: [], historyOrders: [], deals: [] });
+    broker.addAccount({
+      server: SERVER,
+      login: LOGIN,
+      investorPassword: PW,
+      masterPassword: "m-pass-xx",
+      currency: "USD",
+      balance: 1000,
+      equity: 1000,
+      positions: [],
+      openOrders: [],
+      historyOrders: [],
+      deals: [],
+    });
     const ingest = new DbIngest(admin);
     const manager = new GatewayManager({
       store: new PostgrestControlPlane(URL_, SERVICE),
       key: priv,
       runner: new InProcessRunner(new SimulatedBrokerRuntime(broker), ingest, () => {}),
-      limits: { ...DEFAULT_LIMITS, maxConcurrentJobs: 4, maxTerminals: 4, hostMemoryBudgetMiB: 4096 },
+      limits: {
+        ...DEFAULT_LIMITS,
+        maxConcurrentJobs: 4,
+        maxTerminals: 4,
+        hostMemoryBudgetMiB: 4096,
+      },
       log: { info: () => {}, warn: () => {}, error: () => {} },
       workerId: "local-test-worker",
       dataRoot: "/tmp/ffgw-local",
@@ -131,19 +179,47 @@ describe.skipIf(!configured)("managed MT gateway on the local stack (simulated b
     expect(new Set(ingest.bodies.map((b) => b.device["user_id"]))).toEqual(new Set([me.user!.id]));
 
     // 3. Customer sees accurate state; Bob sees nothing.
-    const view = await alice.from("mt_gateway_connections").select("state,last_success_at,history_from,history_to").eq("connection_id", connectionId).single();
+    const view = await alice
+      .from("mt_gateway_connections")
+      .select("state,last_success_at,history_from,history_to")
+      .eq("connection_id", connectionId)
+      .single();
     expect(view.data).toMatchObject({ state: "active" });
     expect(view.data!["last_success_at"]).not.toBeNull();
     expect((await bob.from("mt_gateway_connections").select("*")).data).toEqual([]);
-    const audit = await alice.from("mt_gateway_audit").select("event").eq("connection_id", connectionId);
-    expect(audit.data!.map((r) => r["event"])).toEqual(expect.arrayContaining(["created", "credential_stored", "validated", "synced"]));
+    const audit = await alice
+      .from("mt_gateway_audit")
+      .select("event")
+      .eq("connection_id", connectionId);
+    expect(audit.data!.map((r) => r["event"])).toEqual(
+      expect.arrayContaining(["created", "credential_stored", "validated", "synced"]),
+    );
     expect(JSON.stringify(audit.data)).not.toContain(PW);
 
     // 4. Revoke: no credential, no device, no new work, instance purged.
-    expect((await bob.rpc("mt_gateway_revoke", { p_connection_id: connectionId })).error).not.toBeNull();
-    expect((await alice.rpc("mt_gateway_revoke", { p_connection_id: connectionId })).error).toBeNull();
-    expect((await admin.from("mt_gateway_credentials").select("connection_id").eq("connection_id", connectionId)).data).toEqual([]);
-    expect((await admin.from("connector_devices").select("id").eq("connection_id", connectionId).is("revoked_at", null)).data).toEqual([]);
+    expect(
+      (await bob.rpc("mt_gateway_revoke", { p_connection_id: connectionId })).error,
+    ).not.toBeNull();
+    expect(
+      (await alice.rpc("mt_gateway_revoke", { p_connection_id: connectionId })).error,
+    ).toBeNull();
+    expect(
+      (
+        await admin
+          .from("mt_gateway_credentials")
+          .select("connection_id")
+          .eq("connection_id", connectionId)
+      ).data,
+    ).toEqual([]);
+    expect(
+      (
+        await admin
+          .from("connector_devices")
+          .select("id")
+          .eq("connection_id", connectionId)
+          .is("revoked_at", null)
+      ).data,
+    ).toEqual([]);
     const t3 = await manager.tick();
     expect(t3.purged).toBeGreaterThanOrEqual(1);
     expect(t3.started).toBe(0);

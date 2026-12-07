@@ -98,7 +98,10 @@ export class SimulatedBrokerRuntime implements TerminalRuntime {
     let stopped = false;
     let helloMs: number | null = null;
     const nowSec = () => Math.floor(b.now() / 1000);
-    const runtime = this;
+    // Arrow function: captures this runtime lexically for the session methods below.
+    const release = () => {
+      this.live -= 1;
+    };
 
     return {
       async hello(): Promise<Hello> {
@@ -119,7 +122,7 @@ export class SimulatedBrokerRuntime implements TerminalRuntime {
         if ((b.faults.crashReads ?? 0) > 0) {
           b.faults.crashReads! -= 1;
           stopped = true;
-          runtime.live -= 1;
+          release();
           throw new GatewayError("terminal_crashed", "The terminal exited unexpectedly.", true);
         }
         if ((b.faults.outageReads ?? 0) > 0) {
@@ -175,7 +178,7 @@ export class SimulatedBrokerRuntime implements TerminalRuntime {
       async stop(): Promise<void> {
         if (!stopped) {
           stopped = true;
-          runtime.live -= 1;
+          release();
         }
       },
     };

@@ -275,7 +275,9 @@ export function readConfig(serverSecretNames: readonly string[] = []): Integrati
     maxAttempts: numberEnv("INTEGRATIONS_MAX_ATTEMPTS", 3),
     budgetMs: numberEnv("INTEGRATIONS_BUDGET_MS", 50_000),
     serverSecrets: readServerSecrets(serverSecretNames),
-    ...(env("MT_GATEWAY_SEAL_PUBLIC_JWK") ? { mtGatewaySealPublicJwk: env("MT_GATEWAY_SEAL_PUBLIC_JWK")! } : {}),
+    ...(env("MT_GATEWAY_SEAL_PUBLIC_JWK")
+      ? { mtGatewaySealPublicJwk: env("MT_GATEWAY_SEAL_PUBLIC_JWK")! }
+      : {}),
   };
 }
 

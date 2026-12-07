@@ -21,7 +21,13 @@ import { supabaseRepo } from "./repo/db.ts";
 import { fetchTransport, isConfigured, readConfig, type IntegrationsConfig } from "./config.ts";
 import { retryingTransport } from "./core/http.ts";
 import type { Transport } from "./core/adapter.ts";
-import { badRequest, IntegrationError, isIntegrationError, redact, redactDeep } from "./core/errors.ts";
+import {
+  badRequest,
+  IntegrationError,
+  isIntegrationError,
+  redact,
+  redactDeep,
+} from "./core/errors.ts";
 import { providers } from "./providers/index.ts";
 import type { LimiterLike, LoggerLike } from "./sync/ports.ts";
 import { systemClock } from "./sync/ports.ts";
@@ -418,8 +424,7 @@ export const ROUTES: Record<string, Handler> = {
    * of the no-provider-conditionals rule: a seventh provider gets a working form
    * without a component being touched.
    */
-  providers: () =>
-    Promise.resolve({ providers: providers.publicDescriptors(isConfigured) }),
+  providers: () => Promise.resolve({ providers: providers.publicDescriptors(isConfigured) }),
 
   /**
    * Hand over a credential: check it against the provider, then store it sealed.
