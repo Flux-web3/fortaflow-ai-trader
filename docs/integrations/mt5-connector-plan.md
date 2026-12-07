@@ -1,5 +1,10 @@
 # The native MT5 connector — implementation plan
 
+> **Superseded for new customers (FFB-134, 2026-12-07).** New MetaTrader 5 connections use the
+> FortaFlow-managed gateway: the customer installs nothing. See
+> [`mt-managed-gateway.md`](./mt-managed-gateway.md). This document is kept for already-paired
+> connectors and as history; it no longer describes what `/accounts` offers.
+
 Replaces the MetaApi bridge with a connector the trader runs on their own Windows
 machine, talking to their own MT5 terminal through the official `MetaTrader5` Python
 package. No per-account vendor fee, because there is no vendor.

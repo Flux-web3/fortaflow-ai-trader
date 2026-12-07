@@ -246,6 +246,12 @@ export interface IntegrationsConfig {
    * the credential is missing.
    */
   serverSecrets: Readonly<Record<string, string>>;
+  /**
+   * FFB-134: the FortaFlow-managed MetaTrader gateway's PUBLIC seal key (P-256 JWK, JSON).
+   * Public by design — it can seal, never open. Absent → managed connections are
+   * unavailable and `managed-connect` fails closed.
+   */
+  mtGatewaySealPublicJwk?: string;
 }
 
 /**
@@ -269,6 +275,9 @@ export function readConfig(serverSecretNames: readonly string[] = []): Integrati
     maxAttempts: numberEnv("INTEGRATIONS_MAX_ATTEMPTS", 3),
     budgetMs: numberEnv("INTEGRATIONS_BUDGET_MS", 50_000),
     serverSecrets: readServerSecrets(serverSecretNames),
+    ...(env("MT_GATEWAY_SEAL_PUBLIC_JWK")
+      ? { mtGatewaySealPublicJwk: env("MT_GATEWAY_SEAL_PUBLIC_JWK")! }
+      : {}),
   };
 }
 
