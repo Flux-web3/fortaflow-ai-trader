@@ -13,7 +13,9 @@
     "check:edge": "tsc -p tsconfig.edge.json",
     "check:tests": "tsc -p tsconfig.tests.json",
     "test": "bun test tests",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "engine:build": "cd packages/engine && bun run build",
+    "engine:pack": "cd packages/engine && bun run build && npm pack --pack-destination ../../.output/packages"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

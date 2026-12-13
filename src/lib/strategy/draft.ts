@@ -25,7 +25,7 @@ import type {
   StrategyDefinition,
   Timeframe,
 } from "../types";
-import type { ParsedStrategyDraft } from "../services";
+import type { ParsedStrategyDraft } from "./parsedDraft";
 import { detectAmbiguity, type AmbiguityReport } from "./ambiguity";
 import {
   buildReview,
