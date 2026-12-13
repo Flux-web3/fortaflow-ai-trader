@@ -1,0 +1,106 @@
+{
+  "browser": "Chromium (Playwright preinstalled)",
+  "app": "http://127.0.0.1:4318",
+  "supabase": "MOCKED — route interception; NOT real Supabase Auth (see research-workspace.mjs for the real-auth suite)",
+  "auth": "mocked",
+  "passed": 19,
+  "failed": 0,
+  "results": [
+    {
+      "name": "signed-out visitor is redirected away from /data",
+      "pass": true,
+      "detail": "landed on /login"
+    },
+    {
+      "name": "user A signs in and reaches Personal data",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "valid crypto CSV: validation report, then explicit save",
+      "pass": true,
+      "detail": "accepted bars 504"
+    },
+    {
+      "name": "same crypto file again is refused as a duplicate",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "valid FX CSV: weekend closures are expected, not genuine gaps",
+      "pass": true,
+      "detail": "genuine 0, closures 192, prices bid"
+    },
+    {
+      "name": "malformed CSV with a stray quote is rejected",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "CSV missing a required column is rejected",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "non-CSV content (invalid file type) is rejected",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "bad rows (inverted OHLC, duplicate, unparseable time) are reported with line numbers",
+      "pass": true,
+      "detail": "rejected 1, duplicates 1"
+    },
+    {
+      "name": "FX declared with traded volume is refused (no fabricated volume)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "unsupported instrument (non-canonical FX pair) is rejected",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "oversized file (> 200 MB streaming limit) is refused with a clear message",
+      "pass": true,
+      "detail": " File size must be between 1 byte and 209715200 bytes"
+    },
+    {
+      "name": "FX backtest runs on the saved dataset; provenance shows FX assumptions",
+      "pass": true,
+      "detail": "1 trades"
+    },
+    {
+      "name": "run history lists the run; datasets and history survive a reload",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "navigating away and back keeps the library",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "user B on the same device sees none of user A's datasets or runs",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "device-local limitation: A's records remain in this browser's IndexedDB (app-level owner filter only)",
+      "pass": true,
+      "detail": "raw IndexedDB still holds 2 of A's records on this device (device-local storage is not encrypted per user)"
+    },
+    {
+      "name": "user A deletes the crypto dataset; it disappears and FX remains",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "signing out (clearing the session) blocks /data again",
+      "pass": true,
+      "detail": "landed on /login"
+    }
+  ],
+  "pageErrors": []
+}

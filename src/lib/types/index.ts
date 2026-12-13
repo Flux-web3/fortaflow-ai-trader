@@ -1,3 +1,16 @@
+import type { StrategySpec } from "../strategy/spec/types";
+import type {
+  CostModelRecord,
+  DataQualityRecord,
+  FillModelRecord,
+  InputFingerprint,
+  InstrumentContract,
+  MetricAuditRecord,
+  RunManifest,
+  SizingRecord,
+} from "./quant";
+
+export type * from "./quant";
 /** Core FortaFlow domain types. Shared by strategies, backtests, alerts and journal. */
 
 export type Direction = "long" | "short";
@@ -73,6 +86,16 @@ export interface StrategyCondition {
    * that migration 0009's `save_strategy_version` RPC and its backfill both build.
    */
   text?: string;
+  /**
+   * Multi-timeframe (Strategy Builder V1): the higher timeframe this condition is evaluated
+   * on. Absent means the strategy's own (execution) timeframe — every definition saved
+   * before V1. The engine reads the value only from completed higher-timeframe bars (the
+   * latest one whose close is at or before the execution bar's close), never a forming one.
+   * Like `text`, an optional key that rides in the conditions jsonb without a migration.
+   */
+  timeframe?: Timeframe;
+  /** Extra completed higher-timeframe bars to look back (confirmed policy offset). */
+  offset?: number;
 }
 
 export interface StrategyAction {
@@ -90,6 +113,15 @@ export interface RiskRules {
   stopLoss: string;
   takeProfit: string;
   positionSizing: string;
+  /**
+   * Time-based exits as typed values (Sprint 03, AC-SB-03). Optional so every definition
+   * saved before them keeps its exact meaning: absent means "not asked for", and the
+   * engine still also reads the older free-text forms ("after 10 bars", "end of day").
+   *   maxBarsInTrade   close at the close of the Nth bar after the entry bar.
+   *   flatAtUtcDayEnd  close at the close of the last bar of each UTC calendar day.
+   */
+  maxBarsInTrade?: number;
+  flatAtUtcDayEnd?: boolean;
 }
 
 /**
@@ -122,6 +154,16 @@ export interface StrategyDefinition {
   exitConditions: StrategyCondition[];
   actions: StrategyAction[];
   risk: RiskRules;
+  /**
+   * A staged top-down workflow, when the strategy is one. Absent on every definition written
+   * before it existed, so their stored hashes are unchanged.
+   */
+  workflow?: StagedWorkflowRules;
+  /**
+   * The canonical authoring spec (Strategy Builder V1), when the strategy has one. Like
+   * `workflow`, the database adds the key only when it is set (migration 0024).
+   */
+  spec?: StrategySpec;
 }
 
 /** Whether a version's stored definition is the real snapshot or a later guess. */
@@ -146,6 +188,30 @@ export interface StrategyVersion {
    * trader has no reason to doubt it.
    */
   definitionSource?: DefinitionSource;
+  /** The version row's id. Present on reads that select it (strategyService.get). */
+  id?: string;
+  /**
+   * How this version was authored (migration 0022): mode, interpreter, the trader's
+   * original text, the clarification conversation and attachment provenance. Kept as
+   * stored; its shape is src/lib/strategy/draft.ts AuthoringRecord.
+   */
+  /** The version this one was edited from (migration 0023). Absent for a first version. */
+  parentVersionId?: string;
+  /** "root" | "child"; absent = saved before lineage was recorded (not guessed). */
+  lineage?: "root" | "child";
+  /** md5 of the stored definition; a confirmation binds the same hash. */
+  definitionMd5?: string;
+  authoring?: Record<string, unknown>;
+  /**
+   * Present only when the trader explicitly confirmed this exact version. A version
+   * without it is saved but unconfirmed, and cannot be backtested.
+   */
+  confirmation?: {
+    id: string;
+    confirmedAt: string;
+    definitionMd5: string;
+    dispositions: { kind: string; subject: string; disposition: string }[];
+  };
 }
 
 export interface Strategy {
@@ -162,6 +228,10 @@ export interface Strategy {
   exitConditions: StrategyCondition[];
   actions: StrategyAction[];
   risk: RiskRules;
+  /** Canonical authoring spec (migration 0024); absent on strategies built before V1. */
+  spec?: StrategySpec;
+  /** Staged setup -> confluence -> entry lifecycle the engine runs, when staged. */
+  workflow?: StagedWorkflowRules;
   createdAt: string;
   updatedAt: string;
   version: string;
@@ -358,6 +428,133 @@ export interface SkippedCondition {
  * when my stop rule was vague, whose spread is this, and how far back did the data
  * really go.
  */
+/** How one higher timeframe was built and read in a run (engine 1.3.0+). */
+export interface TimeframeProvenance {
+  timeframe: string;
+  calendar: string;
+  aggregation: string;
+  alignment: string;
+  offsets: number[];
+  bars: number;
+  completeBars: number;
+  incompleteBars: number;
+  firstBar: string | null;
+  lastBar: string | null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Staged top-down workflow (setup -> confluence -> entry)                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * How a detected setup becomes confirmed. `on-close`: the setup bar's own close confirms it.
+ * `next-bars`: a confirmation rule must hold on one of the next `withinBars` completed bars
+ * of the setup timeframe, or the setup is rejected as not confirmed.
+ */
+export type WorkflowConfirmation =
+  { mode: "on-close" } | { mode: "next-bars"; conditions: StrategyCondition[]; withinBars: number };
+
+/** One lower-timeframe confluence requirement. Conditions join IF/AND/OR as anywhere else. */
+export interface WorkflowConfluenceItem {
+  id: string;
+  label: string;
+  timeframe: Timeframe;
+  conditions: StrategyCondition[];
+}
+
+/**
+ * The engine form of a staged, same-instrument top-down strategy. Every stage's conditions
+ * are plain conditions without a `timeframe` tag; the stage's own timeframe applies to all
+ * of them. Nothing here is optional by omission: "no invalidation" is both fields null, and
+ * "no expiry" is `{ kind: "none" }`, so each is a recorded choice rather than a default.
+ */
+export interface StagedWorkflowRules {
+  setup: {
+    label: string;
+    timeframe: Timeframe;
+    direction: "long" | "short";
+    conditions: StrategyCondition[];
+    confirmation: WorkflowConfirmation;
+  };
+  confluence: {
+    mode: "all" | "any" | "min-count";
+    /** Required for `min-count`, ignored otherwise. */
+    minCount: number | null;
+    /** When true, item n counts only on a bar after item n-1 was met. */
+    ordered: boolean;
+    items: WorkflowConfluenceItem[];
+  };
+  entry: { label: string; timeframe: Timeframe; conditions: StrategyCondition[] };
+  invalidation: {
+    /** Price trading through the setup bar's far extreme (its low for a long setup). */
+    price: { basis: "close" | "wick" } | null;
+    /** An opposite pattern or any other rule on a stated timeframe. */
+    conditions: { timeframe: Timeframe; conditions: StrategyCondition[] } | null;
+  };
+  expiry: { kind: "bars"; timeframe: Timeframe; bars: number } | { kind: "none" };
+}
+
+export type WorkflowState =
+  "WAITING_FOR_SETUP" | "SETUP_DETECTED" | "WAITING_FOR_CONFLUENCE" | "WAITING_FOR_ENTRY";
+
+export type WorkflowEventType =
+  | "setup-detected"
+  | "setup-confirmed"
+  | "setup-not-confirmed"
+  | "confluence-met"
+  | "confluence-confirmed"
+  | "entry-triggered"
+  | "entry-filled"
+  | "entry-declined"
+  | "invalidated"
+  | "expired"
+  | "consumed";
+
+export interface WorkflowEvent {
+  /** Global order of the event within the run. */
+  seq: number;
+  /** Which setup (1-based, in detection order) the event belongs to. */
+  setup: number;
+  type: WorkflowEventType;
+  /** The instant the information existed: the close of the execution bar that saw it. */
+  time: string;
+  /** Execution bar index of that decision. */
+  barIndex: number;
+  /** The timeframe whose bar produced the event, and that bar's open time. */
+  timeframe: Timeframe;
+  sourceBar: string;
+  detail: string;
+}
+
+export interface WorkflowProvenance {
+  executionTimeframe: Timeframe;
+  setupTimeframe: Timeframe;
+  confluenceTimeframes: Timeframe[];
+  entryTimeframe: Timeframe;
+  direction: "long" | "short";
+  confirmation: string;
+  confluence: string;
+  invalidation: string;
+  expiry: string;
+  alignment: string;
+  stages: { stage: string; label: string; rules: string[] }[];
+  summary: {
+    setupsDetected: number;
+    setupsConfirmed: number;
+    setupsNotConfirmed: number;
+    setupsIgnoredWhileActive: number;
+    invalidated: number;
+    expired: number;
+    entriesTriggered: number;
+    entriesFilled: number;
+    entriesDeclined: number;
+    triggersIgnoredWhileUnavailable: number;
+  };
+  events: WorkflowEvent[];
+  /** True when the event list was capped; the summary still counts everything. */
+  eventsTruncated: boolean;
+}
+
 export interface BacktestDiagnostics {
   barsTested: number;
   firstBar: string;
@@ -374,6 +571,10 @@ export interface BacktestDiagnostics {
   maxOpenDrawdownPct: number;
   /** Signals declined because the stop would have been tighter than the spread. */
   signalsSkippedForCost: number;
+  /** Higher timeframes the run read, and exactly how (absent when none). */
+  timeframes?: TimeframeProvenance[];
+  /** The staged setup -> confluence -> entry lifecycle and its event trace (absent when unused). */
+  workflow?: WorkflowProvenance;
   /** Which price feed served the bars, e.g. "Yahoo EUR/USD". */
   sourceLabel?: string;
   /** Set when the provider could not reach as far back as the trader asked. */
@@ -393,6 +594,33 @@ export interface BacktestDiagnostics {
    * its numbers is no longer identifiable. Do not default it to the current version.
    */
   engineVersion?: string;
+  /*
+   * SPR-06 / SPR-07 records (engine 1.5.0+). Absent on older runs: absence means "not
+   * recorded", never "the current default applied".
+   */
+  /** The registry contract the run resolved (null: none, sizing was risk-normalised). */
+  instrumentContract?: InstrumentContract | null;
+  sizing?: SizingRecord;
+  costModel?: CostModelRecord;
+  fillModel?: FillModelRecord;
+  /** Fingerprint of the exact bars the engine evaluated. */
+  input?: InputFingerprint;
+  dataQuality?: DataQualityRecord;
+  metricAudit?: MetricAuditRecord;
+  /** Signals the stress variant deliberately did not fill. */
+  signalsSkippedByVariant?: number;
+  /** The reproducibility manifest (service layer). */
+  manifest?: RunManifest;
+  /** Per-trade exit reason, size and costs (AC-009.5), keyed by trade id. */
+  tradeDetails?: {
+    id: string;
+    exitReason: string;
+    quantity: number | null;
+    quantityUnit: "lot" | "coin" | null;
+    baseUnits: number;
+    spreadAndSlippage: number;
+    commission: number;
+  }[];
 }
 
 export type BacktestStatus = "queued" | "running" | "complete" | "failed";

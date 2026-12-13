@@ -11,6 +11,37 @@ import { backtestService, comparisonService } from "@/lib/services";
 import { count, percent, ratio, rMultiple, shortDate, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Backtest } from "@/lib/types";
+import { costsDiffer } from "@/lib/backtest/costs";
+import { assumptionDifferences } from "@/lib/backtest/manifest";
+
+/**
+ * What differs between two runs besides the strategy (FFB-010): costs, sizing currency,
+ * fill model, engine, input data. A result difference may come from any of these, so it is
+ * stated before the ranking rather than left to be read as a strategy difference.
+ */
+function assumptionDiff(base: Backtest, other: Backtest): string[] {
+  const a = base.diagnostics;
+  const b = other.diagnostics;
+  const out = new Set<string>();
+  if (costsDiffer(a?.costModel, b?.costModel)) {
+    const items = (b?.costModel?.items ?? []).map((item) => {
+      const was = a?.costModel?.items.find((x) => x.key === item.key);
+      return was && was.value !== item.value
+        ? `${item.key} ${was.display} → ${item.display}`
+        : null;
+    });
+    const detail = items.filter(Boolean).join(", ");
+    out.add(detail ? `costs (${detail})` : "costs (one run has no cost record)");
+  }
+  for (const d of assumptionDifferences(a?.manifest, b?.manifest)) {
+    if (d !== "strategy version") out.add(d);
+  }
+  if (base.instrument !== other.instrument) out.add("instrument");
+  if (base.timeframe !== other.timeframe) out.add("timeframe");
+  if (base.periodStart !== other.periodStart || base.periodEnd !== other.periodEnd)
+    out.add("test window");
+  return [...out];
+}
 
 export const Route = createFileRoute("/backtests/compare")({
   head: () => ({
@@ -299,6 +330,30 @@ function CompareBacktests() {
                       falls.
                     </p>
                   </div>
+                ) : null}
+
+                {runs.length > 1 ? (
+                  <Panel>
+                    <PanelHeader
+                      title="What differs besides the strategy"
+                      subtitle={`Compared with ${runs[0]!.strategyName} v${runs[0]!.strategyVersion}`}
+                    />
+                    <ul className="mt-3 flex flex-col gap-1.5" data-testid="assumption-differences">
+                      {runs.slice(1).map((b) => {
+                        const diffs = assumptionDiff(runs[0]!, b);
+                        return (
+                          <li key={b.id} className="type-value text-on-surface-variant">
+                            <span className="font-semibold text-on-surface">
+                              {b.strategyName} v{b.strategyVersion}:
+                            </span>{" "}
+                            {diffs.length
+                              ? `differs in ${diffs.join("; ")}. Part of any difference in results may come from these, not from the strategy.`
+                              : "same costs, sizing, fill model, engine and input data — differences in results come from the strategy."}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </Panel>
                 ) : null}
 
                 <Panel>

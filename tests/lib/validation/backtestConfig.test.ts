@@ -18,6 +18,7 @@ import { describe, expect, test } from "bun:test";
 import {
   collectErrors,
   configSchema,
+  conversionNeeded,
   FIELD_ORDER,
   MAX_CAPITAL,
 } from "../../../src/lib/validation/backtestConfig.ts";
@@ -30,6 +31,11 @@ const valid = {
   periodEnd: "2025-06-30",
   initialCapital: " 100000 ",
   riskPerTradePct: "1",
+  accountCurrency: "USD",
+  conversionRate: "",
+  spread: "",
+  slippage: "",
+  commissionPct: "",
 };
 
 /** The errors a trader would see for this input, exactly as the form computes them. */
@@ -49,6 +55,11 @@ describe("configSchema — accepted input", () => {
       periodEnd: "2025-06-30",
       initialCapital: 100000,
       riskPerTradePct: 1,
+      accountCurrency: "USD",
+      conversionRate: null,
+      spread: null,
+      slippage: null,
+      commissionPct: null,
     });
   });
 
@@ -228,6 +239,60 @@ describe("collectErrors and FIELD_ORDER", () => {
       "periodEnd",
       "initialCapital",
       "riskPerTradePct",
+      "accountCurrency",
+      "conversionRate",
+      "spread",
+      "slippage",
+      "commissionPct",
     ]);
+  });
+});
+
+describe("configSchema — account currency and costs (FFB-009 / FFB-010)", () => {
+  test("cost overrides parse to numbers; empty means default (null)", () => {
+    const parsed = configSchema.parse({
+      ...valid,
+      spread: " 1.2 ",
+      slippage: "0",
+      commissionPct: "",
+    });
+    expect([parsed.spread, parsed.slippage, parsed.commissionPct]).toEqual([1.2, 0, null]);
+  });
+
+  test("an unknown account currency is refused", () => {
+    expect(errorsFor({ accountCurrency: "XYZ" }).accountCurrency).toBeDefined();
+  });
+
+  test("costs out of bounds or negative are refused with the unit in the message", () => {
+    expect(errorsFor({ spread: "-1" })).toEqual({
+      spread: "Spread (pips, round trip) cannot be negative.",
+    });
+    expect(errorsFor({ spread: "51" })).toEqual({
+      spread: "Spread (pips, round trip) above 50 looks like a typo; enter at most 50.",
+    });
+    expect(errorsFor({ slippage: "abc" })).toEqual({ slippage: "Slippage must be a number." });
+    expect(errorsFor({ commissionPct: "2" })).toEqual({
+      commissionPct: "Commission (% per side) above 1 looks like a typo; enter at most 1.",
+    });
+  });
+
+  test("non-FX instruments take costs in price units", () => {
+    expect(errorsFor({ instrument: "XAU/USD", spread: "51" })).toEqual({});
+    expect(errorsFor({ instrument: "XAU/USD", spread: "1001" }).spread).toContain("price units");
+  });
+
+  test("a conversion rate must be positive", () => {
+    expect(errorsFor({ conversionRate: "0" })).toEqual({
+      conversionRate: "A conversion rate must be more than zero.",
+    });
+    expect(configSchema.parse({ ...valid, conversionRate: "1.25" }).conversionRate).toBe(1.25);
+  });
+
+  test("conversionNeeded asks for a rate only when neither currency is the account's", () => {
+    expect(conversionNeeded("EUR/USD", "USD")).toBeNull();
+    expect(conversionNeeded("USD/JPY", "USD")).toBeNull();
+    expect(conversionNeeded("EUR/USD", "GBP")).toEqual({ pair: "USDGBP", quote: "USD" });
+    // No registry contract: no rate field (the run is labelled indicative instead).
+    expect(conversionNeeded("XAU/USD", "EUR")).toBeNull();
   });
 });

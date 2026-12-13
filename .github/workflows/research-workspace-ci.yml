@@ -1,0 +1,137 @@
+# Research-workspace CI: offline gates plus the official local Supabase stack.
+#
+# No secrets are configured or used. No Staging or Production project is contacted: the
+# only Supabase is the CLI stack started inside the runner (loopback URLs, keys generated
+# by `supabase start` and never printed). The anon key reaches the dev server; the
+# service-role key stays in Node test processes.
+#
+# Triggers: pull requests (any base, because this PR is stacked on another PR branch),
+# pushes to the research-workspace branch, and manual runs (workflow_dispatch appears in
+# the Actions UI only once this file is on the default branch).
+
+name: Research workspace CI
+
+on:
+  pull_request:
+  push:
+    branches: ["ccr-3406d4c6-7ca5we-research-workspace"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: research-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUN_VERSION: "1.4.4"
+  SUPABASE_CLI: supabase
+
+jobs:
+  checks:
+    name: tests, types, edge, build, quality gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      - name: Unit, integration and VIE tests (DB suite skips here; it runs in the supabase job)
+        run: bun test tests
+      - run: bun run typecheck
+      - run: bun run check:edge
+      - run: bun run build
+      - name: Client bundle carries no service-role token
+        run: |
+          if grep -rl "service_role" .output/public; then echo "service_role found in client bundle"; exit 1; fi
+      # Pull requests diff against their real base. Pushes have no base, so they use
+      # QUALITY_BASE: this branch is stacked on PR #27 (fx-mavi); switch to main once the
+      # stack has merged.
+      - name: Quality gate (changed files clean; repo debt not above baseline)
+        env:
+          QUALITY_BASE: ccr-3406d4c6-7ca5we-fx-mavi
+        run: node scripts/ci/quality-gate.mjs "origin/${{ github.base_ref || env.QUALITY_BASE }}"
+
+  supabase:
+    name: local Supabase — migrations, Auth/RLS, SQL suites, real-auth E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      # The CLI version the local Auth/RLS/E2E evidence was produced with (the repo's
+      # devDependency, 2.115, returned 403 for the seed's service-role write in CI).
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
+      - name: Start local Supabase (applies every migration from scratch) and seed
+        run: scripts/local-supabase/stack.sh start
+      - name: Migration validation (reset re-applies 0001→latest on an empty database)
+        run: scripts/local-supabase/stack.sh reset
+      - name: Real Auth + two-user RLS tests, then the repo SQL suites
+        run: scripts/local-supabase/stack.sh test
+      - name: Rollback parity (each suite at the migration before its own, then back to latest)
+        run: scripts/local-supabase/stack.sh parity
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Real-auth browser E2E against the local stack
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4319 > vite.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4319/login && break; sleep 2; done
+          node scripts/e2e/research-workspace.mjs e2e-out
+          node scripts/e2e/strategy-builder.mjs e2e-sb1-out
+      - name: Firefox and WebKit smoke (Strategy Builder, real auth)
+        run: |
+          npx playwright install --with-deps firefox webkit
+          eval "$(scripts/local-supabase/stack.sh env)"
+          node scripts/e2e/cross-browser-smoke.mjs e2e-xb-out firefox,webkit
+      - name: Stored-run report, comparison and stress (SPR-06/07; Chromium, Firefox, WebKit)
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          IDS="$(bun scripts/e2e/seed-stored-runs.ts)"
+          for engine in chromium firefox webkit; do
+            node scripts/e2e/stored-run-report.mjs "e2e-stored-out/$engine" "$IDS" "$engine"
+          done
+      - name: Mocked UI regression (labelled mocked; no Supabase)
+        if: always()
+        run: |
+          VITE_SUPABASE_URL=http://127.0.0.1:59999 VITE_SUPABASE_ANON_KEY=e2e-anon \
+            nohup npx vite dev --host 127.0.0.1 --port 4318 > vite-mock.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4318/login && break; sleep 2; done
+          node scripts/e2e/personal-data.mjs e2e-mock-out
+      - name: Upload E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-evidence
+          path: |
+            e2e-out
+            e2e-sb1-out
+            e2e-xb-out
+            e2e-stored-out
+            e2e-mock-out
+          retention-days: 14
+      - name: Stop local Supabase
+        if: always()
+        run: scripts/local-supabase/stack.sh stop

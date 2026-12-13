@@ -7,6 +7,20 @@
  */
 import { z } from "zod";
 import type { Timeframe } from "../types";
+import { costUnitFor, validateCosts } from "../backtest/costs";
+import { ACCOUNT_CURRENCIES, conversionFor, resolveContract } from "../backtest/instruments";
+
+/**
+ * An optional number typed as a string: empty means "not given" (null), anything else must
+ * be a finite number. Bounds are checked in the object refinement, which knows the unit.
+ */
+const optionalNumber = (what: string) =>
+  z
+    .string()
+    .max(32)
+    .trim()
+    .refine((v) => v === "" || Number.isFinite(Number(v)), `${what} must be a number.`)
+    .transform((v) => (v === "" ? null : Number(v)));
 
 export const timeframes = [
   "M1",
@@ -125,12 +139,22 @@ export const configSchema = z
         (n) => n > 0 && n <= 100,
         "Risk per trade must be more than 0% and no more than 100%.",
       ),
+    /** FFB-009: the currency money is stated in. */
+    accountCurrency: z.enum(ACCOUNT_CURRENCIES),
+    /** Quote -> account rate, needed only when neither currency of the pair is the account's. */
+    conversionRate: optionalNumber("The conversion rate"),
+    /** FFB-010: cost overrides, in pips / price units and % per side. Empty = default. */
+    spread: optionalNumber("Spread"),
+    slippage: optionalNumber("Slippage"),
+    commissionPct: optionalNumber("Commission"),
   })
   .superRefine(
     (value, ctx) => {
       const start = Date.parse(value.periodStart);
       const end = Date.parse(value.periodEnd);
       const issue = (path: "periodStart" | "periodEnd", message: string) =>
+        ctx.addIssue({ code: "custom", path: [path], message });
+      const issue2 = (path: "conversionRate", message: string) =>
         ctx.addIssue({ code: "custom", path: [path], message });
 
       if (!Number.isFinite(start))
@@ -148,6 +172,20 @@ export const configSchema = z
       }
 
       // Only fires when the window cannot work even for a market that never closes.
+      const costs = validateCosts(value.instrument, {
+        spread: value.spread,
+        slippage: value.slippage,
+        commissionPct: value.commissionPct,
+      });
+      if (!costs.ok) {
+        for (const e of costs.errors)
+          ctx.addIssue({ code: "custom", path: [e.field], message: e.message });
+        return;
+      }
+      if (value.conversionRate !== null && !(value.conversionRate > 0)) {
+        return issue2("conversionRate", "A conversion rate must be more than zero.");
+      }
+
       const spanDays = (end - start) / 86_400_000;
       const optimisticBars = Math.floor(spanDays * BARS_PER_DAY[value.timeframe]);
       if (optimisticBars < MIN_BARS) {
@@ -173,7 +211,12 @@ export type FieldName =
   | "periodStart"
   | "periodEnd"
   | "initialCapital"
-  | "riskPerTradePct";
+  | "riskPerTradePct"
+  | "accountCurrency"
+  | "conversionRate"
+  | "spread"
+  | "slippage"
+  | "commissionPct";
 
 export type FieldErrors = Partial<Record<FieldName, string>>;
 
@@ -186,7 +229,28 @@ export const FIELD_ORDER: readonly FieldName[] = [
   "periodEnd",
   "initialCapital",
   "riskPerTradePct",
+  "accountCurrency",
+  "conversionRate",
+  "spread",
+  "slippage",
+  "commissionPct",
 ];
+
+/**
+ * Whether the run form must ask for a conversion rate: the pair has a registry contract and
+ * neither of its currencies is the account currency. Null when no rate is needed.
+ */
+export function conversionNeeded(
+  instrument: string,
+  accountCurrency: string,
+): { pair: string; quote: string } | null {
+  const contract = resolveContract(instrument);
+  if (!contract) return null;
+  const c = conversionFor(contract, { currency: accountCurrency, currencySource: "user" });
+  return c.kind === "unavailable" ? { pair: c.pair ?? "", quote: contract.quote } : null;
+}
+
+export { costUnitFor };
 
 export function collectErrors(issues: readonly z.core.$ZodIssue[]): FieldErrors {
   const errors: FieldErrors = {};

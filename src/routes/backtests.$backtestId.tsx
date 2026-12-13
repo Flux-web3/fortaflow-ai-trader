@@ -19,11 +19,34 @@ import { Button } from "@/components/ui/button";
 import { DrawdownChart, EquityCurveChart, RDistributionChart } from "@/components/charts";
 import { ProvenanceUnavailable, RunProvenance } from "@/components/backtest/RunProvenance";
 import { TradeChartPanel } from "@/components/backtest/TradeChartPanel";
+import { RunAssumptions } from "@/components/backtest/RunAssumptions";
+import { auditFor, metricText, moneyLabel } from "@/lib/backtest/metricView";
 import { backtestService } from "@/lib/services";
 import { runIntegrityNotices, type RunNotice } from "@/lib/backtest/runIntegrity";
 import { count, currency, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
+
+const CAVEAT_LABEL = {
+  cagr: "CAGR",
+  sharpe: "Sharpe",
+  sortino: "Sortino",
+  calmar: "Calmar",
+  profitFactor: "Profit factor",
+  riskReward: "Risk / reward",
+} as const;
+
+const EXIT_REASON_LABEL: Record<string, string> = {
+  stop: "Stop",
+  "stop-same-bar-as-target": "Stop (bar also hit target)",
+  target: "Target",
+  "gap-through-stop": "Gap through stop",
+  "gap-through-target": "Gap through target",
+  "time-exit": "Time exit",
+  "day-end": "Day end",
+  "exit-rule": "Exit rule",
+  "end-of-data": "End of data",
+};
 
 export const Route = createFileRoute("/backtests/$backtestId")({
   head: () => ({
@@ -179,6 +202,16 @@ function BacktestDetail() {
   const m = data.metrics;
   const d = data.diagnostics;
   const thinSample = m.totalTrades < MEANINGFUL_SAMPLE;
+  // FFB-012: every metric is rendered through its audit, so an undefined metric reads "n/a"
+  // with its reason instead of the stand-in number stored for it.
+  const audit = auditFor(data);
+  const detailById = new Map((d?.tradeDetails ?? []).map((t) => [t.id, t]));
+  const mt = (key: Parameters<typeof metricText>[1], formatted: string) =>
+    metricText(audit, key, formatted);
+  const accountCcy = d?.sizing?.accountCurrency ?? null;
+  const moneyIndicative = d?.sizing?.indicative ?? true;
+  const money = (v: number) =>
+    moneyLabel(v, accountCcy, (x) => currency(x)) + (moneyIndicative ? " (indicative)" : "");
 
   // Whether this row is a trustworthy record of the run it describes. Two independent things
   // can be wrong — the write sequence and the saved trade log — so this is a list, and it is
@@ -286,9 +319,19 @@ function BacktestDetail() {
             value={percent(m.netReturnPct, { sign: true })}
             tone={m.netReturnPct >= 0 ? "positive" : "negative"}
           />
-          <MetricCard label="Profit factor" value={ratio(m.profitFactor)} />
-          <MetricCard label="Win rate" value={percent(m.winRate)} />
-          <MetricCard label="Max drawdown" value={percent(m.maxDrawdownPct)} tone="negative" />
+          <MetricCard
+            label="Profit factor"
+            value={mt("profitFactor", ratio(m.profitFactor)).text}
+            // The full reason is in the caveats under "Risk-adjusted return"; a long hint here
+            // is shrink-0 and would squeeze the value itself out of the tile.
+            {...(!mt("profitFactor", "").available ? { hint: "undefined" } : {})}
+          />
+          <MetricCard label="Win rate" value={mt("winRate", percent(m.winRate)).text} />
+          <MetricCard
+            label="Max drawdown"
+            value={mt("maxDrawdownPct", percent(m.maxDrawdownPct)).text}
+            tone={mt("maxDrawdownPct", "").available ? "negative" : "neutral"}
+          />
           <MetricCard label="Trades" value={count(m.totalTrades)} hint="in the sample" />
         </div>
 
@@ -329,6 +372,7 @@ function BacktestDetail() {
         </Panel>
 
         {provenanceFirst ? provenance : null}
+        {d ? <RunAssumptions diagnostics={d} /> : null}
 
         {/*
           The price chart sits above the equity curve deliberately. The equity curve says
@@ -383,8 +427,16 @@ function BacktestDetail() {
                   value={rMultiple(m.avgR)}
                   tone={m.avgR >= 0 ? "positive" : "negative"}
                 />
-                <StatRow label="Average win" value={currency(m.avgWin)} tone="positive" />
-                <StatRow label="Average loss" value={currency(m.avgLoss)} tone="negative" />
+                <StatRow
+                  label="Average win"
+                  value={mt("avgWin", money(m.avgWin)).text}
+                  tone="positive"
+                />
+                <StatRow
+                  label="Average loss"
+                  value={mt("avgLoss", money(m.avgLoss)).text}
+                  tone="negative"
+                />
                 {/* Expectancy is carried in R by lib/backtest/metrics.ts, not in account
                     currency. It used to render through currency(), which stamped a dollar
                     sign on an R-multiple — the same number reading as $0.24 rather than
@@ -394,7 +446,10 @@ function BacktestDetail() {
                   value={expectancyR(m.expectancy)}
                   tone={m.expectancy >= 0 ? "positive" : "negative"}
                 />
-                <StatRow label="Risk / reward" value={`1 : ${ratio(m.riskReward)}`} />
+                <StatRow
+                  label="Risk / reward"
+                  value={mt("riskReward", `1 : ${ratio(m.riskReward)}`).text}
+                />
                 <StatRow label="Max winning streak" value={count(m.maxWinningStreak)} />
                 <StatRow label="Max losing streak" value={count(m.maxLosingStreak)} />
               </div>
@@ -413,16 +468,32 @@ function BacktestDetail() {
               <div className="divide-y divide-outline-variant pt-2">
                 <StatRow
                   label="CAGR"
-                  value={percent(m.cagr, { sign: true })}
-                  tone={m.cagr >= 0 ? "positive" : "negative"}
+                  value={mt("cagr", percent(m.cagr, { sign: true })).text}
+                  tone={
+                    mt("cagr", "").available ? (m.cagr >= 0 ? "positive" : "negative") : "neutral"
+                  }
                 />
                 {/* Calmar divides CAGR by max drawdown, so a run that never drew down makes
                     it unbounded. ratio() prints that as ∞ rather than the literal Infinity
                     a bare toFixed(2) would throw at the reader. */}
-                <StatRow label="Sharpe" value={ratio(m.sharpe)} />
-                <StatRow label="Sortino" value={ratio(m.sortino)} />
-                <StatRow label="Calmar" value={ratio(m.calmar)} />
+                <StatRow label="Sharpe" value={mt("sharpe", ratio(m.sharpe)).text} />
+                <StatRow label="Sortino" value={mt("sortino", ratio(m.sortino)).text} />
+                <StatRow label="Calmar" value={mt("calmar", ratio(m.calmar)).text} />
               </div>
+              <ul
+                className="mt-3 flex flex-col gap-1 type-meta text-on-surface-variant"
+                data-testid="metric-caveats"
+              >
+                {(["cagr", "sharpe", "sortino", "calmar", "profitFactor", "riskReward"] as const)
+                  .map((k) => [k, mt(k, "")] as const)
+                  .filter(([, v]) => v.note)
+                  .map(([k, v]) => (
+                    <li key={k}>
+                      <span className="font-semibold text-on-surface">{CAVEAT_LABEL[k]}:</span>{" "}
+                      {v.note}
+                    </li>
+                  ))}
+              </ul>
               <p className="mt-3 type-meta text-on-surface-variant">
                 Sortino counts only losing days in the denominator, so it reads higher than Sharpe
                 for a strategy whose good days are the volatile ones. Calmar divides CAGR by the
@@ -492,10 +563,21 @@ function BacktestDetail() {
               </div>
             ) : (
               <div className="max-h-[420px] overflow-auto">
-                <table className="w-full min-w-[680px] text-left">
+                <table className="w-full min-w-[980px] text-left">
                   <thead className="sticky top-0 bg-surface-raised">
                     <tr className="border-y border-outline-variant">
-                      {["Date", "Instrument", "Side", "Entry", "Exit", "R", "P&L"].map((h) => (
+                      {[
+                        "Date",
+                        "Instrument",
+                        "Side",
+                        "Entry",
+                        "Exit",
+                        "Why closed",
+                        "Size",
+                        "Costs",
+                        "R",
+                        "P&L",
+                      ].map((h) => (
                         <th
                           key={h}
                           className="label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant"
@@ -516,6 +598,7 @@ function BacktestDetail() {
                   <tbody>
                     {data.trades.map((trade) => {
                       const selected = trade.id === selectedTradeId;
+                      const detail = detailById.get(trade.id);
                       const toggle = () => setSelectedTradeId(selected ? null : trade.id);
                       return (
                         <tr
@@ -574,6 +657,23 @@ function BacktestDetail() {
                           </td>
                           <td className="data-mono px-5 py-2.5 type-value text-on-surface-variant">
                             {trade.exit}
+                          </td>
+                          {/* AC-009.5: why the trade closed, its size and its costs. Runs before
+                              engine 1.5.0 did not record them, so the cells say "—". */}
+                          <td className="whitespace-nowrap px-5 py-2.5 type-meta text-on-surface-variant">
+                            {detail
+                              ? (EXIT_REASON_LABEL[detail.exitReason] ?? detail.exitReason)
+                              : "—"}
+                          </td>
+                          <td className="data-mono whitespace-nowrap px-5 py-2.5 type-meta text-on-surface-variant">
+                            {detail?.quantity != null
+                              ? `${detail.quantity} ${detail.quantityUnit === "lot" ? "lots" : "coins"}`
+                              : detail
+                                ? "indicative"
+                                : "—"}
+                          </td>
+                          <td className="data-mono whitespace-nowrap px-5 py-2.5 type-meta text-on-surface-variant">
+                            {detail ? money(detail.spreadAndSlippage + detail.commission) : "—"}
                           </td>
                           <td
                             className={cn(

@@ -1,3 +1,4 @@
+import { currentVersionRow, formatVersion } from "../strategy/versionLabel";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
 import {
@@ -7,11 +8,17 @@ import {
   toBacktestTradeInserts,
   type BacktestRow,
 } from "@/lib/supabase/rows";
-import { runBacktest } from "@/lib/backtest/engine";
+import { TIMEFRAMES } from "@/lib/backtest/calendar";
+import { replayRules } from "@/lib/backtest/replay";
+import { rulesOfVersion } from "@/lib/backtest/versionRules";
 import { buildBacktestSummary } from "@/lib/backtest/summary";
+import { validateCosts, type CostInput } from "@/lib/backtest/costs";
+import type { AccountSettings } from "@/lib/backtest/instruments";
+import { buildManifest, serverFeedSemantics } from "@/lib/backtest/manifest";
 import { marketDataService } from "@/lib/services/marketDataService";
 import { strategyService } from "@/lib/services/strategyService";
-import type { Backtest, BacktestDiagnostics, Timeframe } from "@/lib/types";
+import { limitationSummary, type Disposition } from "@/lib/strategy/confirmation";
+import type { Backtest, BacktestDiagnostics, StrategyDefinition, Timeframe } from "@/lib/types";
 
 /**
  * Backtests: real bars, real replay, real storage.
@@ -43,6 +50,10 @@ export interface BacktestConfig {
   periodEnd: string;
   initialCapital: number;
   riskPerTradePct: number;
+  /** FFB-009: the account the money is stated in. Absent -> risk-normalised, indicative. */
+  account?: AccountSettings;
+  /** FFB-010: the trader's cost overrides; anything not given is the default estimate. */
+  costs?: CostInput;
 }
 
 export const backtestService = {
@@ -107,21 +118,73 @@ export const backtestService = {
     if (!strategy) throw new Error("Strategy not found");
 
     // The version row whose stored definition this run replays — the reproducibility
-    // anchor migration 0009 added. Looked up by the unique (strategy_id, version) pair
-    // rather than taken from strategy.versions positionally: the type carries no row id,
-    // and "the last element" would silently point at the wrong rules if the ordering in
-    // strategyService ever changed. maybeSingle so a strategy written before 0009 whose
-    // backfill matched no label resolves to null — honest, and distinguishable from a run
-    // that has a version on file. RLS scopes the read to the caller, so no user_id filter.
-    const { data: versionRow, error: versionError } = await getSupabase()
-      .from("strategy_versions")
-      .select("id")
-      .eq("strategy_id", strategy.id)
-      .eq("version", strategy.version)
-      .maybeSingle();
+    // anchor migration 0009 added. Found by LABEL under the one rule (versionLabel.ts), so
+    // a legacy strategy at "v1.0" resolves its "1.0" row, and never by position in the
+    // history. A malformed label, no row, or two rows for one label is refused here rather
+    // than guessed. The row is then read by its id: the id is the authority from here on.
+    const pick = currentVersionRow(strategy);
+    if (!pick.ok && pick.reason !== "missing") {
+      throw new Error(
+        pick.reason === "ambiguous"
+          ? `More than one saved version of this strategy is labelled ${formatVersion(strategy.version)}, so the run cannot say which one it tested. Nothing was run.`
+          : `This strategy's version label (${strategy.version}) is not a version number, so a run could not be attributed to a saved version. Nothing was run.`,
+      );
+    }
+    const pickedId = pick.ok ? pick.row.id : undefined;
+    const { data: versionRow, error: versionError } = pickedId
+      ? await getSupabase()
+          .from("strategy_versions")
+          .select("id, version, definition, strategy_version_confirmations ( dispositions )")
+          .eq("id", pickedId)
+          .eq("strategy_id", strategy.id)
+          .maybeSingle()
+      : { data: null, error: null };
 
     if (versionError) fail("resolve the strategy version", versionError);
-    const versionRowId = (versionRow as { id: string } | null)?.id ?? null;
+    const resolved = versionRow as {
+      id: string;
+      version: string;
+      definition: StrategyDefinition | null;
+      strategy_version_confirmations?:
+        { dispositions: Disposition[] | null } | { dispositions: Disposition[] | null }[] | null;
+    } | null;
+    const versionRowId = resolved?.id ?? null;
+    const embedded = resolved?.strategy_version_confirmations;
+    const confirmation = Array.isArray(embedded) ? embedded[0] : embedded;
+    // Since migration 0021 a run must name the exact version row it replays, and the
+    // database refuses one that does not. Only a strategy written before 0009 whose
+    // backfill matched no label can get here; saving it once mints a version on file.
+    // Said before any data is fetched, so nothing is written and nothing is wasted.
+    if (!versionRowId) {
+      throw new Error(
+        `Version ${strategy.version} of this strategy has no saved definition, so a backtest ` +
+          `of it could not be reproduced. Save the strategy once to record its rules as a ` +
+          `new version, then run the backtest again.`,
+      );
+    }
+    // Only a version the trader explicitly confirmed can be backtested (migration 0022).
+    // Checked here so nothing is fetched or computed for a run the database would refuse
+    // anyway; the database check stays the authority (a direct request meets it too).
+    if (!confirmation) {
+      throw new Error(
+        `Version ${strategy.version} of this strategy has not been confirmed. Review it and ` +
+          `confirm it on the strategy page, then run the backtest.`,
+      );
+    }
+    const limitations = limitationSummary(confirmation.dispositions ?? []);
+    // The confirmed snapshot is what is replayed (FFB-006): the run is recorded against
+    // this version row, so it must test exactly this row's rules.
+    if (!resolved?.definition) {
+      throw new Error(
+        `Version ${strategy.version} has no stored definition to replay, so it cannot be backtested.`,
+      );
+    }
+    const rules = rulesOfVersion(resolved.definition);
+    // Costs are validated before any data is fetched: a typo is the trader's to fix, not a
+    // number to run with (FFB-010).
+    const costCheck = validateCosts(config.instrument, config.costs ?? {});
+    if (!costCheck.ok) throw new Error(costCheck.errors.map((e) => e.message).join(" "));
+    const startedAt = nowIso();
 
     const series = await marketDataService.candles({
       instrument: config.instrument,
@@ -137,28 +200,78 @@ export const backtestService = {
     // the shortfall recorded in diagnostics.
     const effectiveStart = series.clampedFrom ?? config.periodStart;
 
-    const result = runBacktest({
-      strategy,
+    const result = replayRules({
+      rules,
+      strategyTimeframe: resolved.definition.timeframe,
+      executionMs: TIMEFRAMES[config.timeframe].durationMs,
       candles: series.candles,
       instrument: config.instrument,
       initialCapital: config.initialCapital,
       riskPerTradePct: config.riskPerTradePct,
       periodStart: effectiveStart,
       periodEnd: config.periodEnd,
+      costs: costCheck.overrides,
+      costSources: costCheck.sources,
+      ...(config.account ? { account: config.account } : {}),
+      // The provider's own ticker identifies the contract (Binance serves BTC/USD as the
+      // BTCUSDT spot pair); FX feeds are resolved from the pair the trader chose.
+      ...(series.provider === "binance"
+        ? { contractSymbol: series.ticker, productType: "spot" }
+        : {}),
     });
 
-    const diagnostics: BacktestDiagnostics = {
+    const engineDiagnostics: BacktestDiagnostics = {
       ...result.diagnostics,
+      // What the trader acknowledged or excluded when they confirmed this version travels
+      // with every run of it, so a partial test is never shown as the whole strategy.
+      notes: [...limitations, ...result.diagnostics.notes],
       sourceLabel: series.sourceLabel,
       dataNotice: series.notice,
+    };
+    const feed = serverFeedSemantics(
+      series.provider,
+      engineDiagnostics.dataQuality?.volumeReported ?? false,
+    );
+    const diagnostics: BacktestDiagnostics = {
+      ...engineDiagnostics,
+      manifest: buildManifest({
+        kind: "server",
+        strategy: {
+          id: strategy.id,
+          name: rules.name,
+          versionId: versionRowId,
+          version: resolved.version,
+          confirmed: true,
+        },
+        instrument: config.instrument,
+        diagnostics: engineDiagnostics,
+        dataset: {
+          id: null,
+          datasetFingerprint: null,
+          source: series.sourceLabel,
+          providerSymbol: series.ticker,
+          timeframe: config.timeframe,
+          requested: { from: config.periodStart, to: config.periodEnd },
+          clamped: series.clampedFrom,
+          priceBasis: feed.priceBasis,
+          volumeSemantics: feed.volumeSemantics,
+          retention: "not-retained",
+          retentionNote:
+            "Provider bars are not stored with the run (no retention right established). Reopening re-fetches the window and compares it with the input fingerprint.",
+        },
+        config: { initialCapital: config.initialCapital, riskPerTradePct: config.riskPerTradePct },
+        // Completed here = computed; the stored status column is the persistence authority.
+        lifecycle: { startedAt, completedAt: nowIso(), status: "computed" },
+      }),
     };
 
     const draft = {
       strategyId: strategy.id,
-      strategyVersion: strategy.version,
-      // The version row whose stored definition this run replayed — resolved above from
-      // the unique (strategy_id, version) pair; null for a pre-0009 strategy the backfill
-      // could not match to a label.
+      // The resolved row's own label, canonical: what the run is attributed to (0021
+      // compares it with the row named by strategyVersionId).
+      strategyVersion: resolved.version,
+      // The version row whose stored definition this run replayed, resolved above from
+      // the unique (strategy_id, version) pair. Never null here (see the guard above).
       strategyVersionId: versionRowId,
       instrument: config.instrument,
       timeframe: config.timeframe,
@@ -173,8 +286,8 @@ export const backtestService = {
       rDistribution: result.rDistribution,
       sessionBreakdown: result.sessionBreakdown,
       aiSummary: buildBacktestSummary({
-        strategyName: strategy.name,
-        strategyVersion: strategy.version,
+        strategyName: rules.name,
+        strategyVersion: resolved.version,
         instrument: config.instrument,
         timeframe: config.timeframe,
         metrics: result.metrics,

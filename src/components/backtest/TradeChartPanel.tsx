@@ -37,6 +37,7 @@ import {
   tradePriceLines,
 } from "@/lib/backtest/chart";
 import { marketDataService } from "@/lib/services/marketDataService";
+import { compareInput } from "@/lib/backtest/inputFingerprint";
 import { currency, rMultiple, shortDate } from "@/lib/format";
 import type { Backtest } from "@/lib/types";
 
@@ -70,6 +71,12 @@ export function TradeChartPanel({
   });
 
   const series = useMemo(() => (data ? candlesToSeries(data.candles) : []), [data]);
+  // FFB-007 / AC-006.7: is this re-fetch the exact input the run evaluated?
+  const storedInput = backtest.diagnostics?.input;
+  const inputMatch = useMemo(
+    () => (data ? compareInput(storedInput, data.candles) : null),
+    [data, storedInput],
+  );
 
   const placement = useMemo(
     () => (series.length > 0 ? placeTradesByTime(trades, series) : { placed: [], unplaceable: [] }),
@@ -140,14 +147,33 @@ export function TradeChartPanel({
             </Button>
           </div>
         ) : (
-          <TradeChart
-            series={series}
-            markers={markers}
-            priceLines={priceLines}
-            coverage={coverage}
-            unplaceable={showUnplaceable ? placement.unplaceable : []}
-            {...(data ? { sourceLabel: data.sourceLabel } : {})}
-          />
+          <>
+            {inputMatch ? (
+              <p
+                data-testid="input-verification"
+                data-state={inputMatch.state}
+                className={
+                  inputMatch.state === "identical"
+                    ? "mb-3 type-meta text-on-surface-variant"
+                    : "mb-3 rounded-md border border-warning bg-surface-container-high p-3 type-meta text-on-surface-variant"
+                }
+              >
+                {inputMatch.state === "identical"
+                  ? "These are the exact bars the run evaluated: the re-fetched series matches the stored input fingerprint."
+                  : inputMatch.state === "changed"
+                    ? `This chart is a later re-fetch, not the evaluated input: the provider's bars differ from those the run evaluated (${inputMatch.detail}). Trade markers and every figure on this page come from the stored run.`
+                    : `${inputMatch.detail} This chart is a re-fetch from the provider.`}
+              </p>
+            ) : null}
+            <TradeChart
+              series={series}
+              markers={markers}
+              priceLines={priceLines}
+              coverage={coverage}
+              unplaceable={showUnplaceable ? placement.unplaceable : []}
+              {...(data ? { sourceLabel: data.sourceLabel } : {})}
+            />
+          </>
         )}
       </div>
 
