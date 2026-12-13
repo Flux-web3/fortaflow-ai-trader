@@ -134,6 +134,7 @@ const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
  * connector/ and root config files. Excluded: node_modules, build output, dot-directories
  * and tests/ (not bundled into the app or any Edge Function, and home to deliberately
  * hostile fixtures). Declaration files are skipped: they cannot construct a schema.
+ * Paths are "/"-separated on every platform, as TypeScript reports them.
  */
 export function firstPartySources(root: string): string[] {
   const out: string[] = [];
@@ -142,7 +143,7 @@ export function firstPartySources(root: string): string[] {
       const path = join(dir, name);
       if (statSync(path).isDirectory()) {
         if (!name.startsWith(".") && !SKIP_DIRS.has(name)) walk(path);
-      } else if (SOURCE.test(name) && !/\.d\.[cm]?ts$/.test(name)) out.push(path);
+      } else if (SOURCE.test(name) && !/\.d\.[cm]?ts$/.test(name)) out.push(toPosix(path));
     }
   };
   walk(root);
@@ -249,7 +250,8 @@ function createEnv(options: AnalyzeOptions): Env {
   };
 }
 
-const isInZod = (fileName: string) => fileName.replace(/\\/g, "/").includes("/node_modules/zod/");
+const toPosix = (path: string) => path.replace(/\\/g, "/");
+const isInZod = (fileName: string) => toPosix(fileName).includes("/node_modules/zod/");
 
 // ---------------------------------------------------------------------------------------
 // Analysis
@@ -296,11 +298,23 @@ interface Created {
   elements: ts.Expression[];
 }
 
-export function analyze(options: AnalyzeOptions): AnalyzeResult {
+export function analyze(rawOptions: AnalyzeOptions): AnalyzeResult {
   const t0 = performance.now();
+  // TypeScript hands the host, and resolves modules to, "/"-separated paths on every
+  // platform. Normalise the caller's paths (backslashed by node:path on Windows) once, so
+  // overlay lookups, `wanted` and the dependency map all key the same file the same way.
+  const options: AnalyzeOptions = {
+    ...rawOptions,
+    root: toPosix(rawOptions.root),
+    files: rawOptions.files.map(toPosix),
+    overlay:
+      rawOptions.overlay &&
+      new Map([...rawOptions.overlay].map(([path, text]) => [toPosix(path), text])),
+    policyModule: rawOptions.policyModule && toPosix(rawOptions.policyModule),
+  };
   const root = options.root;
   const rel = (fileName: string) => relative(root, fileName).split(sep).join("/");
-  const policyPath = options.policyModule ?? join(root, POLICY_MODULE);
+  const policyPath = options.policyModule ?? toPosix(join(root, POLICY_MODULE));
   const wanted = new Set(options.files);
   const env = createEnv(options);
 
