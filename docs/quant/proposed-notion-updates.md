@@ -27,14 +27,14 @@ The current Notion source pages and the 30 November audit have been updated. Thi
 Each edit below **was applied**: an appended, dated section. No page properties were changed
 (Status, Evidence State, Priority, Release), and no existing text was edited or removed.
 
-| Notion page                                                       | Section appended                                        | Content                                                                    |
-| ----------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------- |
-| FFB-011, deterministic execution and fill assumptions             | "Same-candle rule — quantitative brief"                 | Study counts and impact. Stop-first unchanged. Decision pending.           |
-| FFB-013, bounded stress-scenario methodology                      | "Engineering evidence — 18 December 2026"               | F-2 found and fixed on PR #35. Not merged or deployed.                     |
-| FFB-027, condition-level Strategy DNA                             | "Engineering evidence — 18 December 2026"               | F-1 found and fixed on PR #35. Not merged or deployed.                     |
-| FFB-029, live condition detection and alert pipeline              | "Verified state — 18 December 2026"                     | Saved intents only, no evaluator, scheduler or delivery. M-ALERT-1 proposed. |
-| FFB-134, managed MT5 gateway                                      | "Hosting, cost and real-terminal acceptance plan"       | Prices, scaling model, R1–R10. Approvals pending.                          |
-| Managed MT Gateway decision (30 Nov)                              | "Production conflict found — F-3"                       | The production MetaApi path. Nothing changed in production.                |
+| Notion page                                           | Section appended                                  | Content                                                                      |
+| ----------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------- |
+| FFB-011, deterministic execution and fill assumptions | "Same-candle rule — quantitative brief"           | Study counts and impact. Stop-first unchanged. Decision pending.             |
+| FFB-013, bounded stress-scenario methodology          | "Engineering evidence — 18 December 2026"         | F-2 found and fixed on PR #35. Not merged or deployed.                       |
+| FFB-027, condition-level Strategy DNA                 | "Engineering evidence — 18 December 2026"         | F-1 found and fixed on PR #35. Not merged or deployed.                       |
+| FFB-029, live condition detection and alert pipeline  | "Verified state — 18 December 2026"               | Saved intents only, no evaluator, scheduler or delivery. M-ALERT-1 proposed. |
+| FFB-134, managed MT5 gateway                          | "Hosting, cost and real-terminal acceptance plan" | Prices, scaling model, R1–R10. Approvals pending.                            |
+| Managed MT Gateway decision (30 Nov)                  | "Production conflict found — F-3"                 | The production MetaApi path. Nothing changed in production.                  |
 
 Not edited, so a reviewer may want to update them: the Requirements & Acceptance Criteria
 page, the Quant Engine Spec, the Fixture Library and Engineering & Governance. Their normative

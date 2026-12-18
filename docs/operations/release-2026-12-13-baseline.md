@@ -90,15 +90,15 @@ No regression against the pre-release CI evidence recorded on PR #31.
 
 ## 5. Shipped features — what is actually proven
 
-| Feature                            | Implemented      | Tested                                  | Merged | Deployed         | Note                                                            |
-| ---------------------------------- | ---------------- | --------------------------------------- | ------ | ---------------- | --------------------------------------------------------------- |
-| Strategy Builder V1                | yes              | unit + E2E 13/13                        | yes    | yes (web + 0024) | model-assisted interpretation not extended to staged strategies |
-| Engine 1.5.0 / `@fortaflow/engine` | yes              | unit                                    | yes    | yes              | package not published to a registry                             |
-| Backtesting                        | yes              | unit + stored-run E2E                   | yes    | yes              | server runs do not retain bars (disclosed)                      |
-| Stress testing (st-1)              | yes              | unit + E2E                              | yes    | yes              | composite score withdrawn (AC-011.5)                            |
-| Monte Carlo                        | yes              | **none before this PR**; 30 tests added | yes    | yes              |                                                                 |
-| Strategy DNA                       | yes              | **none before this PR**; 13 tests added | yes    | yes              | F-1, F-2 fixed on this branch (not merged/deployed)             |
-| Trading journal                    | yes              | unit                                    | yes    | yes              | no browser E2E                                                  |
+| Feature                            | Implemented      | Tested                                  | Merged | Deployed         | Note                                                                    |
+| ---------------------------------- | ---------------- | --------------------------------------- | ------ | ---------------- | ----------------------------------------------------------------------- |
+| Strategy Builder V1                | yes              | unit + E2E 13/13                        | yes    | yes (web + 0024) | model-assisted interpretation not extended to staged strategies         |
+| Engine 1.5.0 / `@fortaflow/engine` | yes              | unit                                    | yes    | yes              | package not published to a registry                                     |
+| Backtesting                        | yes              | unit + stored-run E2E                   | yes    | yes              | server runs do not retain bars (disclosed)                              |
+| Stress testing (st-1)              | yes              | unit + E2E                              | yes    | yes              | composite score withdrawn (AC-011.5)                                    |
+| Monte Carlo                        | yes              | **none before this PR**; 30 tests added | yes    | yes              |                                                                         |
+| Strategy DNA                       | yes              | **none before this PR**; 13 tests added | yes    | yes              | F-1, F-2 fixed on this branch (not merged/deployed)                     |
+| Trading journal                    | yes              | unit                                    | yes    | yes              | no browser E2E                                                          |
 | Alerts                             | **storage only** | unit                                    | yes    | yes              | saved intents only: no evaluator, scheduler or delivery; see alerts doc |
 
 ### Defects found
