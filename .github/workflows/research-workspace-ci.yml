@@ -80,9 +80,23 @@ jobs:
       - run: bun install --frozen-lockfile
       # The CLI version the local Auth/RLS/E2E evidence was produced with (the repo's
       # devDependency, 2.115, returned 403 for the seed's service-role write in CI).
-      - uses: supabase/setup-cli@v1
-        with:
-          version: 3.2.0
+      # Installed from the pinned release asset rather than supabase/setup-cli@v1: in run
+      # 50408573149 that action hung for the whole 45-minute job timeout with no output.
+      # The SHA-256 is the one published in the release's checksums.txt; a mismatch fails.
+      - name: Install Supabase CLI 3.2.0 (pinned, checksum-verified)
+        timeout-minutes: 5
+        env:
+          SUPABASE_CLI_VERSION: 3.2.0
+          SUPABASE_CLI_SHA256: fb88b175a817563505be02c60872060bcb8d5c869a1aa5656eaeb085d4a2f1e4
+        run: |
+          set -euo pipefail
+          url="https://github.com/supabase/cli/releases/download/v${SUPABASE_CLI_VERSION}/supabase_${SUPABASE_CLI_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 15 --max-time 180 -o "$RUNNER_TEMP/supabase.tgz" "$url"
+          echo "${SUPABASE_CLI_SHA256}  $RUNNER_TEMP/supabase.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/supabase-cli"
+          tar -xzf "$RUNNER_TEMP/supabase.tgz" -C "$RUNNER_TEMP/supabase-cli" supabase
+          echo "$RUNNER_TEMP/supabase-cli" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/supabase-cli/supabase" --version
       - name: Start local Supabase (applies every migration from scratch) and seed
         run: scripts/local-supabase/stack.sh start
       - name: Migration validation (reset re-applies 0001→latest on an empty database)
