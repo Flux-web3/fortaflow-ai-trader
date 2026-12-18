@@ -4,9 +4,11 @@ This records what was verified about the 13 December release, and how. Status wo
 used strictly: **Implemented** (code exists), **Tested** (tests ran, evidence below),
 **Merged** (on `main`), **Deployed** (on Production). They are not interchangeable.
 
-Notion was **not reachable** from the audit session (no connector), so this page reconciles
-the repository, GitHub, Vercel and the Production Supabase project only. The Notion pages
-still need the same reconciliation.
+The first audit pass had no Notion access and reconciled only the repository, GitHub, Vercel
+and the Production Supabase project. Notion became readable later the same day. It is the
+source for the requirement text quoted below (AC-011.5, FFR-023, FFB-011, FFB-134). The
+proposed Notion edits are in `docs/quant/proposed-notion-updates.md` (§ "18 Dec baseline");
+whether each was applied is recorded there.
 
 ## 1. Identity
 
@@ -53,6 +55,16 @@ another product sharing the project. Nothing was changed.
   test of it.
 - The workflow only ran on pushes to the merged `research-workspace` branch and diffed the
   quality gate against the merged `fx-mavi` branch. This change retargets both to `main`.
+- **Run 50408573149** (PR #35, head `833332e`, 18 Dec) **started**, so the billing block no
+  longer applies:
+  - Job "tests, types, edge, build, quality gate": **success**, 23:14:39–23:16:38 UTC. Every
+    step passed.
+  - Job "local Supabase …": **hung in `supabase/setup-cli@v1`** with no output from 23:14:48
+    until the 45-minute job timeout. The same step took 2 s on 30 Nov.
+  - Fix: install CLI 3.2.0 from the release tarball, verified against the release
+    `checksums.txt` SHA-256, with a 5-minute step timeout and curl retries.
+  - The result of the re-run is recorded in PR #35. Until a run passes, the Supabase-job
+    evidence is **local only**.
 
 ## 4. Local regression baseline on `e86b97f` (manual, not CI)
 
@@ -85,25 +97,45 @@ No regression against the pre-release CI evidence recorded on PR #31.
 | Backtesting                        | yes              | unit + stored-run E2E                   | yes    | yes              | server runs do not retain bars (disclosed)                      |
 | Stress testing (st-1)              | yes              | unit + E2E                              | yes    | yes              | composite score withdrawn (AC-011.5)                            |
 | Monte Carlo                        | yes              | **none before this PR**; 30 tests added | yes    | yes              |                                                                 |
-| Strategy DNA                       | yes              | **none before this PR**; 13 tests added | yes    | yes              | defects F-1, F-2 below                                          |
+| Strategy DNA                       | yes              | **none before this PR**; 13 tests added | yes    | yes              | F-1, F-2 fixed on this branch (not merged/deployed)             |
 | Trading journal                    | yes              | unit                                    | yes    | yes              | no browser E2E                                                  |
-| Alerts                             | **storage only** | unit                                    | yes    | yes              | no evaluator exists; alerts never fire (stated in the UI)       |
+| Alerts                             | **storage only** | unit                                    | yes    | yes              | saved intents only: no evaluator, scheduler or delivery; see alerts doc |
 
-### Defects found (not fixed here; need approval because they change shipped output)
+### Defects found
 
 - **F-1 — Strategy DNA "Trades to recover a trough" is fabricated in some cases.**
   `buildDNAProfile` counts the initial run-up as a recovery and, when it finds none, shows
   `max(3, 2 × longest losing streak)`. Four straight losses display **8**; the sample in
   `tests/analysis/strategyDna.test.ts` displays 2 although equity never regains its peak.
-  Proposed fix: compute recovery from the deepest drawdown and show "not recovered" when it
-  has not.
+  **Fixed (approved 18 Dec), commit `bb5bc9f`:**
+  - `recoveryFromDeepestTrough` returns `recovered` with a measured count, `not-recovered`, or
+    `no-drawdown`.
+  - The UI shows "Not recovered in this sample" or "No drawdown in this sample". No estimate
+    is ever shown.
+  - Implemented and tested: 7 regression tests, mutation-checked, browser-checked locally.
+    Not merged and not deployed.
 - **F-2 — Strategy DNA still uses the withdrawn composite robustness score.** AC-011.5
   removed the score and band from stress testing, but the DNA strengths and weaknesses
-  still print "Retains only N% … (overfit risk)". Proposed fix: drop the bullet, or state
-  the individual stress results.
+  still print "Retains only N% … (overfit risk)".
+  **Fixed (approved 18 Dec), commit `bb5bc9f`:**
+  - Removed the score, its band, the bullets, the dead `buildStressTest` and the unused
+    `stressTestService`.
+  - Regression tests assert that none of these returns.
+  - Downstream consumers checked:
+    - the DNA route is the only UI consumer;
+    - production `stress_tests` has 0 rows, so there is no saved output to migrate;
+    - the `stress_tests.robustness_score` and `band` columns remain unused. Dropping them
+      needs a migration and approval.
+  - The unused `src/lib/stress/readiness.ts` has comments that still reference
+    `buildStressTest`.
+  - Implemented and tested. Not merged and not deployed.
 - **F-3 — MetaApi is live in Production.** The `broker` function (v9) provisions MT
   accounts through MetaApi, which the MT5 decision rules out. FFB-134 (PR #34) is the
-  replacement; MetaApi stays until it is proven.
+  replacement. Full investigation: `docs/operations/f3-broker-function-metaapi.md`.
+  - One production connection holds a MetaApi account id (status error, never synced).
+  - The broker password was sent to MetaApi.
+  - The server never enforces investor-only.
+  - Nothing has been changed. Removal steps need approval.
 
 ## 6. Open stop/target decision (same-bar ambiguity)
 
@@ -126,7 +158,9 @@ trade log as "Stop (bar also hit target)".
 | E. Keep A and report a sensitivity band (count of ambiguous trades, result under B) | Keeps results honest and shows how much depends on the assumption.                                                              |
 
 **Recommendation:** approve A as the default and add E. Consider C later, once
-licensed lower-timeframe data exists.
+licensed lower-timeframe data exists. The quantitative brief, with affected trade counts and
+metric impact, is in `docs/quant/same-bar-decision-brief.md`. **The owner's decision is
+pending. The rule is unchanged.**
 
 **Affects:** backtests and everything derived from them (stress, Monte Carlo, DNA, the
 future planned-versus-actual comparison). It does not affect live signals or alerts. It
