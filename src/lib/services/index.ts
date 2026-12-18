@@ -3,16 +3,9 @@ import type {
   StrategyCondition,
   StrategyDNA,
   StrategyDNAProfile,
-  StressTest,
-  StressTestScenario,
   Timeframe,
 } from "@/lib/types";
-import {
-  buildDNAProfile,
-  buildStrategyDNA,
-  buildStressTest,
-  stressScenarios,
-} from "@/lib/analysis";
+import { buildDNAProfile, buildStrategyDNA } from "@/lib/analysis";
 import { backtestService } from "@/lib/services/backtestService";
 import { strategyService } from "@/lib/services/strategyService";
 import { instrumentSupport, instrumentsNamedIn } from "@/lib/markets/support";
@@ -472,29 +465,6 @@ const percentPoints = (value: number) => `${Math.abs(value).toFixed(1)} percenta
 /* ------------------------------------------------------------------ */
 /* Stress testing and Strategy DNA                                     */
 /* ------------------------------------------------------------------ */
-
-export const stressTestService = {
-  scenarios(): StressTestScenario[] {
-    return stressScenarios.map((scenario) => ({ ...scenario }));
-  },
-
-  /**
-   * Runs every default scenario against an existing backtest's trade set.
-   *
-   * Derived, not stored. The stress_tests table exists in migration 0001 for when
-   * scenarios become user-editable and a run is worth keeping; recomputing from
-   * the trades is cheaper than a write until then, and it can never go stale.
-   */
-  async run(backtestId: string): Promise<StressTest | undefined> {
-    const backtest = await backtestService.get(backtestId);
-    if (!backtest) return undefined;
-    return buildStressTest(backtest);
-  },
-
-  async get(backtestId: string): Promise<StressTest | undefined> {
-    return stressTestService.run(backtestId);
-  },
-};
 
 export const dnaService = {
   /**

@@ -9,17 +9,22 @@
  * — pooled R statistics, session/hour/day/month buckets, range terciles, calendar-month
  * consistency, best tested timeframe — not the wording of the narrative.
  *
- * KNOWN DEFECTS, NOT PINNED HERE (see docs/operations/release-2026-12-13-baseline.md)
- *   - `risk.recoveryTrades` counts trades since the deepest trough using the initial
- *     run-up as a "recovery", and falls back to an invented `max(3, 2 × losing streak)`
- *     when it finds none. On the sample below it reports 2 although equity never regains
- *     its peak. Deliberately left untested until the fix is approved.
- *   - The DNA summary still uses the composite robustness score and band that AC-011.5
- *     withdrew from the stress page.
+ * F-1 AND F-2 (corrected 18 Dec 2026; see docs/operations/release-2026-12-13-baseline.md)
+ *   - F-1: `risk.recoveryTrades` used to count the opening run-up as a recovery and, failing
+ *     that, print an invented max(3, 2 × losing streak). It is now `risk.recovery`, measured
+ *     from the deepest trough, with `trades: null` whenever the sample cannot answer.
+ *   - F-2: the DNA summary no longer carries the composite robustness score or band that
+ *     FFR-011 AC-011.5 withdrew; nothing in the app computes that score any more.
  */
 
 import { describe, expect, test } from "bun:test";
-import { buildDNAProfile, buildStrategyDNA } from "../../src/lib/analysis/index.ts";
+import * as analysis from "../../src/lib/analysis/index.ts";
+import {
+  buildDNAProfile,
+  buildStrategyDNA,
+  recoveryFromDeepestTrough,
+} from "../../src/lib/analysis/index.ts";
+import * as services from "../../src/lib/services/index.ts";
 import type { StrategyDNAProfile } from "../../src/lib/types/index.ts";
 import { backtest, type TradeSpec } from "./fixtures.ts";
 
@@ -163,9 +168,61 @@ describe("buildStrategyDNA", () => {
     expect(dna.tradeFrequency).toBe("0.1 per week (7 trades over 53 weeks)");
   });
 
-  test("the robustness figure is an integer percentage", () => {
-    expect(Number.isInteger(dna.robustnessScore)).toBe(true);
-    expect(dna.robustnessScore).toBeGreaterThanOrEqual(0);
-    expect(dna.robustnessScore).toBeLessThanOrEqual(100);
+  test("F-2: no composite robustness score or band in the DNA summary", () => {
+    expect("robustnessScore" in dna).toBe(false);
+    const text = [...dna.strengths, ...dna.weaknesses, ...dna.bestConditions].join("\n");
+    expect(text).not.toMatch(/robust|overfit|retains only|keeps \d+% of its expectancy/i);
+  });
+});
+
+describe("F-2: the withdrawn composite score has no producer left", () => {
+  test("analysis and services no longer export it", () => {
+    for (const name of ["robustnessScoreFromTrades", "robustnessBand", "buildStressTest"]) {
+      expect(name in analysis).toBe(false);
+    }
+    expect("stressTestService" in services).toBe(false);
+  });
+});
+
+describe("F-1: recovery from the deepest trough", () => {
+  test("the fixture sample never regains its 3R peak → not recovered, no number", () => {
+    // Was reported as "2" — the opening run-up counted as a recovery.
+    expect(buildDNAProfile("x", "H1", runs).risk.recovery).toEqual({
+      status: "not-recovered",
+      trades: null,
+    });
+  });
+
+  test("four straight losses → not recovered (was an invented 8)", () => {
+    expect(recoveryFromDeepestTrough([-1, -1, -1, -1])).toEqual({
+      status: "not-recovered",
+      trades: null,
+    });
+  });
+
+  test("only winners → no drawdown, no number", () => {
+    expect(recoveryFromDeepestTrough([1, 2, 0.5])).toEqual({ status: "no-drawdown", trades: null });
+    expect(recoveryFromDeepestTrough([])).toEqual({ status: "no-drawdown", trades: null });
+  });
+
+  test("counts trades from the deepest trough until the prior peak is regained", () => {
+    // Curve 2, 1, 0, 0.5, 1.5, 2.5: peak 2, deepest trough 0 at index 2, back ≥ 2 at index 5.
+    expect(recoveryFromDeepestTrough([2, -1, -1, 0.5, 1, 1])).toEqual({
+      status: "recovered",
+      trades: 3,
+    });
+  });
+
+  test("uses the deepest trough, not the first or the latest", () => {
+    // Curve 1, 0.5, 1.5, 0, -0.5, 1, 2: shallow dip (−0.5) recovers in 1; the deepest
+    // (−2.0 from 1.5, at index 4) regains 1.5 at index 6 → 2 trades.
+    expect(recoveryFromDeepestTrough([1, -0.5, 1, -1.5, -0.5, 1.5, 1])).toEqual({
+      status: "recovered",
+      trades: 2,
+    });
+  });
+
+  test("returning exactly to the peak counts as recovered", () => {
+    expect(recoveryFromDeepestTrough([1, -1, 1])).toEqual({ status: "recovered", trades: 1 });
   });
 });

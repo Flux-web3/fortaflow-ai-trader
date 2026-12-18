@@ -404,7 +404,16 @@ function StrategyDNAPage() {
                 tone="negative"
               />
               <StatRow label="Longest losing streak" value={`${risk.longestLosingStreak} trades`} />
-              <StatRow label="Trades to recover a trough" value={risk.recoveryTrades} />
+              <StatRow
+                label="Trades to recover the deepest trough"
+                value={
+                  risk.recovery.status === "recovered"
+                    ? `${risk.recovery.trades} trades`
+                    : risk.recovery.status === "not-recovered"
+                      ? "Not recovered in this sample"
+                      : "No drawdown in this sample"
+                }
+              />
               <StatRow label="Average loss" value={perTradeR(risk.avgLossR)} tone="negative" />
             </div>
           </Panel>
