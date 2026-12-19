@@ -91,6 +91,33 @@ It passes for both schemes.
 The variants live in their own modules so the component files export only components. That
 keeps React Fast Refresh working and keeps the lint gate at zero warnings.
 
+### Report layout (`ui/report.tsx`)
+
+Analytical screens are built from a small vocabulary rather than a grid of same-weight
+cards. A border is used where the edge means something, around a chart or table. It isn't
+wrapped around every group.
+
+| Primitive                                               | Use                                                                                                                                                  |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PageHeader`                                            | Back link, eyebrow (object type and version, status pill), title, a dot-separated `MetaItem` row, actions. Children go below it (description, tags). |
+| `SubNav`                                                | Route-level tabs for sibling views of one object (a run's Result / Monte Carlo / Stress test). These are links with `aria-current="page"`.           |
+| `LineTabsList` / `LineTabsTrigger` (`ui/line-tabs.tsx`) | The same underline treatment for in-page Radix tabs (strategy detail, analytics).                                                                    |
+| `StatStrip`                                             | The headline figures: one ruled `dl` with tone (`positive`, `negative`, `warning`) and a hint line. An odd last cell spans the row on phones.        |
+| `ReportSection`                                         | A titled region separated by a hairline and whitespace, with an optional action.                                                                     |
+| `SplitSection`                                          | Settings-style groups: the title and why on the left, the controls on the right. It stacks below `lg`.                                               |
+| `Frame`                                                 | A bordered plot or table on the lowest surface, with a label-caps caption, meta and an action.                                                       |
+| `FactList`                                              | Label and value pairs (assumptions, provenance, risk rules).                                                                                         |
+| `Callout`                                               | A notice that changes how to read the page. It has a severity rule and icon (`info`, `warning`, `danger`) and an optional action.                    |
+| `EmptyState`                                            | A dashed, centred empty or not-found state with an icon, one sentence and an action.                                                                 |
+
+`Panel` uses the same lowest surface as `Frame`, so form panels and chart frames read as one
+family. A computed narrative (a run summary, "What the sample shows", "What your record
+shows") is a `figure` with a primary left rule. It isn't a tinted card, and it is never
+labelled as AI unless a model wrote it.
+
+None of these fetch or compute. They take values that are already formatted, so a redesign
+never moves a calculation.
+
 ### States
 
 - **Loading**: `Skeleton` is a `surface-container-highest` block with a pulse, which the
