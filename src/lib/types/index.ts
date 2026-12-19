@@ -666,7 +666,6 @@ export interface StrategyDNA {
   bestSession: Session;
   bestTimeframe: Timeframe;
   consistencyScore: number;
-  robustnessScore: number;
   volatilityFit: string;
   tradeFrequency: string;
 }
@@ -931,9 +930,6 @@ export interface StressTestScenarioResult {
   status: "pass" | "warning" | "fail";
 }
 
-export type RobustnessBand =
-  "Robust" | "Moderately Robust" | "Fragile" | "Experimental" | "Overfit Risk";
-
 export interface StressTest {
   backtestId: string;
   strategyName: string;
@@ -948,13 +944,20 @@ export interface StressTest {
     maxDrawdownPct: number;
   };
   results: StressTestScenarioResult[];
-  robustnessScore: number;
-  band: RobustnessBand;
   summary: string;
   disclaimer: string;
 }
 
 /* ---------------- Strategy DNA ---------------- */
+
+/**
+ * Trades taken to regain the peak after the deepest drawdown. `trades` is null whenever
+ * the sample cannot answer: there was no drawdown, or it ends before the peak is regained.
+ */
+export interface DrawdownRecovery {
+  status: "recovered" | "not-recovered" | "no-drawdown";
+  trades: number | null;
+}
 
 export interface StrategyDNAProfile {
   strategyName: string;
@@ -980,7 +983,7 @@ export interface StrategyDNAProfile {
     maxDrawdownR: number;
     maxDrawdownPct: number;
     longestLosingStreak: number;
-    recoveryTrades: number;
+    recovery: DrawdownRecovery;
     avgLossR: number;
   };
   execution: {

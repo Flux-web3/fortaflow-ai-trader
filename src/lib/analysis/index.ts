@@ -5,13 +5,11 @@ import type {
   Backtest,
   BacktestTrade,
   DashboardSnapshot,
+  DrawdownRecovery,
   EquityPoint,
   JournalEntry,
-  RobustnessBand,
   Session,
-  StressTest,
   StressTestScenario,
-  StressTestScenarioResult,
   Strategy,
   StrategyDNA,
   StrategyDNAProfile,
@@ -202,27 +200,6 @@ export const stressScenarios: StressTestScenario[] = [
   },
 ];
 
-/**
- * Weight per scenario when rolling up the robustness score.
- *
- * "wide-range-only" is weighted below 1 because it is a measurement over a third of the
- * sample rather than a haircut applied to all of it, so its expectancy is the noisiest
- * number in the set. Weighting it like the others would let the sampling error of ~30
- * trades swing a score that is meant to describe the whole run.
- */
-const scenarioWeight: Record<string, number> = {
-  "win-rate-down": 1.3,
-  "spread-x2": 1,
-  "slippage-x2": 1,
-  "missed-entries": 0.8,
-  "late-entry": 1.1,
-  "target-1-5r": 0.9,
-  "late-exit": 1.1,
-  "high-vol": 1,
-  "low-vol": 1.1,
-  "wide-range-only": 0.8,
-};
-
 function transform(scenarioId: string, trades: BacktestTrade[]): number[] {
   const rs = trades.map((t) => t.rMultiple);
   switch (scenarioId) {
@@ -297,106 +274,13 @@ function transform(scenarioId: string, trades: BacktestTrade[]): number[] {
   }
 }
 
-export function robustnessBand(score: number): RobustnessBand {
-  if (score >= 90) return "Robust";
-  if (score >= 75) return "Moderately Robust";
-  if (score >= 55) return "Fragile";
-  if (score >= 40) return "Experimental";
-  return "Overfit Risk";
-}
-
-/**
- * How much of a trade set's expectancy survives every adverse scenario, 0–100.
- *
- * Shared by the stress-test page and the Strategy DNA summary so the two can
- * never disagree about the same strategy. Each scenario contributes the share of
- * baseline expectancy it retains, capped just above 1 so a scenario that happens
- * to improve results cannot inflate the score, and floored at 0 for any scenario
- * that turns the edge negative.
+/*
+ * The composite robustness score (robustnessScoreFromTrades, robustnessBand, the weighted
+ * buildStressTest roll-up) was removed on 18 Dec 2026 (F-2). FFR-011 AC-011.5: no composite
+ * Robustness Score ships until its formula, weights, thresholds and minimum-sample policy are
+ * approved and tested. Stress testing is the FFB-013 engine re-run suite in
+ * `src/lib/stress/scenarios.ts`, which reports each scenario beside the baseline and no score.
  */
-export function robustnessScoreFromTrades(trades: BacktestTrade[]): number {
-  const baseline = statsFromR(trades.map((t) => t.rMultiple));
-  let weighted = 0;
-  let totalWeight = 0;
-
-  for (const scenario of stressScenarios) {
-    const weight = scenarioWeight[scenario.id] ?? 1;
-    const stressed = statsFromR(transform(scenario.id, trades));
-    const ratio = baseline.expectancy === 0 ? 0 : stressed.expectancy / baseline.expectancy;
-    weighted += Math.max(0, Math.min(1.05, stressed.expectancy > 0 ? ratio : 0)) * weight;
-    totalWeight += weight;
-  }
-
-  return totalWeight === 0
-    ? 0
-    : Math.max(0, Math.min(100, Math.round((weighted / totalWeight) * 100)));
-}
-
-export function buildStressTest(backtest: Backtest): StressTest {
-  const baseline = statsFromR(backtest.trades.map((t) => t.rMultiple));
-  const scale = backtest.metrics.netReturnPct / (baseline.netR || 1);
-
-  const results: StressTestScenarioResult[] = stressScenarios.map((scenario) => {
-    const rs = transform(scenario.id, backtest.trades);
-    const stats = statsFromR(rs);
-    const ratio = baseline.expectancy === 0 ? 0 : stats.expectancy / baseline.expectancy;
-    const status: StressTestScenarioResult["status"] =
-      stats.expectancy > 0 && ratio >= 0.7 ? "pass" : ratio >= 0.4 ? "warning" : "fail";
-    return {
-      scenario,
-      trades: stats.trades,
-      winRate: stats.winRate,
-      expectancy: stats.expectancy,
-      profitFactor: stats.profitFactor,
-      netReturnPct: round(stats.netR * scale, 1),
-      maxDrawdownPct: round(
-        (stats.maxDrawdownR / (baseline.maxDrawdownR || -1)) * backtest.metrics.maxDrawdownPct,
-        1,
-      ),
-      deltaExpectancyPct: round((ratio - 1) * 100, 1),
-      status,
-    };
-  });
-
-  const robustnessScore = robustnessScoreFromTrades(backtest.trades);
-  const band = robustnessBand(robustnessScore);
-
-  const weakest = [...results]
-    .sort((a, b) => a.deltaExpectancyPct - b.deltaExpectancyPct)
-    .slice(0, 2);
-  const failing = results.filter((r) => r.status === "fail");
-
-  // Counted from the results rather than written as a word. The list grew from eight to
-  // ten and this sentence still said "eight" until it was derived — a summary that
-  // miscounts the table directly beneath it is worse than one that says less.
-  const summary =
-    `Across ${results.length} adverse scenarios the edge retains roughly ${robustnessScore}% of its baseline expectancy ` +
-    `(${baseline.expectancy.toFixed(2)}R per trade), which places it in the ${band.toLowerCase()} band. ` +
-    `The strategy is most sensitive to ${weakest.map((w) => w.scenario.name.toLowerCase()).join(" and ")}` +
-    (failing.length
-      ? `, and it fails outright under ${failing.map((f) => f.scenario.name.toLowerCase()).join(", ")}. Treat those as live-trading risks, not simulation artefacts.`
-      : `, but no scenario breaks it entirely — costs and execution slippage are absorbed rather than fatal.`);
-
-  return {
-    backtestId: backtest.id,
-    strategyName: backtest.strategyName,
-    strategyVersion: backtest.strategyVersion,
-    runAt: new Date().toISOString(),
-    baseline: {
-      trades: baseline.trades,
-      winRate: baseline.winRate,
-      expectancy: baseline.expectancy,
-      profitFactor: baseline.profitFactor,
-      netReturnPct: backtest.metrics.netReturnPct,
-      maxDrawdownPct: backtest.metrics.maxDrawdownPct,
-    },
-    results,
-    robustnessScore,
-    band,
-    summary,
-    disclaimer: "Historical simulation only. Past performance does not guarantee future results.",
-  };
-}
 
 /* ------------------------------------------------------------------ */
 /* 2. Strategy DNA                                                      */
@@ -460,6 +344,43 @@ function rangeBucketOf(trades: BacktestTrade[]): (trade: BacktestTrade) => strin
   };
 }
 
+/**
+ * How many trades the pooled R curve took to climb back to its peak after its deepest
+ * trough — the same trough `statsFromR().maxDrawdownR` measures, in the same trade order.
+ *
+ * Returns a count only when it can be measured. When the sample has no drawdown, or ends
+ * before the curve regains that peak, the answer is a status and `trades: null`: there is
+ * no number to show. This replaces an estimate that counted the opening run-up as a
+ * "recovery" and, failing that, printed max(3, 2 × longest losing streak) — a figure no
+ * trade in the sample produced (F-1, 18 Dec 2026).
+ */
+export function recoveryFromDeepestTrough(rs: number[]): DrawdownRecovery {
+  let equity = 0;
+  let peak = 0;
+  let deepest = 0;
+  let troughIndex = -1;
+  let peakAtTrough = 0;
+  const curve: number[] = [];
+  rs.forEach((r, index) => {
+    equity += r;
+    curve.push(equity);
+    peak = Math.max(peak, equity);
+    if (equity - peak < deepest) {
+      deepest = equity - peak;
+      troughIndex = index;
+      peakAtTrough = peak;
+    }
+  });
+
+  if (troughIndex < 0) return { status: "no-drawdown", trades: null };
+  for (let index = troughIndex + 1; index < curve.length; index += 1) {
+    if (curve[index]! >= peakAtTrough) {
+      return { status: "recovered", trades: index - troughIndex };
+    }
+  }
+  return { status: "not-recovered", trades: null };
+}
+
 export function buildDNAProfile(
   strategyName: string,
   timeframe: string,
@@ -494,21 +415,7 @@ export function buildDNAProfile(
   // Risk DNA
   let streak = 0;
   let longestLosing = 0;
-  let recoveryTrades = 0;
-  let worstEquity = 0;
-  let equity = 0;
-  let peak = 0;
-  let sinceTrough = 0;
   for (const t of trades) {
-    equity += t.rMultiple;
-    peak = Math.max(peak, equity);
-    if (equity - peak < worstEquity) {
-      worstEquity = equity - peak;
-      sinceTrough = 0;
-    } else {
-      sinceTrough += 1;
-      if (equity >= peak) recoveryTrades = Math.max(recoveryTrades, sinceTrough);
-    }
     if (t.rMultiple < 0) {
       streak += 1;
       longestLosing = Math.max(longestLosing, streak);
@@ -575,7 +482,7 @@ export function buildDNAProfile(
       maxDrawdownR: stats.maxDrawdownR,
       maxDrawdownPct: backtests[0]?.metrics.maxDrawdownPct ?? 0,
       longestLosingStreak: longestLosing,
-      recoveryTrades: recoveryTrades || Math.max(3, longestLosing * 2),
+      recovery: recoveryFromDeepestTrough(trades.map((t) => t.rMultiple)),
       avgLossR: round(
         (() => {
           const losses = trades.map((t) => t.rMultiple).filter((r) => r < 0);
@@ -613,7 +520,6 @@ export function buildStrategyDNA(
   const trades = runs.flatMap((run) => run.trades);
   const stats = statsFromR(trades.map((trade) => trade.rMultiple));
   const profile = buildDNAProfile(strategy.name, strategy.timeframe, runs);
-  const robustnessScore = robustnessScoreFromTrades(trades);
 
   // "Best" among the timeframes actually tested — not a claim about untested
   // ones. A strategy run on a single timeframe reports that timeframe, because
@@ -663,9 +569,6 @@ export function buildStrategyDNA(
     bestSession && bestSession.netR > 0
       ? `Strongest in the ${bestSession.session} session: ${rSuffix(bestSession.netR)} across ${bestSession.trades} trades`
       : null,
-    robustnessScore >= 70
-      ? `Keeps ${robustnessScore}% of its expectancy across ${stressScenarios.length} adverse scenarios`
-      : null,
     monthlyNetR.length >= 3 && consistencyScore >= 60
       ? `${consistencyScore}% of the ${monthlyNetR.length} months in the sample finished positive`
       : null,
@@ -680,9 +583,6 @@ export function buildStrategyDNA(
       : null,
     worstSession && worstSession.netR < 0
       ? `Loses money in the ${worstSession.session} session: ${rSuffix(worstSession.netR)} across ${worstSession.trades} trades`
-      : null,
-    robustnessScore < 70
-      ? `Retains only ${robustnessScore}% of its expectancy under adverse scenarios (${robustnessBand(robustnessScore).toLowerCase()})`
       : null,
     `Worst drawdown of ${Math.abs(stats.maxDrawdownR).toFixed(1)}R with a ${profile.risk.longestLosingStreak}-trade losing streak`,
     weakestExecution && weakestExecution.sensitivity !== "low"
@@ -732,7 +632,6 @@ export function buildStrategyDNA(
     bestSession: profile.timing.bestSession,
     bestTimeframe,
     consistencyScore,
-    robustnessScore,
     volatilityFit:
       bestRange && worstRange
         ? `Best on ${bestRange.regime.toLowerCase()} moves (${bestRange.expectancy.toFixed(2)}R), weakest on ${worstRange.regime.toLowerCase()} ones (${worstRange.expectancy.toFixed(2)}R). Measured from realised range per trade.`

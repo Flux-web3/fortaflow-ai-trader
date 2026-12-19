@@ -1,7 +1,12 @@
 {
-  "measuredAt": "2026-11-25",
-  "measuredOn": ["#28 head 777989b", "merge of #19 into #28 086e304", "Strategy Builder V1 head"],
+  "measuredAt": "2026-12-18",
+  "measuredOn": [
+    "#28 head 777989b",
+    "merge of #19 into #28 086e304",
+    "Strategy Builder V1 head",
+    "claude/friendly-thompson-t08dom (F-1/F-2)"
+  ],
   "eslintProblems": 274,
-  "checkTestsErrors": 51,
-  "note": "Known debt on the default branch. CI fails if either count rises; lower the numbers when debt is paid down. New or changed files must be clean regardless. Re-baselined on 25 Nov 2026: check:tests is 46 at #28's head 777989b and 51 after merging the #19 strategy stack (086e304); the 5 added errors are unresolved '@/' imports pulled in through src/lib/services/index.ts by that stack (tests/tsconfig deliberately has no path aliases). The Strategy Builder V1 work adds none (51 at its head). ESLint is 274 at the merge and at the V1 head (one lower than the 275 recorded on 24 Nov)."
+  "checkTestsErrors": 49,
+  "note": "Known debt on the default branch. CI fails if either count rises; lower the numbers when debt is paid down. New or changed files must be clean regardless. Re-baselined on 25 Nov 2026: check:tests is 46 at #28's head 777989b and 51 after merging the #19 strategy stack (086e304); the 5 added errors are unresolved '@/' imports pulled in through src/lib/services/index.ts by that stack (tests/tsconfig deliberately has no path aliases). The Strategy Builder V1 work adds none (51 at its head). ESLint is 274 at the merge and at the V1 head (one lower than the 275 recorded on 24 Nov). Lowered to 49 on 18 Dec 2026: removing the withdrawn composite robustness score (F-2) deleted stressTestService and two unresolved-alias errors with it."
 }

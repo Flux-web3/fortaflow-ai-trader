@@ -5,16 +5,15 @@
 # by `supabase start` and never printed). The anon key reaches the dev server; the
 # service-role key stays in Node test processes.
 #
-# Triggers: pull requests (any base, because this PR is stacked on another PR branch),
-# pushes to the research-workspace branch, and manual runs (workflow_dispatch appears in
-# the Actions UI only once this file is on the default branch).
+# Triggers: pull requests (any base, so stacked drafts are still checked), pushes to main
+# (the 13 December 2026 release baseline, e86b97f, is on main), and manual runs.
 
 name: Research workspace CI
 
 on:
   pull_request:
   push:
-    branches: ["ccr-3406d4c6-7ca5we-research-workspace"]
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
@@ -54,12 +53,13 @@ jobs:
       - name: Client bundle carries no service-role token
         run: |
           if grep -rl "service_role" .output/public; then echo "service_role found in client bundle"; exit 1; fi
-      # Pull requests diff against their real base. Pushes have no base, so they use
-      # QUALITY_BASE: this branch is stacked on PR #27 (fx-mavi); switch to main once the
-      # stack has merged.
+      # Pull requests diff against their real base. Pushes have no base, so they diff
+      # against QUALITY_BASE. The research-workspace stack merged into main on 13 Dec 2026
+      # (PR #31), so main is the base; on a push to main the gate checks repository debt
+      # against scripts/ci/baseline.json.
       - name: Quality gate (changed files clean; repo debt not above baseline)
         env:
-          QUALITY_BASE: ccr-3406d4c6-7ca5we-fx-mavi
+          QUALITY_BASE: main
         run: node scripts/ci/quality-gate.mjs "origin/${{ github.base_ref || env.QUALITY_BASE }}"
 
   supabase:
@@ -80,9 +80,24 @@ jobs:
       - run: bun install --frozen-lockfile
       # The CLI version the local Auth/RLS/E2E evidence was produced with (the repo's
       # devDependency, 2.115, returned 403 for the seed's service-role write in CI).
-      - uses: supabase/setup-cli@v1
-        with:
-          version: 3.2.0
+      # Installed from the pinned release asset rather than supabase/setup-cli@v1: in run
+      # 50408573149 that action's download hit a 6-minute request timeout, retried, and the
+      # step took 43 minutes, so the job reached its 45-minute timeout during parity.
+      # The SHA-256 is the one published in the release's checksums.txt; a mismatch fails.
+      - name: Install Supabase CLI 3.2.0 (pinned, checksum-verified)
+        timeout-minutes: 5
+        env:
+          SUPABASE_CLI_VERSION: 3.2.0
+          SUPABASE_CLI_SHA256: fb88b175a817563505be02c60872060bcb8d5c869a1aa5656eaeb085d4a2f1e4
+        run: |
+          set -euo pipefail
+          url="https://github.com/supabase/cli/releases/download/v${SUPABASE_CLI_VERSION}/supabase_${SUPABASE_CLI_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 15 --max-time 180 -o "$RUNNER_TEMP/supabase.tgz" "$url"
+          echo "${SUPABASE_CLI_SHA256}  $RUNNER_TEMP/supabase.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/supabase-cli"
+          tar -xzf "$RUNNER_TEMP/supabase.tgz" -C "$RUNNER_TEMP/supabase-cli" supabase
+          echo "$RUNNER_TEMP/supabase-cli" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/supabase-cli/supabase" --version
       - name: Start local Supabase (applies every migration from scratch) and seed
         run: scripts/local-supabase/stack.sh start
       - name: Migration validation (reset re-applies 0001→latest on an empty database)
@@ -114,7 +129,9 @@ jobs:
             node scripts/e2e/stored-run-report.mjs "e2e-stored-out/$engine" "$IDS" "$engine"
           done
       - name: Mocked UI regression (labelled mocked; no Supabase)
-        if: always()
+        # Not always(): after a job timeout the Chromium install is skipped and this step
+        # then fails on a missing browser, which reads as a UI regression (run 50408573149).
+        if: ${{ !cancelled() }}
         run: |
           VITE_SUPABASE_URL=http://127.0.0.1:59999 VITE_SUPABASE_ANON_KEY=e2e-anon \
             nohup npx vite dev --host 127.0.0.1 --port 4318 > vite-mock.log 2>&1 &
