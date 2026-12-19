@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CheckCircle2 } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
@@ -92,5 +93,66 @@ export function Field({
       {children}
       {hint ? <p className="type-meta text-on-surface-variant">{hint}</p> : null}
     </div>
+  );
+}
+
+export type StepStatus = "done" | "current" | "upcoming";
+
+/**
+ * A multi-step flow's progress: one bar per step, filled up to the current one. Each step
+ * says its state in words for a screen reader, and the current one carries
+ * aria-current="step", so the bar colour is never the only carrier.
+ */
+export function StepProgress({
+  label,
+  steps,
+  className,
+}: {
+  label: string;
+  steps: { id: string; label: string; status: StepStatus }[];
+  className?: string;
+}) {
+  return (
+    <ol
+      aria-label={label}
+      className={cn("grid gap-2", className)}
+      style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}
+    >
+      {steps.map(({ id, label: stepLabel, status }, index) => (
+        <li
+          key={id}
+          aria-current={status === "current" ? "step" : undefined}
+          className="flex min-w-0 flex-col gap-2"
+        >
+          <span
+            className={cn(
+              "h-1 rounded-full",
+              status === "upcoming" ? "bg-surface-container-high" : "bg-primary",
+            )}
+            aria-hidden="true"
+          />
+          <span className="flex min-w-0 items-center gap-1.5">
+            {status === "done" ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+            ) : (
+              <span className="data-mono type-meta text-on-surface-variant" aria-hidden="true">
+                {index + 1}
+              </span>
+            )}
+            <span
+              className={cn(
+                "truncate type-meta",
+                status === "upcoming" ? "text-on-surface-variant" : "font-medium text-on-surface",
+              )}
+            >
+              {stepLabel}
+            </span>
+            <span className="sr-only">
+              {status === "done" ? " (done)" : status === "current" ? " (current)" : ""}
+            </span>
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }

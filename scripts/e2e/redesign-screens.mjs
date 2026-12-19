@@ -6,9 +6,12 @@
  *
  * WHAT IS REAL: the app (Vite dev server), Chromium, and the official local Supabase stack
  * (Auth, PostgREST, RLS), signed in as the seeded local user trader.a.
- * WHAT IS NOT: edge functions do not run locally and answer 503, so the coach's reply and
- * broker calls are checked only for how their failure is shown. No Staging or Production
- * project is contacted.
+ * WHAT IS NOT: edge functions do not run locally and answer 503, so the coach's reply is
+ * checked only for how its failure is shown. The `integrations` function is MOCKED for the
+ * accounts screens (scripts/e2e/fixtures/integrations-mock.mjs): those checks prove the
+ * layout and the flow's wiring against synthetic responses, not a real exchange or broker.
+ * Legacy MetaTrader/cTrader cards come from the local `broker_connections` table, so they
+ * are checked only when that table has rows. No Staging or Production project is contacted.
  *
  * Writes to the LOCAL database: it saves one journal entry and one alert per run.
  *
@@ -19,6 +22,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { MOCK_CONNECTIONS, mockIntegrations } from "./fixtures/integrations-mock.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -268,6 +272,164 @@ await check("journal/import (390): no overflow on the review step", async () => 
   await m.locator("#review").waitFor();
   expect((await overflow(m)) <= 0, "horizontal overflow");
   await m.screenshot({ path: join(OUT, "journal-import-390.png"), fullPage: true });
+});
+
+/* -------------------------------- Accounts ------------------------------- */
+// Everything from here on runs against the MOCKED integrations function.
+await mockIntegrations(d);
+await mockIntegrations(m);
+const [exchange, metatrader] = MOCK_CONNECTIONS;
+
+await check("accounts: header action, exchanges section, add-an-account tiles (1440)", async () => {
+  await open(d, "/accounts");
+  await d.getByRole("link", { name: "Connect an account" }).first().waitFor();
+  await d.getByRole("heading", { name: "Exchanges and brokers" }).waitFor();
+  await d.getByText(exchange.label).waitFor();
+  const panel = d.locator("section[aria-labelledby=add-account-title]");
+  const tiles = panel.locator("button[aria-pressed]");
+  expect((await tiles.count()) === 3, `expected 3 platform tiles, got ${await tiles.count()}`);
+  const pressed = await panel.locator("button[aria-pressed=true]").count();
+  expect(pressed === 1, `expected one selected platform, got ${pressed}`);
+  // A platform that cannot connect here is disabled and points at the note explaining why.
+  const disabled = panel.locator("button[aria-pressed]:disabled");
+  if (await disabled.count()) {
+    const note = await disabled.first().getAttribute("aria-describedby");
+    expect(note && (await d.locator(`[id="${note}"]`).count()) === 1, "disabled tile has no note");
+  }
+  await d.screenshot({ path: join(OUT, "accounts-1440.png"), fullPage: true });
+  return `${await d.locator("#trading-accounts article").count()} legacy card(s) in the local DB`;
+});
+
+await check("accounts: legacy disconnect asks first and can be cancelled", async () => {
+  const cards = d.locator("#trading-accounts article");
+  if (!(await cards.count())) return "skipped — no broker_connections rows locally";
+  const card = cards.first();
+  await card.getByRole("button", { name: "Disconnect" }).click();
+  await card
+    .getByRole("alert")
+    .getByText(/cannot be undone/)
+    .waitFor();
+  await card.getByRole("button", { name: "Keep it" }).click();
+  await card.getByRole("button", { name: "Disconnect" }).waitFor();
+});
+
+await check("accounts: no horizontal overflow at 390", async () => {
+  await open(m, "/accounts");
+  await m.getByRole("heading", { name: "Exchanges and brokers" }).waitFor();
+  const x = await overflow(m);
+  await m.screenshot({ path: join(OUT, "accounts-390.png"), fullPage: true });
+  expect(x <= 0, `overflows by ${x}px`);
+});
+
+await check("connect: provider → credentials → accounts → sync (mocked)", async () => {
+  await open(d, "/accounts/connect");
+  const progress = d.getByRole("list", { name: "Connection progress" });
+  await progress.locator("[aria-current=step]").getByText("Provider").waitFor();
+  await d.getByText("Pick a provider to see its scope").waitFor();
+  await d
+    .getByRole("button", { name: /Example Exchange/ })
+    .first()
+    .click();
+  await d.getByRole("heading", { name: "What Example Exchange will share" }).waitFor();
+  await d.screenshot({ path: join(OUT, "connect-provider-1440.png"), fullPage: true });
+  await d.getByRole("button", { name: "Continue" }).click();
+
+  await progress.locator("[aria-current=step]").getByText("Credentials").waitFor();
+  await d.getByRole("heading", { name: "Your Example Exchange API key" }).waitFor();
+  const inputs = d.locator("#credentials form input:not(#connection-label)");
+  for (let i = 0; i < (await inputs.count()); i++) await inputs.nth(i).fill(`synthetic-${i}`);
+  await d.screenshot({ path: join(OUT, "connect-credentials-1440.png"), fullPage: true });
+  await d.getByRole("button", { name: "Validate and connect" }).click();
+
+  await progress.locator("[aria-current=step]").getByText("Accounts").waitFor();
+  const ticked = () => d.locator("[role=checkbox][aria-checked=true]").count();
+  await d.getByRole("checkbox").first().waitFor();
+  expect((await ticked()) === 2, "every discovered account should start selected");
+  await d.getByRole("checkbox").first().click();
+  await d.getByText(/1 will be synced/).waitFor();
+  await d.screenshot({ path: join(OUT, "connect-accounts-1440.png"), fullPage: true });
+  await d.getByRole("button", { name: "Start the first sync" }).click();
+
+  await progress.locator("[aria-current=step]").getByText("Sync").waitFor();
+  await d.getByRole("link", { name: "Open this connection" }).waitFor();
+  await d.screenshot({ path: join(OUT, "connect-sync-1440.png"), fullPage: true });
+});
+
+await check("connect: no horizontal overflow at 390", async () => {
+  await open(m, "/accounts/connect?provider=example-exchange");
+  await m.getByRole("heading", { name: "What Example Exchange will share" }).waitFor();
+  const x = await overflow(m);
+  await m.screenshot({ path: join(OUT, "connect-provider-390.png"), fullPage: true });
+  expect(x <= 0, `overflows by ${x}px`);
+});
+
+await check("connection detail: summary, actions, accounts, rail (1440)", async () => {
+  await open(d, `/accounts/connections/${exchange.id}`);
+  await d.getByRole("heading", { level: 1, name: exchange.label }).waitFor();
+  await d.getByRole("button", { name: "Sync now" }).waitFor();
+  await d.getByRole("button", { name: "Check credentials" }).click();
+  await d
+    .getByText(/Nothing needs your attention|Your credentials work/)
+    .first()
+    .waitFor();
+  const rail = d.getByRole("complementary", { name: "Connection details" });
+  await rail.getByText("Last checked", { exact: false }).waitFor();
+  await rail.getByRole("link", { name: "Reconnect with a new key" }).waitFor();
+  await rail.getByRole("button", { name: "Disconnect" }).click();
+  await d.getByRole("alertdialog").waitFor();
+  await d.keyboard.press("Escape");
+  await d.getByRole("alertdialog").waitFor({ state: "detached" });
+  const accounts = await d
+    .locator("#connection-accounts")
+    .getByRole("button", { name: "Sync" })
+    .count();
+  expect(
+    accounts === exchange.accounts.length,
+    `expected ${exchange.accounts.length} accounts, got ${accounts}`,
+  );
+  await d.screenshot({ path: join(OUT, "connection-detail-1440.png"), fullPage: true });
+});
+
+await check("connection detail: connector connection with an error (390)", async () => {
+  await open(m, `/accounts/connections/${metatrader.id}`);
+  await m.getByRole("heading", { level: 1, name: metatrader.label }).waitFor();
+  await m.getByText(metatrader.lastError, { exact: false }).first().waitFor();
+  await m.getByRole("button", { name: "Pair a machine" }).waitFor();
+  const x = await overflow(m);
+  await m.screenshot({ path: join(OUT, "connection-detail-390.png"), fullPage: true });
+  expect(x <= 0, `overflows by ${x}px`);
+});
+
+await check("failed reads: provider list and connection detail say so, with a retry", async () => {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: "dark",
+  });
+  await context.addCookies(await desktop.context.cookies());
+  const page = await context.newPage();
+  await page.goto(`${APP}/dashboard`);
+  // Copy the session so the page is signed in, then fail every integrations call.
+  const storage = await d.evaluate(() => JSON.stringify(window.localStorage));
+  await page.evaluate((s) => {
+    for (const [k, v] of Object.entries(JSON.parse(s))) window.localStorage.setItem(k, v);
+  }, storage);
+  await mockIntegrations(page, { fail: true });
+
+  await open(page, "/accounts/connect");
+  await page
+    .getByRole("alert")
+    .getByText("Could not load the provider list")
+    .waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "Try again" }).waitFor();
+
+  await open(page, `/accounts/connections/${exchange.id}`);
+  await page
+    .getByRole("heading", { name: "Could not load this connection" })
+    .waitFor({ timeout: 15000 });
+  const missing = await page.getByText("That connection no longer exists").count();
+  expect(missing === 0, "a failed read was reported as a deleted connection");
+  await page.screenshot({ path: join(OUT, "connection-detail-failed-1440.png"), fullPage: true });
+  await context.close();
 });
 
 /* --------------------------------- summary --------------------------------- */

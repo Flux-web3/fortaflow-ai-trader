@@ -4,6 +4,7 @@
  * - Segmented is a radio group: one tab stop, arrow keys move and select, aria-checked
  *   carries the state.
  * - FormSection labels its region by its heading; Field ties the label to the control.
+ * - StepProgress marks the current step with aria-current and says each state in words.
  * - The import stepper and "still needed" list read the importer's own field lists.
  */
 import { describe, expect, test } from "bun:test";
@@ -17,7 +18,8 @@ import { mappingIsComplete, type ColumnMapping } from "../../src/lib/import/inde
 
 const { render, screen, fireEvent } = await withDom();
 const { Segmented } = await import("../../src/components/ui/segmented.tsx");
-const { FormSection, Field } = await import("../../src/components/ui/form-section.tsx");
+const { FormSection, Field, StepProgress } =
+  await import("../../src/components/ui/form-section.tsx");
 
 function Direction() {
   const [value, setValue] = useState<"long" | "short">("long");
@@ -121,5 +123,28 @@ describe("import progress", () => {
 
   test("size is never demanded: it is optional in the importer", () => {
     expect(missingImportFields({}).join(" ")).not.toContain("volume");
+  });
+});
+
+describe("StepProgress", () => {
+  test("names the list, marks the current step, and says each state in words", () => {
+    render(
+      <StepProgress
+        label="Connection progress"
+        steps={[
+          { id: "a", label: "Provider", status: "done" },
+          { id: "b", label: "Credentials", status: "current" },
+          { id: "c", label: "Accounts", status: "upcoming" },
+        ]}
+      />,
+    );
+    const list = screen.getByRole("list", { name: "Connection progress" });
+    const items = list.querySelectorAll("li");
+    expect(items.length).toBe(3);
+    expect(items[0]!.getAttribute("aria-current")).toBeNull();
+    expect(items[1]!.getAttribute("aria-current")).toBe("step");
+    expect(items[0]!.textContent).toContain("(done)");
+    expect(items[1]!.textContent).toContain("(current)");
+    expect(items[2]!.textContent).not.toContain("(");
   });
 });

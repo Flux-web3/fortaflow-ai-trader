@@ -4,14 +4,13 @@ import { useMemo, useRef, useState } from "react";
 import { CheckCircle2, CircleDashed, FileText, FileUp, Upload } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Callout, Frame, PageHeader, StatStrip } from "@/components/ui/report";
-import { Field, FormSection } from "@/components/ui/form-section";
+import { Field, FormSection, StepProgress } from "@/components/ui/form-section";
 import {
   importStepStatus,
   missingImportFields,
   type ImportStep,
 } from "@/components/journal/importProgress";
 import { count } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -663,45 +662,13 @@ const STEPS: { step: ImportStep; label: string }[] = [
 /** Where the trader is in the three steps. Text carries the state, not only the colour. */
 function ImportStepper({ state }: { state: { hasTable: boolean; mappingComplete: boolean } }) {
   return (
-    <ol aria-label="Import progress" className="grid grid-cols-3 gap-2">
-      {STEPS.map(({ step, label }, index) => {
-        const status = importStepStatus(step, state);
-        return (
-          <li
-            key={step}
-            aria-current={status === "current" ? "step" : undefined}
-            className="flex min-w-0 flex-col gap-2"
-          >
-            <span
-              className={cn(
-                "h-1 rounded-full",
-                status === "upcoming" ? "bg-surface-container-high" : "bg-primary",
-              )}
-              aria-hidden="true"
-            />
-            <span className="flex min-w-0 items-center gap-1.5">
-              {status === "done" ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-              ) : (
-                <span className="data-mono type-meta text-on-surface-variant" aria-hidden="true">
-                  {index + 1}
-                </span>
-              )}
-              <span
-                className={cn(
-                  "truncate type-meta",
-                  status === "upcoming" ? "text-on-surface-variant" : "font-medium text-on-surface",
-                )}
-              >
-                {label}
-              </span>
-              <span className="sr-only">
-                {status === "done" ? " (done)" : status === "current" ? " (current)" : ""}
-              </span>
-            </span>
-          </li>
-        );
-      })}
-    </ol>
+    <StepProgress
+      label="Import progress"
+      steps={STEPS.map(({ step, label }) => ({
+        id: String(step),
+        label,
+        status: importStepStatus(step, state),
+      }))}
+    />
   );
 }
