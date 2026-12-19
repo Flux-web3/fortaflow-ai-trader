@@ -1,3 +1,5 @@
+> **Historical implementation snapshot — not the current status report (last broadly refreshed: 26 August 2026).** This document contains useful implementation archaeology and product-owner decisions, but later source changes supersede several state claims below. In particular, the statements that no condition builder or price chart exists are stale: both have since been added to the repository. Do not use the old status matrix or checklist below as a current delivery verdict. For the reconciled source/environment/requirements assessment, see the [FortaFlow Full Repository & Product Documentation Reconciliation Audit — 18 November 2026](https://app.notion.com/p/41c1ae148ede81b9a138d0ada580449c) and its 19 November final-validation addendum. The current release remains not ready for public/commercial use; source presence is not acceptance evidence. Reviewed main baseline: `ce6fd36125d022d1e1c6ec2525bda1a80f0ac949`.
+
 # FortaFlow MVP — implementation map
 
 Written before implementing, as the master build prompt's §1 requires. Every claim
