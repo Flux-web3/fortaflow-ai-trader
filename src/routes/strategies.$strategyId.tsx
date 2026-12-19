@@ -31,7 +31,8 @@ import { ConditionBuilder } from "@/components/strategy/ConditionBuilder";
 import { StrategyActions } from "@/components/strategy/StrategyActions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { LineTabsList, LineTabsTrigger } from "@/components/ui/line-tabs";
 import { Progress } from "@/components/ui/progress";
 import { strategyService, backtestService, dnaService } from "@/lib/services";
 import { count, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
@@ -459,27 +460,21 @@ function StrategyDetail() {
         <Tabs defaultValue="logic">
           {/* Underlined tabs, the same treatment as a run's SubNav, so sibling views of
               one object look alike whether they are routes or in-page panels. */}
-          <div className="-mx-1 overflow-x-auto border-b border-outline-variant">
-            <TabsList className="h-auto min-w-max justify-start gap-1 rounded-none bg-transparent p-0 px-1">
-              {(
-                [
-                  ["logic", "Logic"],
-                  ["risk", "Risk"],
-                  ["dna", "Strategy DNA"],
-                  ["history", `Versions · ${strategy.versions.length}`],
-                  ["backtests", `Backtests${backtests ? ` · ${backtests.length}` : ""}`],
-                ] as const
-              ).map(([value, label]) => (
-                <TabsTrigger
-                  key={value}
-                  value={value}
-                  className="relative h-10 rounded-none bg-transparent px-3 font-normal text-on-surface-variant hover:text-on-surface data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-on-surface data-[state=active]:after:absolute data-[state=active]:after:inset-x-3 data-[state=active]:after:-bottom-px data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-primary"
-                >
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
+          <LineTabsList>
+            {(
+              [
+                ["logic", "Logic"],
+                ["risk", "Risk"],
+                ["dna", "Strategy DNA"],
+                ["history", `Versions · ${strategy.versions.length}`],
+                ["backtests", `Backtests${backtests ? ` · ${backtests.length}` : ""}`],
+              ] as const
+            ).map(([value, label]) => (
+              <LineTabsTrigger key={value} value={value}>
+                {label}
+              </LineTabsTrigger>
+            ))}
+          </LineTabsList>
 
           <TabsContent value="logic" className="mt-6">
             <div className="flex flex-col gap-4">

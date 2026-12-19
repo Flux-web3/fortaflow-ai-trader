@@ -358,7 +358,7 @@ export function AdherenceTrendChart({
 }) {
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+      <LineChart data={data} margin={{ top: 8, right: 24, left: 0, bottom: 0 }}>
         <CartesianGrid {...gridProps} />
         <XAxis
           dataKey="date"
@@ -381,8 +381,10 @@ export function AdherenceTrendChart({
           formatter={(value: number) => [`${value}%`, "Adherence"]}
           labelFormatter={(label: string) => shortDate(label)}
         />
+        {/* Straight segments: each point is one trade's score, and a smoothed curve
+            would draw dips below the lowest real score between two trades. */}
         <Line
-          type="monotone"
+          type="linear"
           dataKey="score"
           strokeWidth={2}
           stroke="var(--color-primary)"
