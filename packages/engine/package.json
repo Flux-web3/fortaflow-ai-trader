@@ -1,0 +1,30 @@
+{
+  "name": "@fortaflow/engine",
+  "version": "1.5.0",
+  "description": "FortaFlow's quant engine, strategy spec, plain-language strategy capture and live signal evaluation, shared with SPATIUM.",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/types/packages/engine/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/packages/engine/src/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "rm -rf dist && bun build src/index.ts --target node --format esm --external @noble/hashes --outfile dist/index.js && tsc -p tsconfig.json && node scripts/fix-dts-specifiers.mjs dist/types",
+    "pack:tgz": "bun run build && npm pack --pack-destination ../../.output/packages"
+  },
+  "dependencies": {
+    "@noble/hashes": "1.8.0"
+  }
+}

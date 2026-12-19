@@ -25,7 +25,7 @@ export function AppSidebar() {
       <Link
         to="/dashboard"
         aria-label="FortaFlow home"
-        className="mb-2 flex items-center justify-center gap-2.5 rounded-md px-3 py-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring lg:justify-start"
+        className="mb-2 flex items-center justify-center gap-2.5 rounded-md px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring lg:justify-start"
       >
         {/* The bare mark, not the gradient tile. At 32px in a nav rail a filled rounded
             square is the shape of an avatar or a button, so the tile would read as one —
@@ -35,8 +35,8 @@ export function AppSidebar() {
             `FortaFlowMark` here. The tile belongs on sign-in and sign-up, where the brand
             is the subject. This is still the logo; it is just the running-chrome cut of it. */}
         <FortaFlowMark className="h-8 w-8" label={null} />
-        {/* text-on-surface, never the brand violet: the mark is where the colour
-            lives, and tinting both makes them compete. */}
+        {/* text-on-surface, never brand blue: the mark is where the colour lives,
+            and tinting both makes them compete. */}
         <FortaFlowWordmark className="hidden truncate text-[17px] leading-none lg:block" />
       </Link>
 
@@ -67,11 +67,11 @@ export function AppSidebar() {
                       aria-label={label}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "relative flex items-center justify-center gap-2.5 rounded-md px-3 py-2 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring lg:justify-start",
+                        "relative flex items-center justify-center gap-2.5 rounded-md px-3 py-2 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring lg:justify-start",
                         active
                           ? /*
                              * Surface lift, weight, a 2px rule and aria-current —
-                             * four signals, none of them a purple label. The rule
+                             * four signals, none of them a tinted label. The rule
                              * is on the leading edge because this is a left-hand
                              * rail; the previous version drew it on the right, on
                              * the border the content area already owns.
@@ -80,7 +80,15 @@ export function AppSidebar() {
                           : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                       )}
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
+                      {/* The active icon takes the brand azure — a non-text graphic, so it
+                          carries the brand without tinting the label. */}
+                      <Icon
+                        aria-hidden
+                        className={cn(
+                          "h-4 w-4 shrink-0 transition-colors",
+                          active && "text-sidebar-primary",
+                        )}
+                      />
                       <span className="hidden truncate lg:block">{label}</span>
                     </Link>
 
@@ -93,7 +101,7 @@ export function AppSidebar() {
                         aria-label={compareNav.label}
                         aria-current={isActive(compareNav.to) ? "page" : undefined}
                         className={cn(
-                          "flex items-center justify-center gap-2.5 rounded-md px-3 py-1.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sidebar-ring lg:justify-start lg:pl-9",
+                          "flex items-center justify-center gap-2.5 rounded-md px-3 py-1.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring lg:justify-start lg:pl-9",
                           isActive(compareNav.to)
                             ? "font-semibold text-sidebar-accent-foreground"
                             : "text-on-surface-variant hover:text-sidebar-accent-foreground",

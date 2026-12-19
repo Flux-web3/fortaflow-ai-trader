@@ -1,6 +1,7 @@
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 
-import { useTheme, type ThemeChoice } from "@/lib/theme/ThemeProvider";
+import { useTheme } from "@/lib/theme/context";
+import type { ThemeChoice } from "@/lib/theme/ThemeProvider";
 import { cn } from "@/lib/utils";
 
 const CHOICES: { value: ThemeChoice; label: string; icon: typeof Sun }[] = [
@@ -38,7 +39,7 @@ export function ThemeToggleButton({ className }: { className?: string }) {
       title={`Switch to ${next} theme`}
       className={cn(
         "shrink-0 rounded-md text-on-surface-variant transition-colors hover:text-on-surface",
-        "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         "disabled:pointer-events-none disabled:opacity-50",
         className,
       )}
@@ -73,14 +74,14 @@ export function ThemeChoiceChips() {
             onClick={() => setChoice(value)}
             className={cn(
               "flex items-center justify-between gap-2 rounded-lg border px-4 py-3 text-sm transition-colors",
-              "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+              "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               // These chips live inside a Panel on Settings, so the base surface is
               // one rung above it (0.195 -> 0.235). Unconditional, so the active
               // branch overrides it rather than deleting it.
               "bg-surface-container-high text-on-surface",
               active
                 ? // Selection is the ramp, the weight and the brand border — never a
-                  // purple label. bg-primary/10 over the old true-black canvas composited
+                  // tinted label. bg-primary/10 over the old true-black canvas composited
                   // to almost nothing anyway, so the chip that was chosen looked the
                   // same as the two that weren't. container-highest rather than
                   // surface-raised because raised is the same 0.235 as container-high

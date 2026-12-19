@@ -1,10 +1,19 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Network, Sparkles, TriangleAlert } from "lucide-react";
+import { Network, PlayCircle } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
-import { MetricCard, profitFactorTone, StatRow } from "@/components/ui/metric-card";
-import type { MetricTone } from "@/components/ui/metric-card";
+import { profitFactorTone } from "@/components/ui/metric-tone";
+import {
+  Callout,
+  EmptyState,
+  FactList,
+  Frame,
+  MetaItem,
+  PageHeader,
+  ReportSection,
+  StatStrip,
+  type StatTone,
+} from "@/components/ui/report";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -62,7 +71,7 @@ const perTradeR = (value: number) => rMultiple(value, { digits: 2 });
 const hourLabel = (label: string) => `${label.padStart(2, "0")}:00`;
 
 /**
- * `toneFor` for `MetricCard`, whose `tone` is an enum rather than a class name.
+ * `toneFor` for `StatStrip`, whose `tone` is an enum (`StatTone`) rather than a class name.
  *
  * Same three-way branch as `toneFor`: strictly positive, strictly negative, and flat falls
  * through to neutral. The `>= 0` this replaces painted a flat 0.00R green — an expectancy of
@@ -70,7 +79,7 @@ const hourLabel = (label: string) => `${label.padStart(2, "0")}:00`;
  * is the KPI-tile twin of the bug already fixed in `numericCell` below; the tiles had kept
  * the old comparison.
  */
-const metricTone = (value: number): MetricTone =>
+const metricTone = (value: number): StatTone =>
   value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
 
 /* Profit-factor tone lives in `components/ui/metric-card` beside MetricTone, because
@@ -87,13 +96,46 @@ const metricTone = (value: number): MetricTone =>
  * force a leading sign, so the colour is never doing the work on its own (WCAG 1.4.1).
  */
 const numericCell = (value: number) =>
-  cn("data-mono type-value tabular-nums whitespace-nowrap px-5 py-3 text-right", toneFor(value));
+  cn("data-mono type-value tabular-nums whitespace-nowrap px-4 py-3 text-right", toneFor(value));
 
 function Th({ label, align }: { label: string; align?: string }) {
   return (
-    <th className={cn("label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant", align)}>
+    <th
+      scope="col"
+      className={cn(
+        "label-caps whitespace-nowrap px-4 py-2 font-normal text-on-surface-variant",
+        align,
+      )}
+    >
       {label}
     </th>
+  );
+}
+
+/**
+ * A diverging bar for one bucket's net R, scaled to the largest bucket in the same table.
+ *
+ * It repeats the number beside it rather than adding one: the point is to make the shape
+ * of the distribution (one session carrying everything, or an even spread) visible at a
+ * glance. Gains grow right of the centre line and losses left, so the sign is carried by
+ * position as well as colour.
+ */
+function NetRBar({ value, max }: { value: number; max: number }) {
+  const width = max > 0 ? Math.min(50, (Math.abs(value) / max) * 50) : 0;
+  return (
+    <div
+      aria-hidden
+      className="relative h-2 w-full min-w-24 rounded-full bg-surface-container-high"
+    >
+      <span className="absolute inset-y-[-3px] left-1/2 w-px bg-outline-variant" />
+      <span
+        className={cn(
+          "absolute inset-y-0 rounded-full",
+          value >= 0 ? "left-1/2 bg-success/80" : "right-1/2 bg-destructive/80",
+        )}
+        style={{ width: `${width}%` }}
+      />
+    </div>
   );
 }
 
@@ -122,23 +164,25 @@ function StrategyDNAPage() {
   if (!data) {
     return (
       <AppShell title="Strategy DNA">
-        <Panel className="py-16 text-center">
-          <h2 className="type-section-title text-on-surface">Nothing to profile yet</h2>
-          <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-            A DNA profile is measured from a strategy's own backtested trades. This one has no
-            completed run with trades in it — or no longer exists.
-          </p>
-          <div className="mt-6 flex flex-wrap justify-center gap-2">
-            <Button asChild>
-              <Link to="/backtests/new" search={{ strategyId }}>
-                Run a backtest
-              </Link>
-            </Button>
-            <Button asChild variant="outline">
-              <Link to="/strategies">Back to library</Link>
-            </Button>
-          </div>
-        </Panel>
+        <EmptyState
+          icon={<Network className="h-5 w-5" aria-hidden />}
+          title="Nothing to profile yet"
+          action={
+            <>
+              <Button asChild>
+                <Link to="/backtests/new" search={{ strategyId }}>
+                  Run a backtest
+                </Link>
+              </Button>
+              <Button asChild variant="outline">
+                <Link to="/strategies">Back to library</Link>
+              </Button>
+            </>
+          }
+        >
+          A DNA profile is measured from a strategy's own backtested trades. This one has no
+          completed run with trades in it — or no longer exists.
+        </EmptyState>
       </AppShell>
     );
   }
@@ -180,284 +224,289 @@ function StrategyDNAPage() {
     ...(seasonal ? [{ label: "Best month", value: timing.bestMonth }] : []),
   ];
 
+  const sessionMax = Math.max(0, ...timing.sessions.map((r) => Math.abs(r.netR)));
+  const regimeMax = Math.max(0, ...data.market.map((r) => Math.abs(r.netR)));
+
   return (
     <AppShell title="Strategy DNA">
-      <div className="flex flex-col gap-6">
-        <Link
-          to="/strategies/$strategyId"
-          params={{ strategyId }}
-          className="inline-flex items-center gap-2 type-value text-on-surface-variant hover:text-on-surface"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to strategy
-        </Link>
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{
+            to: "/strategies/$strategyId",
+            params: { strategyId },
+            label: "Back to strategy",
+          }}
+          eyebrow={
+            <>
+              <Network className="h-3.5 w-3.5" aria-hidden /> Strategy DNA
+            </>
+          }
+          title={data.strategyName}
+          meta={
+            <>
+              <MetaItem mono>{sampleNote}</MetaItem>
+              <MetaItem>Measured from this strategy&rsquo;s own backtested trades</MetaItem>
+            </>
+          }
+          actions={
+            <Button asChild size="sm" variant="outline">
+              <Link to="/backtests/new" search={{ strategyId }}>
+                <PlayCircle className="h-4 w-4" /> Add a run
+              </Link>
+            </Button>
+          }
+        />
 
-        <Panel>
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4">
-            <div className="min-w-0">
-              <h2 className="truncate type-page-title text-on-surface">{data.strategyName}</h2>
-              <p className="data-mono mt-1 type-meta text-on-surface-variant">{sampleNote}</p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <Network className="h-4 w-4 text-on-surface-variant" />
-              <span className="label-caps text-on-surface-variant">DNA profile</span>
-            </div>
-          </div>
-        </Panel>
-
-        {/* avgR is deliberately absent: the engine sets it to the same value as expectancy, so
-            showing both would invent a distinction that does not exist in the data. */}
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricCard label="Trades" value={count(perf.trades)} />
-          <MetricCard label="Win rate" value={percent(perf.winRate)} />
-          <MetricCard
-            label="Expectancy"
-            value={perTradeR(perf.expectancy)}
-            tone={metricTone(perf.expectancy)}
-            hint="per trade"
+        <div className="flex flex-col gap-4">
+          {/* avgR is deliberately absent: the engine sets it to the same value as expectancy,
+              so showing both would invent a distinction that does not exist in the data. */}
+          <StatStrip
+            items={[
+              {
+                label: "Trades",
+                value: count(perf.trades),
+                tone: thinSample ? "warning" : "neutral",
+                hint: thinSample ? "small sample" : "pooled",
+              },
+              { label: "Win rate", value: percent(perf.winRate) },
+              {
+                label: "Expectancy",
+                value: perTradeR(perf.expectancy),
+                tone: metricTone(perf.expectancy),
+                hint: "per trade",
+              },
+              {
+                label: "Profit factor",
+                value: ratio(perf.profitFactor),
+                // MetricTone has no "accent" use here; the three-way read maps straight across.
+                tone: profitFactorTone(perf.profitFactor).tone as StatTone,
+                hint: profitFactorTone(perf.profitFactor).hint,
+              },
+            ]}
           />
-          <MetricCard
-            label="Profit factor"
-            value={ratio(perf.profitFactor)}
-            {...profitFactorTone(perf.profitFactor)}
-          />
-        </div>
 
-        {/*
-          Placed after the tiles and before the breakdowns, because it qualifies both and a
-          caution below the thing it qualifies is read too late. The icon is decorative; the
-          sentence is the signal, so nothing here depends on seeing the amber (WCAG 1.4.1).
-        */}
-        {thinSample ? (
-          <div className="flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-            <p className="type-value text-on-surface-variant">
-              <span className="font-semibold text-on-surface">
-                {count(perf.trades)} {perf.trades === 1 ? "trade" : "trades"} is too small a sample
-                to read a profile from.
-              </span>{" "}
+          {/*
+            Placed after the figures and before the breakdowns, because it qualifies both
+            and a caution below the thing it qualifies is read too late.
+          */}
+          {thinSample ? (
+            <Callout
+              tone="warning"
+              title={`${count(perf.trades)} ${perf.trades === 1 ? "trade" : "trades"} is too small a sample to read a profile from.`}
+            >
               Every breakdown below splits those {count(perf.trades)} results by session, hour,
               weekday and regime, so the best and worst buckets may hold one or two trades each —
               the ranking is then mostly noise. Around {MEANINGFUL_SAMPLE} trades is where these
               splits begin to describe the strategy rather than the sample.
-            </p>
-          </div>
-        ) : null}
+            </Callout>
+          ) : null}
 
-        {/* Panel merges className with twMerge, so the old `bg-primary/5` deleted
-            bg-surface-container and left a 5% violet wash where the panel body should be.
-            The surface step is the emphasis now — one rung up the ramp separates this
-            summary from its plain siblings in both schemes, without an outline that would
-            glow on a flat page. */}
-        <Panel className="bg-surface-container-high">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 shrink-0 text-on-surface-variant" />
-            {/*
-              Not "AI read". buildDNAProfile assembles this from the best session,
-              hour, day, month and regime in this strategy's own backtested trades —
-              every clause is a value from a chart on this page.
-            */}
-            <span className="label-caps text-on-surface-variant">What the sample shows</span>
-          </div>
-          <p className="mt-3 max-w-4xl type-value text-on-surface-variant">{data.narrative}</p>
-        </Panel>
+          {/*
+            Not "AI read". buildDNAProfile assembles this from the best session, hour, day,
+            month and regime in this strategy's own backtested trades — every clause is a
+            value from a chart on this page.
+          */}
+          <figure className="border-l-2 border-primary pl-4">
+            <figcaption className="label-caps text-primary">What the sample shows</figcaption>
+            <p className="mt-2 max-w-4xl type-value text-on-surface">{data.narrative}</p>
+          </figure>
+        </div>
 
-        <Panel>
-          <PanelHeader
-            title="Where the edge lives"
-            subtitle="The single strongest slice of each timing dimension"
-          />
-          <div className="grid grid-cols-2 gap-x-6 gap-y-5 pt-5 xl:grid-cols-4">
-            {bestOf.map((s) => (
-              <div key={s.label}>
-                <span className="label-caps text-on-surface-variant">{s.label}</span>
-                <p className="data-mono mt-1.5 type-value text-on-surface">{s.value}</p>
+        <ReportSection
+          id="edge"
+          title="Where the edge lives"
+          description="The single strongest slice of each timing dimension."
+        >
+          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-outline-variant bg-outline-variant xl:grid-cols-4">
+            {bestOf.map((b) => (
+              <div key={b.label} className="bg-surface-container-lowest px-4 py-3.5">
+                <dt className="label-caps text-on-surface-variant">{b.label}</dt>
+                <dd className="data-mono mt-1.5 type-section-title text-on-surface">{b.value}</dd>
               </div>
             ))}
-          </div>
-        </Panel>
+          </dl>
+        </ReportSection>
 
-        <Panel padded={false}>
-          <div className="p-5">
-            <PanelHeader
-              title="Session breakdown"
-              subtitle="Ranked by net R contributed to the pooled sample"
-            />
+        <ReportSection
+          id="timing"
+          title="Timing"
+          description="Net R contributed by each session, hour, weekday and month of the pooled sample."
+        >
+          <div className="flex flex-col gap-6">
+            <Frame title="Sessions" meta="Ranked by net R" bodyClassName="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[600px] text-left">
+                  <thead className="border-b border-outline-variant bg-surface-container-low">
+                    <tr>
+                      <Th label="Session" />
+                      <Th label="Trades" align="text-right" />
+                      <Th label="Win rate" align="text-right" />
+                      <Th label="Contribution" align="w-[34%]" />
+                      <Th label="Net R" align="text-right" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline-variant/70">
+                    {timing.sessions.map((row) => (
+                      <tr key={row.session}>
+                        <td className="px-4 py-3 type-value text-on-surface">{row.session}</td>
+                        <td className="data-mono type-value tabular-nums px-4 py-3 text-right text-on-surface-variant">
+                          {row.trades}
+                        </td>
+                        <td className="data-mono type-value tabular-nums px-4 py-3 text-right text-on-surface-variant">
+                          {percent(row.winRate)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <NetRBar value={row.netR} max={sessionMax} />
+                        </td>
+                        <td className={numericCell(row.netR)}>{rMultiple(row.netR)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Frame>
+
+            <div className="grid gap-6 xl:grid-cols-2">
+              <Frame title="By hour of day" meta={`Net R per UTC hour · ${hours.length} hours`}>
+                <NetRBarChart data={hours} formatLabel={hourLabel} />
+              </Frame>
+              <Frame title="By weekday" meta="Net R, Monday first">
+                <NetRBarChart data={days} />
+              </Frame>
+            </div>
+
+            <Frame
+              title="By month"
+              meta={
+                seasonal
+                  ? "Net R per calendar month of the sample"
+                  : "Not enough of a sample to read seasonality"
+              }
+            >
+              {seasonal ? (
+                <NetRBarChart data={months} />
+              ) : (
+                <p className="type-value text-on-surface-variant">
+                  Every trade in this sample falls in {months[0]?.label ?? "a single month"}, so
+                  there is no month-to-month comparison to make. Backtest a longer period to get a
+                  seasonal read.
+                </p>
+              )}
+            </Frame>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[520px] text-left">
-              <thead className="bg-surface-container-low">
-                <tr className="border-y border-outline-variant">
-                  <Th label="Session" />
-                  <Th label="Trades" align="text-right" />
-                  <Th label="Win rate" align="text-right" />
-                  <Th label="Net R" align="text-right" />
-                </tr>
-              </thead>
-              <tbody>
-                {timing.sessions.map((row) => (
-                  <tr key={row.session} className="border-b border-outline-variant last:border-0">
-                    <td className="px-5 py-3 type-value text-on-surface">{row.session}</td>
-                    <td className="data-mono type-value tabular-nums px-5 py-3 text-right text-on-surface-variant">
-                      {row.trades}
-                    </td>
-                    <td className="data-mono type-value tabular-nums px-5 py-3 text-right text-on-surface-variant">
-                      {percent(row.winRate)}
-                    </td>
-                    <td className={numericCell(row.netR)}>{rMultiple(row.netR)}</td>
+        </ReportSection>
+
+        <ReportSection
+          id="regime"
+          title="Range regime"
+          description="Trades split into thirds by how far price actually moved, best first."
+        >
+          <Frame bodyClassName="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[700px] text-left">
+                <thead className="border-b border-outline-variant bg-surface-container-low">
+                  <tr>
+                    <Th label="Regime" />
+                    <Th label="Trades" align="text-right" />
+                    <Th label="Win rate" align="text-right" />
+                    <Th label="Contribution" align="w-[28%]" />
+                    <Th label="Net R" align="text-right" />
+                    <Th label="Expectancy" align="text-right" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-
-        <div className="grid gap-6 xl:grid-cols-2">
-          <Panel>
-            <PanelHeader
-              title="By hour of day"
-              subtitle={`Net R per UTC hour · ${hours.length} hours represented`}
-            />
-            <div className="pt-4">
-              <NetRBarChart data={hours} formatLabel={hourLabel} />
+                </thead>
+                <tbody className="divide-y divide-outline-variant/70">
+                  {data.market.map((row) => (
+                    <tr key={row.regime}>
+                      <td className="px-4 py-3 type-value text-on-surface">{row.regime}</td>
+                      <td className="data-mono type-value tabular-nums px-4 py-3 text-right text-on-surface-variant">
+                        {row.trades}
+                      </td>
+                      <td className="data-mono type-value tabular-nums px-4 py-3 text-right text-on-surface-variant">
+                        {percent(row.winRate)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <NetRBar value={row.netR} max={regimeMax} />
+                      </td>
+                      <td className={numericCell(row.netR)}>{rMultiple(row.netR)}</td>
+                      <td className={numericCell(row.expectancy)}>{perTradeR(row.expectancy)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </Panel>
+          </Frame>
+        </ReportSection>
 
-          <Panel>
-            <PanelHeader title="By weekday" subtitle="Net R per weekday, Monday first" />
-            <div className="pt-4">
-              <NetRBarChart data={days} />
-            </div>
-          </Panel>
-        </div>
-
-        <Panel>
-          <PanelHeader
-            title="By month"
-            subtitle={
-              seasonal
-                ? "Net R per calendar month of the sample"
-                : "Not enough of a sample to read seasonality"
-            }
-          />
-          <div className="pt-4">
-            {seasonal ? (
-              <NetRBarChart data={months} />
-            ) : (
-              <p className="type-value text-on-surface-variant">
-                Every trade in this sample falls in {months[0]?.label ?? "a single month"}, so there
-                is no month-to-month comparison to make. Backtest a longer period to get a seasonal
-                read.
-              </p>
-            )}
-          </div>
-        </Panel>
-
-        <Panel padded={false}>
-          <div className="p-5">
-            <PanelHeader
-              title="Range regime"
-              subtitle="Trades split into thirds by how far price actually moved, best first"
-            />
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] text-left">
-              <thead className="bg-surface-container-low">
-                <tr className="border-y border-outline-variant">
-                  <Th label="Regime" />
-                  <Th label="Trades" align="text-right" />
-                  <Th label="Win rate" align="text-right" />
-                  <Th label="Net R" align="text-right" />
-                  <Th label="Expectancy" align="text-right" />
-                </tr>
-              </thead>
-              <tbody>
-                {data.market.map((row) => (
-                  <tr key={row.regime} className="border-b border-outline-variant last:border-0">
-                    <td className="px-5 py-3 type-value text-on-surface">{row.regime}</td>
-                    <td className="data-mono type-value tabular-nums px-5 py-3 text-right text-on-surface-variant">
-                      {row.trades}
-                    </td>
-                    <td className="data-mono type-value tabular-nums px-5 py-3 text-right text-on-surface-variant">
-                      {percent(row.winRate)}
-                    </td>
-                    <td className={numericCell(row.netR)}>{rMultiple(row.netR)}</td>
-                    <td className={numericCell(row.expectancy)}>{perTradeR(row.expectancy)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-
-        <div className="grid gap-6 xl:grid-cols-2">
-          <Panel>
-            <PanelHeader title="Risk signature" subtitle="Depth and shape of the worst stretch" />
-            <div className="divide-y divide-outline-variant pt-2">
-              <StatRow
-                label="Max drawdown (R · pooled)"
-                value={rMultiple(risk.maxDrawdownR)}
-                tone="negative"
+        <ReportSection
+          id="risk"
+          title="Risk and execution"
+          description="How deep the worst stretch went, and what imperfect fills cost the edge."
+        >
+          <div className="grid items-start gap-6 xl:grid-cols-2">
+            <Frame title="Risk signature" bodyClassName="px-4 py-1">
+              <FactList
+                className="[&>div:last-child]:border-b-0"
+                facts={[
+                  {
+                    label: "Max drawdown (R · pooled)",
+                    value: rMultiple(risk.maxDrawdownR),
+                    tone: "negative",
+                  },
+                  {
+                    label: "Max drawdown (% · first run)",
+                    value: percent(risk.maxDrawdownPct),
+                    tone: "negative",
+                  },
+                  {
+                    label: "Longest losing streak",
+                    value: `${risk.longestLosingStreak} trades`,
+                  },
+                  { label: "Trades to recover a trough", value: risk.recoveryTrades },
+                  { label: "Average loss", value: perTradeR(risk.avgLossR), tone: "negative" },
+                ]}
               />
-              <StatRow
-                label="Max drawdown (% · first run)"
-                value={percent(risk.maxDrawdownPct)}
-                tone="negative"
-              />
-              <StatRow label="Longest losing streak" value={`${risk.longestLosingStreak} trades`} />
-              <StatRow label="Trades to recover a trough" value={risk.recoveryTrades} />
-              <StatRow label="Average loss" value={perTradeR(risk.avgLossR)} tone="negative" />
-            </div>
-          </Panel>
+            </Frame>
 
-          <Panel>
-            <PanelHeader
-              title="Execution sensitivity"
-              subtitle="What imperfect fills cost this edge"
-            />
-            <ul className="flex flex-col gap-3 pt-5">
-              {data.execution.map((row) => (
-                <li
-                  key={row.label}
-                  /*
-                    Surface step plus border, not a /5 tint on nothing. Three tinted rows
-                    were indistinguishable from each other on the old canvas, so every row
-                    read as the "low" row. The StatusPill on the right states the
-                    sensitivity in words, so the border reinforces rather than carries it.
-                  */
-                  className={cn(
-                    "rounded-lg border bg-surface-container-high p-4",
-                    row.sensitivity === "high"
-                      ? "border-destructive"
-                      : row.sensitivity === "medium"
-                        ? "border-warning"
-                        : "border-outline-variant",
-                  )}
-                >
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
-                    <span className="min-w-0 truncate type-value text-on-surface">{row.label}</span>
-                    <StatusPill {...sensitivityPill[row.sensitivity]} dot={false} />
-                  </div>
-                  <p className="data-mono mt-2 type-meta text-on-surface-variant">
-                    {perTradeR(row.expectancy)} per trade ·{" "}
-                    <span className={toneFor(row.deltaPct)}>
-                      {percent(row.deltaPct, { sign: true })}
-                    </span>{" "}
-                    vs baseline
-                  </p>
-                </li>
-              ))}
-            </ul>
-          </Panel>
-        </div>
+            <Frame title="Execution sensitivity" meta="vs the baseline run" bodyClassName="p-0">
+              {/* The pill states the sensitivity in words, so the leading rule reinforces
+                  rather than carries it. */}
+              <ul className="flex flex-col divide-y divide-outline-variant/70">
+                {data.execution.map((row) => (
+                  <li
+                    key={row.label}
+                    className={cn(
+                      "relative py-3 pl-5 pr-4 before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-r",
+                      row.sensitivity === "high"
+                        ? "before:bg-destructive"
+                        : row.sensitivity === "medium"
+                          ? "before:bg-warning"
+                          : "before:bg-outline-variant",
+                    )}
+                  >
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                      <span className="min-w-0 type-value text-on-surface">{row.label}</span>
+                      <StatusPill {...sensitivityPill[row.sensitivity]} dot={false} />
+                    </div>
+                    <p className="data-mono mt-1 type-meta text-on-surface-variant">
+                      {perTradeR(row.expectancy)} per trade ·{" "}
+                      <span className={toneFor(row.deltaPct)}>
+                        {percent(row.deltaPct, { sign: true })}
+                      </span>{" "}
+                      vs baseline
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </Frame>
+          </div>
+        </ReportSection>
 
-        <div className="rounded-lg border border-outline-variant bg-surface-container-low p-4">
-          <p className="type-meta text-on-surface-variant">
-            <span className="label-caps mr-2 text-on-surface-variant">Disclaimer</span>
-            Derived from historical simulation only. Range regimes are this sample's own trades
-            sorted by realised entry-to-exit distance and cut into thirds — not observed volatility
-            data such as ATR. Past performance does not guarantee future results.
-          </p>
-        </div>
+        <p className="border-t border-outline-variant pt-4 type-meta text-on-surface-variant">
+          <span className="label-caps mr-2">Disclaimer</span>
+          Derived from historical simulation only. Range regimes are this sample&rsquo;s own trades
+          sorted by realised entry-to-exit distance and cut into thirds — not observed volatility
+          data such as ATR. Past performance does not guarantee future results.
+        </p>
       </div>
     </AppShell>
   );

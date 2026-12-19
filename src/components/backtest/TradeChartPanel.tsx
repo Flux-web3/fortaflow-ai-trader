@@ -27,7 +27,7 @@ import { CandlestickChart, RotateCcw, X } from "lucide-react";
 
 import { TradeChart } from "@/components/backtest/TradeChart";
 import { Button } from "@/components/ui/button";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Frame } from "@/components/ui/report";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   candlesToSeries,
@@ -108,16 +108,17 @@ export function TradeChartPanel({
     : `${instrument} · ${timeframe} · entries and exits from this run`;
 
   return (
-    <Panel>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4">
-        <PanelHeader title="Price and trades" subtitle={subtitle} />
-        {selectedTrade ? (
-          <Button size="sm" variant="outline" onClick={onClearSelection}>
+    <Frame
+      title="Price and trades"
+      meta={subtitle}
+      action={
+        selectedTrade ? (
+          <Button size="sm" variant="ghost" onClick={onClearSelection}>
             <X className="h-4 w-4" /> Clear trade
           </Button>
-        ) : null}
-      </div>
-
+        ) : null
+      }
+    >
       <div className="pt-4">
         {isLoading ? (
           <div role="status" aria-live="polite">
@@ -200,6 +201,6 @@ export function TradeChartPanel({
           Pick a row in the trade log to draw that trade&rsquo;s entry, stop and target.
         </p>
       ) : null}
-    </Panel>
+    </Frame>
   );
 }

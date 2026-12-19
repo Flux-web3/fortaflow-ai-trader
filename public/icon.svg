@@ -1,34 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FortaFlow">
   <title>FortaFlow</title>
   <!--
-    The app-icon treatment: brand-gradient tile, mark knocked out in white. This is
-    the file the favicon <link> points at, and it is deliberately not logo.svg (the
-    bare mark) — at 16px the bare mark loses its bolt entirely and its transparent
-    negative space takes the colour of the browser's tab strip, so on a dark strip it
-    reads as a wedge with a bite out of it. A filled tile keeps a constant field at
-    any size and on any chrome. Both are approved treatments on the brand board.
-
-    Unlike the bare mark, this gradient runs the full declared range #5B008F ->
-    #E400FF, because a full-bleed rectangle actually reaches both corners of its own
-    bounding box. The mark's own artwork only ever reaches about #CD00ED, since its
-    geometry stops short of the bottom-right corner — same ramp, less of it.
-
-    Geometry mirrors src/components/brand/FortaFlowLogo.tsx exactly, including the
-    optical offset. Keep the two in step.
+    The app-icon treatment, FortaFlow Blue edition: a Deep Ledger (#0E2F86) to Ledger
+    Blue (#2A6CF0) tile with the mark knocked out in white. This is the file the favicon
+    <link> points at — a filled tile keeps a constant field at 16px and on any browser
+    chrome, where the bare mark's negative space would take the tab strip's colour.
+    The PNG icons, apple-touch-icon, favicon.ico and og-image.png are rendered from this
+    geometry by scripts/brand/render-assets.mjs. Keep in step with FortaFlowLogo.tsx.
   -->
   <defs>
     <linearGradient id="ff-tile" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">
-      <stop offset="0" stop-color="#5B008F"/>
-      <stop offset="1" stop-color="#E400FF"/>
+      <stop offset="0" stop-color="#0E2F86"/>
+      <stop offset="1" stop-color="#2A6CF0"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="114.5" fill="url(#ff-tile)"/>
-  <!--
-    Centred on the mark's ink centroid rather than its bounding box, but only a third
-    of the way there. The ink sits heavily in the top-left wedge with a long thin tail
-    to the bottom tip, so its centroid is 18% off the bbox centre; correcting fully
-    crowds the bottom-right corner, and correcting not at all leaves it visibly empty.
-  -->
+  <!-- Optically centred: a third of the way from the bbox centre toward the ink centroid. -->
   <g transform="translate(115.9 115.3) scale(0.6387)" fill="#FFFFFF">
     <path d="M55 0L494 3L496 14L472 18C364.2 38 260.5 74.5 183 163C110.1 245.3 86 347.9 73 455L52 503L1 59C2.3 29.7 25.5 2.9 55 0Z"/>
     <path d="M496 14L315 287L293 193L203 391L185 299L64 500L52 503L73 455L193 259L209 343L298 148L321 251L474 19Z"/>

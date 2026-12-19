@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Plus, RefreshCw } from "lucide-react";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Callout, ReportSection } from "@/components/ui/report";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConnectionCard } from "@/components/integrations/ConnectionCard";
@@ -26,60 +26,63 @@ export function IntegrationsSection() {
   const items = connections.data ?? [];
 
   return (
-    <Panel>
-      <PanelHeader
-        title="Exchanges and brokers"
-        subtitle="Read-only connections. FortaFlow reads your history and balances, and never trades."
-        action={
-          <Button size="sm" asChild>
-            <Link to="/accounts/connect">
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              Connect
-            </Link>
-          </Button>
-        }
-      />
-
-      <div className="mt-4">
-        {connections.isLoading ? (
-          <div className="grid gap-3 lg:grid-cols-2">
-            <Skeleton className="h-[118px] rounded-lg" />
-            <Skeleton className="h-[118px] rounded-lg" />
-          </div>
-        ) : connections.isError ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-[13px] text-on-surface-variant">
-              {connections.error instanceof Error
-                ? connections.error.message
-                : "Could not load your connections."}
-            </p>
+    <ReportSection
+      id="exchanges-brokers"
+      title="Exchanges and brokers"
+      description="Connected with a read-only API key or sign-in. Fills, orders, positions and balances arrive on their own."
+      action={
+        <Button size="sm" variant="outline" asChild>
+          <Link to="/accounts/connect">
+            <Plus className="h-3.5 w-3.5" />
+            Connect
+          </Link>
+        </Button>
+      }
+    >
+      {connections.isLoading ? (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Skeleton className="h-[118px] rounded-lg" />
+          <Skeleton className="h-[118px] rounded-lg" />
+        </div>
+      ) : connections.isError ? (
+        <Callout
+          tone="danger"
+          role="alert"
+          title="Could not load your connections"
+          action={
             <Button size="sm" variant="outline" onClick={() => void connections.refetch()}>
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              <RefreshCw className="h-3.5 w-3.5" />
               Try again
             </Button>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-outline-variant p-5 text-center">
-            <p className="text-[13px] text-on-surface">No exchange or broker connected yet.</p>
-            <p className="mx-auto mt-1 max-w-md text-[12px] leading-relaxed text-on-surface-variant">
-              Connect one with a read-only API key and FortaFlow pulls your fills, orders, positions
-              and balances in automatically. It shows you exactly what it will read before you
-              create the key.
-            </p>
-            <Button size="sm" className="mt-3" asChild>
-              <Link to="/accounts/connect">Connect an account</Link>
-            </Button>
-          </div>
-        ) : (
-          <ul className="grid gap-3 lg:grid-cols-2">
-            {items.map((connection) => (
-              <li key={connection.id}>
-                <ConnectionCard connection={connection} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </Panel>
+          }
+        >
+          {connections.error instanceof Error
+            ? connections.error.message
+            : "Nothing has changed with them — only this page failed to read them."}
+        </Callout>
+      ) : items.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-outline-variant px-6 py-10 text-center">
+          <h3 className="type-value font-medium text-on-surface">
+            No exchange or broker connected yet
+          </h3>
+          <p className="mx-auto mt-1.5 max-w-md text-balance type-meta text-on-surface-variant">
+            Connect one with a read-only API key and FortaFlow pulls your fills, orders, positions
+            and balances in automatically. It shows you exactly what it will read before you create
+            the key.
+          </p>
+          <Button size="sm" className="mt-4" asChild>
+            <Link to="/accounts/connect">Connect an account</Link>
+          </Button>
+        </div>
+      ) : (
+        <ul className="grid gap-4 lg:grid-cols-2">
+          {items.map((connection) => (
+            <li key={connection.id} className="min-w-0">
+              <ConnectionCard connection={connection} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </ReportSection>
   );
 }

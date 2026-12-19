@@ -43,14 +43,26 @@ function useActiveSection(): string | null {
       setActive(current);
     };
 
-    // A thin band at the reading line. Every target crossing it fires the callback,
-    // which is the only moment the answer can change.
-    const observer = new IntersectionObserver(recompute, {
-      rootMargin: `-${READING_LINE}px 0px -${READING_LINE}px 0px`,
-    });
-    targets.forEach((target) => observer.observe(target));
+    // A passive, frame-throttled scroll listener rather than an IntersectionObserver
+    // band: a jump (Home key, a restored position, an anchor far up the page) can cross
+    // several boundaries between two observer callbacks and leave a stale section lit.
+    // Reading one rect per section once per frame is cheap and always right.
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        recompute();
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
     recompute(); // deep links and restored scroll positions start mid-page
-    return () => observer.disconnect();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, []);
 
   return active;
@@ -87,7 +99,7 @@ export function LandingNav() {
     // fixed reference frame — and on a near-black canvas the blur buys no depth, only
     // a compositing layer that has to repaint on every scroll frame. The 1px bottom
     // border is what separates the bar from the page.
-    <header className="sticky top-0 z-50 border-b border-outline-variant bg-background">
+    <header className="sticky top-0 z-50 border-b border-outline-variant bg-background/80 backdrop-blur-md supports-[not(backdrop-filter:blur(0))]:bg-background">
       {/* The gutter sits on this wrapper, OUTSIDE the `max-w-6xl` measure, which is how
           `Section` and `Footer` do it. Having it inside the measure — as this did — inset the
           bar's contents a further 32px, so the logo and the Get Started button were the only
@@ -103,9 +115,9 @@ export function LandingNav() {
           <Link
             to="/"
             aria-label="FortaFlow home"
-            className="shrink-0 rounded-sm focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+            className="shrink-0 rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
-            <FortaFlowLockup markClassName="h-8 w-8" wordmarkClassName="text-xl" />
+            <FortaFlowLockup markClassName="h-7 w-7" wordmarkClassName="text-lg" />
           </Link>
 
           <nav aria-label="Page sections" className="hidden lg:flex lg:items-center">
@@ -115,7 +127,7 @@ export function LandingNav() {
                 to={section.id}
                 current={active === section.id}
                 className={cn(
-                  "relative px-3 py-2 text-sm",
+                  "relative px-3 py-2 text-sm transition-colors",
                   active === section.id
                     ? "text-on-surface after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-primary"
                     : "text-on-surface-variant hover:text-on-surface",
@@ -129,7 +141,7 @@ export function LandingNav() {
           <div className="flex shrink-0 items-center gap-2">
             {user ? (
               <Button asChild size="sm">
-                <Link to="/dashboard">Go to Dashboard</Link>
+                <Link to="/dashboard">Open dashboard</Link>
               </Button>
             ) : (
               <>
@@ -139,7 +151,7 @@ export function LandingNav() {
                   <Link to="/login">Log in</Link>
                 </Button>
                 <Button asChild size="sm">
-                  <Link to="/signup">Get Started</Link>
+                  <Link to="/signup">Create account</Link>
                 </Button>
               </>
             )}
@@ -150,7 +162,7 @@ export function LandingNav() {
               aria-label={open ? "Close menu" : "Open menu"}
               aria-expanded={open}
               aria-controls="landing-nav-menu"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:hidden"
             >
               {open ? (
                 <X className="h-5 w-5" aria-hidden />
@@ -193,7 +205,7 @@ export function LandingNav() {
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 pb-4">
             {user ? (
               <Button asChild onClick={close}>
-                <Link to="/dashboard">Go to Dashboard</Link>
+                <Link to="/dashboard">Open dashboard</Link>
               </Button>
             ) : (
               <>
@@ -201,7 +213,7 @@ export function LandingNav() {
                   <Link to="/login">Log in</Link>
                 </Button>
                 <Button asChild onClick={close}>
-                  <Link to="/signup">Get Started</Link>
+                  <Link to="/signup">Create account</Link>
                 </Button>
               </>
             )}

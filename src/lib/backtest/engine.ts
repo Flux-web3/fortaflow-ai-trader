@@ -319,9 +319,32 @@ export function declaredDirection(strategy: StrategyRules): 1 | -1 | null {
   return null;
 }
 
-interface EntryGroup {
+export interface EntryGroup {
   conditions: CompiledCondition[];
   dir: 1 | -1;
+}
+
+/**
+ * The direction each OR-group of entry rules trades: the strategy's declared direction
+ * when it has one, else the group's own bias, else long (and the caller says so). Shared
+ * with the live signal evaluator so a backtest and an alert can never disagree.
+ */
+export function resolveEntryGroups(
+  strategy: StrategyRules,
+  compiledGroups: CompiledCondition[][],
+): { declared: 1 | -1 | null; groups: EntryGroup[] } {
+  const declared: 1 | -1 | null = strategy.workflow
+    ? strategy.workflow.setup.direction === "long"
+      ? 1
+      : -1
+    : declaredDirection(strategy);
+  const groups: EntryGroup[] = compiledGroups.map((conditions) => {
+    if (declared) return { conditions, dir: declared };
+    const bias = inferDirection(conditions);
+    if (bias !== 0) return { conditions, dir: bias };
+    return { conditions, dir: 1 };
+  });
+  return { declared, groups };
 }
 
 interface Position {
@@ -517,17 +540,7 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
     );
   }
 
-  const declared: 1 | -1 | null = strategy.workflow
-    ? strategy.workflow.setup.direction === "long"
-      ? 1
-      : -1
-    : declaredDirection(strategy);
-  const groups: EntryGroup[] = entryRules.groups.map((conditions) => {
-    if (declared) return { conditions, dir: declared };
-    const bias = inferDirection(conditions);
-    if (bias !== 0) return { conditions, dir: bias };
-    return { conditions, dir: 1 };
-  });
+  const { declared, groups } = resolveEntryGroups(strategy, entryRules.groups);
 
   if (workflow && strategy.entryConditions.length) {
     notes.push(
@@ -1070,7 +1083,7 @@ export function runBacktest(input: BacktestRunInput): BacktestRunResult {
  * Higher-timeframe contexts for every timeframe a condition names, aggregated from the
  * execution bars on the market's calendar. Pure and deterministic.
  */
-function buildContexts(
+export function buildContexts(
   candles: Candle[],
   strategy: StrategyRules,
   pipSize: number,

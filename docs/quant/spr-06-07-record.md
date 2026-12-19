@@ -36,20 +36,23 @@
 4. **Server bars are not retained.** No retention or redistribution right is established. The fingerprint detects provider revisions, and the UI never presents a re-fetch as the evaluated input.
 5. **Stress requires exact reproduction.** If the bars or the baseline do not reproduce, the scenarios are unavailable rather than computed against something else.
 
-## Verification — evidence ledger (reconciled 27 Nov 2026)
+## Verification — evidence ledger (reconciled 30 Nov 2026)
 
 Each row names exactly where the evidence comes from. Local results and CI results are not mixed.
 
 ### CI (GitHub Actions; counts copied from the job logs)
 
-| Head              | Run         | Result     | Notes                                                                                |
-| ----------------- | ----------- | ---------- | ------------------------------------------------------------------------------------ |
-| a8046f8           | 45879922715 | **failed** | WebKit stored-run check 4/7. This exposed the sign-in double-navigation bug (below). |
-| 2a15369           | 45881500810 | green      | First green head after the fix.                                                      |
-| 8cc289e           | 45882579490 | green      | Docs-only head. Unit tests: 2,368 pass, 22 skip, 0 fail (2,390 tests in 111 files).  |
-| 8450a66 (current) | 45992003121 | green      | Merge of PR #30's 86c1a91; the tree is identical to 8cc289e. Same counts as 8cc289e. |
+| Head     | Run         | Result     | Notes                                                                                                                                                |
+| -------- | ----------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a8046f8  | 45879922715 | **failed** | WebKit stored-run check 4/7. This exposed the sign-in double-navigation bug (below).                                                                 |
+| 2a15369  | 45881500810 | green      | First green head after the fix.                                                                                                                      |
+| 8cc289e  | 45882579490 | green      | Docs-only head. Unit tests: 2,368 pass, 22 skip, 0 fail (2,390 tests in 111 files).                                                                  |
+| 8450a66  | 45992003121 | green      | PR #30 code integrated into this branch's history; PR #30 itself remains open/Draft/unmerged.                                                        |
+| 44baddd  | 45993733215 | green      | Last completed green documentation-only checkpoint; same code/test results.                                                                          |
+| ceef3138 | 46419160522 | not green  | Unit, type, edge and build steps passed; quality gate failed on Prettier in four Markdown files. Local-Supabase job was still running at last check. |
+| bf7d044  | 46418143831 | cancelled  | Documentation-only head; run cancelled after supersession by a newer docs-only commit.                                                               |
 
-The two green heads with a stored count, 8cc289e and 8450a66, show the same per-check results:
+The green code heads 8cc289e and 8450a66 plus the last completed green documentation-only checkpoint 44baddd show the same per-check results. The subsequent docs-only head ceef3138 was tested in run 46419160522: the unit/type/edge/build steps passed, but the quality gate failed because Prettier found formatting differences in `instrument-contracts.md`, `proposed-notion-updates.md`, `spr-06-07-record.md` and `traceability-matrix.md`. The local-Supabase job was still running at the last check. Do not infer a green result for ceef3138. This note is a dated checkpoint; use the live PR #31 page for any later head/run status:
 
 | Check                                 | Result                                                                           |
 | ------------------------------------- | -------------------------------------------------------------------------------- |
@@ -109,11 +112,11 @@ On the first head (a8046f8), WebKit's stored-run check failed 4/7: a second navi
 
 `leaveOnce()` (`src/lib/auth/authRedirect.ts`, unit-tested) makes every exit from the sign-in screen once-only.
 
-**Carried to PR #30** as 86c1a91, a new commit with identical file contents; no history was rewritten. CI on 86c1a91 (run 45991982048) is green: unit 2,253 pass and 22 skip, Auth/RLS 20/20, parity 4/4, Chromium research workspace 32/32, strategy builder 13/13, Firefox/WebKit smoke 12/12, mocked 19/19. PR #30 was then merged into this branch (8450a66). That merge changes no files, so the fix is neither duplicated nor reverted.
+**Present on PR #30** at head 86c1a911335f61d71e13920606260a0c1823f6f9, and inherited by PR #31. CI on #30 (run 45991982048) passed: unit 2,253 pass / 22 skip, Auth/RLS 20/20, research workspace 34/34, Strategy Builder 13/13, Firefox/WebKit smoke 12/12, rollback parity 4/4 and mocked regression 19/19. The #30 code head was integrated into the #31 branch's commit history at 8450a66; this does **not** mean the GitHub PR #30 was merged. PR #30 remains open/Draft/unmerged. `leaveOnce()` is already present on its current branch; no port remains outstanding.
 
 ## Limitations
 
-- **Contract specifications are conventions and published venue filters.** They were not reconciled against a live broker or exchange calculator. Metals, indices, equities, perpetuals and MAVI instruments are not in the registry.
+- **FFB-009 registry boundary.** The IR-1 allow-list delivered here contains 12 FX pairs plus BTCUSDT and ETHUSDT spot. It does not add metals, indices, equities or perpetuals to that generic backtest registry, and its conventions were not reconciled against a live broker or exchange calculator. This is a boundary of FFB-009/SPR-06/07 only, not a product-scope exclusion: approved MAVI MVP still requires EURUSD, XAUUSD and XAGUSD, with gold and silver mandatory first-release instruments. MAVI has a separate source-aware instrument/typed-measure contract under FFB-105 onward.
 - **Swap and funding are not modelled.** Personal runs have no cost inputs yet.
 - **Server runs keep no evaluated bars.** Their reproducibility depends on the provider; a mismatch is detected and disclosed.
 - **No local market-data function.** The chart's "identical" and "changed" states, the server stress suite on real data and the live service path are unit-tested only. In the browser, only the unavailable paths were exercised.

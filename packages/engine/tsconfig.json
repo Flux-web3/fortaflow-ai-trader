@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["src/index.ts"],
+  "compilerOptions": {
+    "types": [],
+    "lib": ["ES2022", "DOM"],
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "allowImportingTsExtensions": true,
+    "rootDir": "../..",
+    "outDir": "dist/types"
+  }
+}

@@ -108,6 +108,9 @@ const steps: readonly StepConfig[] = [
 const CONNECT_STEP = steps.length;
 const TOTAL_STEPS = steps.length + 1;
 
+/** Short names for the side stepper, in step order (the connect step last). */
+const STEP_NAMES = ["Markets", "Trading style", "Default risk", "Connect an account"] as const;
+
 function Onboarding() {
   const { completeOnboarding } = useAuth();
   const navigate = useNavigate();
@@ -319,212 +322,287 @@ function Onboarding() {
       };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-6">
-      <div className="w-full max-w-lg">
-        {/* This route builds its own page instead of rendering inside AppShell, so it was
-            the one screen between sign-in and the dashboard with no brand on it — the user
-            signs up under the tile and then, mid-signup, appears to be somewhere else.
-            Tile rather than the bare mark, and at the sign-in page's own badge size,
-            because this is still a page where the product is introducing itself; the bare
-            mark starts at the dashboard, which is where the chrome takes over. */}
-        <FortaFlowLockup
-          className="mb-8"
-          badge
-          markClassName="h-11 w-11"
-          wordmarkClassName="text-xl"
-        />
-
-        <div className="mb-8 flex gap-2">
-          {Array.from({ length: TOTAL_STEPS }, (_, i) => (
-            <span
-              key={i}
-              className={cn(
-                "h-1 flex-1 rounded-full",
-                i <= stepIndex ? "bg-primary" : "bg-surface-container-high",
-              )}
-            />
-          ))}
-        </div>
-
-        <p className="label-caps text-on-surface-variant">
-          Step {stepIndex + 1} of {TOTAL_STEPS}
-        </p>
-        <h1 className="mt-2 font-display text-3xl font-bold text-on-surface">{heading.title}</h1>
-        <p className="mt-2 text-sm text-on-surface-variant">{heading.subtitle}</p>
-
-        {step ? (
-          <div className="mt-8 grid grid-cols-2 gap-3">
-            {step.options.map((option) => {
-              const active = chosen.includes(option);
+    <div className="grid min-h-screen bg-background lg:grid-cols-[380px_minmax(0,1fr)]">
+      {/*
+        The side rail shows the whole route at once — four short steps, where you are, and
+        what is already answered — so the wizard never feels open-ended. Below `lg` it
+        collapses to the brand and a progress bar above the question; the steps are the
+        same, only the overview is folded away.
+      */}
+      <aside className="hidden flex-col justify-between border-r border-outline-variant bg-surface-container-lowest p-10 lg:flex">
+        <div>
+          <FortaFlowLockup badge markClassName="h-10 w-10" wordmarkClassName="text-xl" />
+          <p className="mt-10 label-caps text-on-surface-variant">Set up your workspace</p>
+          <ol className="mt-5 flex flex-col">
+            {STEP_NAMES.map((name, i) => {
+              const done = i < stepIndex;
+              const current = i === stepIndex;
               return (
-                <button
-                  key={option}
-                  type="button"
-                  onClick={() => toggle(option)}
-                  aria-pressed={active}
-                  className={cn(
-                    "flex items-center justify-between gap-2 rounded-lg border px-4 py-3 text-sm transition-colors",
-                    /* Same selection pattern as the compare and Monte Carlo toggles: a raised
+                <li
+                  key={name}
+                  aria-current={current ? "step" : undefined}
+                  className="relative flex gap-4 pb-7 last:pb-0 before:absolute before:left-[13px] before:top-8 before:bottom-1 before:w-px before:bg-outline-variant last:before:hidden"
+                >
+                  <span
+                    className={cn(
+                      "relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[12px] font-semibold",
+                      done
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : current
+                          ? "border-primary text-primary"
+                          : "border-outline-variant text-on-surface-variant",
+                    )}
+                  >
+                    {done ? <Check className="h-3.5 w-3.5" aria-hidden /> : i + 1}
+                  </span>
+                  <div className="min-w-0 pt-0.5">
+                    <p
+                      className={cn(
+                        "type-value",
+                        current ? "font-semibold text-on-surface" : "text-on-surface-variant",
+                      )}
+                    >
+                      {name}
+                    </p>
+                    <p className="type-meta text-on-surface-variant">
+                      {done
+                        ? "Done"
+                        : current
+                          ? "In progress"
+                          : i === CONNECT_STEP
+                            ? "Optional"
+                            : "Next"}
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+        <p className="type-meta text-on-surface-variant">
+          These answers set your analytics defaults and the risk your backtests and journal size
+          positions with. Connecting an account is optional.
+        </p>
+      </aside>
+
+      <main className="flex items-center justify-center p-6 sm:p-10">
+        <div className="w-full max-w-xl">
+          {/* This route builds its own page instead of rendering inside AppShell, so the brand
+            is drawn here; on wide screens the side rail carries it instead. */}
+          <FortaFlowLockup
+            className="mb-8 lg:hidden"
+            badge
+            markClassName="h-11 w-11"
+            wordmarkClassName="text-xl"
+          />
+
+          <div className="mb-8 flex gap-2 lg:hidden" aria-hidden>
+            {Array.from({ length: TOTAL_STEPS }, (_, i) => (
+              <span
+                key={i}
+                className={cn(
+                  "h-1 flex-1 rounded-full",
+                  i <= stepIndex ? "bg-primary" : "bg-surface-container-high",
+                )}
+              />
+            ))}
+          </div>
+
+          <p className="label-caps text-primary">
+            Step {stepIndex + 1} of {TOTAL_STEPS}
+          </p>
+          <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-on-surface">
+            {heading.title}
+          </h1>
+          <p className="mt-2 type-value text-on-surface-variant">{heading.subtitle}</p>
+
+          {step ? (
+            <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {step.options.map((option) => {
+                const active = chosen.includes(option);
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => toggle(option)}
+                    aria-pressed={active}
+                    className={cn(
+                      "flex min-h-12 items-center justify-between gap-2 rounded-lg border px-4 py-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      /* Same selection pattern as the compare and Monte Carlo toggles: a raised
                        surface, heavier weight and the solid primary border. `bg-primary/10`
                        inverted the signal here — it replaced the surface rather than tinting
                        it, so the chosen option composited to roughly the canvas (0.13) while
                        every option left alone kept bg-surface-container at 0.195. The picked
                        answer was the darkest tile in the grid. The tick already names it. */
-                    active
-                      ? "border-primary bg-surface-raised font-semibold text-on-surface"
-                      : "border-outline-variant bg-surface-container text-on-surface hover:border-outline",
-                  )}
-                >
-                  <span className="truncate">{option}</span>
-                  {active ? <Check className="h-4 w-4 shrink-0" /> : null}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <ConnectStep
-            providers={providers.data}
-            loading={providers.isLoading}
-            error={providers.error}
-            selectedId={connectProviderId}
-            onSelect={(id) => setConnectProviderId(id)}
-          />
-        )}
+                      active
+                        ? "border-primary bg-surface-raised font-semibold text-on-surface"
+                        : "border-outline-variant bg-surface-container-lowest text-on-surface hover:border-outline",
+                    )}
+                  >
+                    <span className="truncate">{option}</span>
+                    {/* A checkbox or radio mark in both states, so the tile reads as
+                      selectable before it is selected; the shape follows the step. */}
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "flex h-4 w-4 shrink-0 items-center justify-center border",
+                        step.multi ? "rounded-[4px]" : "rounded-full",
+                        active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-outline bg-transparent",
+                      )}
+                    >
+                      {active ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <ConnectStep
+              providers={providers.data}
+              loading={providers.isLoading}
+              error={providers.error}
+              selectedId={connectProviderId}
+              onSelect={(id) => setConnectProviderId(id)}
+            />
+          )}
 
-        {step?.key === "markets" && otherActive ? (
-          /* This route paints straight onto bg-background (0.13 dark, 0.945 light), so the
+          {step?.key === "markets" && otherActive ? (
+            /* This route paints straight onto bg-background (0.13 dark, 0.945 light), so the
              follow-up panel needs a surface of its own rather than a violet wash. It gets
              bg-surface-container — the same rung as the option tiles it belongs to, one below
              the raised tile that revealed it — and a solid primary border for the link back to
              that choice. The old bg-primary/5 spent the accent budget on a step nobody could
              see; the brief asks for the accent to be deliberate, not applied to every panel. */
-          <div className="mt-4 rounded-lg border border-primary bg-surface-container p-4">
-            <Label htmlFor="other-markets">Which other markets?</Label>
-            <p className="mt-1 text-[12px] text-on-surface-variant">
-              One per line — press Enter or type a comma to add each.
-            </p>
-            <div className="mt-3 flex gap-2">
-              <Input
-                id="other-markets"
-                value={marketDraft}
-                onChange={(e) => setMarketDraft(e.target.value)}
-                onKeyDown={onMarketKeyDown}
-                placeholder="Bonds, Energies, Options…"
-                autoComplete="off"
-                className="h-10"
-              />
+            <div className="mt-4 rounded-lg border border-primary bg-surface-container p-4">
+              <Label htmlFor="other-markets">Which other markets?</Label>
+              <p className="mt-1 text-[12px] text-on-surface-variant">
+                One per line — press Enter or type a comma to add each.
+              </p>
+              <div className="mt-3 flex gap-2">
+                <Input
+                  id="other-markets"
+                  value={marketDraft}
+                  onChange={(e) => setMarketDraft(e.target.value)}
+                  onKeyDown={onMarketKeyDown}
+                  placeholder="Bonds, Energies, Options…"
+                  autoComplete="off"
+                  className="h-10"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-10 w-10 shrink-0"
+                  onClick={() => addMarket(marketDraft)}
+                  disabled={!marketDraft.trim()}
+                  aria-label="Add market"
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
+              {customMarkets.length ? (
+                <ul className="mt-3 flex flex-wrap gap-2">
+                  {customMarkets.map((market) => (
+                    <li key={market}>
+                      <button
+                        type="button"
+                        onClick={() => setCustomMarkets((prev) => prev.filter((m) => m !== market))}
+                        className="flex items-center gap-1.5 rounded-full border border-outline-variant bg-surface-container px-3 py-1 text-[12px] text-on-surface transition-colors hover:border-destructive/50 hover:text-destructive"
+                      >
+                        <span className="max-w-40 truncate">{market}</span>
+                        <X className="h-3 w-3 shrink-0" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
+          {step?.key === "risk" && otherActive ? (
+            /* Matches the "other markets" panel above — solid primary border over a real
+             surface rung, no bg-primary/5. */
+            <div className="mt-4 rounded-lg border border-primary bg-surface-container p-4">
+              <Label htmlFor="other-risk">Your risk per trade</Label>
+              <div className="mt-3 flex items-center gap-2">
+                <Input
+                  id="other-risk"
+                  type="number"
+                  inputMode="decimal"
+                  min="0.01"
+                  max="100"
+                  step="0.01"
+                  value={customRisk}
+                  onChange={(e) => setCustomRisk(e.target.value)}
+                  placeholder="0.75"
+                  className="h-10 max-w-32"
+                />
+                <span className="data-mono text-sm text-on-surface-variant">% of account</span>
+              </div>
+              {customRisk && !customRiskValid ? (
+                <p className="mt-2 text-[12px] text-destructive">
+                  Enter a percentage above 0 and no higher than 100.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {saveFailure ? (
+            <div
+              role="alert"
+              data-testid="onboarding-save-failure"
+              className="mt-8 rounded-lg border border-destructive/40 bg-surface-container-low p-4"
+            >
+              <p className="flex items-start gap-2 text-[13.5px] text-on-surface">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
+                <span>
+                  <strong>Setup is not finished.</strong> {saveFailure.message}
+                </span>
+              </p>
+              <p className="mt-2 text-[12.5px] text-on-surface-variant">
+                Your answers are still here. Nothing was marked complete.
+              </p>
               <Button
-                type="button"
+                className="mt-3"
+                size="sm"
                 variant="outline"
-                size="icon"
-                className="h-10 w-10 shrink-0"
-                onClick={() => addMarket(marketDraft)}
-                disabled={!marketDraft.trim()}
-                aria-label="Add market"
+                disabled={saving}
+                onClick={() => void (saveFailure.ending === "skip" ? skipConnect() : next())}
               >
-                <Plus className="h-4 w-4" />
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                Try again
               </Button>
             </div>
-            {customMarkets.length ? (
-              <ul className="mt-3 flex flex-wrap gap-2">
-                {customMarkets.map((market) => (
-                  <li key={market}>
-                    <button
-                      type="button"
-                      onClick={() => setCustomMarkets((prev) => prev.filter((m) => m !== market))}
-                      className="flex items-center gap-1.5 rounded-full border border-outline-variant bg-surface-container px-3 py-1 text-[12px] text-on-surface transition-colors hover:border-destructive/50 hover:text-destructive"
-                    >
-                      <span className="max-w-40 truncate">{market}</span>
-                      <X className="h-3 w-3 shrink-0" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
+          ) : null}
 
-        {step?.key === "risk" && otherActive ? (
-          /* Matches the "other markets" panel above — solid primary border over a real
-             surface rung, no bg-primary/5. */
-          <div className="mt-4 rounded-lg border border-primary bg-surface-container p-4">
-            <Label htmlFor="other-risk">Your risk per trade</Label>
-            <div className="mt-3 flex items-center gap-2">
-              <Input
-                id="other-risk"
-                type="number"
-                inputMode="decimal"
-                min="0.01"
-                max="100"
-                step="0.01"
-                value={customRisk}
-                onChange={(e) => setCustomRisk(e.target.value)}
-                placeholder="0.75"
-                className="h-10 max-w-32"
-              />
-              <span className="data-mono text-sm text-on-surface-variant">% of account</span>
-            </div>
-            {customRisk && !customRiskValid ? (
-              <p className="mt-2 text-[12px] text-destructive">
-                Enter a percentage above 0 and no higher than 100.
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-
-        {saveFailure ? (
-          <div
-            role="alert"
-            data-testid="onboarding-save-failure"
-            className="mt-8 rounded-lg border border-destructive/40 bg-surface-container-low p-4"
-          >
-            <p className="flex items-start gap-2 text-[13.5px] text-on-surface">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
-              <span>
-                <strong>Setup is not finished.</strong> {saveFailure.message}
-              </span>
-            </p>
-            <p className="mt-2 text-[12.5px] text-on-surface-variant">
-              Your answers are still here. Nothing was marked complete.
-            </p>
+          <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-outline-variant pt-6">
             <Button
-              className="mt-3"
-              size="sm"
-              variant="outline"
-              disabled={saving}
-              onClick={() => void (saveFailure.ending === "skip" ? skipConnect() : next())}
+              variant="ghost"
+              onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
+              disabled={stepIndex === 0 || saving}
             >
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-              Try again
+              Back
             </Button>
-          </div>
-        ) : null}
-
-        <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
-          <Button
-            variant="ghost"
-            onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
-            disabled={stepIndex === 0 || saving}
-          >
-            Back
-          </Button>
-          <div className="flex items-center gap-2">
-            {/* Sits next to the primary rather than under it. FortaFlow is a research,
+            <div className="flex items-center gap-2">
+              {/* Sits next to the primary rather than under it. FortaFlow is a research,
                 backtesting and journalling tool first, so a trader with no live account —
                 or none they want to attach on day one — is a normal user and not a
                 blocked one. Hiding this behind a link they have to hunt for would make
                 the connection feel mandatory when it is not. */}
-            {onConnectStep ? (
-              <Button variant="outline" onClick={skipConnect} disabled={saving}>
-                Skip for now
+              {onConnectStep ? (
+                <Button variant="outline" onClick={skipConnect} disabled={saving}>
+                  Skip for now
+                </Button>
+              ) : null}
+              <Button onClick={next} disabled={!canAdvance || saving}>
+                {saving ? "Setting up…" : onConnectStep ? "Connect account" : "Continue"}
               </Button>
-            ) : null}
-            <Button onClick={next} disabled={!canAdvance || saving}>
-              {saving ? "Setting up…" : onConnectStep ? "Connect account" : "Continue"}
-            </Button>
+            </div>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
@@ -556,7 +634,7 @@ function ConnectStep({
           straight onto the page — the page's canvas is pure black in dark mode and a
           /5 wash over it is invisible. */}
       <div className="flex items-start gap-2.5 rounded-lg border border-outline-variant bg-surface-container-high p-4">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" />
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
         <div>
           <p className="text-[13px] font-semibold text-on-surface">
             Read-only, and only the accounts you choose

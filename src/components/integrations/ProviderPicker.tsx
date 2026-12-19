@@ -70,7 +70,7 @@ function ProviderOption({
       onClick={() => onSelect(provider)}
       className={cn(
         "w-full rounded-lg border p-3.5 text-left transition-colors",
-        "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         // Base surface outside the ternary, one rung above the enclosing Panel, so an
         // option reads as an object on the panel rather than a flat region of it.
         "bg-surface-container-high",
@@ -87,7 +87,7 @@ function ProviderOption({
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           {/* A venue-kind glyph, not a brand mark, so it brightens on select rather than
-              turning purple. */}
+              turning brand blue. */}
           <Icon
             className={cn(
               "h-4 w-4 shrink-0",

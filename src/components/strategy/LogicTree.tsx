@@ -5,7 +5,7 @@ import type { StrategyCondition } from "@/lib/types";
 /**
  * The joiner chip. Hue sits on the border and the surface step, never on the word.
  *
- * A purple label reads as a link, and it was carrying nothing here anyway — the word
+ * A brand-tinted label reads as a link, and it was carrying nothing here anyway — the word
  * "WHEN" is already the entire signal that a rule group starts. What the colour is for
  * is marking the two places the shape of the logic changes: where the group opens, and
  * where its meaning branches.

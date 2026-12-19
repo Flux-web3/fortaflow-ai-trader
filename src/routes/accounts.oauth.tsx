@@ -133,7 +133,7 @@ function OauthCallback() {
       ) : (
         <div className="flex flex-col items-center gap-5" role="status" aria-live="polite">
           {/* Grey, not purple. The spinner is a decorative glyph, not the brand mark
-              above it, and purple is fills, strokes and artwork only. */}
+              above it, and brand colour is accents, strokes and artwork only. */}
           <Loader2 className="h-6 w-6 animate-spin text-on-surface-variant" aria-hidden />
           <p className="type-value text-on-surface-variant">Finishing the connection…</p>
         </div>

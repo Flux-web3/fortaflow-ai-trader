@@ -60,7 +60,7 @@ export function AccountPicker({
             type="button"
             disabled={disabled}
             onClick={() => onSelectAll(!allSelected)}
-            className="-mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 type-meta font-medium text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
+            className="-mr-2 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 type-meta font-medium text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
           >
             {allSelected ? "Clear all" : "Select all"}
           </button>
@@ -103,7 +103,7 @@ function AccountOption({
       onClick={() => onToggle(account.id)}
       className={cn(
         "flex min-h-11 w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors",
-        "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         // The base surface is unconditional and one rung above the enclosing Panel, so the
         // checked branch can only override it, never delete it via twMerge.
         "bg-surface-container-high",

@@ -1,12 +1,13 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft, Check, ListChecks, Scissors, TriangleAlert } from "lucide-react";
+import { Check, ListChecks, Scissors } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Callout, PageHeader } from "@/components/ui/report";
+import { Field, FormSection } from "@/components/ui/form-section";
+import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
@@ -98,141 +99,161 @@ function NewAlert() {
 
   return (
     <AppShell title="New Alert">
-      <div className="flex flex-col gap-6">
-        <Link
-          to="/alerts"
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to alerts
-        </Link>
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{ to: "/alerts", label: "Back to alerts" }}
+          eyebrow="Alerts"
+          title="Write an alert"
+          meta="Describe the setup in your own words; it is split into conditions you can check one by one."
+        />
 
-        <div className="grid gap-6 xl:grid-cols-2">
-          <Panel>
-            <PanelHeader title="Alert setup" />
-            <div className="grid gap-5 pt-5 md:grid-cols-2">
-              <div className="flex flex-col gap-2 md:col-span-2">
-                <Label htmlFor="alert-name">Alert name</Label>
-                <Input
-                  id="alert-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="London sweep watch"
-                />
+        <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="flex min-w-0 flex-col gap-8">
+            <FormSection
+              id="market"
+              step={1}
+              title="Market"
+              description="Where and on which chart the setup forms."
+            >
+              <div className="grid gap-5 md:grid-cols-2">
+                <Field
+                  label="Alert name"
+                  htmlFor="alert-name"
+                  className="md:col-span-2"
+                  hint={
+                    name ? undefined : "Left blank, it is named after the instrument and timeframe."
+                  }
+                >
+                  <Input
+                    id="alert-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="London sweep watch"
+                  />
+                </Field>
+                <Field label="Instrument" htmlFor="alert-instrument">
+                  <Select value={instrument} onValueChange={setInstrument}>
+                    <SelectTrigger id="alert-instrument">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {instruments.map((i) => (
+                        <SelectItem key={i} value={i}>
+                          {i}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Link to strategy" htmlFor="alert-strategy" hint="Optional.">
+                  <Select value={strategyId} onValueChange={setStrategyId}>
+                    <SelectTrigger id="alert-strategy">
+                      <SelectValue placeholder="No strategy" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(strategies ?? []).map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Timeframe" labelId="alert-timeframe-label" className="md:col-span-2">
+                  <Segmented
+                    labelledBy="alert-timeframe-label"
+                    value={timeframe}
+                    onChange={setTimeframe}
+                    options={timeframes.map((t) => ({
+                      value: t,
+                      label: <span className="data-mono">{t}</span>,
+                    }))}
+                  />
+                </Field>
               </div>
-              <div className="flex flex-col gap-2">
-                <Label>Instrument</Label>
-                <Select value={instrument} onValueChange={setInstrument}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {instruments.map((i) => (
-                      <SelectItem key={i} value={i}>
-                        {i}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label>Timeframe</Label>
-                <Select value={timeframe} onValueChange={(v) => setTimeframe(v as Timeframe)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {timeframes.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {t}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-2 md:col-span-2">
-                <Label>Link to strategy (optional)</Label>
-                <Select value={strategyId} onValueChange={setStrategyId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="No strategy" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(strategies ?? []).map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-2 md:col-span-2">
-                <Label htmlFor="alert-text">Describe the conditions</Label>
-                <Textarea
-                  id="alert-text"
-                  rows={5}
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  placeholder="Price sweeps the Asia session low and RSI is above 40 and the London session is open"
-                  className="resize-none"
-                />
-              </div>
-            </div>
-            <Button onClick={extract} variant="outline" className="mt-5 w-full">
-              <Scissors className="h-4 w-4" /> Split into conditions
-            </Button>
-          </Panel>
+            </FormSection>
 
-          <Panel>
-            {/* Was "Tracked conditions — Each one is monitored independently". Nothing
-                tracks or monitors them: `extract` is a text split, not a parser, and no
-                evaluator reads the saved rows. The subtitle now states the mechanism,
-                which also explains why re-wording the description is the way to change
-                the list — there is no per-condition editor and nothing to interpret. */}
-            <PanelHeader
-              title="Your conditions"
-              subtitle="Split on “and”, commas, semicolons and full stops"
-            />
-            {conditions.length ? (
-              <div className="flex flex-col gap-3 pt-5">
-                <ul className="flex flex-col gap-2">
-                  {conditions.map((condition, index) => (
-                    <li
-                      key={condition}
-                      className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg border border-outline-variant bg-surface-container-low px-4 py-3"
-                    >
-                      <span className="data-mono shrink-0 text-[11px] text-primary">
-                        {index === 0 ? "IF" : "AND"}
-                      </span>
-                      <span className="min-w-0 text-[13px] text-on-surface">{condition}</span>
-                    </li>
-                  ))}
-                </ul>
-                {/* Before the button, not after it: the claim this corrects is the one the
-                    trader acts on, and a notice they read on the next screen has already
-                    cost them the decision it was meant to inform. */}
-                <div className="mt-2 flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
-                  <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                  <p className="type-value text-on-surface-variant">
-                    <span className="font-semibold text-on-surface">
-                      Saving this will not start a monitor.
-                    </span>{" "}
+            <FormSection
+              id="setup"
+              step={2}
+              title="Describe the setup"
+              description="Split on “and”, commas, semicolons and full stops, in the order you write it."
+            >
+              <div className="flex flex-col gap-4">
+                <Field label="Conditions, in your words" htmlFor="alert-text">
+                  <Textarea
+                    id="alert-text"
+                    rows={6}
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    placeholder="Price sweeps the Asia session low and RSI is above 40 and the London session is open"
+                    className="resize-y"
+                  />
+                </Field>
+                <div className="flex justify-end">
+                  <Button onClick={extract} variant="outline" className="w-full sm:w-auto">
+                    <Scissors className="h-4 w-4" />{" "}
+                    {conditions.length ? "Split again" : "Split into conditions"}
+                  </Button>
+                </div>
+              </div>
+            </FormSection>
+          </div>
+
+          {/* Was "Tracked conditions — Each one is monitored independently". Nothing
+              tracks or monitors them: `extract` is a text split, not a parser, and no
+              evaluator reads the saved rows. The preview states the mechanism, which also
+              explains why re-wording the description is the way to change the list —
+              there is no per-condition editor and nothing to interpret. */}
+          <aside
+            aria-label="Conditions preview"
+            className="min-w-0 xl:sticky xl:top-20 xl:self-start"
+          >
+            <div className="overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest">
+              <div className="flex items-baseline justify-between gap-3 border-b border-outline-variant px-5 py-3">
+                <span className="label-caps text-on-surface">Your conditions</span>
+                <span className="data-mono type-meta text-on-surface-variant">
+                  {instrument} · {timeframe}
+                </span>
+              </div>
+              {conditions.length ? (
+                <div className="flex flex-col gap-4 p-5">
+                  <ol className="flex flex-col">
+                    {conditions.map((condition, index) => (
+                      <li
+                        key={condition}
+                        className="relative grid grid-cols-[2.5rem_minmax(0,1fr)] gap-2 pb-3 last:pb-0"
+                      >
+                        <span className="data-mono pt-0.5 text-[11px] font-semibold text-primary">
+                          {index === 0 ? "IF" : "AND"}
+                        </span>
+                        <span className="min-w-0 type-value text-on-surface">{condition}</span>
+                      </li>
+                    ))}
+                  </ol>
+                  {/* Before the button, not after it: the claim this corrects is the one the
+                      trader acts on, and a notice they read on the next screen has already
+                      cost them the decision it was meant to inform. */}
+                  <Callout tone="warning" title="Saving this will not start a monitor.">
                     FortaFlow has no alert evaluator yet, so nothing will check these conditions
                     against price and no notification will be sent, on any channel. What you get is
                     the list, written down beside the strategy it came from.
+                  </Callout>
+                  <Button onClick={save} disabled={saving} className="w-full">
+                    <Check className="h-4 w-4" /> {saving ? "Saving…" : "Save alert"}
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
+                  <ListChecks className="h-6 w-6 text-on-surface-variant" aria-hidden="true" />
+                  <p className="max-w-xs type-meta text-on-surface-variant">
+                    Describe the setup and split it: your conditions show here, one per line, in the
+                    order you wrote them. Saving comes after.
                   </p>
                 </div>
-                <Button onClick={save} disabled={saving} className="mt-2">
-                  <Check className="h-4 w-4" /> {saving ? "Saving…" : "Save alert"}
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
-                <ListChecks className="h-6 w-6 text-on-surface-variant" />
-                <p className="max-w-xs text-[13px] text-on-surface-variant">
-                  Your conditions will show here, one per line, in the order you wrote them.
-                </p>
-              </div>
-            )}
-          </Panel>
+              )}
+            </div>
+          </aside>
         </div>
       </div>
     </AppShell>
