@@ -81,7 +81,8 @@ jobs:
       # The CLI version the local Auth/RLS/E2E evidence was produced with (the repo's
       # devDependency, 2.115, returned 403 for the seed's service-role write in CI).
       # Installed from the pinned release asset rather than supabase/setup-cli@v1: in run
-      # 50408573149 that action hung for the whole 45-minute job timeout with no output.
+      # 50408573149 that action's download hit a 6-minute request timeout, retried, and the
+      # step took 43 minutes, so the job reached its 45-minute timeout during parity.
       # The SHA-256 is the one published in the release's checksums.txt; a mismatch fails.
       - name: Install Supabase CLI 3.2.0 (pinned, checksum-verified)
         timeout-minutes: 5
@@ -128,7 +129,9 @@ jobs:
             node scripts/e2e/stored-run-report.mjs "e2e-stored-out/$engine" "$IDS" "$engine"
           done
       - name: Mocked UI regression (labelled mocked; no Supabase)
-        if: always()
+        # Not always(): after a job timeout the Chromium install is skipped and this step
+        # then fails on a missing browser, which reads as a UI regression (run 50408573149).
+        if: ${{ !cancelled() }}
         run: |
           VITE_SUPABASE_URL=http://127.0.0.1:59999 VITE_SUPABASE_ANON_KEY=e2e-anon \
             nohup npx vite dev --host 127.0.0.1 --port 4318 > vite-mock.log 2>&1 &

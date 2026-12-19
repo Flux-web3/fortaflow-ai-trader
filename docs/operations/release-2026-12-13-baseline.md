@@ -59,10 +59,18 @@ another product sharing the project. Nothing was changed.
   longer applies:
   - Job "tests, types, edge, build, quality gate": **success**, 23:14:39–23:16:38 UTC. Every
     step passed.
-  - Job "local Supabase …": **hung in `supabase/setup-cli@v1`** with no output from 23:14:48
-    until the 45-minute job timeout. The same step took 2 s on 30 Nov.
-  - Fix: install CLI 3.2.0 from the release tarball, verified against the release
-    `checksums.txt` SHA-256, with a 5-minute step timeout and curl retries.
+  - Job "local Supabase …": **cancelled at the 45-minute timeout**.
+    - `supabase/setup-cli@v1` took 43 minutes (23:14:48–23:57:59). Its tarball download
+      logged "Request timeout" after 6 minutes, then retried. The same step took 2 s on 30 Nov.
+    - In the remaining time, these passed in CI: start+seed, migration reset 0001→0024,
+      Auth/RLS plus the SQL suites, and parity 3 of 4.
+    - The job was cancelled during parity, so the browser E2E steps were skipped.
+    - "Mocked UI regression" then failed only because Chromium had not been installed. It is
+      not a UI defect.
+  - Fixes:
+    - install CLI 3.2.0 from the release tarball, verified against the SHA-256 in the
+      release's `checksums.txt`, with a 5-minute step timeout and curl retries;
+    - the mocked step now runs on `!cancelled()` rather than `always()`.
   - The result of the re-run is recorded in PR #35. Until a run passes, the Supabase-job
     evidence is **local only**.
 
