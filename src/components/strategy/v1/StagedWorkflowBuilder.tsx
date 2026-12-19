@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Check, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { openQuestions, type StagedModel, type StagedRules } from "@/lib/strategy/spec/stagedModel";
 import { readTopDown } from "@/lib/strategy/spec/topDownText";
 import type { Timeframe } from "@/lib/types";
@@ -14,27 +15,48 @@ function Stage({
   letter,
   title,
   hint,
+  status,
+  last,
   children,
 }: {
   letter: string;
   title: string;
   hint: string;
+  /** Whether the stage has what it needs, for the marker on the pipeline rail. */
+  status: "empty" | "set" | "skipped";
+  last?: boolean;
   children: React.ReactNode;
 }) {
   const id = useId();
   return (
-    <section
-      aria-labelledby={id}
-      className="flex flex-col gap-3 rounded-lg border border-outline-variant p-4"
-    >
-      <div>
-        <h3 id={id} className="font-display text-[15px] font-semibold text-on-surface">
-          <span className="mr-2 rounded bg-primary/15 px-1.5 text-primary">{letter}</span>
-          {title}
-        </h3>
-        <p className="text-[12px] text-on-surface-variant">{hint}</p>
+    <section aria-labelledby={id} className="relative grid grid-cols-[32px_minmax(0,1fr)] gap-x-4">
+      {/* The pipeline rail: a marker per stage joined by a line, so A → B → C → D reads as
+          one sequence evaluated in order rather than four unrelated forms. */}
+      <div className="relative flex justify-center" aria-hidden="true">
+        <span
+          className={cn(
+            "z-10 flex h-8 w-8 items-center justify-center rounded-full border font-display text-[13px] font-semibold",
+            status === "set"
+              ? "border-primary bg-primary-container text-on-primary-container"
+              : status === "skipped"
+                ? "border-outline-variant bg-surface-container text-on-surface-variant"
+                : "border-outline bg-surface-container-lowest text-on-surface",
+          )}
+        >
+          {status === "set" ? <Check className="h-4 w-4" /> : letter}
+        </span>
+        {last ? null : <span className="absolute inset-y-0 top-8 w-px bg-outline-variant" />}
       </div>
-      {children}
+      <div className={cn("flex min-w-0 flex-col gap-4", last ? "pb-0" : "pb-10")}>
+        <div className="pt-1">
+          <h3 id={id} className="type-section-title text-on-surface">
+            <span className="sr-only">{letter}. </span>
+            {title}
+          </h3>
+          <p className="mt-0.5 type-meta text-on-surface-variant">{hint}</p>
+        </div>
+        {children}
+      </div>
     </section>
   );
 }
@@ -63,14 +85,28 @@ export function StagedWorkflowBuilder({
   const set = (patch: Partial<StagedModel>) => onChange({ ...model, ...patch });
   const questions = openQuestions(model);
 
+  const status = {
+    setup: model.setup.rules.leaves.length > 0 ? "set" : "empty",
+    confluence: model.confluence.none
+      ? "skipped"
+      : model.confluence.items.some((i) => i.rules.leaves.length > 0)
+        ? "set"
+        : "empty",
+    entry: model.entry.rules.leaves.length > 0 ? "set" : "empty",
+    management:
+      model.invalidation !== null && model.expiry !== null && model.risk.stop !== null
+        ? "set"
+        : "empty",
+  } as const;
+
   const setRules = (stage: "setup" | "entry", rules: StagedRules) =>
     stage === "setup"
       ? set({ setup: { ...model.setup, rules } })
       : set({ entry: { ...model.entry, rules } });
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-lg border border-outline-variant p-4">
+    <div className="flex flex-col gap-6">
+      <div className="rounded-lg border border-dashed border-outline-variant bg-surface-container-lowest p-4">
         {showText ? (
           <div className="flex flex-col gap-2">
             <Field
@@ -108,9 +144,14 @@ export function StagedWorkflowBuilder({
             ) : null}
           </div>
         ) : (
-          <Button variant="ghost" onClick={() => setShowText(true)}>
-            <Sparkles className="h-4 w-4" /> Describe it in words instead
-          </Button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="type-meta text-on-surface-variant">
+              Prefer to write it down? FortaFlow&rsquo;s keyword reader fills in what it recognises.
+            </p>
+            <Button variant="outline" size="sm" onClick={() => setShowText(true)}>
+              <Sparkles className="h-4 w-4" /> Describe it in words
+            </Button>
+          </div>
         )}
       </div>
 
@@ -118,7 +159,7 @@ export function StagedWorkflowBuilder({
         <div
           role="region"
           aria-label="Open questions"
-          className="flex flex-col gap-2 rounded-lg border border-warning p-3"
+          className="relative flex flex-col gap-2 overflow-hidden rounded-md bg-surface-container py-3 pl-5 pr-4 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-warning"
         >
           <h3 className="text-[13px] font-semibold text-on-surface">
             Questions about your description
@@ -142,7 +183,7 @@ export function StagedWorkflowBuilder({
         </div>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-4 border-b border-outline-variant pb-6 sm:grid-cols-3">
         <Field label="Strategy name">
           {(fid) => <TextInput id={fid} value={model.name} onChange={(name) => set({ name })} />}
         </Field>
@@ -174,6 +215,7 @@ export function StagedWorkflowBuilder({
 
       <Stage
         letter="A"
+        status={status.setup}
         title="Higher-timeframe setup"
         hint="What must form, and be confirmed on a completed bar, before anything lower is looked at."
       >
@@ -222,7 +264,7 @@ export function StagedWorkflowBuilder({
           )}
         </Field>
         {model.setup.confirmation?.mode === "next-bars" ? (
-          <div className="flex flex-col gap-2 border-l-2 border-outline-variant pl-3">
+          <div className="flex flex-col gap-3 border-l-2 border-primary/50 pl-4">
             <Field label={`Within how many ${model.setup.timeframe} bars?`}>
               {(fid) => (
                 <NumberInput
@@ -263,12 +305,14 @@ export function StagedWorkflowBuilder({
 
       <Stage
         letter="B"
+        status={status.confluence}
         title="Lower-timeframe confluence"
         hint="Counted only on bars that close after the setup is confirmed — never retroactively."
       >
-        <label className="flex items-center gap-2 text-[13px]">
+        <label className="flex w-fit items-center gap-2 type-value text-on-surface-variant">
           <input
             type="checkbox"
+            className="h-4 w-4 accent-[var(--color-primary-container)]"
             checked={model.confluence.none}
             onChange={(e) =>
               set({
@@ -288,7 +332,7 @@ export function StagedWorkflowBuilder({
               {model.confluence.items.map((item, i) => (
                 <li
                   key={item.id}
-                  className="flex flex-col gap-2 rounded-md border border-outline-variant p-3"
+                  className="flex flex-col gap-3 rounded-lg border border-outline-variant bg-surface-container-lowest p-3"
                 >
                   <div className="flex flex-wrap items-end gap-2">
                     <Field label={`Confluence ${i + 1} name`}>
@@ -447,6 +491,7 @@ export function StagedWorkflowBuilder({
 
       <Stage
         letter="C"
+        status={status.entry}
         title="Entry trigger"
         hint="Evaluated only on bars after confluence is confirmed. Its timeframe is the execution timeframe: fills are at the next bar's open."
       >
@@ -470,6 +515,8 @@ export function StagedWorkflowBuilder({
 
       <Stage
         letter="D"
+        status={status.management}
+        last
         title="Management"
         hint="When a setup stops counting, how long it lives, and how each trade is protected. One entry per setup."
       >

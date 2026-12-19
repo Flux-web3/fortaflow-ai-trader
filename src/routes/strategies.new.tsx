@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel } from "@/components/ui/panel";
+import { Callout, Frame, PageHeader } from "@/components/ui/report";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ChartImportPanel } from "@/components/strategy/ChartImportPanel";
 import { GuidedBuilder, type GuidedStep } from "@/components/strategy/builder/GuidedBuilder";
@@ -509,113 +510,144 @@ function StrategyBuilder() {
     />
   );
 
+  const stageTitle: Record<Stage, string> = {
+    choose: "New strategy",
+    guided: "Build visually",
+    text: "Describe your strategy",
+    "text-review": "Review your strategy",
+    staged: editTarget ? `Edit ${editTarget.name}` : "Top-down strategy",
+    pine: "Import Pine Script",
+    spec: "Resume a draft",
+  };
+
+  const reviewRail = (spec: StrategySpec, onSave: (confirm: boolean) => void) => (
+    <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
+      <div className="rounded-lg border border-outline-variant bg-surface-container p-4">
+        <SpecReviewPanel
+          spec={spec}
+          busy={busy}
+          error={error}
+          onSave={onSave}
+          onSaveDraft={() => void saveDraft()}
+        />
+      </div>
+    </aside>
+  );
+
   return (
     <AppShell title="Strategy Builder">
-      <div className="flex flex-col gap-6">
-        <Link
-          to="/strategies"
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to library
-        </Link>
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{ to: "/strategies", label: "Strategies" }}
+          eyebrow="Strategy Builder"
+          title={stageTitle[stage]}
+          meta={
+            stage === "choose" ? (
+              <span>
+                Every route ends in the same place: an exact definition you review and confirm
+                before it can be backtested.
+              </span>
+            ) : stage === "staged" && editTarget ? (
+              <span>
+                Saving records a new version; backtests already run keep the rules they ran on.
+              </span>
+            ) : undefined
+          }
+          actions={
+            stage !== "choose" && !editTarget ? (
+              <Button variant="ghost" size="sm" onClick={() => setStage("choose")}>
+                <ArrowLeft className="h-4 w-4" /> Change method
+              </Button>
+            ) : null
+          }
+        />
 
         {recovered ? (
-          <div
+          <Callout
+            tone="info"
             role="status"
-            className="flex flex-wrap items-center gap-3 rounded-lg border border-outline-variant p-3 text-[13px]"
-          >
-            <RotateCcw className="h-4 w-4" /> You have an unsaved strategy draft in this browser.
-            <Button
-              size="sm"
-              onClick={() => {
-                setInterview(recovered.interview);
-                setStep(recovered.step);
-                if (recovered.staged) setStaged(recovered.staged);
-                setStage(recovered.stage);
-                setRecovered(null);
-              }}
-            >
-              Resume it
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                window.localStorage.removeItem(STORAGE_KEY);
-                setRecovered(null);
-              }}
-            >
-              Discard it
-            </Button>
-          </div>
+            title="You have an unsaved strategy draft in this browser."
+            action={
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setInterview(recovered.interview);
+                    setStep(recovered.step);
+                    if (recovered.staged) setStaged(recovered.staged);
+                    setStage(recovered.stage);
+                    setRecovered(null);
+                  }}
+                >
+                  <RotateCcw className="h-4 w-4" /> Resume it
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    window.localStorage.removeItem(STORAGE_KEY);
+                    setRecovered(null);
+                  }}
+                >
+                  Discard it
+                </Button>
+              </div>
+            }
+          />
         ) : null}
 
         {stage === "choose" ? (
-          <div className="grid gap-4 lg:grid-cols-3">
-            <Panel>
-              <div className="flex h-full flex-col gap-3 p-1">
-                <Blocks className="h-6 w-6 text-primary" aria-hidden />
-                <h2 className="font-display text-lg font-semibold text-on-surface">
-                  Build visually
-                </h2>
-                <p className="text-[13px] text-on-surface-variant">
-                  Pick rules from the engine’s own indicator and pattern catalogue. Use single-stage
-                  rules, or a top-down sequence: a higher-timeframe setup, lower-timeframe
-                  confluence, then a separate entry trigger.
-                </p>
-                <div className="mt-auto flex flex-col gap-2">
-                  <Button onClick={() => start("guided")}>Build visually</Button>
-                  <Button variant="outline" onClick={() => startStaged(false)}>
-                    <Layers className="h-4 w-4" /> Top-down: setup → confluence → entry
-                  </Button>
-                </div>
-              </div>
-            </Panel>
-            <Panel>
-              <div className="flex h-full flex-col gap-3 p-1">
-                <MessageSquareText className="h-6 w-6 text-primary" aria-hidden />
-                <h2 className="font-display text-lg font-semibold text-on-surface">
-                  Describe strategy
-                </h2>
-                <p className="text-[13px] text-on-surface-variant">
-                  Explain it in your own words and answer FortaFlow’s questions about anything
-                  unclear or missing. Nothing you did not say is filled in.
-                </p>
-                <div className="mt-auto flex flex-col gap-2">
-                  <Button onClick={() => start("text")}>Describe strategy</Button>
-                  <Button variant="outline" onClick={() => startStaged(true)}>
-                    <Layers className="h-4 w-4" /> Describe a top-down setup
-                  </Button>
-                </div>
-              </div>
-            </Panel>
-            <Panel>
-              <div className="flex h-full flex-col gap-3 p-1">
-                <FileCode2 className="h-6 w-6 text-primary" aria-hidden />
-                <h2 className="font-display text-lg font-semibold text-on-surface">
-                  Import Pine Script
-                </h2>
-                <p className="text-[13px] text-on-surface-variant">
-                  Paste or upload a Pine v5/v6 strategy. It is analysed statically, never run, and
-                  you get a line-by-line report of what was converted and what was not.
-                </p>
-                <Button className="mt-auto" onClick={startPine}>
-                  Import Pine Script
-                </Button>
-              </div>
-            </Panel>
-            {drafts.data?.length ? (
-              <Panel className="lg:col-span-3">
-                <div className="flex flex-col gap-2 p-1">
-                  <h2 className="font-display text-[15px] font-semibold">Your saved drafts</h2>
-                  <ul className="flex flex-col gap-2">
+          <div className="grid items-start gap-10 xl:grid-cols-[minmax(0,1fr)_300px]">
+            <div className="flex min-w-0 flex-col gap-8">
+              <ul className="divide-y divide-outline-variant overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest">
+                <MethodRow
+                  icon={<Blocks className="h-5 w-5" />}
+                  title="Build visually"
+                  description="Pick rules from the engine’s own indicator and pattern catalogue. Use single-stage rules, or a top-down sequence: a higher-timeframe setup, lower-timeframe confluence, then a separate entry trigger."
+                  primary={<Button onClick={() => start("guided")}>Build visually</Button>}
+                  secondary={
+                    <Button variant="outline" onClick={() => startStaged(false)}>
+                      <Layers className="h-4 w-4" /> Top-down: setup → confluence → entry
+                    </Button>
+                  }
+                />
+                <MethodRow
+                  icon={<MessageSquareText className="h-5 w-5" />}
+                  title="Describe strategy"
+                  description="Explain it in your own words and answer FortaFlow’s questions about anything unclear or missing. Nothing you did not say is filled in."
+                  primary={<Button onClick={() => start("text")}>Describe strategy</Button>}
+                  secondary={
+                    <Button variant="outline" onClick={() => startStaged(true)}>
+                      <Layers className="h-4 w-4" /> Describe a top-down setup
+                    </Button>
+                  }
+                />
+                <MethodRow
+                  icon={<FileCode2 className="h-5 w-5" />}
+                  title="Import Pine Script"
+                  description="Paste or upload a Pine v5/v6 strategy. It is analysed statically, never run, and you get a line-by-line report of what was converted and what was not."
+                  primary={<Button onClick={startPine}>Import Pine Script</Button>}
+                />
+              </ul>
+
+              {drafts.data?.length ? (
+                <Frame
+                  title="Your saved drafts"
+                  meta="kept in your account, not yet versions"
+                  bodyClassName="p-0"
+                >
+                  <ul className="divide-y divide-outline-variant/70">
                     {drafts.data.map((d) => (
-                      <li key={d.id} className="flex flex-wrap items-center gap-3 text-[13px]">
-                        <span className="font-medium">{d.title || "Untitled draft"}</span>
-                        <span className="text-on-surface-variant">
-                          {d.method} · {d.validationStatus} ·{" "}
-                          {new Date(d.updatedAt).toLocaleString()}
-                        </span>
+                      <li key={d.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate type-value font-medium text-on-surface">
+                            {d.title || "Untitled draft"}
+                          </p>
+                          <p className="type-meta text-on-surface-variant">
+                            {d.method} · {d.validationStatus} ·{" "}
+                            {new Date(d.updatedAt).toLocaleString()}
+                          </p>
+                        </div>
                         <Button
                           size="sm"
                           variant="outline"
@@ -648,65 +680,82 @@ function StrategyBuilder() {
                       </li>
                     ))}
                   </ul>
-                </div>
-              </Panel>
-            ) : null}
+                </Frame>
+              ) : null}
+            </div>
+
+            {/* The path every method shares, stated once instead of in each option. */}
+            <aside aria-label="How a strategy becomes testable">
+              <p className="label-caps text-on-surface-variant">How a strategy becomes testable</p>
+              <ol className="mt-4 flex flex-col">
+                {[
+                  ["Define", "Rules from the engine’s catalogue, your words or Pine."],
+                  ["Review", "The definition is restated from what will run, not what you typed."],
+                  ["Save a version", "Every save is immutable; edits create the next version."],
+                  ["Confirm", "You attest the exact definition. Only then can it be backtested."],
+                ].map(([title, body], i, all) => (
+                  <li key={title} className="relative grid grid-cols-[24px_minmax(0,1fr)] gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="data-mono z-10 flex h-6 w-6 items-center justify-center rounded-full border border-outline bg-surface type-meta text-on-surface"
+                    >
+                      {i + 1}
+                    </span>
+                    {i < all.length - 1 ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-3 top-6 h-[calc(100%-24px)] w-px bg-outline-variant"
+                      />
+                    ) : null}
+                    <div className="pb-6">
+                      <p className="type-value font-semibold text-on-surface">{title}</p>
+                      <p className="mt-0.5 type-meta text-on-surface-variant">{body}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </aside>
           </div>
         ) : null}
 
         {stage === "staged" ? (
-          <div className="flex flex-col gap-4">
-            {editTarget ? (
-              <p className="text-[13px] text-on-surface-variant" role="status">
-                Editing {editTarget.name}. Saving records a new version; backtests already run keep
-                the rules they ran on.
-              </p>
-            ) : null}
-            <Panel>
+          <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_400px]">
+            <div className="min-w-0">
               <StagedWorkflowBuilder
                 model={staged}
                 onChange={setStaged}
                 startWithText={stagedText}
               />
-            </Panel>
-            <Panel>
-              <SpecReviewPanel
-                spec={specFromStaged(staged, stagedText ? "natural-language" : "visual")}
-                busy={busy}
-                error={error}
-                onSave={(confirm) =>
-                  void saveSpec(
-                    specFromStaged(staged, stagedText ? "natural-language" : "visual"),
-                    confirm,
-                  )
-                }
-                onSaveDraft={() => void saveDraft()}
-              />
-            </Panel>
+            </div>
+            {reviewRail(
+              specFromStaged(staged, stagedText ? "natural-language" : "visual"),
+              (confirm) =>
+                void saveSpec(
+                  specFromStaged(staged, stagedText ? "natural-language" : "visual"),
+                  confirm,
+                ),
+            )}
           </div>
         ) : null}
 
         {stage === "pine" ? (
-          <div className="flex flex-col gap-4">
-            <Panel>
+          <div
+            className={cn(
+              "grid items-start gap-8",
+              pine?.spec && "xl:grid-cols-[minmax(0,1fr)_400px]",
+            )}
+          >
+            <div className="min-w-0">
               <PineImportPanel result={pine} onResult={setPine} />
-            </Panel>
-            {pine?.spec ? (
-              <Panel>
-                <SpecReviewPanel
-                  spec={pine.spec}
-                  busy={busy}
-                  error={error}
-                  onSave={(confirm) => pine.spec && void saveSpec(pine.spec, confirm)}
-                  onSaveDraft={() => void saveDraft()}
-                />
-              </Panel>
-            ) : null}
+            </div>
+            {pine?.spec
+              ? reviewRail(pine.spec, (confirm) => pine.spec && void saveSpec(pine.spec, confirm))
+              : null}
           </div>
         ) : null}
 
         {stage === "spec" && openSpec ? (
-          <Panel>
+          <div className="max-w-3xl rounded-lg border border-outline-variant bg-surface-container p-5">
             <SpecReviewPanel
               spec={openSpec}
               busy={busy}
@@ -714,32 +763,28 @@ function StrategyBuilder() {
               onSave={(confirm) => void saveSpec(openSpec, confirm)}
               onSaveDraft={() => void saveDraft()}
             />
-          </Panel>
+          </div>
         ) : null}
 
         {stage === "guided" ? (
-          <Panel>
-            <GuidedBuilder
-              draft={draft}
-              onChange={(next) => setInterview((s) => ({ ...s, draft: next }))}
-              step={step}
-              onStep={setStep}
-              onSwitchToText={switchToText}
-              review={review}
-            />
-          </Panel>
+          <GuidedBuilder
+            draft={draft}
+            onChange={(next) => setInterview((s) => ({ ...s, draft: next }))}
+            step={step}
+            onStep={setStep}
+            onSwitchToText={switchToText}
+            review={review}
+          />
         ) : null}
 
         {stage === "text" ? (
           <div className="flex flex-col gap-4">
-            <Panel>
-              <StrategyConversation
-                state={interview}
-                onState={setInterview}
-                onReview={() => setStage("text-review")}
-                onSwitchToBlocks={(target) => switchToBlocks(target ?? "basics")}
-              />
-            </Panel>
+            <StrategyConversation
+              state={interview}
+              onState={setInterview}
+              onReview={() => setStage("text-review")}
+              onSwitchToBlocks={(target) => switchToBlocks(target ?? "basics")}
+            />
             {!draft.authoring.originalText ? (
               fromChart ? (
                 <ChartImportPanel onDraft={acceptChartDraft} />
@@ -753,16 +798,50 @@ function StrategyBuilder() {
         ) : null}
 
         {stage === "text-review" ? (
-          <Panel>
-            <div className="flex flex-col gap-4">
-              <Button variant="ghost" className="self-start" onClick={() => setStage("text")}>
-                <ArrowLeft className="h-4 w-4" /> Back to the conversation
-              </Button>
-              {review}
-            </div>
-          </Panel>
+          <div className="flex flex-col gap-4">
+            <Button variant="ghost" className="self-start" onClick={() => setStage("text")}>
+              <ArrowLeft className="h-4 w-4" /> Back to the conversation
+            </Button>
+            {review}
+          </div>
         ) : null}
       </div>
     </AppShell>
+  );
+}
+
+/** One way to start a strategy, as a row: what it is on the left, how to begin on the right. */
+function MethodRow({
+  icon,
+  title,
+  description,
+  primary,
+  secondary,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  primary: React.ReactNode;
+  secondary?: React.ReactNode;
+}) {
+  return (
+    <li className="grid gap-4 p-5 md:grid-cols-[40px_minmax(0,1fr)_auto] md:items-center md:gap-5">
+      <span
+        aria-hidden="true"
+        className="flex h-10 w-10 items-center justify-center rounded-md border border-outline-variant bg-surface-container text-primary"
+      >
+        {icon}
+      </span>
+      <div className="min-w-0">
+        <h2 className="type-section-title text-on-surface">{title}</h2>
+        <p className="mt-1 max-w-2xl type-meta leading-relaxed text-on-surface-variant">
+          {description}
+        </p>
+      </div>
+      <div className="flex flex-col gap-2 md:items-end">
+        {primary}
+        {secondary}
+      </div>
+    </li>
   );
 }

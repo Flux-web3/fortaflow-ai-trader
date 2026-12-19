@@ -6,7 +6,7 @@ import { useId, type ReactNode } from "react";
  * extra wiring, and they are what browser automation drives most reliably.
  */
 const control =
-  "h-9 rounded-md border border-outline-variant bg-surface-container px-2 text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50";
+  "h-9 rounded-md border border-outline-variant bg-surface-container-lowest px-2.5 text-[13px] text-on-surface transition-colors hover:border-outline focus:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50";
 
 export function Field({
   label,
@@ -23,11 +23,11 @@ export function Field({
   const fid = id ?? auto;
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={fid} className="text-[12px] font-medium text-on-surface-variant">
+      <label htmlFor={fid} className="type-meta font-medium text-on-surface-variant">
         {label}
       </label>
       {children(fid)}
-      {hint ? <p className="text-[11px] text-on-surface-variant">{hint}</p> : null}
+      {hint ? <p className="type-meta text-on-surface-variant">{hint}</p> : null}
     </div>
   );
 }
