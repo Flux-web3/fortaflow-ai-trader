@@ -27,7 +27,9 @@ export function Panel({
   return (
     <section
       className={cn(
-        "min-w-0 rounded-lg border border-outline-variant bg-surface-container",
+        // The lowest surface, the same as `Frame`, so a form panel and a chart frame on
+        // one screen read as one family; depth comes from the hairline, not a fill step.
+        "min-w-0 rounded-lg border border-outline-variant bg-surface-container-lowest",
         padded && "p-5",
         className,
       )}
@@ -58,7 +60,9 @@ export function PanelHeader({
       <div className="min-w-0">
         <h3 className="truncate type-section-title text-on-surface">{title}</h3>
         {subtitle ? (
-          <p className="mt-0.5 truncate type-meta text-on-surface-variant">{subtitle}</p>
+          // Wraps rather than truncates: a subtitle usually says where a figure came from,
+          // and an ellipsis on a phone cuts exactly that.
+          <p className="mt-0.5 type-meta text-on-surface-variant">{subtitle}</p>
         ) : null}
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}

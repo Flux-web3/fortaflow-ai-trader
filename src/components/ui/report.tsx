@@ -239,6 +239,47 @@ export function ReportSection({
   );
 }
 
+/**
+ * A settings-style group: what it is and why it matters on the left, the controls on the
+ * right. The description column carries the explanation a card header would otherwise
+ * truncate, so the controls can sit in a plain card. Stacks below `lg`.
+ */
+export function SplitSection({
+  id,
+  title,
+  description,
+  children,
+  className,
+}: {
+  id?: string;
+  title: ReactNode;
+  description?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  const headingId = id ? `${id}-title` : undefined;
+  return (
+    <section
+      id={id}
+      aria-labelledby={headingId}
+      className={cn(
+        "grid scroll-mt-20 gap-4 border-t border-outline-variant py-8 first:border-t-0 first:pt-0 lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)] lg:gap-10",
+        className,
+      )}
+    >
+      <div className="min-w-0">
+        <h3 id={headingId} className="type-section-title text-on-surface">
+          {title}
+        </h3>
+        {description ? (
+          <p className="mt-1.5 type-meta text-on-surface-variant">{description}</p>
+        ) : null}
+      </div>
+      <div className="min-w-0">{children}</div>
+    </section>
+  );
+}
+
 /** A bordered plot or table boundary, with an optional caption bar. */
 export function Frame({
   title,
