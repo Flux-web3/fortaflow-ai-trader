@@ -31,7 +31,12 @@ const STYLE_OPTIONS = ["Scalping", "Intraday", "Swing", "Position", "Hedging"] a
  */
 export function PreferencesPanel({
   service = profileService,
-}: { service?: PreferencesService } = {}) {
+  heading = true,
+}: {
+  service?: PreferencesService;
+  /** False when the page already titles this group (Settings' split layout). */
+  heading?: boolean;
+} = {}) {
   const {
     data: saved,
     isLoading,
@@ -47,17 +52,20 @@ export function PreferencesPanel({
 
   return (
     <Panel>
-      <PanelHeader
-        title="Trading preferences"
-        subtitle="What you trade and the default risk new backtests start from"
-      />
+      {heading ? (
+        <PanelHeader
+          title="Trading preferences"
+          subtitle="What you trade and the default risk new backtests start from"
+          className="mb-5"
+        />
+      ) : null}
       {isLoading ? (
-        <div className="mt-5" role="status" aria-live="polite">
+        <div role="status" aria-live="polite">
           <span className="sr-only">Loading your trading preferences…</span>
           <Skeleton className="h-32 rounded-md" />
         </div>
       ) : isError || !saved ? (
-        <div className="mt-5 flex flex-wrap items-center gap-3" role="alert">
+        <div className="flex flex-wrap items-center gap-3" role="alert">
           <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
           <p className="type-value text-on-surface-variant">
             {error instanceof Error ? error.message : "Could not load your trading preferences."}
@@ -141,7 +149,7 @@ function PreferencesForm({
     // validation would also block submit on a step mismatch the trader cannot see.
     <form
       noValidate
-      className="mt-5 flex flex-col gap-6"
+      className="flex flex-col gap-6"
       data-testid="preferences-form"
       onSubmit={(event) => {
         event.preventDefault();
@@ -317,7 +325,7 @@ function Chip({
       aria-label={removable ? `Remove ${label}` : undefined}
       onClick={onClick}
       className={cn(
-        "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         selected
           ? "border-primary bg-primary/10 text-on-surface"
           : "border-outline-variant text-on-surface-variant hover:text-on-surface",

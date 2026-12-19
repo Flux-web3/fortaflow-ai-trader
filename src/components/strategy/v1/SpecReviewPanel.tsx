@@ -53,24 +53,37 @@ export function SpecReviewPanel({
   const canConfirm = validation.valid && errors.length === 0 && compiled.ok;
 
   return (
-    <section aria-labelledby={`${id}-h`} className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 id={`${id}-h`} className="font-display text-lg font-semibold text-on-surface">
+    <section aria-labelledby={`${id}-h`} className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id={`${id}-h`} className="type-section-title text-on-surface">
           Review the exact definition
         </h2>
         <span
           data-testid="validation-status"
-          className={`rounded-full border px-2 py-0.5 text-[12px] ${canConfirm ? "border-success text-success" : "border-warning text-warning"}`}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 type-meta font-medium ${canConfirm ? "border-success/50 text-success" : "border-warning/50 text-warning"}`}
         >
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 rounded-full ${canConfirm ? "bg-success" : "bg-warning"}`}
+          />
           {VALIDATION_STATUS_LABEL[validation.status]}
         </span>
       </div>
+      {/* Generated from the spec, never from what was typed: this is what will run. */}
       <ol
-        className="flex flex-col gap-1 rounded-lg border border-outline-variant bg-surface-container p-3 text-[13px] text-on-surface"
+        className="flex flex-col divide-y divide-outline-variant/70 rounded-lg border border-outline-variant bg-surface-container-lowest"
         aria-label="Definition in words"
       >
         {lines.map((l, i) => (
-          <li key={i}>{l}</li>
+          <li key={i} className="flex gap-3 px-3 py-2.5 type-value text-on-surface">
+            <span
+              className="data-mono shrink-0 type-meta text-on-surface-variant"
+              aria-hidden="true"
+            >
+              {String(i + 1).padStart(2, "0")}
+            </span>
+            <span className="min-w-0">{l}</span>
+          </li>
         ))}
       </ol>
 
@@ -82,7 +95,10 @@ export function SpecReviewPanel({
           </h3>
           <ul className="flex flex-col gap-1 text-[13px]">
             {questions.map((d, i) => (
-              <li key={`${d.path}-${i}`} className="rounded border border-outline-variant p-2">
+              <li
+                key={`${d.path}-${i}`}
+                className="border-l-2 border-warning bg-surface-container py-2 pl-3 pr-2"
+              >
                 {d.message}
               </li>
             ))}
@@ -97,7 +113,10 @@ export function SpecReviewPanel({
           </h3>
           <ul className="flex flex-col gap-1 text-[13px]">
             {blocking.map((d, i) => (
-              <li key={`${d.code}-${i}`} className="rounded border border-destructive/40 p-2">
+              <li
+                key={`${d.code}-${i}`}
+                className="border-l-2 border-destructive bg-surface-container py-2 pl-3 pr-2"
+              >
                 <span className="label-caps mr-2 text-on-surface-variant">{d.stage}</span>
                 {d.message}
                 {d.lines ? (
@@ -120,7 +139,7 @@ export function SpecReviewPanel({
         </ul>
       ) : null}
 
-      <div className="flex items-start gap-2">
+      <div className="flex items-start gap-2.5 border-t border-outline-variant pt-4">
         <Checkbox
           id={`${id}-attest`}
           checked={attested}
@@ -137,8 +156,12 @@ export function SpecReviewPanel({
           {error}
         </p>
       ) : null}
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={!canConfirm || !attested || busy} onClick={() => onSave(true)}>
+      <div className="flex flex-col gap-2">
+        <Button
+          className="w-full"
+          disabled={!canConfirm || !attested || busy}
+          onClick={() => onSave(true)}
+        >
           {busy ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
@@ -149,6 +172,7 @@ export function SpecReviewPanel({
         {allowUnconfirmed ? (
           <Button
             variant="outline"
+            className="w-full"
             disabled={!compiled.ok || !spec.name.trim() || busy}
             onClick={() => onSave(false)}
           >
@@ -156,7 +180,7 @@ export function SpecReviewPanel({
           </Button>
         ) : null}
         {onSaveDraft ? (
-          <Button variant="ghost" disabled={busy} onClick={onSaveDraft}>
+          <Button variant="ghost" className="w-full" disabled={busy} onClick={onSaveDraft}>
             Save draft
           </Button>
         ) : null}

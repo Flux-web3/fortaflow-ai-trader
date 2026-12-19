@@ -15,6 +15,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AuthGate } from "@/lib/auth/AuthGate";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
 import { DARK_THEME_COLOR, ThemeProvider, themeInitScript } from "@/lib/theme/ThemeProvider";
+import { siteUrl } from "@/lib/siteUrl";
 import { Toaster } from "@/components/ui/sonner";
 
 /**
@@ -42,13 +43,12 @@ function SkipToContent() {
     <a
       href="#main-content"
       onClick={() => {
-        const target =
-          document.getElementById("main-content") ?? document.querySelector("main");
+        const target = document.getElementById("main-content") ?? document.querySelector("main");
         if (!(target instanceof HTMLElement)) return;
         target.tabIndex = -1;
         target.focus();
       }}
-      className="sr-only type-value focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:border focus:border-outline-variant focus:bg-surface-container-high focus:px-4 focus:py-2 focus:font-medium focus:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+      className="sr-only type-value focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:border focus:border-outline-variant focus:bg-surface-container-high focus:px-4 focus:py-2 focus:font-medium focus:text-on-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       Skip to main content
     </a>
@@ -78,7 +78,7 @@ export function NotFoundComponent() {
         <div className="mt-6">
           <Link
             to="/"
-            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 py-2 type-value font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary-container px-4 py-2 type-value font-medium text-on-primary-container transition-colors hover:bg-primary-container/88 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             Go home
           </Link>
@@ -115,7 +115,7 @@ export function ErrorComponent({ error, reset }: ErrorComponentProps) {
               router.invalidate();
               reset();
             }}
-            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 py-2 type-value font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary-container px-4 py-2 type-value font-medium text-on-primary-container transition-colors hover:bg-primary-container/88 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             Try again
           </button>
@@ -127,7 +127,7 @@ export function ErrorComponent({ error, reset }: ErrorComponentProps) {
               all. */}
           <a
             href="/"
-            className="inline-flex min-h-11 items-center justify-center rounded-md border border-outline-variant bg-background px-4 py-2 type-value font-medium text-on-surface transition-colors hover:bg-surface-container-high focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+            className="inline-flex min-h-11 items-center justify-center rounded-md border border-outline-variant bg-background px-4 py-2 type-value font-medium text-on-surface transition-colors hover:bg-surface-container-high focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             Go home
           </a>
@@ -150,11 +150,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
        * there; this is the half that made it real.
        */
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { title: "FortaFlow — Trading Strategy Intelligence" },
+      { title: "FortaFlow — Trading strategy research and validation" },
       {
         name: "description",
         content:
-          "Document, backtest and improve trading strategies with structured logic and AI analysis.",
+          "Define versioned trading strategies, backtest them with transparent costs, stress-test the results and review how you trade them. Crypto and forex.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -165,14 +165,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
        * own origin at render time — every other place that needs it reads
        * window.location.origin, which does not exist during SSR, and there is no
        * configured site URL to fall back on. Inventing a domain here would break
-       * silently the day it is wrong. If a specific crawler ever refuses this, the fix
-       * is a build-time VITE_SITE_URL prefix, not a hardcoded hostname.
+       * silently the day it is wrong. So the origin is configuration: set VITE_SITE_URL
+       * at build time and siteUrl() makes this absolute, as the social networks need.
        */
-      { property: "og:image", content: "/og-image.png" },
+      { property: "og:image", content: siteUrl("/og-image.png") },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
-      { property: "og:image:alt", content: "FortaFlow" },
-      { name: "twitter:image", content: "/og-image.png" },
+      {
+        property: "og:image:alt",
+        content: "FortaFlow — Trading strategy research, backed by evidence.",
+      },
+      { name: "twitter:image", content: siteUrl("/og-image.png") },
       // A starting value only. ThemeProvider rewrites this from the stylesheet's
       // own background once mounted, so mobile browser chrome tracks the palette
       // instead of needing a second copy of the hex kept in step by hand. The tag

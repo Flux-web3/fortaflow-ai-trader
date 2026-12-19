@@ -1,58 +1,46 @@
 import { LandingNav } from "./LandingNav";
 import { Hero } from "./Hero";
 import { Problem } from "./Problem";
-import { CoreLoop } from "./CoreLoop";
-import { Features } from "./Features";
-import { Markets } from "./Markets";
-import { WhyFortaFlow } from "./WhyFortaFlow";
-import { FutureVision } from "./FutureVision";
-import { Trust } from "./Trust";
-import { Showcase } from "./Showcase";
+import { Workflow } from "./Workflow";
+import { Capabilities } from "./Capabilities";
+import { Methodology } from "./Methodology";
+import { Roadmap } from "./Roadmap";
 import { FinalCTA } from "./FinalCTA";
 import { Footer } from "./Footer";
 
 /**
- * The public marketing page.
+ * The public landing page.
  *
- * The order below is an argument, not a menu, and it is worth stating because it is
- * easy to break by moving one section: the page opens with the promise (Hero), names
- * the problem it is answering (Problem), shows the working cycle that answers it
- * (CoreLoop), then lists what exists today (Features, Markets) before saying why that
- * matters (WhyFortaFlow). Only *after* the present tense is fully established does
- * FutureVision talk about the roadmap — putting it earlier would blur the line between
- * what ships and what is planned, which is the one distinction the page most needs to
- * keep sharp. Trust then states the limits of a backtest before Showcase displays any
- * large result, so the caveats are read first rather than as a footnote. FinalCTA
- * closes, and carries the community links as a footnote to its signup CTA.
+ * The order is an argument: what FortaFlow is and what it looks like (Hero), why it exists
+ * (Problem), how it works end to end (Workflow), everything it does today (Capabilities),
+ * why its results can be trusted and where they can't (Methodology), what is next — kept
+ * strictly after everything that exists, so shipped and planned never blur (Roadmap), then
+ * one closing call to action.
  *
- * Two sections were removed rather than restyled. A separate "How it works" restated
- * CoreLoop's five steps as four, with "Analyze" renamed "Research", so the reader met
- * the same sequence twice; CoreLoop now owns the `how` anchor. A separate community
- * section was a second closing band directly above FinalCTA, competing with it for the
- * same click; its links now sit under FinalCTA's CTA, which owns the `about` anchor.
- *
- * `tone` alternates the section background to give the page a rhythm. It is passed
- * from here rather than baked into each section so the order can change without every
- * component needing an edit — the sections themselves have no opinion about what
- * surrounds them. FinalCTA is deliberately left on the base tone despite following
- * another base section: it renders its own raised inner panel, which would vanish
- * against a matching `alt` background.
+ * Seven content sections replace the previous ten. Removed or merged: CoreLoop, Showcase
+ * and WhyFortaFlow (one story told three times — now Workflow); Features and Markets (now
+ * Capabilities, which also lists the shipped capabilities the old page omitted); Trust (now
+ * Methodology); FutureVision (now Roadmap, without the shipped features it wrongly listed
+ * as unavailable). See docs/design-system.md, "Landing content audit".
  */
 export function LandingPage() {
   return (
     <div className="min-h-screen bg-background font-sans text-on-surface">
+      <a
+        href="#main"
+        className="sr-only z-[60] rounded-md bg-primary-container px-4 py-2 text-sm font-medium text-on-primary-container focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+      >
+        Skip to content
+      </a>
       <LandingNav />
-      <main>
+      <main id="main">
         <Hero />
-        <Problem tone="alt" />
-        <CoreLoop tone="base" />
-        <Features tone="alt" />
-        <Markets tone="base" />
-        <WhyFortaFlow tone="alt" />
-        <FutureVision tone="base" />
-        <Trust tone="alt" />
-        <Showcase tone="base" />
-        <FinalCTA tone="base" />
+        <Problem />
+        <Workflow />
+        <Capabilities />
+        <Methodology />
+        <Roadmap />
+        <FinalCTA />
       </main>
       <Footer />
     </div>

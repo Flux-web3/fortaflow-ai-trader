@@ -21,7 +21,7 @@ const Slider = React.forwardRef<
     {/* Thumb boundary is `--input`, not `border-primary/50`: at the filled end a
         violet ring on a violet range disappears, and `--input` is the neutral
         boundary token that holds 3:1 against the range and the track alike. */}
-    <SliderPrimitive.Thumb className="block h-4 w-4 rounded-full border-2 border-input bg-background transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50" />
+    <SliderPrimitive.Thumb className="block h-4 w-4 rounded-full border-2 border-input bg-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50" />
   </SliderPrimitive.Root>
 ));
 Slider.displayName = SliderPrimitive.Root.displayName;

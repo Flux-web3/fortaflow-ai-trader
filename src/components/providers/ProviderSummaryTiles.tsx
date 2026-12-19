@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { MetricCard, signTone } from "@/components/ui/metric-card";
+import { MetricCard } from "@/components/ui/metric-card";
+import { signTone } from "@/components/ui/metric-tone";
 import { Panel, SectionLabel } from "@/components/ui/panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { currency } from "@/lib/format";

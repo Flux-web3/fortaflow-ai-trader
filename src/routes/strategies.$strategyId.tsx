@@ -2,7 +2,8 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
-  ArrowLeft,
+  FileQuestion,
+  FlaskConical,
   PlayCircle,
   Bell,
   Network,
@@ -12,9 +13,17 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
-import { MetricCard, StatRow } from "@/components/ui/metric-card";
-import type { MetricTone } from "@/components/ui/metric-card";
+import { StatRow } from "@/components/ui/metric-card";
+import {
+  Callout,
+  EmptyState,
+  FactList,
+  Frame,
+  MetaItem,
+  PageHeader,
+  StatStrip,
+  type StatTone,
+} from "@/components/ui/report";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { LogicTree } from "@/components/strategy/LogicTree";
@@ -22,7 +31,8 @@ import { ConditionBuilder } from "@/components/strategy/ConditionBuilder";
 import { StrategyActions } from "@/components/strategy/StrategyActions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { LineTabsList, LineTabsTrigger } from "@/components/ui/line-tabs";
 import { Progress } from "@/components/ui/progress";
 import { strategyService, backtestService, dnaService } from "@/lib/services";
 import { count, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
@@ -31,6 +41,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { Strategy, StrategyCondition } from "@/lib/types";
 import { StaleVersionError } from "@/lib/services/strategyService";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { VersionConfirmation } from "@/components/strategy/builder/VersionConfirmation";
 import { describeSpec } from "@/lib/strategy/spec/describe";
 import { currentVersionRow } from "@/lib/strategy/versionLabel";
@@ -51,14 +62,14 @@ import { currentVersionRow } from "@/lib/strategy/versionLabel";
 const MEANINGFUL_SAMPLE = 30;
 
 /**
- * `toneFor` for a `MetricCard`, whose `tone` prop is an enum rather than a class name.
+ * `toneFor` for a `StatStrip` cell, whose `tone` prop is an enum (`StatTone`) rather than a class name.
  *
  * The branching is deliberately identical to `toneFor`'s — strictly greater, strictly less,
  * and flat falls through to neutral. The `>= 0` this replaces painted a flat 0.00 green,
  * claiming a gain from a figure that is neither: an expectancy of exactly zero is a
  * break-even strategy, and green is a wrong answer rather than a rounding of one.
  */
-const metricTone = (value: number): MetricTone =>
+const metricTone = (value: number): StatTone =>
   value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
 
 /** The id of the strategy's current version row, or null when none is on file. */
@@ -223,16 +234,19 @@ function StrategyDetail() {
   if (isError) {
     return (
       <AppShell title="Strategy">
-        <Panel className="border-destructive py-16 text-center">
-          <h2 className="type-section-title text-on-surface">Could not load this strategy</h2>
-          <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-            The request for this strategy did not come back. Its rules and its version history are
-            unaffected — this is the page failing to fetch them, not the definition being lost.
-          </p>
-          <Button className="mt-6" onClick={() => void refetch()}>
-            <RotateCcw className="h-4 w-4" /> Try again
-          </Button>
-        </Panel>
+        <Callout
+          tone="danger"
+          role="alert"
+          title="Could not load this strategy"
+          action={
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>
+              <RotateCcw className="h-3.5 w-3.5" /> Try again
+            </Button>
+          }
+        >
+          The request for this strategy did not come back. Its rules and its version history are
+          unaffected — this is the page failing to fetch them, not the definition being lost.
+        </Callout>
       </AppShell>
     );
   }
@@ -240,12 +254,17 @@ function StrategyDetail() {
   if (!strategy) {
     return (
       <AppShell title="Strategy">
-        <Panel className="py-16 text-center">
-          <h2 className="type-section-title text-on-surface">Strategy not found</h2>
-          <Button asChild className="mt-6">
-            <Link to="/strategies">Back to library</Link>
-          </Button>
-        </Panel>
+        <EmptyState
+          icon={<FileQuestion className="h-5 w-5" aria-hidden />}
+          title="Strategy not found"
+          action={
+            <Button asChild>
+              <Link to="/strategies">Back to library</Link>
+            </Button>
+          }
+        >
+          It may have been deleted, or the link points at a strategy in another account.
+        </EmptyState>
       </AppShell>
     );
   }
@@ -270,60 +289,42 @@ function StrategyDetail() {
     : false;
 
   return (
-    <AppShell
-      title={strategy.name}
-      action={
-        <Button asChild size="sm" className="hidden md:inline-flex">
-          <Link to="/backtests/new" search={{ strategyId: strategy.id }}>
-            <PlayCircle className="h-4 w-4" /> Backtest
-          </Link>
-        </Button>
-      }
-    >
+    <AppShell title={strategy.name}>
       <div className="flex flex-col gap-6">
-        <Link
-          to="/strategies"
-          className="inline-flex items-center gap-2 type-value text-on-surface-variant hover:text-on-surface"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to library
-        </Link>
-
-        <Panel>
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="type-page-title text-on-surface">{strategy.name}</h2>
-                <StatusPill status={strategy.status} />
-              </div>
-              <p className="data-mono mt-2 type-meta text-on-surface-variant">
-                {strategy.market} · {strategy.instruments.join(", ")} · {strategy.timeframe} ·{" "}
-                {strategy.sessions.join(", ")} · v{strategy.version}
-              </p>
-              <p className="mt-3 max-w-2xl type-value text-on-surface-variant">
-                {strategy.description}
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {strategy.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded-full border border-outline-variant bg-surface-container-high px-2.5 py-1 type-meta text-on-surface-variant"
-                  >
-                    #{tag}
-                  </span>
-                ))}
-              </div>
-            </div>
-            {/*
-              The menu is the only control here that is NOT hidden on a phone, and that
-              is deliberate. Every other affordance on this header — Backtest in the app
-              bar, Create alert beside it — is `md:` and up, which left a phone with no
-              way to delete, duplicate or re-file a strategy at all. The menu carries all
-              of those in 32 pixels, so on a narrow screen it is the whole toolbar.
-            */}
-            <div className="flex shrink-0 items-start gap-2">
+        <PageHeader
+          back={{ to: "/strategies", label: "Strategy library" }}
+          eyebrow={
+            <>
+              Strategy · v{strategy.version}
+              <StatusPill status={strategy.status} />
+            </>
+          }
+          title={strategy.name}
+          meta={
+            <>
+              <MetaItem>{strategy.market}</MetaItem>
+              <MetaItem mono>{strategy.instruments.join(", ")}</MetaItem>
+              <MetaItem mono>{strategy.timeframe}</MetaItem>
+              {strategy.sessions.length ? (
+                <MetaItem>{strategy.sessions.join(", ")}</MetaItem>
+              ) : null}
+            </>
+          }
+          actions={
+            /*
+              The menu is never hidden: on a phone it is the whole toolbar (delete,
+              duplicate, re-file). Create alert drops below `md` because Backtest is the
+              one action a phone reader most needs and two buttons crowd the title.
+            */
+            <>
               <Button asChild variant="outline" size="sm" className="hidden md:inline-flex">
                 <Link to="/alerts/new" search={{ strategyId: strategy.id }}>
                   <Bell className="h-4 w-4" /> Create alert
+                </Link>
+              </Button>
+              <Button asChild size="sm">
+                <Link to="/backtests/new" search={{ strategyId: strategy.id }}>
+                  <PlayCircle className="h-4 w-4" /> Backtest
                 </Link>
               </Button>
               <StrategyActions
@@ -334,35 +335,62 @@ function StrategyDetail() {
                 // showing a "not found" for a row the trader just deleted on purpose.
                 onDeleted={() => void navigate({ to: "/strategies" })}
               />
+            </>
+          }
+        >
+          {strategy.description || strategy.tags.length ? (
+            <div className="flex flex-col gap-3">
+              {strategy.description ? (
+                <p className="max-w-3xl type-value text-on-surface-variant">
+                  {strategy.description}
+                </p>
+              ) : null}
+              {strategy.tags.length ? (
+                <ul className="flex flex-wrap gap-1.5" aria-label="Tags">
+                  {strategy.tags.map((tag) => (
+                    <li
+                      key={tag}
+                      className="rounded-md bg-surface-container-high px-2 py-0.5 type-meta text-on-surface-variant"
+                    >
+                      #{tag}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
-          </div>
-        </Panel>
+          ) : null}
+        </PageHeader>
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-          <MetricCard label="Trades" value={count(strategy.stats.trades)} />
-          <MetricCard label="Win rate" value={hasTrades ? percent(strategy.stats.winRate) : "—"} />
-          <MetricCard
-            label="Profit factor"
-            value={hasTrades ? ratio(strategy.stats.profitFactor) : "—"}
-          />
-          <MetricCard
-            label="Net return"
-            value={hasTrades ? percent(strategy.stats.netReturnPct, { sign: true }) : "—"}
-            tone={hasTrades ? metricTone(strategy.stats.netReturnPct) : "neutral"}
-          />
-          {/*
-            Two decimals, not the shared helper's one-decimal default. Expectancy in R is
-            an average and lives in the 0.0x–0.5x band, where one decimal prints +0.16R and
-            +0.24R as the same "+0.2R" — collapsing the exact difference the figure is read
-            for. `src/lib/format.ts` names this call site as the one still unaligned with
-            the backtest pages; it is aligned now.
-          */}
-          <MetricCard
-            label="Expectancy"
-            value={hasTrades ? rMultiple(strategy.stats.expectancyR, { digits: 2 }) : "—"}
-            tone={hasTrades ? metricTone(strategy.stats.expectancyR) : "neutral"}
-          />
-        </div>
+        {/*
+          Two decimals for expectancy, not the shared helper's one-decimal default.
+          Expectancy in R lives in the 0.0x–0.5x band, where one decimal prints +0.16R and
+          +0.24R as the same "+0.2R" — collapsing the exact difference it is read for.
+        */}
+        <StatStrip
+          items={[
+            {
+              label: "Trades",
+              value: count(strategy.stats.trades),
+              tone: hasTrades && strategy.stats.trades < MEANINGFUL_SAMPLE ? "warning" : "neutral",
+              hint: hasTrades ? "on the strategy record" : "none recorded on the strategy",
+            },
+            { label: "Win rate", value: hasTrades ? percent(strategy.stats.winRate) : "—" },
+            {
+              label: "Profit factor",
+              value: hasTrades ? ratio(strategy.stats.profitFactor) : "—",
+            },
+            {
+              label: "Net return",
+              value: hasTrades ? percent(strategy.stats.netReturnPct, { sign: true }) : "—",
+              tone: hasTrades ? metricTone(strategy.stats.netReturnPct) : "neutral",
+            },
+            {
+              label: "Expectancy",
+              value: hasTrades ? rMultiple(strategy.stats.expectancyR, { digits: 2 }) : "—",
+              tone: hasTrades ? metricTone(strategy.stats.expectancyR) : "neutral",
+            },
+          ]}
+        />
 
         {/*
           The five tiles above are arithmetic on `stats.trades` results and say nothing
@@ -371,25 +399,21 @@ function StrategyDetail() {
           icon is decorative — the sentence carries it, so this survives greyscale.
         */}
         {hasTrades && strategy.stats.trades < MEANINGFUL_SAMPLE ? (
-          <div className="flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
-            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-            <p className="type-value text-on-surface-variant">
-              <span className="font-semibold text-on-surface">
-                {count(strategy.stats.trades)} {strategy.stats.trades === 1 ? "trade" : "trades"} is
-                too small a sample to judge these figures on.
-              </span>{" "}
-              Around {MEANINGFUL_SAMPLE} trades is where they start to describe the rules rather
-              than the sample. Backtest a longer period or a second instrument before changing how
-              you trade.
-            </p>
-          </div>
+          <Callout
+            tone="warning"
+            title={`${count(strategy.stats.trades)} ${strategy.stats.trades === 1 ? "trade" : "trades"} is too small a sample to judge these figures on.`}
+          >
+            Around {MEANINGFUL_SAMPLE} trades is where they start to describe the rules rather than
+            the sample. Backtest a longer period or a second instrument before changing how you
+            trade.
+          </Callout>
         ) : null}
 
         {conflict ? (
           <div
             role="alert"
             data-testid="version-conflict"
-            className="flex flex-col gap-2 rounded-lg border border-warning bg-surface-container-high p-4"
+            className="relative flex flex-col gap-2 overflow-hidden rounded-md bg-surface-container py-3 pl-5 pr-4 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-warning"
           >
             <p className="type-value text-on-surface">
               <span className="font-semibold">
@@ -434,15 +458,25 @@ function StrategyDetail() {
         <VersionConfirmation strategy={strategy} />
 
         <Tabs defaultValue="logic">
-          <TabsList>
-            <TabsTrigger value="logic">Logic</TabsTrigger>
-            <TabsTrigger value="risk">Risk</TabsTrigger>
-            <TabsTrigger value="dna">Strategy DNA</TabsTrigger>
-            <TabsTrigger value="history">Versions</TabsTrigger>
-            <TabsTrigger value="backtests">Backtests</TabsTrigger>
-          </TabsList>
+          {/* Underlined tabs, the same treatment as a run's SubNav, so sibling views of
+              one object look alike whether they are routes or in-page panels. */}
+          <LineTabsList>
+            {(
+              [
+                ["logic", "Logic"],
+                ["risk", "Risk"],
+                ["dna", "Strategy DNA"],
+                ["history", `Versions · ${strategy.versions.length}`],
+                ["backtests", `Backtests${backtests ? ` · ${backtests.length}` : ""}`],
+              ] as const
+            ).map(([value, label]) => (
+              <LineTabsTrigger key={value} value={value}>
+                {label}
+              </LineTabsTrigger>
+            ))}
+          </LineTabsList>
 
-          <TabsContent value="logic" className="mt-4">
+          <TabsContent value="logic" className="mt-6">
             <div className="flex flex-col gap-4">
               {/*
                 The versioning promise, stated where the editing happens rather than only on
@@ -490,7 +524,7 @@ function StrategyDetail() {
                 because a run is only informative next to the one it is being compared with.
               */}
               {saved && !editing ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary bg-surface-container-high p-4">
+                <div className="relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-md bg-surface-container py-3 pl-5 pr-4 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-primary">
                   <p className="type-value text-on-surface">
                     <span className="font-semibold">Saved as v{saved.version}.</span>{" "}
                     {saved.previous
@@ -506,30 +540,33 @@ function StrategyDetail() {
               ) : null}
 
               {strategy.spec?.workflow ? (
-                <Panel>
-                  <PanelHeader
-                    title="Top-down workflow"
-                    subtitle="Setup → confluence → entry, on one instrument, evaluated on completed bars"
-                  />
+                <Frame
+                  title="Top-down workflow"
+                  meta="Setup → confluence → entry, on completed bars"
+                  bodyClassName="p-0"
+                >
                   <ol
-                    className="flex flex-col gap-1 pt-4 text-[13px] text-on-surface"
+                    className="divide-y divide-outline-variant/70"
                     data-testid="staged-description"
                   >
                     {describeSpec(strategy.spec).map((line, i) => (
-                      <li key={i}>{line}</li>
+                      <li
+                        key={i}
+                        className="grid grid-cols-[2rem_minmax(0,1fr)] gap-2 px-4 py-2.5 type-value text-on-surface"
+                      >
+                        <span className="data-mono type-meta text-outline" aria-hidden>
+                          {String(i + 1).padStart(2, "0")}
+                        </span>
+                        <span>{line}</span>
+                      </li>
                     ))}
                   </ol>
-                </Panel>
+                </Frame>
               ) : null}
               <div className={strategy.spec?.workflow ? "hidden" : "grid gap-6 xl:grid-cols-2"}>
-                <Panel>
-                  <PanelHeader
-                    title="Entry conditions"
-                    subtitle="Every condition has to hold at the same time"
-                  />
+                <Frame title="Entry conditions" meta="Every condition has to hold at once">
                   {editing ? (
                     <ConditionBuilder
-                      className="pt-5"
                       conditions={editing.entry}
                       onChange={(entry) =>
                         setEditing((current) =>
@@ -539,7 +576,6 @@ function StrategyDetail() {
                     />
                   ) : (
                     <LogicTree
-                      className="pt-5"
                       conditions={strategy.entryConditions}
                       outcome={{
                         label: "Action",
@@ -549,15 +585,10 @@ function StrategyDetail() {
                       }}
                     />
                   )}
-                </Panel>
-                <Panel>
-                  <PanelHeader
-                    title="Exit conditions"
-                    subtitle="First condition met closes the position"
-                  />
+                </Frame>
+                <Frame title="Exit conditions" meta="First condition met closes the position">
                   {editing ? (
                     <ConditionBuilder
-                      className="pt-5"
                       conditions={editing.exit}
                       onChange={(exit) =>
                         setEditing((current) =>
@@ -565,14 +596,18 @@ function StrategyDetail() {
                         )
                       }
                     />
+                  ) : strategy.exitConditions.length ? (
+                    <LogicTree conditions={strategy.exitConditions} />
                   ) : (
-                    <LogicTree className="pt-5" conditions={strategy.exitConditions} />
+                    <p className="type-value text-on-surface-variant">
+                      No exit conditions on this version. Stops and targets are listed under Risk.
+                    </p>
                   )}
-                </Panel>
+                </Frame>
               </div>
 
               {editing ? (
-                <Panel>
+                <Frame title="Save as a new version">
                   <div className="flex flex-col gap-2">
                     <Label htmlFor="change-summary">What changed?</Label>
                     <Input
@@ -626,39 +661,37 @@ function StrategyDetail() {
                       </p>
                     )}
                   </div>
-                </Panel>
+                </Frame>
               ) : null}
             </div>
           </TabsContent>
 
-          <TabsContent value="risk" className="mt-4">
-            <div className="grid gap-6 xl:grid-cols-2">
-              <Panel>
-                <PanelHeader title="Risk rules" />
-                <div className="divide-y divide-outline-variant pt-2">
-                  <StatRow label="Risk per trade" value={percent(strategy.risk.riskPerTradePct)} />
-                  <StatRow
-                    label="Max concurrent positions"
-                    value={strategy.risk.maxConcurrentPositions}
-                  />
-                  <StatRow
-                    label="Max daily loss"
-                    value={percent(strategy.risk.maxDailyLossPct)}
-                    tone="negative"
-                  />
-                  <StatRow label="Stop loss" value={strategy.risk.stopLoss} />
-                  <StatRow label="Take profit" value={strategy.risk.takeProfit} />
-                  <StatRow label="Position sizing" value={strategy.risk.positionSizing} />
-                </div>
-              </Panel>
-              <Panel>
-                <PanelHeader title="Actions" />
-                <ul className="flex flex-col divide-y divide-outline-variant pt-2">
+          <TabsContent value="risk" className="mt-6">
+            <div className="grid items-start gap-6 xl:grid-cols-2">
+              <Frame title="Risk rules" bodyClassName="px-4 py-1">
+                <FactList
+                  className="[&>div:last-child]:border-b-0"
+                  facts={[
+                    { label: "Risk per trade", value: percent(strategy.risk.riskPerTradePct) },
+                    {
+                      label: "Max concurrent positions",
+                      value: strategy.risk.maxConcurrentPositions,
+                    },
+                    {
+                      label: "Max daily loss",
+                      value: percent(strategy.risk.maxDailyLossPct),
+                    },
+                    { label: "Stop loss", value: strategy.risk.stopLoss },
+                    { label: "Take profit", value: strategy.risk.takeProfit },
+                    { label: "Position sizing", value: strategy.risk.positionSizing },
+                  ]}
+                />
+              </Frame>
+              <Frame title="Actions" meta={`${strategy.actions.length}`} bodyClassName="p-0">
+                <ul className="flex flex-col divide-y divide-outline-variant/70">
                   {strategy.actions.map((action) => (
-                    <li key={action.id} className="py-3">
-                      <p className="label-caps text-on-surface-variant">
-                        {phraseActionKind(action.kind)}
-                      </p>
+                    <li key={action.id} className="px-4 py-3">
+                      <p className="label-caps text-primary">{phraseActionKind(action.kind)}</p>
                       <p className="mt-1 type-value text-on-surface">{action.label}</p>
                       <p className="data-mono mt-1 type-meta text-on-surface-variant">
                         {action.detail}
@@ -666,27 +699,30 @@ function StrategyDetail() {
                     </li>
                   ))}
                 </ul>
-              </Panel>
+              </Frame>
             </div>
           </TabsContent>
 
-          <TabsContent value="dna" className="mt-4">
+          <TabsContent value="dna" className="mt-6">
             {dnaFailed ? (
               /*
                 A failed DNA request is not a strategy that has never been analysed. The empty
                 state below reads as "run a backtest first", which sends a trader off to
                 re-run work whose analysis already exists and is simply not on screen.
               */
-              <Panel className="border-destructive py-12 text-center">
-                <h3 className="type-section-title text-on-surface">Could not load strategy DNA</h3>
-                <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-                  The request for the DNA summary did not come back. Any analysis already generated
-                  for this strategy is unaffected — this is the page failing to fetch it.
-                </p>
-                <Button variant="outline" className="mt-6" onClick={() => void refetchDna()}>
-                  <RotateCcw className="h-4 w-4" /> Try again
-                </Button>
-              </Panel>
+              <Callout
+                tone="danger"
+                role="alert"
+                title="Could not load strategy DNA"
+                action={
+                  <Button size="sm" variant="outline" onClick={() => void refetchDna()}>
+                    <RotateCcw className="h-3.5 w-3.5" /> Try again
+                  </Button>
+                }
+              >
+                The request for the DNA summary did not come back. Any analysis already generated
+                for this strategy is unaffected — this is the page failing to fetch it.
+              </Callout>
             ) : dna ? (
               <div className="grid gap-6 xl:grid-cols-3">
                 {/*
@@ -698,14 +734,15 @@ function StrategyDetail() {
                   schemes, and a violet outline around a whole panel would be the one
                   decorative glow on an otherwise flat page.
                 */}
-                <Panel className="bg-surface-container-high">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-on-surface-variant" />
-                    <span className="label-caps text-on-surface-variant">
+                <Frame
+                  title={
+                    <span className="inline-flex items-center gap-2">
+                      <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden />
                       Consistency &amp; robustness
                     </span>
-                  </div>
-                  <div className="mt-5 flex flex-col gap-5">
+                  }
+                >
+                  <div className="flex flex-col gap-5">
                     <div>
                       <div className="flex items-center justify-between type-value">
                         <span className="text-on-surface-variant">Consistency</span>
@@ -739,10 +776,9 @@ function StrategyDetail() {
                       </Link>
                     </Button>
                   </div>
-                </Panel>
+                </Frame>
 
-                <Panel>
-                  <PanelHeader title="Strengths" />
+                <Frame title="Strengths">
                   {/*
                     The marker carries the sign, the sentence stays readable. A whole
                     paragraph of mint was the app's profit colour spent on a qualitative
@@ -751,7 +787,7 @@ function StrategyDetail() {
                     is for. The panel heading is what names the polarity, so the glyph is
                     decoration on top of it.
                   */}
-                  <ul className="flex flex-col gap-3 pt-4">
+                  <ul className="flex flex-col gap-3">
                     {dna.strengths.map((item) => (
                       <li key={item} className="type-value text-on-surface">
                         <span className="text-success" aria-hidden>
@@ -761,19 +797,20 @@ function StrategyDetail() {
                       </li>
                     ))}
                   </ul>
-                  <PanelHeader title="Best conditions" className="mt-6" />
-                  <ul className="flex flex-col gap-2 pt-4">
+                  <p className="label-caps mt-6 border-t border-outline-variant pt-4 text-on-surface-variant">
+                    Best conditions
+                  </p>
+                  <ul className="mt-3 flex flex-col gap-2">
                     {dna.bestConditions.map((item) => (
                       <li key={item} className="type-value text-on-surface-variant">
                         · {item}
                       </li>
                     ))}
                   </ul>
-                </Panel>
+                </Frame>
 
-                <Panel>
-                  <PanelHeader title="Weaknesses" />
-                  <ul className="flex flex-col gap-3 pt-4">
+                <Frame title="Weaknesses">
+                  <ul className="flex flex-col gap-3">
                     {dna.weaknesses.map((item) => (
                       <li key={item} className="type-value text-on-surface">
                         <span className="text-destructive" aria-hidden>
@@ -783,36 +820,57 @@ function StrategyDetail() {
                       </li>
                     ))}
                   </ul>
-                  <PanelHeader title="Worst conditions" className="mt-6" />
-                  <ul className="flex flex-col gap-2 pt-4">
+                  <p className="label-caps mt-6 border-t border-outline-variant pt-4 text-on-surface-variant">
+                    Worst conditions
+                  </p>
+                  <ul className="mt-3 flex flex-col gap-2">
                     {dna.worstConditions.map((item) => (
                       <li key={item} className="type-value text-on-surface-variant">
                         · {item}
                       </li>
                     ))}
                   </ul>
-                </Panel>
+                </Frame>
               </div>
             ) : (
-              <Panel className="py-12 text-center type-value text-on-surface-variant">
+              <EmptyState
+                icon={<Network className="h-5 w-5" aria-hidden />}
+                title="No DNA profile yet"
+                action={
+                  <Button asChild variant="outline">
+                    <Link to="/backtests/new" search={{ strategyId: strategy.id }}>
+                      <PlayCircle className="h-4 w-4" /> Run a backtest
+                    </Link>
+                  </Button>
+                }
+              >
                 Strategy DNA is generated after the first completed backtest.
-              </Panel>
+              </EmptyState>
             )}
           </TabsContent>
 
-          <TabsContent value="history" className="mt-4">
-            <Panel>
-              <PanelHeader
-                title="Version history"
-                subtitle="Definitions are versioned, never overwritten"
-              />
-              <ul className="flex flex-col divide-y divide-outline-variant pt-2">
-                {[...strategy.versions].reverse().map((version) => (
+          <TabsContent value="history" className="mt-6">
+            <Frame
+              title="Version history"
+              meta="Definitions are versioned, never overwritten"
+              bodyClassName="px-4 py-2"
+            >
+              {/* A timeline: newest first, each version a node on one rule, so lineage
+                  reads as a line through time rather than a stack of separate rows. */}
+              <ol className="flex flex-col">
+                {[...strategy.versions].reverse().map((version, index) => (
                   <li
                     key={version.id ?? version.version}
-                    className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 py-3"
+                    className="relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-4 py-3 before:absolute before:bottom-0 before:left-[1.1rem] before:top-0 before:w-px before:bg-outline-variant first:before:top-5 last:before:bottom-auto last:before:h-5"
                   >
-                    <span className="data-mono shrink-0 rounded-md border border-outline-variant bg-surface-container-high px-2 py-1 type-meta text-on-surface">
+                    <span
+                      className={cn(
+                        "data-mono relative z-10 shrink-0 rounded-md border px-2 py-1 type-meta",
+                        index === 0
+                          ? "border-primary bg-surface-container-lowest text-primary"
+                          : "border-outline-variant bg-surface-container-high text-on-surface",
+                      )}
+                    >
                       v{version.version}
                     </span>
                     <div className="min-w-0">
@@ -870,73 +928,110 @@ function StrategyDetail() {
                     )}
                   </li>
                 ))}
-              </ul>
-            </Panel>
+              </ol>
+            </Frame>
           </TabsContent>
 
-          <TabsContent value="backtests" className="mt-4">
-            <Panel>
-              <PanelHeader
-                title="Backtests"
-                action={
-                  <Button asChild size="sm" variant="outline">
-                    <Link to="/backtests/new" search={{ strategyId: strategy.id }}>
-                      Run new
-                    </Link>
-                  </Button>
-                }
-              />
-              <ul className="flex flex-col divide-y divide-outline-variant pt-2">
-                {(backtests ?? []).map((backtest) => (
-                  <li key={backtest.id}>
-                    {/* Hover lifts the row rather than turning every word in it violet.
-                        The negative margin cancels the padding, so the highlight has a
-                        gutter to sit in without shifting a single character. */}
-                    <Link
-                      to="/backtests/$backtestId"
-                      params={{ backtestId: backtest.id }}
-                      className="-mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-md px-2 py-3 transition-colors hover:bg-surface-container-high"
-                    >
-                      <div className="min-w-0">
-                        <p className="data-mono truncate type-value text-on-surface">
-                          {backtest.instrument} · {backtest.timeframe} · v{backtest.strategyVersion}
-                        </p>
-                        <p className="type-meta text-on-surface-variant">
-                          {shortDate(backtest.periodStart)} – {shortDate(backtest.periodEnd)}
-                        </p>
-                      </div>
-                      <span className="data-mono type-value shrink-0 tabular-nums text-on-surface">
-                        PF {backtest.metrics.profitFactor.toFixed(2)}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-                {backtestsFailed ? (
-                  /* A failed list is not an untested strategy. "No backtests yet" is the worst
-                     available answer to a dropped request here — it reads the rules above as
-                     unproven when they are not, and invites a trader to pay for runs they
-                     have already done. */
-                  <li className="py-8 text-center">
-                    <p className="mx-auto max-w-md type-value text-on-surface-variant">
-                      The list of runs for this strategy did not come back. Any completed backtests
-                      are unaffected — this is the page failing to fetch them.
-                    </p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="mt-4"
-                      onClick={() => void refetchBacktests()}
-                    >
-                      <RotateCcw className="h-4 w-4" /> Try again
-                    </Button>
-                  </li>
-                ) : !backtests?.length ? (
-                  <li className="py-8 text-center type-value text-on-surface-variant">
+          <TabsContent value="backtests" className="mt-6">
+            <Frame
+              title="Backtests"
+              meta={backtests?.length ? `${backtests.length} runs` : undefined}
+              action={
+                <Button asChild size="sm" variant="outline">
+                  <Link to="/backtests/new" search={{ strategyId: strategy.id }}>
+                    Run new
+                  </Link>
+                </Button>
+              }
+              bodyClassName="p-0"
+            >
+              {backtestsFailed ? (
+                /* A failed list is not an untested strategy. "No backtests yet" is the worst
+                   available answer to a dropped request here — it reads the rules above as
+                   unproven when they are not, and invites a trader to pay for runs they
+                   have already done. */
+                <div className="p-4">
+                  <Callout
+                    tone="danger"
+                    role="alert"
+                    action={
+                      <Button size="sm" variant="outline" onClick={() => void refetchBacktests()}>
+                        <RotateCcw className="h-3.5 w-3.5" /> Try again
+                      </Button>
+                    }
+                  >
+                    The list of runs for this strategy did not come back. Any completed backtests
+                    are unaffected — this is the page failing to fetch them.
+                  </Callout>
+                </div>
+              ) : !backtests?.length ? (
+                <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+                  <FlaskConical className="h-5 w-5 text-on-surface-variant" aria-hidden />
+                  <p className="type-value text-on-surface-variant">
                     No backtests yet for this strategy.
-                  </li>
-                ) : null}
-              </ul>
-            </Panel>
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-left">
+                    <thead className="border-b border-outline-variant bg-surface-container-low">
+                      <tr>
+                        {["Run", "Period", "Trades", "Net", "PF"].map((h, i) => (
+                          <th
+                            key={h}
+                            scope="col"
+                            className={cn(
+                              "label-caps px-4 py-2 font-normal text-on-surface-variant",
+                              i > 1 && "text-right",
+                            )}
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline-variant/70">
+                      {backtests.map((backtest) => (
+                        <tr
+                          key={backtest.id}
+                          className="relative transition-colors hover:bg-surface-container"
+                        >
+                          <td className="px-4 py-3">
+                            {/* One anchor per row, stretched over it, so the row is a
+                                single link target with a real href. */}
+                            <Link
+                              to="/backtests/$backtestId"
+                              params={{ backtestId: backtest.id }}
+                              className="data-mono type-value text-on-surface after:absolute after:inset-0 after:content-['']"
+                            >
+                              {backtest.instrument} · {backtest.timeframe} · v
+                              {backtest.strategyVersion}
+                            </Link>
+                          </td>
+                          <td className="px-4 py-3 type-meta text-on-surface-variant">
+                            {shortDate(backtest.periodStart)} – {shortDate(backtest.periodEnd)}
+                          </td>
+                          <td className="data-mono px-4 py-3 text-right type-value text-on-surface-variant">
+                            {count(backtest.metrics.totalTrades)}
+                          </td>
+                          <td
+                            className={cn(
+                              "data-mono px-4 py-3 text-right type-value",
+                              toneFor(backtest.metrics.netReturnPct),
+                            )}
+                          >
+                            {percent(backtest.metrics.netReturnPct, { sign: true })}
+                          </td>
+                          <td className="data-mono px-4 py-3 text-right type-value text-on-surface">
+                            {backtest.metrics.profitFactor.toFixed(2)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Frame>
           </TabsContent>
         </Tabs>
       </div>

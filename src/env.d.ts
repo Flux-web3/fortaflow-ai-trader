@@ -13,6 +13,12 @@ interface ImportMetaEnv {
   readonly VITE_SUPABASE_URL: string;
   /** The publishable (a.k.a. "anon public") key. Safe to expose. */
   readonly VITE_SUPABASE_ANON_KEY: string;
+  /**
+   * Optional. The public origin the site is served from, e.g. https://fortaflow.app —
+   * no trailing slash. When set, social-card images, og:url and the canonical link are
+   * absolute, which LinkedIn, X and Facebook require. When unset they stay root-relative.
+   */
+  readonly VITE_SITE_URL?: string;
 }
 
 interface ImportMeta {

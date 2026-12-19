@@ -5,8 +5,8 @@ import { AlertTriangle, Loader2, Plug, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import { ThemeChoiceChips } from "@/components/theme/ThemeToggle";
-import { Panel, PanelHeader } from "@/components/ui/panel";
-import { StatRow } from "@/components/ui/metric-card";
+import { Panel } from "@/components/ui/panel";
+import { FactList, PageHeader, SplitSection } from "@/components/ui/report";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -56,17 +56,13 @@ function StartingBalancePanel() {
 
   return (
     <Panel>
-      <PanelHeader
-        title="Starting balance"
-        subtitle="The account size your percentages are measured against"
-      />
       {isLoading ? (
-        <div className="mt-5" role="status" aria-live="polite">
+        <div role="status" aria-live="polite">
           <span className="sr-only">Loading your starting balance…</span>
           <Skeleton className="h-10 rounded-md" />
         </div>
       ) : isError || !saved ? (
-        <div className="mt-5 flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <p className="type-value text-on-surface-variant">
             {error instanceof Error ? error.message : "Could not load your starting balance."}
           </p>
@@ -244,62 +240,92 @@ function SettingsPage() {
 
   return (
     <AppShell title="Settings">
-      <div className="grid max-w-3xl gap-6">
-        <Panel>
-          <PanelHeader title="Profile" />
-          <div className="divide-y divide-outline-variant pt-2">
-            <StatRow label="Name" value={user?.name ?? "—"} />
-            <StatRow label="Email" value={user?.email ?? "—"} />
-            <StatRow label="Onboarding" value={user?.onboarded ? "Complete" : "Incomplete"} />
-          </div>
-        </Panel>
+      <div className="flex max-w-5xl flex-col gap-8">
+        <PageHeader
+          title="Settings"
+          meta="Your profile, how FortaFlow looks, and the defaults your analysis starts from."
+        />
 
-        <Panel>
-          <PanelHeader title="Appearance" subtitle="How FortaFlow looks on this device" />
-          <div className="mt-5">
-            <ThemeChoiceChips />
-            <p className="mt-3 type-meta text-on-surface-variant">
-              System follows your operating system's light or dark setting and changes with it. This
-              is stored per browser rather than on your account, so each device you sign in from
-              keeps its own choice.
-            </p>
-          </div>
-        </Panel>
-
-        <PreferencesPanel />
-
-        <StartingBalancePanel />
-
-        {/* /accounts stays out of the mobile tab bar — five slots, all of them
-            owed to a surface used daily. It is no longer the *only* way in on a
-            phone, though: the header's account menu links to it at every width.
-            This panel remains because Settings is where someone looks for a
-            connection they set up once and have not thought about since. */}
-        <Panel>
-          <PanelHeader
-            title="Connected trading accounts"
-            subtitle="Sync your closed trades from MetaTrader 4, MetaTrader 5 or cTrader"
-          />
-          <Button asChild variant="outline" className="mt-5">
-            <Link to="/accounts">
-              <Plug className="h-4 w-4" /> Manage connected accounts
-            </Link>
-          </Button>
-        </Panel>
-
-        <Panel>
-          <PanelHeader title="Session" subtitle="Sign out of this device" />
-          <Button
-            variant="outline"
-            className="mt-5"
-            onClick={async () => {
-              await signOut();
-              navigate({ to: "/", replace: true });
-            }}
+        <div className="flex flex-col">
+          <SplitSection
+            id="profile"
+            title="Profile"
+            description="The account you are signed in with."
           >
-            Sign out
-          </Button>
-        </Panel>
+            <Panel className="py-1">
+              <FactList
+                className="[&>div:last-child]:border-b-0"
+                facts={[
+                  { label: "Name", value: user?.name ?? "—", mono: false },
+                  { label: "Email", value: user?.email ?? "—" },
+                  {
+                    label: "Onboarding",
+                    value: user?.onboarded ? "Complete" : "Incomplete",
+                    mono: false,
+                  },
+                ]}
+              />
+            </Panel>
+          </SplitSection>
+
+          <SplitSection
+            id="appearance"
+            title="Appearance"
+            description="Stored per browser rather than on your account, so each device keeps its own choice."
+          >
+            <Panel>
+              <ThemeChoiceChips />
+              <p className="mt-3 type-meta text-on-surface-variant">
+                System follows your operating system&rsquo;s light or dark setting and changes with
+                it.
+              </p>
+            </Panel>
+          </SplitSection>
+
+          <SplitSection
+            id="preferences"
+            title="Trading preferences"
+            description="What you trade and the default risk new backtests start from."
+          >
+            <PreferencesPanel heading={false} />
+          </SplitSection>
+
+          <SplitSection
+            id="starting-balance"
+            title="Starting balance"
+            description="The account size your equity, drawdown and monthly-return percentages are measured against."
+          >
+            <StartingBalancePanel />
+          </SplitSection>
+
+          {/* /accounts stays out of the mobile tab bar — five slots, all of them owed to
+              a surface used daily. The header's account menu links to it at every width;
+              this group remains because Settings is where someone looks for a connection
+              they set up once and have not thought about since. */}
+          <SplitSection
+            id="accounts"
+            title="Connected trading accounts"
+            description="Sync your closed trades from MetaTrader 4, MetaTrader 5 or cTrader."
+          >
+            <Button asChild variant="outline">
+              <Link to="/accounts">
+                <Plug className="h-4 w-4" /> Manage connected accounts
+              </Link>
+            </Button>
+          </SplitSection>
+
+          <SplitSection id="session" title="Session" description="Sign out of this device.">
+            <Button
+              variant="outline"
+              onClick={async () => {
+                await signOut();
+                navigate({ to: "/", replace: true });
+              }}
+            >
+              Sign out
+            </Button>
+          </SplitSection>
+        </div>
       </div>
     </AppShell>
   );

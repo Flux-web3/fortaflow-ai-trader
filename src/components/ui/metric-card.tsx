@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export type MetricTone = "neutral" | "positive" | "negative" | "accent";
+import type { MetricTone } from "./metric-tone";
+
+export type { MetricTone };
 export type DeltaDirection = "up" | "down" | "flat";
 
 /*
@@ -12,7 +14,7 @@ export type DeltaDirection = "up" | "down" | "flat";
  * green/red only where a number has a direction.
  *
  * "accent" is deliberately identical to "neutral". It used to be text-primary, but
- * violet is now a fill/stroke/border colour and never text, and an accent metric had
+ * the brand colour is reserved for focus, links and selection, never a value, and an accent metric had
  * no meaning beyond "look at this one" — which position and order already convey. The
  * variant is kept so existing callers keep compiling.
  */
@@ -24,46 +26,6 @@ const valueTone: Record<MetricTone, string> = {
 };
 
 const deltaGlyph: Record<DeltaDirection, string> = { up: "↗", down: "↘", flat: "→" };
-
-/**
- * The sign of a P&L figure as a MetricTone.
- *
- * `toneFor` in lib/format answers the same question but returns a Tailwind class, which is
- * the wrong currency for a `tone` prop — so callers were writing the comparison inline, and
- * writing it as `>= 0`. That paints a flat 0.00 in the colour of a gain: break-even is
- * neither a gain nor a loss, and green is a wrong answer rather than a rounded one. The
- * branching here is deliberately identical to `toneFor`'s — strictly greater, strictly less,
- * flat falls through to neutral.
- *
- * Two routes still carry a private copy of this under the name `metricTone`
- * (strategies.$strategyId.tsx, strategies.$strategyId_.dna.tsx). They are correct; they
- * should collapse onto this one.
- */
-export const signTone = (value: number): MetricTone =>
-  value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
-
-/**
- * Tone and caveat for a profit factor, spread straight onto a MetricCard.
- *
- * Profit factor does not share P&L's sign convention, so `toneFor` is the wrong helper for
- * it: break-even is 1.0, not 0, and every valid profit factor is a positive number. Passing
- * one to `toneFor` paints 0.6 — a system losing 40p per pound risked — in the colour of a
- * gain, which is the bug this replaces at two call sites.
- *
- * A non-finite value is not a gain either. With no losing trades the factor is unbounded
- * rather than excellent, so it reads neutral and says why; `ratio()` renders the value
- * itself as `∞`. That keeps the claim on the hint rather than on the colour, which colour
- * could not carry on its own anyway (SC 1.4.1).
- *
- * Lives here beside MetricTone because two routes need it — /dashboard and the strategy DNA
- * page. It was previously private to the latter, which is how the dashboard came to hardcode
- * `tone="positive"` instead.
- */
-export const profitFactorTone = (value: number): { tone: MetricTone; hint?: string } => {
-  if (!Number.isFinite(value)) return { tone: "neutral", hint: "no losing trades yet" };
-  if (value === 1) return { tone: "neutral", hint: "break-even" };
-  return { tone: value > 1 ? "positive" : "negative" };
-};
 
 const deltaTone: Record<DeltaDirection, string> = {
   up: "text-success",
@@ -145,9 +107,17 @@ export function StatRow({
   tone?: "neutral" | "positive" | "negative";
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 py-2">
-      <span className="min-w-0 truncate type-value text-on-surface-variant">{label}</span>
-      <span className={cn("data-mono shrink-0 type-value tabular-nums", valueTone[tone])}>
+    // The label keeps its width and the value wraps (anywhere, for fingerprints and
+    // version strings with no spaces): a long value used to be `shrink-0` and pushed the
+    // whole report wider than the viewport.
+    <div className="flex items-baseline justify-between gap-4 py-2">
+      <span className="shrink-0 type-value text-on-surface-variant">{label}</span>
+      <span
+        className={cn(
+          "data-mono min-w-0 text-right type-value tabular-nums [overflow-wrap:anywhere]",
+          valueTone[tone],
+        )}
+      >
         {value}
       </span>
     </div>

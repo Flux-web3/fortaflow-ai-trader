@@ -10,8 +10,8 @@
 @custom-variant dark (&:is(.dark *, :root:not(.light) *));
 
 /*
- * FortaFlow design system — derived from the Stitch "Intelligence Terminal" export,
- * retinted to the brand violet measured out of the mark artwork (hue ~313).
+ * FortaFlow design system — "FortaFlow Blue". Brand blue at hue ~252-261 over cool
+ * ink-navy neutrals; see docs/design-system.md for the full specification.
  * Material-style token set in two schemes: dark on `:root`/`.dark`, light on
  * `.light`. All surfaces, text and accents are tokens; never hardcode raw colors
  * in components — a literal is invisible to the theme switch and will survive into
@@ -41,12 +41,9 @@
    * while the spread reads soft. `shadow-elevation-2` and `-3` are the menu and modal
    * tiers; `-1` is a resting card that needs to look picked up.
    */
-  --shadow-elevation-1:
-    0 1px 2px 0 oklch(0 0 0 / 0.3), 0 1px 3px 1px oklch(0 0 0 / 0.15);
-  --shadow-elevation-2:
-    0 1px 2px 0 oklch(0 0 0 / 0.3), 0 2px 6px 2px oklch(0 0 0 / 0.15);
-  --shadow-elevation-3:
-    0 1px 3px 0 oklch(0 0 0 / 0.3), 0 4px 8px 3px oklch(0 0 0 / 0.15);
+  --shadow-elevation-1: 0 1px 2px 0 oklch(0 0 0 / 0.3), 0 1px 3px 1px oklch(0 0 0 / 0.15);
+  --shadow-elevation-2: 0 1px 2px 0 oklch(0 0 0 / 0.3), 0 2px 6px 2px oklch(0 0 0 / 0.15);
+  --shadow-elevation-3: 0 1px 3px 0 oklch(0 0 0 / 0.3), 0 4px 8px 3px oklch(0 0 0 / 0.15);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -81,6 +78,7 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-container: var(--primary-container);
+  --color-on-primary-container: var(--on-primary-container);
   --color-on-primary: var(--on-primary);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -130,324 +128,206 @@
 }
 
 /*
- * The brand gradient, as declared on the swatch row of brand/FORTAFLOW-brand-guidelines.pdf.
- * Stated in hex and declared outside both scheme blocks on purpose: these are the two
- * untouched brand values, not part of the tonal system, and a logo must not restyle
- * itself per theme. Hex rather than oklch() because #5B008F sits at 99.8% of the sRGB
- * chroma ceiling for its lightness — a rounded oklch() of it is one decimal place away
- * from being out of gamut, and the hex is unambiguous.
+ * THE BRAND RAMP — FortaFlow Blue.
  *
- * `to` was #cd00ed here until the guidelines were read, which was the brightest pixel
- * measurable in the mark artwork rather than the endpoint the brand actually declares.
- * Those are not the same number and both are correct in their place: the ramp is
- * defined across an element's bounding box, and the mark's geometry tapers away from
- * its bottom-right corner, so the brightest colour it ever paints falls short of the
- * stop. A full-bleed shape — the app-icon tile in public/icon.svg — does reach the
- * corner and must show the declared #E400FF. The mark's own four interior stops live
- * in FortaFlowLogo.tsx and are measured, not derived from these two.
+ * Two declared endpoints, stated in hex and declared outside both scheme blocks on
+ * purpose: a logo must not restyle itself per theme. The ramp runs from Deep Ledger
+ * (#0E2F86) to Ledger Blue (#2A6CF0) — one hue family, a restrained sweep rather than
+ * a two-colour gradient. Only full-bleed brand shapes use it (the app-icon tile, the
+ * OG card). The bare mark is flat two-tone; see FortaFlowLogo.tsx. Keep public/icon.svg,
+ * public/logo.svg and src/lib/error-page.ts in step with both.
  */
 :root {
-  --brand-gradient-from: #5b008f;
-  --brand-gradient-to: #e400ff;
+  --brand-gradient-from: #0e2f86;
+  --brand-gradient-to: #2a6cf0;
 }
 
 /*
+ * THE COLOUR SYSTEM.
+ *
  * Dark is the default scheme and light is the override. `:root`, `.dark` and `.light`
- * all have the same specificity, so source order is the only thing that separates
- * them — `.light` must stay *below* this block or it can never win. Dark sits on
- * `:root` so that a page rendering before the theme class lands, or a theme script
- * that fails outright, falls back to the app's established dark appearance instead
- * of flashing white.
+ * share a specificity, so source order separates them — `.light` must stay *below*
+ * this block. Dark sits on `:root` so a page that renders before the theme class lands
+ * falls back to the established dark appearance instead of flashing white.
  *
- * Hues: brand violet 313 (measured), neutrals 305 at chroma <= 0.023 so surfaces
- * carry a hint of the brand without the interface reading purple, mint 165 and red
- * 20/25 kept at their own hues because they encode P&L sign, not branding.
+ * Hues: brand blue 252–260; neutrals at hue 258 with chroma <= 0.026, so surfaces carry
+ * a faint ink-navy cast — the "terminal at night" reading institutional trading tools
+ * share — without the interface reading blue. Mint 165, red 20/25 and amber 82 stay at
+ * their own hues because they encode P&L sign and status, never branding. Blue and
+ * green are also the pair most colour-vision deficiencies still separate, so the brand
+ * hue never competes with a gain.
  *
- * The canvas is near-black (0.13, #08070a) rather than true black. True black was the
- * previous setting and it cost more than it bought: with nothing below zero, every
- * container had to climb steeply to separate from it, which pushed panels up to 0.245+
- * and made the interface read lighter and more "app-like" than a research terminal
- * should. Worse, alpha cannot lift off zero — a `bg-primary/5` tint composites to about
- * 1.05:1 on black, so a dozen status washes across the app were rendering as nothing at
- * all, and a broken connection could read *flatter* than a healthy one.
+ * Canvas at 0.145 rather than black, so the ramp can go both ways: the sidebar and the
+ * lowest container drop *below* it and recede, while panels climb in ~0.04 dL steps.
+ * Every step is verified by scripts/check-palette.mjs (OKLab dL for surface against
+ * surface, WCAG for text and boundaries).
  *
- * Sitting the canvas at 0.13 gives the ramp somewhere to go in both directions: the
- * sidebar and the lowest container drop *below* it (0.105) so navigation recedes and the
- * workspace is the brightest thing on screen, while panels sit at 0.165/0.195/0.235/0.275
- * in even ~0.03-0.04 dL steps. Every step is verified perceptible by
- * scripts/check-palette.mjs, which measures surface separation in OKLab dL and text and
- * boundaries in WCAG.
- *
- * Note for anyone reading contrast numbers off this block: WCAG's ratio is not a
- * usable measure of one dark surface against another. Its +0.05 flare term
- * compresses the whole near-black region, so #000000 against #221f25 scores 1.29:1
- * — close to what two identical colours would score, despite being plainly two
- * different greys. Surface separation is checked in OKLab dL instead; WCAG is kept
- * for text and component boundaries, where it is the normative measure.
+ * TWO BLUES, TWO JOBS. No single blue can carry white button text at 4.5:1 *and* read as
+ * text on a near-black canvas at 4.5:1 — the luminance windows do not overlap. So:
+ *   --primary            Signal Azure. Text accents, icons, strokes, chart series, the
+ *                        focus ring, small selected chips (with --on-primary ink).
+ *   --primary-container  Ledger Blue. Solid buttons and anything else filled edge to edge
+ *                        that carries white text (--on-primary-container).
+ * In light mode both converge on one deep blue, which does both jobs on a light page.
  */
 :root,
 .dark {
   --radius: 0.5rem;
   color-scheme: dark;
 
-  --background: oklch(0.13 0.008 305);
-  --foreground: oklch(0.92 0.007 305);
-  --surface: oklch(0.13 0.008 305);
-  --surface-dim: oklch(0.1 0.008 305);
-  --surface-bright: oklch(0.3 0.008 305);
-  --surface-container-lowest: oklch(0.105 0.008 305);
-  --surface-container-low: oklch(0.165 0.009 305);
-  --surface-container: oklch(0.195 0.009 305);
-  --surface-container-high: oklch(0.235 0.009 305);
-  --surface-container-highest: oklch(0.275 0.009 305);
-  --on-surface: oklch(0.92 0.007 305);
-  --on-surface-variant: oklch(0.78 0.017 305);
-  --outline: oklch(0.6 0.022 305);
-  --outline-variant: oklch(0.3 0.014 305);
+  --background: oklch(0.145 0.012 258);
+  --foreground: oklch(0.93 0.008 258);
+  --surface: oklch(0.145 0.012 258);
+  --surface-dim: oklch(0.115 0.012 258);
+  --surface-bright: oklch(0.31 0.014 258);
+  --surface-container-lowest: oklch(0.12 0.012 258);
+  --surface-container-low: oklch(0.175 0.013 258);
+  --surface-container: oklch(0.205 0.014 258);
+  --surface-container-high: oklch(0.245 0.015 258);
+  --surface-container-highest: oklch(0.285 0.016 258);
+  --on-surface: oklch(0.93 0.008 258);
+  --on-surface-variant: oklch(0.78 0.02 258);
+  --outline: oklch(0.61 0.026 258);
+  --outline-variant: oklch(0.31 0.018 258);
 
-  --card: oklch(0.195 0.009 305);
-  --card-foreground: oklch(0.92 0.007 305);
-  /* Above --card, not below it. A popover floats over a panel, so it has to be the
-     lighter of the two. */
-  --popover: oklch(0.235 0.009 305);
-  --popover-foreground: oklch(0.92 0.007 305);
+  --card: oklch(0.205 0.014 258);
+  --card-foreground: oklch(0.93 0.008 258);
+  /* Above --card: a popover floats over a panel, so it is the lighter of the two. */
+  --popover: oklch(0.245 0.015 258);
+  --popover-foreground: oklch(0.93 0.008 258);
 
-  /*
-   * A FILL, a stroke and a ring — never text. It clears 8.39:1 against --on-primary as a
-   * button ground and 10.13:1 against a panel as a chart stroke, which is what it is for.
-   * It is deliberately *not* used as link or label colour: purple text at 101 sites was
-   * what made the whole interface read violet, and colour that carries no data should not
-   * be the loudest thing on a research screen.
-   */
-  --primary: oklch(0.82 0.1 313);
-  --primary-foreground: oklch(0.28 0.1 313);
-  --on-primary: oklch(0.28 0.1 313);
-  --primary-container: oklch(0.66 0.17 313);
+  --primary: oklch(0.72 0.145 252);
+  --primary-foreground: oklch(0.2 0.06 260);
+  --on-primary: oklch(0.2 0.06 260);
+  --primary-container: oklch(0.53 0.2 262);
+  --on-primary-container: oklch(0.99 0.004 258);
 
-  /*
-   * Mint stays at hue 165 rather than following the brand. Two reasons: 8° from
-   * primary would be useless as a distinct accent, and --secondary/--success are what
-   * marks profit in this app — a P&L sign must never be carried by a brand colour.
-   */
+  /* Mint, not a brand colour: --secondary and --success mark profit. */
   --secondary: oklch(0.83 0.156 165);
   --secondary-foreground: oklch(0.31 0.065 163);
   --secondary-container: oklch(0.68 0.13 165);
 
-  /*
-   * Aliases, not copies. These two are the shadcn names for "the subtle background" and
-   * that is the container-high rung — the same surface, reached by a different name. They
-   * were byte-identical literals, which meant five separate declaration sites (these two,
-   * --popover, --surface-raised and the rung itself) all held 0.235 independently and any
-   * one of them could drift. Worse, the identity was invisible: pairing two of them, as a
-   * selected pill on a muted track, renders at 1.00:1 — a selected state you cannot see.
-   * Naming the relationship makes that impossible to write by accident.
-   *
-   * If you need to lift something that already sits on this rung, the next rung up is
-   * --surface-container-highest, not another alias of this one.
-   */
+  /* Aliases of the container-high rung, not copies — pairing two copies of one value
+     as "selected on track" renders at 1.00:1. The next rung up is -highest. */
   --muted: var(--surface-container-high);
-  --muted-foreground: oklch(0.72 0.02 305);
+  --muted-foreground: oklch(0.73 0.022 258);
   --accent: var(--surface-container-high);
-  --accent-foreground: oklch(0.92 0.007 305);
+  --accent-foreground: oklch(0.93 0.008 258);
 
   --destructive: oklch(0.79 0.098 20);
   --destructive-foreground: oklch(0.28 0.111 25);
   --success: oklch(0.83 0.156 165);
   --warning: oklch(0.83 0.145 82);
 
-  /*
-   * An explicit alias, not a repeated literal. These two were byte-identical by accident
-   * across 98 declaration sites, which meant either could drift and silently split the
-   * hairline into two slightly different hairlines. They are one role — the subtle
-   * structural line — so there is one value.
-   */
+  /* One role, one value: the subtle structural hairline. */
   --border: var(--outline-variant);
-  /*
-   * Lighter than it looks like it should be, and deliberately so. --border is decoration
-   * and only has to be seen; --input is the boundary that tells you a field is a field,
-   * which SC 1.4.11 puts at 3:1 against whatever it sits on. A field can sit on the
-   * canvas, on a card or inside a popover, so this clears all three: 4.30:1 on the canvas,
-   * 3.91:1 on --card, 3.57:1 on --popover, and still 3.18:1 on the highest container.
-   * Verified by scripts/check-palette.mjs, which is also what caught 0.46 failing all four.
-   */
-  --input: oklch(0.56 0.016 305);
-  --ring: oklch(0.82 0.1 313);
+  /* The boundary that says "this is a field" — SC 1.4.11's 3:1 on canvas, card and
+     popover alike. Verified by scripts/check-palette.mjs. */
+  --input: oklch(0.57 0.022 258);
+  --ring: oklch(0.72 0.145 252);
 
-  /*
-   * Five series that have to stay separable as a set. chart-5 used to sit at hue 310,
-   * which is the brand hue — now that chart-1 is the brand violet those two would have
-   * collided, so chart-5 moved to the blue slot the old periwinkle primary vacated.
-   * Closest remaining pair is chart-1/chart-3 at OKLab dE 0.11.
-   */
-  --chart-1: oklch(0.82 0.1 313);
+  /* Five series that stay separable as a set: azure, mint, coral, amber, and a muted
+     lavender that sits 48° off the brand so it cannot be mistaken for it. */
+  --chart-1: oklch(0.72 0.145 252);
   --chart-2: oklch(0.83 0.156 165);
   --chart-3: oklch(0.79 0.098 20);
   --chart-4: oklch(0.83 0.145 82);
-  --chart-5: oklch(0.72 0.11 255);
+  --chart-5: oklch(0.74 0.1 305);
 
-  /*
-   * The sidebar sits *below* the canvas, not above it. It was 0.22 against a 0-lightness
-   * canvas, so it read as a raised slab with the workspace cut into it — the opposite of
-   * the intended reading, where navigation is chrome and the research surface is the
-   * subject. At 0.105 it recedes and the content area is the brightest thing on screen.
-   *
-   * --sidebar-primary stays brand violet because it fills the logo tile and the active
-   * indicator bar. The active *item* is --sidebar-accent (a surface lift) with
-   * --sidebar-accent-foreground text: selection is carried by surface, weight and a rule,
-   * never by tinting the label purple.
-   */
-  --sidebar: oklch(0.105 0.008 305);
-  --sidebar-foreground: oklch(0.78 0.017 305);
-  --sidebar-primary: oklch(0.82 0.1 313);
-  --sidebar-primary-foreground: oklch(0.28 0.1 313);
-  --sidebar-accent: oklch(0.195 0.009 305);
-  --sidebar-accent-foreground: oklch(0.92 0.007 305);
+  /* Below the canvas: navigation is chrome, the research surface is the subject. The
+     active item is a surface lift plus an azure rule — never a tinted label. */
+  --sidebar: oklch(0.115 0.012 258);
+  --sidebar-foreground: oklch(0.78 0.02 258);
+  --sidebar-primary: oklch(0.72 0.145 252);
+  --sidebar-primary-foreground: oklch(0.2 0.06 260);
+  --sidebar-accent: oklch(0.205 0.014 258);
+  --sidebar-accent-foreground: oklch(0.93 0.008 258);
   --sidebar-border: var(--outline-variant);
-  --sidebar-ring: oklch(0.82 0.1 313);
+  --sidebar-ring: oklch(0.72 0.145 252);
 
-  /*
-   * Scrim and the two floating surfaces.
-   *
-   * --surface-dialog is a genuine third step above --card (0.195): 0.255, one rung past
-   * --popover (0.235), because a modal outranks a menu. --surface-raised is the "lifts off
-   * its container" token — tabs' active pill, a table header, an input that must look
-   * inset-yet-present — and in dark mode that is simply the next rung up, matching how
-   * elevation reads here.
-   */
-  --scrim: oklch(0.09 0.008 305 / 0.78);
-  --surface-dialog: oklch(0.255 0.009 305);
+  /* A modal outranks a menu, so the dialog sits one rung past --popover. */
+  --scrim: oklch(0.09 0.012 258 / 0.78);
+  --surface-dialog: oklch(0.265 0.015 258);
   --surface-raised: var(--surface-container-high);
 }
 
 /*
- * Light. Must stay after the dark block — see the note above.
+ * Light. Must stay after the dark block.
  *
- * Not a mirror of the values above, because contrast is not symmetric: a dark page
- * lets an accent be bright and saturated, a near-white page needs the same accent
- * dark, and hue 165 physically cannot hold the dark scheme's 0.156 chroma at the
- * lightness light mode requires. Every accent here is the darkest, most saturated
- * value that both clears 4.5:1 on --background and stays inside sRGB.
- *
- * This scheme was rebuilt because it was hard to read, and the reason was structural
- * rather than a matter of text being too pale. The canvas used to be 0.99 — all but
- * white — with cards at 0.965 and --outline-variant at 0.87, which is 1.44:1 against
- * the page. At 1.44:1 a border is not a border, so nothing on the screen had an edge:
- * a panel was a white rectangle on a white page, found only by a line you could not
- * quite see.
- *
- * So the canvas came off the top of the ramp to a real grey, 0.945, and the cards
- * stayed near-white above it. A panel now lifts off the page by dL 0.035 and needs no
- * help from its border; --surface-container-high, at 0.915, sits *below* the canvas,
- * so a hover state sinks into the page while the card it is on rises out of it. The
- * ramp still inverts — higher containers are darker — but the canvas is now a rung on
- * it rather than the brightest thing in the room.
- *
- * Then everything that draws a line or reads as secondary went darker:
- * --outline-variant 0.87 -> 0.78 (1.44:1 -> 1.71:1 on the canvas, 1.90:1 on a card),
- * --input 0.80 -> 0.62 (now clears SC 1.4.11's 3:1 on the canvas, a card and a white
- * popover), --outline 0.60 -> 0.52, --on-surface-variant 0.47 -> 0.415 (7.42:1 on the
- * canvas), body text 0.24 -> 0.20.
- *
- * --radius is not repeated: it is scheme-independent and inherits from :root.
+ * Not a mirror: contrast is not symmetric. The canvas is a real cool grey (0.95) with
+ * near-white cards above it, so a panel lifts off the page without help from its border;
+ * --surface-container-high sits *below* the canvas so a hover sinks into the page. Every
+ * accent is the darkest, most saturated value that clears 4.5:1 on --background and stays
+ * inside sRGB. --radius inherits from :root.
  */
 .light {
   color-scheme: light;
 
-  --background: oklch(0.945 0.005 305);
-  --foreground: oklch(0.2 0.014 305);
-  --surface: oklch(0.945 0.005 305);
-  --surface-dim: oklch(0.855 0.012 305);
-  /* Both land on plain white: in light mode the brightest surface and the lowest
-     container are the same thing, the way the darkest two coincide in dark mode. */
-  --surface-bright: oklch(1 0 305);
-  --surface-container-lowest: oklch(1 0 305);
-  --surface-container-low: oklch(0.99 0.002 305);
-  --surface-container: oklch(0.98 0.004 305);
-  --surface-container-high: oklch(0.915 0.009 305);
-  --surface-container-highest: oklch(0.88 0.011 305);
-  --on-surface: oklch(0.2 0.014 305);
-  --on-surface-variant: oklch(0.415 0.019 305);
-  --outline: oklch(0.52 0.021 305);
-  --outline-variant: oklch(0.78 0.014 305);
+  --background: oklch(0.95 0.006 258);
+  --foreground: oklch(0.2 0.02 258);
+  --surface: oklch(0.95 0.006 258);
+  --surface-dim: oklch(0.86 0.012 258);
+  --surface-bright: oklch(1 0 258);
+  --surface-container-lowest: oklch(1 0 258);
+  --surface-container-low: oklch(0.99 0.002 258);
+  --surface-container: oklch(0.985 0.003 258);
+  --surface-container-high: oklch(0.92 0.01 258);
+  --surface-container-highest: oklch(0.885 0.012 258);
+  --on-surface: oklch(0.2 0.02 258);
+  --on-surface-variant: oklch(0.42 0.024 258);
+  --outline: oklch(0.52 0.026 258);
+  --outline-variant: oklch(0.8 0.014 258);
 
-  --card: oklch(0.98 0.004 305);
-  --card-foreground: oklch(0.2 0.014 305);
-  /* Pure white, one rung above --card. In light mode a menu cannot out-lighten the
-     panel underneath it by much, so its separation is carried by elevation shadow and
-     its own outline; the dL 0.020 here is a nudge, not the mechanism. */
-  --popover: oklch(1 0 305);
-  --popover-foreground: oklch(0.2 0.014 305);
+  --card: oklch(0.985 0.003 258);
+  --card-foreground: oklch(0.2 0.02 258);
+  /* White, one rung above --card; separation is carried by elevation and outline. */
+  --popover: oklch(1 0 258);
+  --popover-foreground: oklch(0.2 0.02 258);
 
-  /* 6.94:1 on --background, 7.72:1 on a card. Chroma is capped by readability, not by
-     taste: anything brighter than this stops working as text on a light page. */
-  --primary: oklch(0.45 0.17 313);
-  --primary-foreground: oklch(0.99 0.004 313);
-  --on-primary: oklch(0.99 0.004 313);
-  --primary-container: oklch(0.38 0.15 313);
+  --primary: oklch(0.49 0.19 261);
+  --primary-foreground: oklch(0.99 0.004 258);
+  --on-primary: oklch(0.99 0.004 258);
+  --primary-container: oklch(0.49 0.19 261);
+  --on-primary-container: oklch(0.99 0.004 258);
 
-  /* 0.095 rather than the dark scheme's 0.156 — hue 165 has 0.103 of chroma available
-     at this lightness and no more, and asking for more clips to a colour the browser
-     picks. See the headroom table printed by brand-extract/palette.py. */
+  /* Hue 165 has ~0.103 chroma available at this lightness and no more. */
   --secondary: oklch(0.49 0.095 165);
   --secondary-foreground: oklch(0.99 0.004 165);
   --secondary-container: oklch(0.41 0.08 165);
 
-  /* Aliases of the rung, for the same reason as in dark — see the note there. */
   --muted: var(--surface-container-high);
-  --muted-foreground: oklch(0.415 0.019 305);
+  --muted-foreground: oklch(0.42 0.024 258);
   --accent: var(--surface-container-high);
-  --accent-foreground: oklch(0.2 0.014 305);
+  --accent-foreground: oklch(0.2 0.02 258);
 
-  /* Same semantic hues as dark, dropped in lightness until they read as text on a
-     light page. Amber at hue 82 goes dark-gold here; that is the gamut, not a choice
-     — 0.088 of a possible 0.098 at this lightness. */
   --destructive: oklch(0.48 0.19 25);
   --destructive-foreground: oklch(0.99 0.004 25);
   --success: oklch(0.49 0.095 165);
   --warning: oklch(0.47 0.088 82);
 
-  /* One role, one value — see the dark block. */
   --border: var(--outline-variant);
-  --input: oklch(0.62 0.018 305);
-  --ring: oklch(0.45 0.17 313);
+  --input: oklch(0.595 0.022 258);
+  --ring: oklch(0.49 0.19 261);
 
-  --chart-1: oklch(0.45 0.17 313);
+  --chart-1: oklch(0.49 0.19 261);
   --chart-2: oklch(0.49 0.095 165);
   --chart-3: oklch(0.48 0.19 25);
   --chart-4: oklch(0.47 0.088 82);
-  --chart-5: oklch(0.45 0.14 255);
+  --chart-5: oklch(0.48 0.13 305);
 
-  /*
-   * Below the canvas, mirroring dark mode's intent rather than its numbers. The rail was
-   * pure white against a 0.945 canvas, so navigation was the brightest surface on screen
-   * and the workspace read as a recess in it. Dropping it to 0.925 inverts that: chrome
-   * recedes, and the 0.98 cards in the workspace are what the eye lands on.
-   *
-   * The active item therefore has to lift *toward* white here, where in dark mode it lifts
-   * toward grey — a white pill on a faintly grey rail. Same reading, opposite direction,
-   * which is the whole reason the light ramp is its own block and not a computed inverse.
-   */
-  --sidebar: oklch(0.925 0.007 305);
-  --sidebar-foreground: oklch(0.415 0.019 305);
-  --sidebar-primary: oklch(0.45 0.17 313);
-  --sidebar-primary-foreground: oklch(0.99 0.004 313);
-  --sidebar-accent: oklch(1 0 305);
-  --sidebar-accent-foreground: oklch(0.2 0.014 305);
+  /* Below the canvas, mirroring dark's intent: the active item lifts toward white. */
+  --sidebar: oklch(0.93 0.008 258);
+  --sidebar-foreground: oklch(0.42 0.024 258);
+  --sidebar-primary: oklch(0.49 0.19 261);
+  --sidebar-primary-foreground: oklch(0.99 0.004 258);
+  --sidebar-accent: oklch(1 0 258);
+  --sidebar-accent-foreground: oklch(0.2 0.02 258);
   --sidebar-border: var(--outline-variant);
-  --sidebar-ring: oklch(0.45 0.17 313);
+  --sidebar-ring: oklch(0.49 0.19 261);
 
-  /*
-   * Light-mode counterparts. Here the scrim is the ordinary dark-over-light wash and
-   * needs no trick — a dark tint at 0.42 alpha dims a bright page legibly. The two
-   * floating surfaces both land on pure white: with the canvas at 0.945 and cards at
-   * 0.98, white is the top of the room, and a dialog or a raised pill separates from
-   * what it covers by elevation shadow and its outline rather than by out-lightening a
-   * surface that is already near-white. This mirrors --popover, which is white for the
-   * same reason.
-   */
-  --scrim: oklch(0.2 0.014 305 / 0.42);
-  --surface-dialog: oklch(1 0 305);
-  --surface-raised: oklch(1 0 305);
+  --scrim: oklch(0.2 0.02 258 / 0.42);
+  --surface-dialog: oklch(1 0 258);
+  --surface-raised: oklch(1 0 258);
 }
 
 /*
@@ -644,4 +524,55 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/*
+ * ---------------------------------------------------------------------------------------
+ * LANDING SURFACE UTILITIES
+ * ---------------------------------------------------------------------------------------
+ * Two pieces of atmosphere for the public pages, both deliberately faint. `bg-hairline-grid`
+ * is a 48px ledger grid in the outline-variant colour, masked so it fades out instead of
+ * ending at a hard edge — the "measured" texture of a research tool, not decoration for its
+ * own sake. `bg-hero-glow` is a single low-alpha azure bloom that lifts the hero visual off
+ * the canvas. Neither carries meaning, so both are aria-free CSS backgrounds.
+ */
+@utility bg-hairline-grid {
+  background-image:
+    linear-gradient(
+      to right,
+      color-mix(in oklch, var(--color-outline-variant) 40%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in oklch, var(--color-outline-variant) 40%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 30%, transparent 75%);
+}
+
+@utility bg-hero-glow {
+  background: radial-gradient(
+    ellipse 60% 50% at 50% 0%,
+    color-mix(in oklch, var(--color-primary) 16%, transparent),
+    transparent 70%
+  );
+}
+
+/* A short, one-shot entrance for above-the-fold content. Transform + opacity only, so it
+   stays on the compositor; collapsed to ~0 by the global reduced-motion rule. */
+@keyframes ff-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility animate-rise {
+  animation: ff-rise 600ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }

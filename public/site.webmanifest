@@ -1,12 +1,12 @@
 {
   "name": "FortaFlow — Trading Strategy Intelligence",
   "short_name": "FortaFlow",
-  "description": "Document, backtest and improve trading strategies with structured logic and AI analysis.",
+  "description": "Trading strategy research and validation for crypto and forex: define versioned rules, backtest with transparent costs, stress-test and review.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0d0b10",
-  "theme_color": "#0d0b10",
+  "background_color": "#070a0f",
+  "theme_color": "#070a0f",
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

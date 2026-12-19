@@ -1,5 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { workspaceNav } from "./nav";
+import { mobileTabNav } from "./nav";
 import { cn } from "@/lib/utils";
 
 /**
@@ -18,6 +18,9 @@ import { cn } from "@/lib/utils";
  * workspace surface and belongs beside the other four, whereas the coach is an
  * assistant you summon — which is exactly what a header button is for. The rail
  * makes the same judgement: it groups the coach under Analysis, not Workspace.
+ *
+ * Alerts is also left out (see `mobileTabNav`): Personal data made the workspace
+ * six, and the bell in the header is Alerts' permanent duplicate.
  *
  * `/accounts` is still not here, and still on purpose: it is configured once and
  * then forgotten, and both Settings and the account menu link to it.
@@ -48,7 +51,7 @@ export function MobileTabBar() {
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-sidebar-border bg-sidebar pb-[env(safe-area-inset-bottom)] md:hidden"
     >
-      {workspaceNav.map(({ to, label, icon: Icon }) => {
+      {mobileTabNav.map(({ to, label, icon: Icon }) => {
         const active = pathname === to || pathname.startsWith(`${to}/`);
         return (
           <Link
@@ -68,7 +71,7 @@ export function MobileTabBar() {
               active
                 ? /*
                    * Weight, a top rule matching the rail's active rule, and
-                   * aria-current. No purple label and no filled pill: the
+                   * aria-current. No tinted label and no filled pill: the
                    * previous version signalled the current tab with `text-primary`
                    * plus a slightly heavier icon stroke, which is colour doing the
                    * work (WCAG 1.4.1) with a cue too subtle to be the backup.

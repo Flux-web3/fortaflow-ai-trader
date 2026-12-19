@@ -2,10 +2,10 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
-import { MetricCard } from "@/components/ui/metric-card";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { LineTabsList, LineTabsTrigger } from "@/components/ui/line-tabs";
+import { Callout, Frame, PageHeader, StatStrip, type StatTone } from "@/components/ui/report";
 import {
   AdherenceDistributionChart,
   AdherenceTrendChart,
@@ -38,27 +38,34 @@ export const Route = createFileRoute("/analytics")({
 
 function heatColor(pnl: number, max: number) {
   const intensity = Math.min(1, Math.abs(pnl) / max);
-  const base = pnl >= 0 ? "var(--color-secondary)" : "var(--color-destructive)";
+  const base = pnl >= 0 ? "var(--color-success)" : "var(--color-destructive)";
   return { backgroundColor: base, opacity: 0.12 + intensity * 0.78 };
 }
 
 function AnalyticsPage() {
   return (
     <AppShell title="Analytics">
-      <Tabs defaultValue="overview">
-        <TabsList>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="adherence">Adherence</TabsTrigger>
-        </TabsList>
+      <div className="flex flex-col gap-6">
+        <PageHeader
+          eyebrow="Analytics"
+          title="When, where and how your trading works"
+          meta="Computed from the trades in your journal. Nothing here is a forecast."
+        />
+        <Tabs defaultValue="overview">
+          <LineTabsList>
+            <LineTabsTrigger value="overview">Performance</LineTabsTrigger>
+            <LineTabsTrigger value="adherence">Rule adherence</LineTabsTrigger>
+          </LineTabsList>
 
-        <TabsContent value="overview" className="mt-4">
-          <OverviewTab />
-        </TabsContent>
+          <TabsContent value="overview" className="mt-6">
+            <OverviewTab />
+          </TabsContent>
 
-        <TabsContent value="adherence" className="mt-4">
-          <AdherenceTab />
-        </TabsContent>
-      </Tabs>
+          <TabsContent value="adherence" className="mt-6">
+            <AdherenceTab />
+          </TabsContent>
+        </Tabs>
+      </div>
     </AppShell>
   );
 }
@@ -103,16 +110,19 @@ function OverviewTab() {
   // that something is on its way, and after the query has already given up nothing is.
   if (isError || !data) {
     return (
-      <Panel className="border-destructive py-16 text-center">
-        <h2 className="type-section-title text-on-surface">Could not load your analytics</h2>
-        <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-          The request for your session, volatility and monthly figures did not come back. Your
-          journal is unaffected — this is the page failing to fetch it.
-        </p>
-        <Button className="mt-6" onClick={() => void refetch()}>
-          <RotateCcw className="h-4 w-4" /> Try again
-        </Button>
-      </Panel>
+      <Callout
+        tone="danger"
+        role="alert"
+        title="Could not load your analytics"
+        action={
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            <RotateCcw className="h-3.5 w-3.5" /> Try again
+          </Button>
+        }
+      >
+        The request for your session, volatility and monthly figures did not come back. Your journal
+        is unaffected — this is the page failing to fetch it.
+      </Callout>
     );
   }
 
@@ -127,14 +137,62 @@ function OverviewTab() {
   const maxTrades = Math.max(1, ...data.strategyDistribution.map((s) => s.trades));
   const maxSessionR = Math.max(1, ...data.sessionPerformance.map((s) => Math.abs(s.netR)));
 
+  // Summary figures are sums over the same session rows the panel below draws, so the
+  // strip and the bars cannot disagree. Nothing is shown until a session exists.
+  const tradeCount = data.sessionPerformance.reduce((t, r) => t + r.trades, 0);
+  const netR = data.sessionPerformance.reduce((t, r) => t + r.netR, 0);
+  const bestSession = [...data.sessionPerformance].sort((a, b) => b.netR - a.netR)[0];
+  const bestCell = [...data.heatmap].sort((a, b) => b.pnl - a.pnl)[0];
+  const rTone = (v: number): StatTone => (v > 0 ? "positive" : v < 0 ? "negative" : "neutral");
+
   return (
     <div className="flex flex-col gap-6">
-      <Panel padded={false}>
-        <div className="p-5">
-          <PanelHeader title="Time-of-day heatmap" subtitle="Net P&L by weekday and hour (UTC)" />
-        </div>
+      <StatStrip
+        items={[
+          { label: "Trades analysed", value: tradeCount ? String(tradeCount) : "—" },
+          {
+            label: "Net R",
+            value: tradeCount ? rMultiple(netR) : "—",
+            tone: tradeCount ? rTone(netR) : "neutral",
+          },
+          {
+            label: "Strongest session",
+            value: bestSession ? bestSession.session : "—",
+            hint: bestSession ? `${rMultiple(bestSession.netR)} net` : undefined,
+          },
+          {
+            label: "Best hour slot",
+            value: bestCell && bestCell.pnl > 0 ? `${bestCell.day} ${bestCell.hour}:00` : "—",
+            hint:
+              bestCell && bestCell.pnl > 0
+                ? `UTC · ${currency(bestCell.pnl, { sign: true })} net`
+                : undefined,
+          },
+        ]}
+      />
+
+      <Frame
+        title="Time-of-day heatmap"
+        meta="Net P&L by weekday and hour (UTC)"
+        action={
+          data.heatmap.length ? (
+            <div className="flex items-center gap-3 type-meta text-on-surface-variant" aria-hidden>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm bg-destructive" /> Loss
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm bg-success" /> Profit
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm border border-outline-variant" /> Not traded
+              </span>
+            </div>
+          ) : null
+        }
+        bodyClassName="p-0"
+      >
         {data.heatmap.length ? (
-          <div className="overflow-x-auto px-5 pb-5">
+          <div className="overflow-x-auto p-4">
             <div className="min-w-[620px]">
               <div
                 className="grid gap-1"
@@ -180,19 +238,15 @@ function OverviewTab() {
             </div>
           </div>
         ) : (
-          <p className="px-5 pb-6 text-[13px] text-on-surface-variant">
+          <p className="p-4 type-value text-on-surface-variant">
             Fills in as you log trades — each cell is one weekday and hour you traded.
           </p>
         )}
-      </Panel>
+      </Frame>
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Panel>
-          <PanelHeader
-            title="Session performance"
-            subtitle="Where your expectancy actually comes from"
-          />
-          <div className="flex flex-col gap-4 pt-5">
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <Frame title="Session performance" meta="Where your expectancy comes from">
+          <div className="flex flex-col gap-4">
             {data.sessionPerformance.map((row) => (
               <div key={row.session}>
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
@@ -202,7 +256,7 @@ function OverviewTab() {
                   <span
                     className={cn(
                       "data-mono shrink-0 text-[13px]",
-                      row.netR >= 0 ? "text-secondary" : "text-destructive",
+                      row.netR >= 0 ? "text-success" : "text-destructive",
                     )}
                   >
                     {rMultiple(row.netR)}
@@ -215,7 +269,7 @@ function OverviewTab() {
                   <div
                     className={cn(
                       "h-full rounded-full",
-                      row.netR >= 0 ? "bg-secondary" : "bg-destructive",
+                      row.netR >= 0 ? "bg-success" : "bg-destructive",
                     )}
                     style={{ width: `${(Math.abs(row.netR) / maxSessionR) * 100}%` }}
                   />
@@ -226,24 +280,20 @@ function OverviewTab() {
               </div>
             ))}
             {!data.sessionPerformance.length ? (
-              <p className="text-[13px] text-on-surface-variant">
+              <p className="type-value text-on-surface-variant">
                 No trades logged yet, so there is no session to compare.
               </p>
             ) : null}
           </div>
-        </Panel>
+        </Frame>
 
-        <Panel>
-          <PanelHeader
-            title="Strategy distribution"
-            subtitle="Share of trades taken per strategy"
-          />
-          <div className="flex flex-col gap-4 pt-5">
+        <Frame title="Strategy distribution" meta="Trades taken per strategy">
+          <div className="flex flex-col gap-4">
             {data.strategyDistribution.map((row) => (
               <div key={row.name}>
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
                   <span className="min-w-0 truncate text-[13px] text-on-surface">{row.name}</span>
-                  <span className="data-mono shrink-0 text-[13px] text-on-surface-variant">
+                  <span className="data-mono shrink-0 type-value text-on-surface-variant">
                     {row.trades}
                   </span>
                 </div>
@@ -256,43 +306,38 @@ function OverviewTab() {
               </div>
             ))}
             {!data.strategyDistribution.length ? (
-              <p className="text-[13px] text-on-surface-variant">
+              <p className="type-value text-on-surface-variant">
                 Log trades against a strategy and the split appears here.
               </p>
             ) : null}
           </div>
-        </Panel>
+        </Frame>
 
-        <Panel>
-          <PanelHeader
-            title="Volatility vs expectancy"
-            subtitle="Expectancy in R by realised-move percentile"
-          />
-          <div className="pt-4">
+        <Frame title="Volatility vs expectancy" meta="Expectancy in R by realised-move band">
+          <div>
             {data.volatilityExpectancy.length ? (
               <VolatilityScatter data={data.volatilityExpectancy} />
             ) : (
               // Deliberately says what the bucketing needs rather than "no data":
               // the panel stays empty until there are enough trades to split into
               // five quintiles of three, which is not obvious from an empty chart.
-              <p className="text-[13px] text-on-surface-variant">
+              <p className="type-value text-on-surface-variant">
                 Needs at least 15 logged trades — they are split into five bands by how far price
                 actually moved, and a band needs three trades to mean anything.
               </p>
             )}
           </div>
-        </Panel>
+        </Frame>
 
-        <Panel>
-          <PanelHeader
-            title="Monthly returns"
-            subtitle={
-              data.startingEquitySet
-                ? "Percentage return by month"
-                : "Needs a starting balance to measure against"
-            }
-          />
-          <div className="pt-4">
+        <Frame
+          title="Monthly returns"
+          meta={
+            data.startingEquitySet
+              ? "Percentage return by month"
+              : "Needs a starting balance to measure against"
+          }
+        >
+          <div>
             {/*
               The one figure on this page that divides by the trader's starting balance.
               `returnPct` is `sum(pnl) / startingEquity * 100` (analysis/index.ts:1240), and
@@ -311,7 +356,7 @@ function OverviewTab() {
             */}
             {!data.startingEquitySet ? (
               <div className="flex flex-col items-start gap-3">
-                <p className="text-[13px] text-on-surface-variant">
+                <p className="type-value text-on-surface-variant">
                   A monthly return is your P&amp;L for the month against the balance you started
                   with, so it cannot be shown until that balance is set. Everything else on this
                   page is measured in R or in cash and is unaffected.
@@ -323,12 +368,12 @@ function OverviewTab() {
             ) : data.monthlyReturns.length ? (
               <MonthlyReturnsChart data={data.monthlyReturns} />
             ) : (
-              <p className="text-[13px] text-on-surface-variant">
+              <p className="type-value text-on-surface-variant">
                 One bar per month, starting with the month of your first trade.
               </p>
             )}
           </div>
-        </Panel>
+        </Frame>
       </div>
     </div>
   );
@@ -386,72 +431,60 @@ function AdherenceTab() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard
-          label="Average adherence"
-          value={scored ? `${avg}%` : "—"}
-          tone={!scored ? "neutral" : avg >= 90 ? "positive" : avg >= 75 ? "accent" : "negative"}
-          hint={trendFailed ? "not loaded" : `${points.length} trades`}
-        />
-        <MetricCard
-          label="Lowest scoring trade"
-          value={scored ? `${worstScore}%` : "—"}
-          tone={
-            !scored
-              ? "neutral"
-              : worstScore >= 90
-                ? "positive"
-                : worstScore >= 75
-                  ? "accent"
-                  : "negative"
-          }
-          hint={trendFailed ? "not loaded" : worst ? worst.instrument : undefined}
-        />
-        {/* A zero here is a finding — no violations — and a failed fetch is not. Both tiles
-            read 0 for both, and "Rule violations 0" is the reading a trader is most likely
-            to take at face value and stop checking. */}
-        <MetricCard
-          label="Rule violations"
-          value={violationsFailed ? "—" : violationCount}
-          hint={violationsFailed ? "not loaded" : undefined}
-        />
-        <MetricCard
-          label="Cost of deviations"
-          value={violationsFailed ? "—" : rMultiple(totalRCost)}
-          tone={!violationsFailed && totalRCost < 0 ? "negative" : "neutral"}
-          hint={violationsFailed ? "not loaded" : "estimated"}
-        />
-      </div>
+      {/* A zero violation count is a finding and a failed fetch is not, so a failed
+          request shows a dash and says so rather than reading as a clean record. */}
+      <StatStrip
+        items={[
+          {
+            label: "Average adherence",
+            value: scored ? `${avg}%` : "—",
+            tone: scoreTone(scored, avg),
+            hint: trendFailed ? "not loaded" : `${points.length} trades`,
+          },
+          {
+            label: "Lowest scoring trade",
+            value: scored ? `${worstScore}%` : "—",
+            tone: scoreTone(scored, worstScore),
+            hint: trendFailed ? "not loaded" : worst ? worst.instrument : undefined,
+          },
+          {
+            label: "Rule violations",
+            value: violationsFailed ? "—" : String(violationCount),
+            hint: violationsFailed ? "not loaded" : undefined,
+          },
+          {
+            label: "Cost of deviations",
+            value: violationsFailed ? "—" : rMultiple(totalRCost),
+            tone: !violationsFailed && totalRCost < 0 ? "negative" : "neutral",
+            hint: violationsFailed ? "not loaded" : "estimated",
+          },
+        ]}
+      />
 
-      <Panel>
-        <PanelHeader
-          title="Adherence over time"
-          subtitle={
-            worst
-              ? `Lowest was ${worstScore}% on ${worst.instrument}, ${shortDate(worst.date)}`
-              : "Score per logged trade, oldest to newest"
-          }
-        />
-        <div className="pt-4">
+      <Frame
+        title="Adherence over time"
+        meta={
+          worst
+            ? `Lowest was ${worstScore}% on ${worst.instrument}, ${shortDate(worst.date)}`
+            : "Score per logged trade, oldest to newest"
+        }
+      >
+        <div>
           {trendFailed ? (
             <PanelFetchError what="Your adherence scores" onRetry={() => void refetchTrend()} />
           ) : points.length ? (
             <AdherenceTrendChart data={points} />
           ) : (
-            <p className="text-[13px] text-on-surface-variant">
+            <p className="type-value text-on-surface-variant">
               Log a few trades to see how your discipline trends over time.
             </p>
           )}
         </div>
-      </Panel>
+      </Frame>
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Panel>
-          <PanelHeader
-            title="Score distribution"
-            subtitle="How many trades land in each adherence band"
-          />
-          <div className="pt-4">
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <Frame title="Score distribution" meta="Trades in each adherence band">
+          <div>
             {/* distribution() always returns the same five buckets, so guard on the summed count
                 rather than on buckets.length, which is never zero. */}
             {distributionFailed ? (
@@ -462,19 +495,15 @@ function AdherenceTab() {
             ) : bucketed ? (
               <AdherenceDistributionChart data={buckets} />
             ) : (
-              <p className="text-[13px] text-on-surface-variant">
+              <p className="type-value text-on-surface-variant">
                 No scored trades yet — the bands fill in as you log them.
               </p>
             )}
           </div>
-        </Panel>
+        </Frame>
 
-        <Panel>
-          <PanelHeader
-            title="Most common violations"
-            subtitle="Ranked by frequency, with the average R cost each time"
-          />
-          <div className="flex flex-col gap-4 pt-5">
+        <Frame title="Most common violations" meta="By frequency, with average R cost">
+          <div className="flex flex-col gap-4">
             {rows.map((row) => (
               <div key={row.type}>
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
@@ -506,13 +535,19 @@ function AdherenceTab() {
                 onRetry={() => void refetchViolations()}
               />
             ) : !rows.length ? (
-              <p className="text-[13px] text-on-surface-variant">
+              <p className="type-value text-on-surface-variant">
                 No rule violations logged yet — every journalled trade followed its plan.
               </p>
             ) : null}
           </div>
-        </Panel>
+        </Frame>
       </div>
     </div>
   );
+}
+
+/** 90+ reads as disciplined, 75–89 as slipping, below 75 as a problem. */
+function scoreTone(scored: boolean, score: number): StatTone {
+  if (!scored) return "neutral";
+  return score >= 90 ? "positive" : score >= 75 ? "warning" : "negative";
 }
