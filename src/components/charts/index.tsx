@@ -145,10 +145,20 @@ export function RDistributionChart({ data, height = 200 }: { data: RBucket[]; he
   );
 }
 
-export function Sparkline({ data, positive = true }: { data: EquityPoint[]; positive?: boolean }) {
+export function Sparkline({
+  data,
+  positive = true,
+  height = 48,
+}: {
+  data: EquityPoint[];
+  positive?: boolean;
+  height?: number;
+}) {
   return (
-    <ResponsiveContainer width="100%" height={48}>
+    <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+        {/* Scaled to the curve's own range: from zero, a ±10% equity path is a flat line. */}
+        <YAxis hide domain={["dataMin", "dataMax"]} />
         <Line
           type="monotone"
           dataKey="equity"
