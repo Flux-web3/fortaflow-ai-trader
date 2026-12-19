@@ -14,6 +14,8 @@ import type { Backtest } from "@/lib/types";
 import { costsDiffer } from "@/lib/backtest/costs";
 import { assumptionDifferences } from "@/lib/backtest/manifest";
 import { compareSearchSchema, parseCompareIds } from "@/lib/validation/routeSearch";
+import { CompareRanking } from "@/components/backtest/CompareRanking";
+import { markRow, rankingState } from "@/components/backtest/rankingRules";
 
 /**
  * What differs between two runs besides the strategy (FFB-010): costs, sizing currency,
@@ -208,7 +210,26 @@ function CompareBacktests() {
   const missing = all ? requested.length - known.length : 0;
   const ids = known.length ? known : (all ?? []).slice(0, 2).map((b) => b.id);
   const runs = (all ?? []).filter((b) => ids.includes(b.id));
-  const thinRuns = runs.filter((b) => b.metrics.totalTrades < MEANINGFUL_SAMPLE);
+  // Runs with no trades at all are not "thin": they are covered by the not-ranked notice.
+  const thinRuns = runs.filter(
+    (b) => b.metrics.totalTrades > 0 && b.metrics.totalTrades < MEANINGFUL_SAMPLE,
+  );
+  const ranking =
+    runs.length >= 2
+      ? rankingState(
+          runs.map((b) => ({
+            id: b.id,
+            name: `${b.strategyName} v${b.strategyVersion}`,
+            totalTrades: b.metrics.totalTrades,
+            score: comparisonService.score(b),
+          })),
+          MEANINGFUL_SAMPLE,
+        )
+      : null;
+  // The trophy is for a firm lead only: a provisional ranking is named in its panel, with
+  // its caveat, but not crowned in the matrix header where the caveat is out of sight.
+  const crownedId =
+    ranking?.kind === "ranked" && !ranking.provisional ? ranking.winnerId : undefined;
 
   const {
     data: verdict,
@@ -217,7 +238,8 @@ function CompareBacktests() {
   } = useQuery({
     queryKey: ["comparison-verdict", ids.join(",")],
     queryFn: () => comparisonService.verdict(ids),
-    enabled: runs.length >= 2,
+    // Only a lead the page will show is worth fetching a headline for.
+    enabled: ranking?.kind === "ranked",
   });
 
   function toggle(id: string) {
@@ -377,13 +399,14 @@ function CompareBacktests() {
                         {thinRuns
                           .map(
                             (b) =>
-                              `${b.strategyName} v${b.strategyVersion}: ${count(b.metrics.totalTrades)}`,
+                              `${b.strategyName} v${b.strategyVersion}: ${count(b.metrics.totalTrades)} ${b.metrics.totalTrades === 1 ? "trade" : "trades"}`,
                           )
-                          .join(" · ")}{" "}
-                        {thinRuns.length === 1 ? "trade" : "trades"}. Under {MEANINGFUL_SAMPLE}{" "}
-                        trades the metrics move too much on a single result for a difference between
-                        runs to mean anything, so treat the ranking below as provisional whichever
-                        way it falls.
+                          .join(" · ")}
+                        . Under {MEANINGFUL_SAMPLE} trades the metrics move too much on a single
+                        result for a difference between runs to mean anything,{" "}
+                        {ranking?.kind === "ranked"
+                          ? "so treat the ranking below as provisional whichever way it falls."
+                          : "so read the differences below with care."}
                       </p>
                     </Callout>
                   ) : null}
@@ -439,74 +462,18 @@ function CompareBacktests() {
                     </div>
                   </Frame>
 
-                  {verdictFailed ? (
-                    // The matrix below still renders — the metrics came with the list. Only the
-                    // ranking is missing, so say that rather than silently dropping the panel and
-                    // leaving the reader to wonder whether these runs simply tied.
-                    <Callout
-                      tone="danger"
-                      title="The ranking did not load."
-                      action={
-                        <Button size="sm" variant="outline" onClick={() => void refetchVerdict()}>
-                          <RotateCcw className="h-4 w-4" /> Try again
-                        </Button>
-                      }
-                    >
-                      The metric matrix below is unaffected — it comes from the runs themselves — so
-                      you can still compare the figures directly.
-                    </Callout>
-                  ) : verdict ? (
-                    /* Emphasis is a surface step plus the border. The /5 washes this replaced
-                     were passed to Panel in className, where twMerge resolved them against
-                     Panel's own bg-surface-container and dropped the real surface. */
-                    <section
-                      aria-label="Ranking"
-                      className={cn(
-                        "border-l-2 pl-4",
-                        verdict.provisional ? "border-warning" : "border-primary",
-                      )}
-                    >
-                      <div className="flex items-center gap-2">
-                        <Scale
-                          className={cn(
-                            "h-4 w-4 shrink-0",
-                            verdict.provisional ? "text-warning" : "text-on-surface-variant",
-                          )}
-                        />
-                        {/*
-                        "Ranking" and not "AI verdict": comparisonService.score is a
-                        weighted sum of this run's own metrics, and calling arithmetic a
-                        verdict invites more trust than a weighting nobody agreed on
-                        deserves.
-                      */}
-                        <span
-                          className={cn(
-                            "label-caps",
-                            verdict.provisional ? "text-warning" : "text-on-surface-variant",
-                          )}
-                        >
-                          {verdict.provisional ? "Provisional ranking" : "Ranking"}
-                        </span>
-                      </div>
-                      <h3 className="mt-3 type-section-title text-on-surface">
-                        {verdict.headline}
-                      </h3>
-                      <p className="mt-2 max-w-4xl type-value text-on-surface-variant">
-                        {verdict.body}
-                      </p>
-                      <ul className="mt-4 flex flex-col gap-1.5">
-                        {verdict.notes.map((note) => (
-                          <li key={note} className="type-meta text-on-surface-variant">
-                            · {note}
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
+                  {ranking ? (
+                    <CompareRanking
+                      state={ranking}
+                      verdict={verdict}
+                      failed={verdictFailed}
+                      onRetry={() => void refetchVerdict()}
+                    />
                   ) : null}
 
                   <Frame
                     title="Metric matrix"
-                    meta="best value in each row is highlighted"
+                    meta="best value in each row is marked; runs without trades are not ranked"
                     bodyClassName="p-0"
                   >
                     <div className="overflow-x-auto">
@@ -531,7 +498,7 @@ function CompareBacktests() {
                                   >
                                     {b.strategyName}
                                   </Link>
-                                  {verdict?.winnerId === b.id ? (
+                                  {crownedId === b.id ? (
                                     <>
                                       <Trophy
                                         className="h-3.5 w-3.5 shrink-0 text-warning"
@@ -550,12 +517,17 @@ function CompareBacktests() {
                         </thead>
                         <tbody>
                           {rows.map((row) => {
-                            const numbers = row.num ? runs.map(row.num) : [];
-                            const bestValue = numbers.length
-                              ? row.higherIsBetter
-                                ? Math.max(...numbers)
-                                : Math.min(...numbers)
-                              : null;
+                            const marks =
+                              row.num && row.higherIsBetter !== undefined
+                                ? markRow(
+                                    runs.map((b) => ({
+                                      num: row.num!(b),
+                                      display: row.value(b),
+                                      ranked: b.metrics.totalTrades > 0,
+                                    })),
+                                    row.higherIsBetter,
+                                  )
+                                : runs.map(() => null);
                             return (
                               <tr
                                 key={row.label}
@@ -568,10 +540,7 @@ function CompareBacktests() {
                                   {row.label}
                                 </td>
                                 {runs.map((b, i) => {
-                                  const isBest =
-                                    bestValue !== null && row.num
-                                      ? row.num(b) === bestValue
-                                      : false;
+                                  const mark = marks[i];
                                   return (
                                     /*
                                     "Best" is marked by weight and the word, not by the mint that
@@ -586,13 +555,13 @@ function CompareBacktests() {
                                         row.signed && row.num
                                           ? toneFor(row.num(b))
                                           : "text-on-surface",
-                                        isBest && "font-semibold",
+                                        mark === "best" && "font-semibold",
                                       )}
                                     >
                                       {row.value(b)}
-                                      {isBest ? (
+                                      {mark ? (
                                         <span className="ml-1.5 label-caps text-on-surface-variant">
-                                          best
+                                          {mark === "best" ? "best" : "tied"}
                                         </span>
                                       ) : null}
                                       <span className="sr-only">{` for run ${i + 1}`}</span>
