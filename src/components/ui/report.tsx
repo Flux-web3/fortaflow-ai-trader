@@ -166,7 +166,9 @@ export function StatStrip({
   return (
     <dl
       className={cn(
-        "grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-outline-variant bg-outline-variant",
+        // An odd last cell spans the row on the two-column phone layout, so the frame
+        // colour behind the grid never shows through as an empty tile.
+        "grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-outline-variant bg-outline-variant max-md:[&>div:last-child:nth-child(odd)]:col-span-2",
         cols >= 6 ? "md:grid-cols-3 xl:grid-cols-6" : "",
         cols === 5 ? "md:grid-cols-5" : "",
         cols === 4 ? "md:grid-cols-4" : "",
@@ -262,10 +264,12 @@ export function Frame({
     >
       {title || action ? (
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-outline-variant px-4 py-2">
-          <div className="flex min-w-0 items-baseline gap-2">
-            {title ? <span className="label-caps text-on-surface">{title}</span> : null}
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            {title ? (
+              <span className="label-caps whitespace-nowrap text-on-surface">{title}</span>
+            ) : null}
             {meta ? (
-              <span className="truncate type-meta text-on-surface-variant">{meta}</span>
+              <span className="min-w-0 type-meta text-on-surface-variant">{meta}</span>
             ) : null}
           </div>
           {action ? <div className="flex items-center gap-2">{action}</div> : null}
