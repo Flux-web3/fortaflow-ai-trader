@@ -110,6 +110,19 @@ wrapped around every group.
 | `Callout`                                               | A notice that changes how to read the page. It has a severity rule and icon (`info`, `warning`, `danger`) and an optional action.                    |
 | `EmptyState`                                            | A dashed, centred empty or not-found state with an icon, one sentence and an action.                                                                 |
 
+### Forms and flows (`ui/form-section.tsx`, `ui/segmented.tsx`)
+
+| Primitive      | Use                                                                                                                                                       |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FormSection`  | One numbered group of a long form: an optional `01` step number, an h2 that labels the region, a description, an aside (count, action) and a card body.   |
+| `Field`        | Label, control and hint, tied together by `htmlFor` (or `labelId` for radio groups and custom selects).                                                   |
+| `StepProgress` | A multi-step flow's progress (journal import, connect an account): a bar per step, `aria-current="step"` on the current one, and its state said in words. |
+| `Segmented`    | A small exclusive choice (direction, session, timeframe, Live/Demo) as a `radiogroup`: one tab stop, arrow keys move and select.                          |
+
+Long forms put a sticky summary or preview in a right rail at `xl` (trade summary,
+conditions preview, connection facts, privacy and storage) and drop it below the form on
+narrow screens.
+
 `Panel` uses the same lowest surface as `Frame`, so form panels and chart frames read as one
 family. A computed narrative (a run summary, "What the sample shows", "What your record
 shows") is a `figure` with a primary left rule. It isn't a tinted card, and it is never

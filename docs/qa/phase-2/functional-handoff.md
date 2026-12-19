@@ -40,5 +40,23 @@ This affects local fixtures only, not production data.
 ## 4. Unverified after the redesign: edge-function features
 
 Broker connections (MetaTrader / cTrader), live market data, and AI coach / Copilot
-responses can't run against the local stack (503). Their screens were restyled, but live
-behaviour needs a staging check.
+responses can't run against the local stack (503). Their screens were redesigned, but live
+behaviour needs a staging check. The accounts, connect and connection-detail screens were
+exercised end to end only against a **mocked** `integrations` function
+(`scripts/e2e/fixtures/integrations-mock.mjs`); Copilot only for how a failed reply shows.
+
+## 5. Phase 3 structural redesign: nothing needing backend work
+
+The Copilot, journal/alert forms, journal import, accounts, connect flow, connection detail
+and personal data redesign changed presentation only. Four presentation defects were fixed
+on the way, none of which touched a service, query or contract:
+
+- `/accounts` overflowed 15 px at 390 px once connections were listed.
+- Connection detail said "That connection no longer exists" when the connections **read
+  failed**; it now says the read failed and offers a retry.
+- The connect flow's failed provider list was bare red text with no way to retry.
+- Journal import's "still needed" hint asked for a size; it now lists the fields the
+  importer actually requires (derived from `REQUIRED_IMPORT_FIELDS`).
+
+One behaviour change worth knowing: the new journal entry is now a real `<form>`, so Enter
+in a field submits it. Validation is unchanged, so an incomplete entry is still refused.
