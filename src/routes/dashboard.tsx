@@ -1,10 +1,16 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpRight, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, NotebookPen, Plus, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
-import { MetricCard, StatRow } from "@/components/ui/metric-card";
 import { profitFactorTone, signTone } from "@/components/ui/metric-tone";
+import {
+  FactList,
+  Frame,
+  PageHeader,
+  ReportSection,
+  StatStrip,
+  type StatTone,
+} from "@/components/ui/report";
 import { StatusPill } from "@/components/ui/status-pill";
 import { EquityCurveChart } from "@/components/charts";
 import { Button } from "@/components/ui/button";
@@ -85,16 +91,31 @@ function Dashboard() {
   const hasTrades = (data?.performanceStats.totalTrades ?? 0) > 0;
 
   return (
-    <AppShell
-      title="Command Center"
-      action={
-        <Button asChild size="sm" className="hidden md:inline-flex">
-          <Link to="/strategies/new">
-            <Plus className="h-4 w-4" /> New strategy
-          </Link>
-        </Button>
-      }
-    >
+    <AppShell title="Command Center">
+      <PageHeader
+        className="mb-6"
+        eyebrow={new Intl.DateTimeFormat(undefined, {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+        }).format(new Date())}
+        title="Command Center"
+        meta="Your broker's state first, then your own record of it."
+        actions={
+          <>
+            <Button asChild size="sm" variant="outline">
+              <Link to="/journal/new">
+                <NotebookPen className="h-4 w-4" /> Log a trade
+              </Link>
+            </Button>
+            <Button asChild size="sm">
+              <Link to="/strategies/new">
+                <Plus className="h-4 w-4" /> New strategy
+              </Link>
+            </Button>
+          </>
+        }
+      />
       {/*
         Outside the loading branch below, on purpose. The switcher answers "whose
         numbers am I looking at", which is a question the trader has *while* the
@@ -133,10 +154,10 @@ function Dashboard() {
       <div className="mb-6 flex flex-col gap-6">
         <ProviderSummaryTiles />
 
-        <Panel>
-          <PanelHeader
-            title="Recent broker trades"
-            /*
+        <Frame
+          title="Recent broker fills"
+          meta="Every connected account, newest first"
+          /*
               The subtitle is load-bearing rather than decorative, twice over. There is a
               second "Recent trades" panel further down this page fed by the journal, and the
               two will disagree — a trade taken and never logged appears here only, an
@@ -150,14 +171,13 @@ function Dashboard() {
               The tiles above earn their portfolio-wide scope with a visible account count;
               this panel has no room for one, so it says so in words.
             */
-            subtitle="Fills your broker reported across every connected account, newest first"
-            action={
-              <Link to="/accounts" className="text-[13px] text-primary hover:underline">
-                View accounts
-              </Link>
-            }
-          />
-          <div className="pt-2">
+          action={
+            <Link to="/accounts" className="type-meta text-primary hover:underline">
+              View accounts
+            </Link>
+          }
+        >
+          <div>
             {/*
               A failed read is not a quiet week. The guard is `isError` AND no data, so a
               failed refetch leaves the last real fills on screen rather than replacing them
@@ -191,7 +211,7 @@ function Dashboard() {
               />
             )}
           </div>
-        </Panel>
+        </Frame>
       </div>
 
       {isLoading || !data ? (
@@ -201,8 +221,18 @@ function Dashboard() {
           ))}
         </div>
       ) : (
-        <div className="flex flex-col gap-6">
-          {/*
+        <ReportSection
+          id="journal"
+          title="From your own journal"
+          description="Trades you logged or imported, measured against the starting balance you set. None of this is what the broker says."
+          action={
+            <Link to="/journal" className="type-meta text-primary hover:underline">
+              Open journal
+            </Link>
+          }
+        >
+          <div className="flex flex-col gap-6">
+            {/*
             The heading exists because the block above it now measures the same *kinds* of
             thing from a different source. Everything from here down is derived from the
             journal — entries the trader wrote or imported — and from the starting balance
@@ -213,68 +243,59 @@ function Dashboard() {
             Negative margin because the parent is a `gap-6` column and a label wants to sit
             against the thing it labels, not 24px away from it.
           */}
-          <SectionLabel className="-mb-3">From your own journal</SectionLabel>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {/* Tile kept in place under every condition so the grid never reflows between
-                a set and an unset account — only the value and hint change. */}
-            <MetricCard
-              label="Account equity"
-              value={hasBalance ? currency(data.accountEquity) : "—"}
-              hint={
-                hasBalance ? undefined : (
-                  <Link
-                    to="/settings"
-                    className="underline underline-offset-2 hover:text-on-surface"
-                  >
-                    Set balance
-                  </Link>
-                )
-              }
+            {/* Every cell stays in place under every condition so the strip never reflows
+              between a set and an unset account — only the value and hint change. */}
+            <StatStrip
+              items={[
+                {
+                  label: "Account equity",
+                  value: hasBalance ? currency(data.accountEquity) : "—",
+                  hint: hasBalance ? (
+                    "journal-derived"
+                  ) : (
+                    <Link
+                      to="/settings"
+                      className="underline underline-offset-2 hover:text-on-surface"
+                    >
+                      Set balance
+                    </Link>
+                  ),
+                },
+                {
+                  label: "Net P&L (30d)",
+                  value: hasTrades ? currency(data.netPnl, { sign: true }) : "—",
+                  /* signTone, not an inline `>= 0`: a flat 0.00 is neither a gain nor a loss. */
+                  tone: hasTrades ? (signTone(data.netPnl) as StatTone) : "neutral",
+                  hint: hasTrades ? undefined : "no trades logged",
+                },
+                {
+                  label: "Win rate",
+                  value: hasTrades ? percent(data.winRate) : "—",
+                  hint: hasTrades
+                    ? `${data.performanceStats.totalTrades} trades`
+                    : "no trades logged",
+                },
+                /*
+                Profit factor renders through ratio() — ∞ with no losses, — on NaN. Tone is
+                computed with break-even at 1.0, not 0. The empty journal is gated first:
+                the helper reads a non-finite factor as "no losing trades yet", which on an
+                account with no trades would imply an unbroken run of winners.
+              */
+                hasTrades
+                  ? {
+                      label: "Profit factor",
+                      value: ratio(data.profitFactor),
+                      tone: profitFactorTone(data.profitFactor).tone as StatTone,
+                      hint: profitFactorTone(data.profitFactor).hint,
+                    }
+                  : { label: "Profit factor", value: "—", hint: "no trades logged" },
+              ]}
             />
-            <MetricCard
-              label="Net P&L (30d)"
-              value={hasTrades ? currency(data.netPnl, { sign: true }) : "—"}
-              /* signTone, not an inline `>= 0`. A flat 0.00 is neither a gain nor a loss,
-                 and `>= 0` painted it in the colour of a gain. */
-              tone={hasTrades ? signTone(data.netPnl) : "neutral"}
-              hint={hasTrades ? undefined : "no trades logged"}
-            />
-            <MetricCard
-              label="Win rate"
-              value={hasTrades ? percent(data.winRate) : "—"}
-              hint={hasTrades ? undefined : "no trades logged"}
-            />
-            {/*
-              Profit factor is dimensionless, so it renders through ratio() rather than
-              toFixed(2) — buildDashboard now returns POSITIVE_INFINITY when there are no
-              losses and NaN on an empty journal, which ratio() prints as `∞` and `—`.
-              toFixed would have printed the literal "Infinity".
 
-              Tone is computed, not hardcoded. This tile was `tone="positive"`, which painted
-              a profit factor of 0.6 — a losing system — in the colour of a gain. Break-even
-              for this figure is 1.0 rather than 0, so toneFor() is the wrong helper and
-              profitFactorTone() is the one that encodes it.
-
-              The empty journal is gated ahead of that helper: NaN is non-finite, and the
-              helper reads a non-finite factor as "no losing trades yet", which on an account
-              with no trades at all would imply an unbroken run of winners.
-            */}
-            {hasTrades ? (
-              <MetricCard
-                label="Profit factor"
-                value={ratio(data.profitFactor)}
-                {...profitFactorTone(data.profitFactor)}
-              />
-            ) : (
-              <MetricCard label="Profit factor" value="—" hint="no trades logged" />
-            )}
-          </div>
-
-          <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <Panel>
-              <PanelHeader
+            <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+              <Frame
                 title="Equity curve"
-                subtitle="Every logged trade, all strategies"
+                meta="Every logged trade, all strategies"
                 /*
                  * Suppressed rather than zeroed when the starting balance is unset. A
                  * percentage change is a ratio against a baseline, and this baseline is the
@@ -294,12 +315,12 @@ function Dashboard() {
                     </span>
                   ) : undefined
                 }
-              />
-              <div className="pt-4">
-                {data.equityCurve.length ? (
-                  <>
-                    <EquityCurveChart data={data.equityCurve} />
-                    {/*
+              >
+                <div>
+                  {data.equityCurve.length ? (
+                    <>
+                      <EquityCurveChart data={data.equityCurve} />
+                      {/*
                       The shape of this curve is real — it is the trader's own sequence of
                       P&L. Only its vertical position is not: with no starting balance set,
                       the series begins at the 10000 default, and the Y axis is currency
@@ -308,35 +329,35 @@ function Dashboard() {
                       performance shape to hide a wrong axis would cost more truth than it
                       buys.
                     */}
-                    {hasBalance ? null : (
-                      <p className="mt-3 type-meta text-on-surface-variant">
-                        Anchored to a placeholder starting balance — the shape is yours, the axis
-                        values are not.{" "}
-                        <Link
-                          to="/settings"
-                          className="underline underline-offset-2 hover:text-on-surface"
-                        >
-                          Set your balance
-                        </Link>
-                        .
+                      {hasBalance ? null : (
+                        <p className="mt-3 type-meta text-on-surface-variant">
+                          Anchored to a placeholder starting balance — the shape is yours, the axis
+                          values are not.{" "}
+                          <Link
+                            to="/settings"
+                            className="underline underline-offset-2 hover:text-on-surface"
+                          >
+                            Set your balance
+                          </Link>
+                          .
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <div className="flex h-64 flex-col items-center justify-center gap-3 text-center">
+                      <p className="type-value text-on-surface-variant">
+                        The curve starts with your first logged trade.
                       </p>
-                    )}
-                  </>
-                ) : (
-                  <div className="flex h-64 flex-col items-center justify-center gap-3 text-center">
-                    <p className="type-value text-on-surface-variant">
-                      The curve starts with your first logged trade.
-                    </p>
-                    <Button asChild size="sm" variant="outline">
-                      <Link to="/journal/new">Log a trade</Link>
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </Panel>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to="/journal/new">Log a trade</Link>
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </Frame>
 
-            <div className="flex flex-col gap-6">
-              {/*
+              <div className="flex flex-col gap-6">
+                {/*
                 Emphasis is a solid primary border plus a surface step — the same pattern as
                 the run-summary panel in backtests.$backtestId.tsx.
 
@@ -348,9 +369,9 @@ function Dashboard() {
                 below ~/10 produces no perceptible step on a near-black canvas. If a Panel
                 ever needs a different surface, nest a div inside it instead of passing bg-*.
               */}
-              <Panel className="border-primary/40 bg-surface-container-high">
-                <div className="flex items-center gap-2">
-                  {/*
+                <figure className="border-l-2 border-primary pl-4">
+                  <figcaption className="flex items-center gap-2">
+                    {/*
                     "What your record shows" and not "Forta AI insight". The headline,
                     body and metrics below are computed by insightFrom() in
                     lib/analysis — it compares the sessions in the journal and reports
@@ -363,30 +384,29 @@ function Dashboard() {
                     generated content, so keeping it beside honest arithmetic re-made the
                     claim the label was corrected to drop.
                   */}
-                  <span className="label-caps text-on-surface-variant">What your record shows</span>
-                </div>
-                <h3 className="type-section-title mt-3 text-on-surface">
-                  {data.aiInsight.headline}
-                </h3>
-                <p className="mt-2 text-[13px] leading-relaxed text-on-surface-variant">
-                  {data.aiInsight.body}
-                </p>
-                <div className="mt-4 flex gap-6">
-                  {data.aiInsight.metrics.map((m) => (
-                    <div key={m.label}>
-                      <p className="label-caps text-on-surface-variant">{m.label}</p>
-                      <p className="data-mono mt-1 text-lg text-primary">{m.value}</p>
-                    </div>
-                  ))}
-                </div>
-                <Button asChild variant="outline" size="sm" className="mt-5">
-                  <Link to="/copilot">Ask the coach about this</Link>
-                </Button>
-              </Panel>
+                    <span className="label-caps text-primary">What your record shows</span>
+                  </figcaption>
+                  <h3 className="type-section-title mt-3 text-on-surface">
+                    {data.aiInsight.headline}
+                  </h3>
+                  <p className="mt-2 type-value text-on-surface-variant">{data.aiInsight.body}</p>
+                  <div className="mt-4 flex gap-6">
+                    {data.aiInsight.metrics.map((m) => (
+                      <div key={m.label}>
+                        <p className="label-caps text-on-surface-variant">{m.label}</p>
+                        <p className="data-mono mt-1 type-section-title text-on-surface">
+                          {m.value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                  <Button asChild variant="outline" size="sm" className="mt-5">
+                    <Link to="/copilot">Ask the coach about this</Link>
+                  </Button>
+                </figure>
 
-              <Panel>
-                <PanelHeader title="Performance stats" />
-                {/*
+                <Frame title="Performance stats" bodyClassName="px-4 py-1">
+                  {/*
                   Every row here is an aggregate over closed trades, so with none logged the
                   list rendered $0.00 / $0.00 / 0.00R / 0.0% / 0 / 0 — six figures that look
                   measured and are not. mean([]) is not 0, it is undefined; the zeros were an
@@ -397,122 +417,122 @@ function Dashboard() {
                   of dashes is harder to read than the absence itself, and the tiles above
                   already carry the per-figure suppression where the grid has to hold shape.
                 */}
-                {hasTrades ? (
-                  <div className="divide-y divide-outline-variant pt-2">
-                    <StatRow
-                      label="Average win"
-                      value={currency(data.performanceStats.avgWin)}
-                      tone="positive"
+                  {hasTrades ? (
+                    <FactList
+                      className="[&>div:last-child]:border-b-0"
+                      facts={[
+                        {
+                          label: "Average win",
+                          value: currency(data.performanceStats.avgWin),
+                          tone: "positive",
+                        },
+                        {
+                          label: "Average loss",
+                          value: currency(data.performanceStats.avgLoss),
+                          tone: "negative",
+                        },
+                        { label: "Average R", value: rMultiple(data.avgR) },
+                        /*
+                        Drawdown is a percentage of a running peak seeded by the starting
+                        balance, so with a placeholder balance the number is not shown.
+                      */
+                        {
+                          label: "Max drawdown",
+                          value: hasBalance ? percent(data.maxDrawdownPct) : "—",
+                          tone: hasBalance ? "negative" : "neutral",
+                        },
+                        {
+                          label: "Longest win streak",
+                          value: data.performanceStats.longestWinStreak,
+                        },
+                        { label: "Total trades", value: data.performanceStats.totalTrades },
+                      ]}
                     />
-                    <StatRow
-                      label="Average loss"
-                      value={currency(data.performanceStats.avgLoss)}
-                      tone="negative"
-                    />
-                    <StatRow label="Average R" value={rMultiple(data.avgR)} />
-                    {/*
-                      Drawdown is a percentage of the running equity peak, and that peak is
-                      seeded by the starting balance — so the same £500 loss reads as 5% of a
-                      placeholder £10,000 or 25% of a real £2,000. The row stays, because its
-                      absence is itself informative, but the number does not.
-                    */}
-                    <StatRow
-                      label="Max drawdown"
-                      value={hasBalance ? percent(data.maxDrawdownPct) : "—"}
-                      tone={hasBalance ? "negative" : "neutral"}
-                    />
-                    <StatRow
-                      label="Longest win streak"
-                      value={data.performanceStats.longestWinStreak}
-                    />
-                    <StatRow label="Total trades" value={data.performanceStats.totalTrades} />
-                  </div>
-                ) : (
-                  <p className="type-value pt-3 text-on-surface-variant">
-                    Averages, streaks and drawdown are measured over closed trades. Nothing is shown
-                    here yet because nothing has been logged.
-                  </p>
-                )}
-              </Panel>
+                  ) : (
+                    <p className="type-value py-3 text-on-surface-variant">
+                      Averages, streaks and drawdown are measured over closed trades. Nothing is
+                      shown here yet because nothing has been logged.
+                    </p>
+                  )}
+                </Frame>
+              </div>
             </div>
-          </div>
 
-          <div className="grid gap-6 xl:grid-cols-3">
-            <Panel>
-              <PanelHeader
+            <div className="grid items-start gap-6 xl:grid-cols-3">
+              <Frame
                 title="Top strategies"
                 action={
-                  <Link to="/strategies" className="text-[13px] text-primary hover:underline">
+                  <Link to="/strategies" className="type-meta text-primary hover:underline">
                     View all
                   </Link>
                 }
-              />
-              <ul className="flex flex-col divide-y divide-outline-variant pt-1">
-                {data.topStrategies.map((strategy) => (
-                  <li key={strategy.id}>
-                    <Link
-                      to="/strategies/$strategyId"
-                      params={{ strategyId: strategy.id }}
-                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 transition-colors hover:text-primary"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-on-surface">
-                          {strategy.name}
-                        </p>
-                        <p className="text-[12px] text-on-surface-variant">
-                          {strategy.trades} trades · {strategy.winRate}% win rate
-                        </p>
-                      </div>
-                      <span
-                        className={`data-mono shrink-0 text-sm ${strategy.netPnl >= 0 ? "text-secondary" : "text-destructive"}`}
+                bodyClassName="px-4 py-0"
+              >
+                <ul className="flex flex-col divide-y divide-outline-variant/70">
+                  {data.topStrategies.map((strategy) => (
+                    <li key={strategy.id}>
+                      <Link
+                        to="/strategies/$strategyId"
+                        params={{ strategyId: strategy.id }}
+                        className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
                       >
-                        {currency(strategy.netPnl, { sign: true })}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-                {!data.topStrategies.length ? (
-                  <li className="py-6 text-center text-[13px] text-on-surface-variant">
-                    Ranked once your journal has trades tagged to a strategy.
-                  </li>
-                ) : null}
-              </ul>
-            </Panel>
+                        <div className="min-w-0">
+                          <p className="truncate type-value font-medium text-on-surface group-hover:text-primary">
+                            {strategy.name}
+                          </p>
+                          <p className="type-meta text-on-surface-variant">
+                            {strategy.trades} trades · {strategy.winRate}% win rate
+                          </p>
+                        </div>
+                        <span
+                          className={cn("data-mono shrink-0 type-value", toneFor(strategy.netPnl))}
+                        >
+                          {currency(strategy.netPnl, { sign: true })}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                  {!data.topStrategies.length ? (
+                    <li className="py-6 text-center type-value text-on-surface-variant">
+                      Ranked once your journal has trades tagged to a strategy.
+                    </li>
+                  ) : null}
+                </ul>
+              </Frame>
 
-            <Panel>
-              <PanelHeader
+              <Frame
                 title="Active alerts"
                 action={
-                  <Link to="/alerts" className="text-[13px] text-primary hover:underline">
+                  <Link to="/alerts" className="type-meta text-primary hover:underline">
                     Manage
                   </Link>
                 }
-              />
-              <ul className="flex flex-col divide-y divide-outline-variant pt-1">
-                {(alerts ?? []).slice(0, 4).map((alert) => (
-                  <li
-                    key={alert.id}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm text-on-surface">{alert.name}</p>
-                      <p className="data-mono text-[12px] text-on-surface-variant">
-                        {alert.instrument} · {alert.timeframe}
-                      </p>
-                    </div>
-                    <StatusPill status={alert.status} />
-                  </li>
-                ))}
-                {!alerts?.length ? (
-                  <li className="py-6 text-center text-[13px] text-on-surface-variant">
-                    No active alerts yet.
-                  </li>
-                ) : null}
-              </ul>
-            </Panel>
+                bodyClassName="px-4 py-0"
+              >
+                <ul className="flex flex-col divide-y divide-outline-variant/70">
+                  {(alerts ?? []).slice(0, 4).map((alert) => (
+                    <li
+                      key={alert.id}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate type-value text-on-surface">{alert.name}</p>
+                        <p className="data-mono type-meta text-on-surface-variant">
+                          {alert.instrument} · {alert.timeframe}
+                        </p>
+                      </div>
+                      <StatusPill status={alert.status} />
+                    </li>
+                  ))}
+                  {!alerts?.length ? (
+                    <li className="py-6 text-center type-value text-on-surface-variant">
+                      No active alerts yet.
+                    </li>
+                  ) : null}
+                </ul>
+              </Frame>
 
-            <Panel>
-              <PanelHeader
+              <Frame
                 title="Recent trades"
                 /*
                   Named, because there is now a broker-fed panel at the top of this page
@@ -520,52 +540,56 @@ function Dashboard() {
                   imported; those are fills MetaTrader executed. Neither is a subset of the
                   other and they are expected to diverge, so each says which it is.
                 */
-                subtitle="Trades you logged yourself"
+                meta="Logged by you"
                 action={
-                  <Link to="/journal" className="text-[13px] text-primary hover:underline">
+                  <Link to="/journal" className="type-meta text-primary hover:underline">
                     Open journal
                   </Link>
                 }
-              />
-              <ul className="flex flex-col divide-y divide-outline-variant pt-1">
-                {(journal ?? []).slice(0, 4).map((entry) => (
-                  <li
-                    key={entry.id}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="data-mono truncate text-sm text-on-surface">
-                        {entry.instrument}{" "}
-                        <span className="uppercase text-on-surface-variant">{entry.direction}</span>
-                      </p>
-                      <p className="text-[12px] text-on-surface-variant">{dateTime(entry.date)}</p>
-                    </div>
-                    <span
-                      className={`data-mono shrink-0 text-sm ${entry.pnl >= 0 ? "text-secondary" : "text-destructive"}`}
+                bodyClassName="px-4 py-0"
+              >
+                <ul className="flex flex-col divide-y divide-outline-variant/70">
+                  {(journal ?? []).slice(0, 4).map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
                     >
-                      {rMultiple(entry.rMultiple)}
-                    </span>
-                  </li>
-                ))}
-                {!journal?.length ? (
-                  <li className="py-6 text-center text-[13px] text-on-surface-variant">
-                    No trades logged yet.
-                  </li>
-                ) : null}
-              </ul>
-            </Panel>
-          </div>
+                      <div className="min-w-0">
+                        <p className="data-mono truncate type-value text-on-surface">
+                          {entry.instrument}{" "}
+                          <span className="uppercase text-on-surface-variant">
+                            {entry.direction}
+                          </span>
+                        </p>
+                        <p className="type-meta text-on-surface-variant">{dateTime(entry.date)}</p>
+                      </div>
+                      <span
+                        className={cn("data-mono shrink-0 type-value", toneFor(entry.rMultiple))}
+                      >
+                        {rMultiple(entry.rMultiple)}
+                      </span>
+                    </li>
+                  ))}
+                  {!journal?.length ? (
+                    <li className="py-6 text-center type-value text-on-surface-variant">
+                      No trades logged yet.
+                    </li>
+                  ) : null}
+                </ul>
+              </Frame>
+            </div>
 
-          <Link
-            to="/analytics"
-            className="flex items-center justify-between gap-3 rounded-lg border border-outline-variant bg-surface-container px-5 py-4 text-sm text-on-surface transition-colors hover:border-primary/50 hover:text-primary"
-          >
-            <span className="min-w-0 truncate">
-              Dig into session, volatility and time-of-day performance
-            </span>
-            <ArrowUpRight className="h-4 w-4 shrink-0" />
-          </Link>
-        </div>
+            <Link
+              to="/analytics"
+              className="group flex items-center justify-between gap-3 border-t border-outline-variant pt-4 type-value text-on-surface-variant transition-colors hover:text-primary"
+            >
+              <span className="min-w-0 truncate">
+                Dig into session, volatility and time-of-day performance
+              </span>
+              <ArrowUpRight className="h-4 w-4 shrink-0 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+            </Link>
+          </div>
+        </ReportSection>
       )}
     </AppShell>
   );
