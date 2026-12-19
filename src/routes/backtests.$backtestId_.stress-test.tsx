@@ -1,14 +1,22 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Info, RotateCcw } from "lucide-react";
+import type { ReactNode } from "react";
+import { ChevronDown, RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { RunNav } from "@/components/backtest/RunNav";
+import {
+  Callout,
+  EmptyState,
+  Frame,
+  MetaItem,
+  PageHeader,
+  ReportSection,
+} from "@/components/ui/report";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { stressScenarioService } from "@/lib/services/stressScenarioService";
 import { SCENARIOS, type ScenarioMetrics, type ScenarioOutcome } from "@/lib/stress/scenarios";
 import { count, percent, rMultiple } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 /**
  * Stress scenarios (FFB-013): the same engine re-run on the same bars with ONE stated
@@ -32,83 +40,173 @@ export const Route = createFileRoute("/backtests/$backtestId_/stress-test")({
 
 const signed = (v: number, f: (x: number) => string) => (v > 0 ? `+${f(v)}` : f(v));
 
-function MetricCells({ m, delta }: { m: ScenarioMetrics; delta?: ScenarioMetrics }) {
-  const cells: [string, string, string | null][] = [
-    ["Trades", count(m.trades), delta ? signed(delta.trades, String) : null],
-    [
-      "Net return",
-      percent(m.netReturnPct, { sign: true }),
-      delta ? signed(delta.netReturnPct, (x) => `${x.toFixed(2)} pts`) : null,
-    ],
-    [
-      "Expectancy",
-      rMultiple(m.expectancyR, { digits: 2 }),
-      delta ? signed(delta.expectancyR, (x) => `${x.toFixed(2)}R`) : null,
-    ],
-    [
-      "Win rate",
-      percent(m.winRatePct),
-      delta ? signed(delta.winRatePct, (x) => `${x.toFixed(1)} pts`) : null,
-    ],
-    [
-      "Max drawdown",
-      percent(m.maxDrawdownPct),
-      delta ? signed(delta.maxDrawdownPct, (x) => `${x.toFixed(1)} pts`) : null,
-    ],
-  ];
+const COLUMNS: {
+  key: keyof ScenarioMetrics;
+  label: string;
+  value: (m: ScenarioMetrics) => string;
+  delta: (d: ScenarioMetrics) => string;
+}[] = [
+  {
+    key: "trades",
+    label: "Trades",
+    value: (m) => count(m.trades),
+    delta: (d) => signed(d.trades, String),
+  },
+  {
+    key: "netReturnPct",
+    label: "Net return",
+    value: (m) => percent(m.netReturnPct, { sign: true }),
+    delta: (d) => signed(d.netReturnPct, (x) => `${x.toFixed(2)} pts`),
+  },
+  {
+    key: "expectancyR",
+    label: "Expectancy",
+    value: (m) => rMultiple(m.expectancyR, { digits: 2 }),
+    delta: (d) => signed(d.expectancyR, (x) => `${x.toFixed(2)}R`),
+  },
+  {
+    key: "winRatePct",
+    label: "Win rate",
+    value: (m) => percent(m.winRatePct),
+    delta: (d) => signed(d.winRatePct, (x) => `${x.toFixed(1)} pts`),
+  },
+  {
+    key: "maxDrawdownPct",
+    label: "Max drawdown",
+    value: (m) => percent(m.maxDrawdownPct),
+    delta: (d) => signed(d.maxDrawdownPct, (x) => `${x.toFixed(1)} pts`),
+  },
+];
+
+/**
+ * One matrix instead of six cards: the baseline is the first row and every scenario sits
+ * under it, so "what changed" is a vertical glance down a column. Each difference is
+ * printed under its value and left uncoloured on purpose. Whether a move is good depends on
+ * the metric, and colouring it would be the verdict this page deliberately does not give.
+ */
+function ScenarioMatrix({
+  baseline,
+  outcomes,
+}: {
+  baseline: ScenarioMetrics;
+  outcomes: ScenarioOutcome[];
+}) {
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-      {cells.map(([k, v, dlt]) => (
-        <div key={k}>
-          <dt className="type-meta text-on-surface-variant">{k}</dt>
-          <dd className="data-mono type-value text-on-surface">{v}</dd>
-          {dlt !== null ? (
-            <dd className="data-mono type-meta text-on-surface-variant">{dlt} vs baseline</dd>
-          ) : null}
-        </div>
-      ))}
-    </dl>
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[760px] text-left">
+        <thead>
+          <tr className="border-b border-outline-variant">
+            <th scope="col" className="label-caps px-4 py-3 font-normal text-on-surface-variant">
+              Scenario
+            </th>
+            {COLUMNS.map((c) => (
+              <th
+                key={c.key}
+                scope="col"
+                className="label-caps px-4 py-3 text-right font-normal text-on-surface-variant"
+              >
+                {c.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            data-testid="stress-baseline"
+            className="border-b border-outline-variant bg-surface-container"
+          >
+            <th scope="row" className="px-4 py-3 align-top">
+              <span className="type-value font-semibold text-on-surface">Baseline</span>
+              <span className="block type-meta text-on-surface-variant">
+                Re-run; reproduces the stored result
+              </span>
+            </th>
+            {COLUMNS.map((c) => (
+              <td
+                key={c.key}
+                className="data-mono px-4 py-3 text-right align-top type-value text-on-surface"
+              >
+                {c.value(baseline)}
+              </td>
+            ))}
+          </tr>
+          {outcomes.map((o) => {
+            const def = SCENARIOS.find((s) => s.id === o.id)!;
+            return (
+              <tr
+                key={o.id}
+                data-testid={`scenario-${def.id}`}
+                data-status={o.status}
+                className="border-b border-outline-variant/70 last:border-0"
+              >
+                <th scope="row" className="max-w-[260px] px-4 py-3 align-top font-normal">
+                  <span className="type-value font-medium text-on-surface">{def.name}</span>
+                  <span className="block type-meta text-on-surface-variant">{def.assumption}</span>
+                </th>
+                {o.status === "ran" ? (
+                  COLUMNS.map((c) => (
+                    <td key={c.key} className="px-4 py-3 text-right align-top">
+                      <span className="data-mono block type-value text-on-surface">
+                        {c.value(o.metrics)}
+                      </span>
+                      <span className="data-mono block type-meta text-on-surface-variant">
+                        {c.delta(o.delta)}
+                        <span className="sr-only"> vs baseline</span>
+                      </span>
+                    </td>
+                  ))
+                ) : (
+                  <td
+                    colSpan={COLUMNS.length}
+                    className="px-4 py-3 align-top type-value text-on-surface-variant"
+                  >
+                    <span className="font-semibold text-on-surface">Unavailable.</span> {o.reason}
+                  </td>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function ScenarioPanel({ outcome }: { outcome: ScenarioOutcome }) {
-  const def = SCENARIOS.find((s) => s.id === outcome.id)!;
+/** Each scenario's method, in the order of the matrix, as a quiet reference list. */
+function MethodNotes({ outcomes }: { outcomes: ScenarioOutcome[] }) {
   return (
-    <Panel>
-      <div data-testid={`scenario-${def.id}`} data-status={outcome.status}>
-        <PanelHeader title={def.name} subtitle={def.assumption} />
-        <div className="mt-3">
-          {outcome.status === "ran" ? (
-            <MetricCells m={outcome.metrics} delta={outcome.delta} />
-          ) : (
-            <p className="type-value text-on-surface-variant">
-              <span className="font-semibold text-on-surface">Unavailable.</span> {outcome.reason}
-            </p>
-          )}
-        </div>
-        <details className="mt-3 border-t border-outline-variant pt-3">
-          <summary className="cursor-pointer type-meta text-on-surface-variant">
-            Method and limitations
-          </summary>
-          <dl className="mt-2 grid gap-1.5 type-meta text-on-surface-variant">
-            {(
-              [
-                ["Why", def.why],
-                ["How", def.how],
-                ["Unchanged", def.unchanged],
-                ["Compared", def.compared],
-                ["Limitations", def.limitations],
-              ] as const
-            ).map(([k, v]) => (
-              <div key={k}>
-                <dt className="inline font-semibold text-on-surface">{k}: </dt>
-                <dd className="inline">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      </div>
-    </Panel>
+    <div className="divide-y divide-outline-variant/70 border-y border-outline-variant/70">
+      {outcomes.map((o) => {
+        const def = SCENARIOS.find((s) => s.id === o.id)!;
+        return (
+          <details key={o.id} className="group py-1">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-sm py-2.5 type-value text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              {def.name}
+              <ChevronDown
+                className="h-4 w-4 shrink-0 text-on-surface-variant transition-transform group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+            <dl className="grid gap-x-8 gap-y-2 pb-4 type-meta text-on-surface-variant md:grid-cols-[120px_minmax(0,1fr)]">
+              {(
+                [
+                  ["Why", def.why],
+                  ["How", def.how],
+                  ["Unchanged", def.unchanged],
+                  ["Compared", def.compared],
+                  ["Limitations", def.limitations],
+                ] as const
+              ).map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="label-caps pt-0.5 text-on-surface">{k}</dt>
+                  <dd className="max-w-3xl leading-relaxed">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        );
+      })}
+    </div>
   );
 }
 
@@ -120,22 +218,26 @@ function StressPage() {
     retry: false,
   });
 
-  const back = (
-    <Link
-      to="/backtests/$backtestId"
-      params={{ backtestId }}
-      className="inline-flex items-center gap-2 type-value text-on-surface-variant transition-colors hover:text-on-surface"
+  const header = (title: string, meta?: ReactNode) => (
+    <PageHeader
+      back={{ to: "/backtests", label: "Backtests" }}
+      eyebrow="Stress scenarios"
+      title={title}
+      meta={meta}
     >
-      <ArrowLeft className="h-4 w-4" /> Back to the backtest
-    </Link>
+      <RunNav backtestId={backtestId} />
+    </PageHeader>
   );
 
   if (isLoading) {
     return (
       <AppShell title="Stress scenarios">
-        <div role="status" aria-live="polite">
-          <span className="sr-only">Re-running the stress scenarios</span>
-          <Skeleton className="h-96 rounded-lg" />
+        <div className="flex flex-col gap-8">
+          {header("Re-running the scenarios…")}
+          <div role="status" aria-live="polite">
+            <span className="sr-only">Re-running the stress scenarios</span>
+            <Skeleton className="h-80 rounded-lg" />
+          </div>
         </div>
       </AppShell>
     );
@@ -143,18 +245,21 @@ function StressPage() {
   if (isError) {
     return (
       <AppShell title="Stress scenarios">
-        <div className="flex flex-col gap-6">
-          {back}
-          <Panel className="border-destructive">
-            <h2 className="type-section-title text-on-surface">The scenarios could not run</h2>
-            <p className="mt-2 type-value text-on-surface-variant">
-              {error instanceof Error ? error.message : "The request did not come back."} Nothing
-              here is a judgement on the strategy.
-            </p>
-            <Button className="mt-4" onClick={() => void refetch()}>
-              <RotateCcw className="h-4 w-4" /> Try again
-            </Button>
-          </Panel>
+        <div className="flex flex-col gap-8">
+          {header("Stress scenarios")}
+          <Callout
+            tone="danger"
+            role="alert"
+            title="The scenarios could not run"
+            action={
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>
+                <RotateCcw className="h-4 w-4" /> Try again
+              </Button>
+            }
+          >
+            {error instanceof Error ? error.message : "The request did not come back."} Nothing here
+            is a judgement on the strategy.
+          </Callout>
         </div>
       </AppShell>
     );
@@ -162,12 +267,14 @@ function StressPage() {
   if (!data || data.state === "missing") {
     return (
       <AppShell title="Stress scenarios">
-        <Panel className="py-16 text-center">
-          <h2 className="type-section-title text-on-surface">Backtest not found</h2>
-          <Button asChild className="mt-6">
-            <Link to="/backtests">Back to backtests</Link>
-          </Button>
-        </Panel>
+        <EmptyState
+          title="Backtest not found"
+          action={
+            <Button asChild>
+              <Link to="/backtests">Back to backtests</Link>
+            </Button>
+          }
+        />
       </AppShell>
     );
   }
@@ -175,53 +282,57 @@ function StressPage() {
   const b = data.backtest;
   return (
     <AppShell title="Stress scenarios">
-      <div className="flex flex-col gap-6">
-        {back}
-        <Panel>
-          <PanelHeader
-            title={`${b.strategyName} v${b.strategyVersion} · ${b.instrument} · ${b.timeframe}`}
-            subtitle="Each scenario re-runs the same engine on the same bars with one assumption changed. There is no overall score: compare each scenario with the baseline."
-          />
-          {data.state === "ready" ? (
-            <div className="mt-4" data-testid="stress-baseline">
-              <p className="mb-2 label-caps text-on-surface-variant">
-                Baseline (re-run, reproduces the stored result) · suite {data.suite.version} ·
-                engine {data.suite.engineVersion}
-              </p>
-              <MetricCells m={data.suite.baseline} />
-              {data.suite.lowSample ? (
-                <p
-                  className="mt-3 rounded-md border border-warning p-3 type-meta text-on-surface-variant"
-                  data-testid="stress-low-sample"
-                >
-                  <span className="font-semibold text-on-surface">Small sample.</span> The baseline
-                  has {count(data.suite.baseline.trades)} trades (fewer than 30), so every
-                  difference below can come from a handful of trades.
-                </p>
-              ) : null}
-            </div>
-          ) : (
-            <p
-              data-testid="stress-unavailable"
-              className="mt-4 flex items-start gap-2 type-value text-on-surface-variant"
-            >
-              <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                <span className="font-semibold text-on-surface">
-                  Stress scenarios are unavailable for this run.
-                </span>{" "}
-                {data.reason}
-              </span>
-            </p>
-          )}
-        </Panel>
+      <div className="flex flex-col gap-8">
+        {header(
+          b.strategyName,
+          <>
+            <MetaItem mono>v{b.strategyVersion}</MetaItem>
+            <MetaItem mono>{b.instrument}</MetaItem>
+            <MetaItem mono>{b.timeframe}</MetaItem>
+            {data.state === "ready" ? (
+              <MetaItem>
+                suite {data.suite.version} · engine {data.suite.engineVersion}
+              </MetaItem>
+            ) : null}
+          </>,
+        )}
+
+        <p className="max-w-3xl type-value text-on-surface-variant">
+          Each scenario re-runs the same engine on the same bars with{" "}
+          <span className="text-on-surface">one assumption changed</span>. There is no overall
+          score: read each row against the baseline.
+        </p>
+
         {data.state === "ready" ? (
-          <div className={cn("grid gap-6 xl:grid-cols-2")}>
-            {data.suite.outcomes.map((o) => (
-              <ScenarioPanel key={o.id} outcome={o} />
-            ))}
-          </div>
-        ) : null}
+          <>
+            {data.suite.lowSample ? (
+              <Callout tone="warning" title="Small sample." className="-mt-2">
+                <span data-testid="stress-low-sample">
+                  The baseline has {count(data.suite.baseline.trades)} trades (fewer than 30), so
+                  every difference below can come from a handful of trades.
+                </span>
+              </Callout>
+            ) : null}
+            <Frame
+              title="Scenario results"
+              meta="value, then change vs baseline"
+              bodyClassName="p-0"
+            >
+              <ScenarioMatrix baseline={data.suite.baseline} outcomes={data.suite.outcomes} />
+            </Frame>
+            <ReportSection
+              id="method"
+              title="Method and limitations"
+              description="What each scenario changes, what it holds fixed, and what it cannot tell you."
+            >
+              <MethodNotes outcomes={data.suite.outcomes} />
+            </ReportSection>
+          </>
+        ) : (
+          <Callout tone="info" title="Stress scenarios are unavailable for this run.">
+            <span data-testid="stress-unavailable">{data.reason}</span>
+          </Callout>
+        )}
         <p className="type-meta text-on-surface-variant">
           Historical simulations under the recorded assumptions — not predictions, guarantees or
           advice. A scenario changes one assumption; real conditions can change several at once.
