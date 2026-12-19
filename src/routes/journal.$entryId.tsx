@@ -1,9 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileQuestion } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
-import { MetricCard, StatRow } from "@/components/ui/metric-card";
+import {
+  Callout,
+  EmptyState,
+  FactList,
+  Frame,
+  MetaItem,
+  PageHeader,
+  ReportSection,
+  StatStrip,
+  type StatTone,
+} from "@/components/ui/report";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -32,9 +41,11 @@ export const Route = createFileRoute("/journal/$entryId")({
 });
 
 /** Shared banding for every adherence score on this page: 90+ strong, 75+ fair, below that weak. */
-function scoreTone(score: number): "positive" | "accent" | "negative" {
-  return score >= 90 ? "positive" : score >= 75 ? "accent" : "negative";
+function scoreTone(score: number): StatTone {
+  return score >= 90 ? "positive" : score >= 75 ? "warning" : "negative";
 }
+
+const signed = (v: number): StatTone => (v > 0 ? "positive" : v < 0 ? "negative" : "neutral");
 
 function scorePill(score: number): { status: StatusTone; label: string } {
   if (score >= 90) return { status: "active", label: "Strong" };
@@ -64,12 +75,15 @@ function TradeReview() {
   if (!data) {
     return (
       <AppShell title="Trade Review">
-        <Panel className="py-16 text-center">
-          <h2 className="font-display text-lg font-semibold text-on-surface">Trade not found</h2>
-          <Button asChild className="mt-6">
-            <Link to="/journal">Back to journal</Link>
-          </Button>
-        </Panel>
+        <EmptyState
+          icon={<FileQuestion className="h-5 w-5" aria-hidden />}
+          title="Trade not found"
+          action={
+            <Button asChild>
+              <Link to="/journal">Back to journal</Link>
+            </Button>
+          }
+        />
       </AppShell>
     );
   }
@@ -88,83 +102,105 @@ function TradeReview() {
 
   return (
     <AppShell title="Trade Review">
-      <div className="flex flex-col gap-6">
-        <Link
-          to="/journal"
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to journal
-        </Link>
-
-        <Panel>
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="data-mono text-xl font-bold text-on-surface">{data.instrument}</h2>
-            <span
-              className={cn(
-                "text-[11px] font-bold uppercase",
-                data.direction === "long" ? "text-secondary" : "text-destructive",
-              )}
-            >
-              {data.direction}
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{ to: "/journal", label: "Back to journal" }}
+          eyebrow="Trade review"
+          title={
+            <span className="inline-flex flex-wrap items-center gap-3">
+              <span className="data-mono">{data.instrument}</span>
+              <span
+                className={cn(
+                  "label-caps",
+                  data.direction === "long" ? "text-success" : "text-destructive",
+                )}
+              >
+                {data.direction}
+              </span>
+              <StatusPill status={data.outcome} />
             </span>
-            <StatusPill status={data.outcome} />
-          </div>
-          <p className="mt-1 text-[12px] text-on-surface-variant">
-            {shortDate(data.date)} · {data.session} session · {data.strategyName}
-          </p>
-        </Panel>
+          }
+          meta={
+            <>
+              <MetaItem>{shortDate(data.date)}</MetaItem>
+              <MetaItem>{data.session} session</MetaItem>
+              <MetaItem>{data.strategyName}</MetaItem>
+            </>
+          }
+          actions={
+            data.strategyId ? (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/strategies/$strategyId" params={{ strategyId: data.strategyId }}>
+                  View strategy rules
+                </Link>
+              </Button>
+            ) : null
+          }
+        />
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricCard
-            label="P&L"
-            value={currency(data.pnl, { sign: true })}
-            tone={data.pnl >= 0 ? "positive" : "negative"}
-          />
-          <MetricCard
-            label="R multiple"
-            value={rMultiple(data.rMultiple)}
-            tone={data.rMultiple >= 0 ? "positive" : "negative"}
-          />
-          <MetricCard label="Risk" value={percent(data.riskPct)} />
-          <MetricCard label="Rule adherence" value={`${overall}%`} tone={scoreTone(overall)} />
-        </div>
+        <StatStrip
+          items={[
+            { label: "P&L", value: currency(data.pnl, { sign: true }), tone: signed(data.pnl) },
+            { label: "R multiple", value: rMultiple(data.rMultiple), tone: signed(data.rMultiple) },
+            { label: "Risk", value: percent(data.riskPct) },
+            { label: "Rule adherence", value: `${overall}%`, tone: scoreTone(overall) },
+          ]}
+        />
 
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
-          <Panel>
-            <PanelHeader title="Execution" />
-            <div className="divide-y divide-outline-variant pt-2">
-              <StatRow label="Entry" value={data.entry} />
-              <StatRow label="Exit" value={data.exit} />
-              <StatRow label="Position size" value={data.positionSize} />
-              <StatRow label="Session" value={data.session} />
-            </div>
-            <p className="mt-4 text-[13px] leading-relaxed text-on-surface-variant">{data.notes}</p>
-          </Panel>
+        {/*
+          Not "AI review". reviewFor() in journalService names which rules were broken on
+          this trade and compares the R of rule-following against rule-breaking trades in
+          this journal, refusing to quote the gap until both cohorts have at least three
+          trades in them.
+        */}
+        {data.aiReview ? (
+          <figure className="border-l-2 border-primary pl-4">
+            <figcaption className="label-caps text-primary">Rule adherence review</figcaption>
+            <p className="mt-2 max-w-4xl type-value text-on-surface">{data.aiReview}</p>
+          </figure>
+        ) : null}
 
-          <Panel>
-            <PanelHeader
-              title="Rule checklist"
-              subtitle={
-                broken.length
-                  ? `${broken.length} rule(s) broken`
-                  : "Every rule followed on this trade"
-              }
+        <div className="grid items-start gap-6 xl:grid-cols-3">
+          <Frame title="Execution" bodyClassName="px-4 py-1">
+            <FactList
+              className="[&>div:last-child]:border-b-0"
+              facts={[
+                { label: "Entry", value: data.entry },
+                { label: "Exit", value: data.exit },
+                { label: "Position size", value: data.positionSize },
+                { label: "Session", value: data.session, mono: false },
+              ]}
             />
-            <div className="mt-4 flex items-center gap-3">
+            {data.notes ? (
+              <p className="border-t border-outline-variant/70 py-3 type-value text-on-surface-variant">
+                {data.notes}
+              </p>
+            ) : null}
+          </Frame>
+
+          <Frame
+            title="Rule checklist"
+            meta={
+              broken.length
+                ? `${broken.length} rule(s) broken`
+                : "Every rule followed on this trade"
+            }
+          >
+            <div className="flex items-center gap-3">
               <Progress value={overall} className="flex-1" />
-              <span className="data-mono shrink-0 text-sm text-on-surface">{overall}%</span>
+              <span className="data-mono shrink-0 type-value text-on-surface">{overall}%</span>
             </div>
-            <ul className="mt-4 flex flex-col gap-2">
+            <ul className="mt-4 flex flex-col divide-y divide-outline-variant/70">
               {data.rulesFollowed.map((rule) => (
                 <li
                   key={rule.rule}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-[13px]"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 py-2 type-value"
                 >
                   <span className="min-w-0 text-on-surface-variant">{rule.rule}</span>
                   <span
                     className={cn(
                       "shrink-0 font-semibold",
-                      rule.followed ? "text-secondary" : "text-destructive",
+                      rule.followed ? "text-success" : "text-destructive",
                     )}
                   >
                     {rule.followed ? "Followed" : "Broken"}
@@ -172,130 +208,88 @@ function TradeReview() {
                 </li>
               ))}
             </ul>
-          </Panel>
+          </Frame>
 
-          <div className="flex flex-col gap-6">
-            <Panel className="border-primary/30 bg-primary/5">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-                {/*
-                  Not "AI review". reviewFor() in journalService names which rules were
-                  broken on this trade and compares the R of rule-following against
-                  rule-breaking trades in this journal, refusing to quote the gap until
-                  both cohorts have at least three trades in them.
-                */}
-                <span className="label-caps text-primary">Rule adherence review</span>
-              </div>
-              <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
-                {data.aiReview}
-              </p>
-            </Panel>
-            <Panel>
-              <PanelHeader title="Market context" />
-              <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
-                {data.marketConditions}
-              </p>
-              {data.strategyId ? (
-                <Button asChild variant="outline" size="sm" className="mt-4 w-full">
-                  <Link to="/strategies/$strategyId" params={{ strategyId: data.strategyId }}>
-                    View strategy rules
-                  </Link>
-                </Button>
-              ) : null}
-            </Panel>
-          </div>
+          <Frame title="Market context">
+            <p className="type-value text-on-surface-variant">
+              {data.marketConditions || "No market context was recorded for this trade."}
+            </p>
+          </Frame>
         </div>
 
-        <Panel>
-          <PanelHeader
-            title="Adherence breakdown"
-            subtitle="How this execution scored against each category of the plan"
-            action={<StatusPill {...scorePill(overall)} />}
-          />
-
+        <ReportSection
+          id="adherence"
+          title="Adherence breakdown"
+          description="How this execution scored against each category of the plan."
+          action={<StatusPill {...scorePill(overall)} />}
+        >
           {adherenceLoading ? (
-            <Skeleton className="mt-5 h-48 rounded-lg" />
+            <Skeleton className="h-48 rounded-lg" />
           ) : !adherence ? (
-            <p className="mt-5 text-[13px] text-on-surface-variant">
+            <p className="type-value text-on-surface-variant">
               No adherence breakdown available for this trade.
             </p>
           ) : (
-            <div className="flex flex-col gap-6 pt-5">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-                {categories.map((c) => (
-                  <MetricCard
-                    key={c.label}
-                    label={c.label}
-                    // A null score means the checklist had no rule in this category, so
-                    // there is nothing to score — a dash, not a zero and not a pass.
-                    value={c.score === null ? "—" : `${c.score}%`}
-                    tone={c.score === null ? "neutral" : scoreTone(c.score)}
-                    hint={
-                      c.score === null ? undefined : (
-                        <StatusPill {...scorePill(c.score)} dot={false} />
-                      )
-                    }
-                  />
-                ))}
-              </div>
+            <div className="flex flex-col gap-6">
+              {/* A null score means the checklist had no rule in this category, so there
+                  is nothing to score — a dash, not a zero and not a pass. */}
+              <StatStrip
+                columns={5}
+                items={categories.map((c) => ({
+                  label: c.label,
+                  value: c.score === null ? "—" : `${c.score}%`,
+                  tone: c.score === null ? "neutral" : scoreTone(c.score),
+                  hint: c.score === null ? "no rule in this category" : scorePill(c.score).label,
+                }))}
+              />
 
-              <div className="grid gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                <div className="min-w-0">
-                  <span className="label-caps text-on-surface-variant">
-                    {adherence.violations.length
-                      ? `Violations (${adherence.violations.length})`
-                      : "Violations"}
-                  </span>
+              <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <Frame
+                  title="Violations"
+                  meta={adherence.violations.length ? `${adherence.violations.length}` : undefined}
+                  bodyClassName="p-0"
+                >
                   {adherence.violations.length ? (
-                    <ul className="mt-3 flex flex-col gap-3">
+                    <ul className="flex flex-col divide-y divide-outline-variant/70">
                       {adherence.violations.map((v) => (
                         <li
                           key={v.id}
-                          className="rounded-lg border border-destructive/30 bg-destructive/5 p-4"
+                          className="relative py-3 pl-5 pr-4 before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-r before:bg-destructive"
                         >
                           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                             <div className="flex min-w-0 items-center gap-2">
-                              <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
-                              <span className="truncate text-[13px] font-semibold text-on-surface">
+                              <AlertTriangle
+                                className="h-4 w-4 shrink-0 text-destructive"
+                                aria-hidden
+                              />
+                              <span className="truncate type-value font-semibold text-on-surface">
                                 {v.type}
                               </span>
                             </div>
-                            <span className="data-mono shrink-0 text-[13px] text-destructive">
+                            <span className="data-mono shrink-0 type-value text-destructive">
                               {rMultiple(v.rCost)}
                             </span>
                           </div>
-                          <p className="mt-2 text-[12px] text-on-surface-variant">
+                          <p className="mt-1 type-meta text-on-surface-variant">
                             <span className="capitalize">{v.category}</span> · {v.rule}
                           </p>
-                          <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
-                            {v.explanation}
-                          </p>
+                          <p className="mt-2 type-value text-on-surface-variant">{v.explanation}</p>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <div className="mt-3 flex items-center gap-2 rounded-lg border border-secondary/30 bg-secondary/5 p-4">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-secondary" />
-                      <span className="text-[13px] text-on-surface-variant">
-                        No violations — this trade was executed by the book.
-                      </span>
-                    </div>
+                    <p className="flex items-center gap-2 p-4 type-value text-on-surface-variant">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden />
+                      No violations — this trade was executed by the book.
+                    </p>
                   )}
-                </div>
+                </Frame>
 
-                <div className="rounded-lg border border-primary/30 bg-primary/5 p-4">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-                    <span className="label-caps text-primary">Adherence read</span>
-                  </div>
-                  <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
-                    {adherence.aiExplanation}
-                  </p>
-                </div>
+                <Callout title="Adherence read">{adherence.aiExplanation}</Callout>
               </div>
             </div>
           )}
-        </Panel>
+        </ReportSection>
       </div>
     </AppShell>
   );

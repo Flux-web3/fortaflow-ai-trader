@@ -1,5 +1,5 @@
 import { AlertTriangle, Database, Info } from "lucide-react";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Frame } from "@/components/ui/report";
 import { StatRow } from "@/components/ui/metric-card";
 import { percent, shortDate } from "@/lib/format";
 import type { BacktestDiagnostics } from "@/lib/types";
@@ -56,12 +56,7 @@ export function RunProvenance({
       : null;
 
   return (
-    <Panel>
-      <PanelHeader
-        title="How this run was tested"
-        subtitle="Everything the numbers above depend on"
-      />
-
+    <Frame title="How this run was tested" meta="Everything the numbers depend on">
       {skipped.length > 0 ? (
         /*
           "Rules could not be tested" is the most consequential sentence on the page — every
@@ -106,8 +101,8 @@ export function RunProvenance({
         </div>
       ) : null}
 
-      <div className="mt-4 grid gap-x-8 md:grid-cols-2">
-        <div className="divide-y divide-outline-variant">
+      <div className="grid gap-x-8 md:grid-cols-2">
+        <div className="divide-y divide-outline-variant/70">
           {d.sourceLabel ? <StatRow label="Price source" value={d.sourceLabel} /> : null}
           <StatRow label="Bars replayed" value={d.barsTested.toLocaleString("en-US")} />
           <StatRow
@@ -123,7 +118,7 @@ export function RunProvenance({
             value={d.direction === "both" ? "Long and short" : d.direction}
           />
         </div>
-        <div className="divide-y divide-outline-variant">
+        <div className="divide-y divide-outline-variant/70">
           <StatRow label="Costs applied" value={d.costSummary} />
           <StatRow label="Exits" value={d.exitSummary} />
           {openDrawdownDiffers ? (
@@ -173,7 +168,7 @@ export function RunProvenance({
           </ul>
         </div>
       ) : null}
-    </Panel>
+    </Frame>
   );
 }
 
@@ -186,7 +181,7 @@ export function RunProvenance({
  */
 export function ProvenanceUnavailable() {
   return (
-    <Panel className="border-dashed">
+    <div className="rounded-lg border border-dashed border-outline-variant p-4">
       <div className="flex items-start gap-2">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-on-surface-variant" />
         <p className="text-[13px] leading-relaxed text-on-surface-variant">
@@ -195,6 +190,6 @@ export function ProvenanceUnavailable() {
           it. Re-run the strategy to get a result that explains itself.
         </p>
       </div>
-    </Panel>
+    </div>
   );
 }

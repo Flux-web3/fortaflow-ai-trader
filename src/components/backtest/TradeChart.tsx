@@ -59,7 +59,7 @@ import type {
   TradeOutcome,
   UnplaceableTrade,
 } from "@/lib/backtest/chart";
-import { useTheme } from "@/lib/theme/ThemeProvider";
+import { useTheme } from "@/lib/theme/context";
 import { cn } from "@/lib/utils";
 
 /**
@@ -95,21 +95,21 @@ interface ChartTokens {
  * loss into a win.
  */
 const TOKEN_SOURCES: Record<keyof ChartTokens, readonly [token: string, fallback: string]> = {
-  background: ["--surface-container-lowest", "#111015"],
-  text: ["--on-surface-variant", "#c4bfc9"],
-  grid: ["--outline-variant", "#443f4a"],
-  border: ["--outline-variant", "#443f4a"],
-  crosshair: ["--outline", "#918b98"],
-  crosshairLabel: ["--surface-container-high", "#3a353f"],
-  up: ["--success", "#00d69b"],
-  down: ["--destructive", "#ff8f87"],
-  entryMarker: ["--primary", "#d9a5ea"],
-  win: ["--success", "#00d69b"],
-  loss: ["--destructive", "#ff8f87"],
-  scratch: ["--on-surface-variant", "#c4bfc9"],
-  entryLine: ["--on-surface-variant", "#c4bfc9"],
-  stopLine: ["--destructive", "#ff8f87"],
-  targetLine: ["--success", "#00d69b"],
+  background: ["--surface-container-lowest", "#04060a"],
+  text: ["--on-surface-variant", "#b0b8c4"],
+  grid: ["--outline-variant", "#2b313a"],
+  border: ["--outline-variant", "#2b313a"],
+  crosshair: ["--outline", "#7a8493"],
+  crosshairLabel: ["--surface-container-high", "#1c2128"],
+  up: ["--success", "#44e7ae"],
+  down: ["--destructive", "#f3a1a0"],
+  entryMarker: ["--primary", "#5ba8fc"],
+  win: ["--success", "#44e7ae"],
+  loss: ["--destructive", "#f3a1a0"],
+  scratch: ["--on-surface-variant", "#b0b8c4"],
+  entryLine: ["--on-surface-variant", "#b0b8c4"],
+  stopLine: ["--destructive", "#f3a1a0"],
+  targetLine: ["--success", "#44e7ae"],
 };
 
 /**

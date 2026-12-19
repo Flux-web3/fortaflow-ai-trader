@@ -1,5 +1,5 @@
 import { FileCheck2 } from "lucide-react";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Frame } from "@/components/ui/report";
 import { StatRow } from "@/components/ui/metric-card";
 import { shortDate } from "@/lib/format";
 import type { BacktestDiagnostics } from "@/lib/types";
@@ -15,26 +15,24 @@ export function RunAssumptions({ diagnostics: d }: { diagnostics: BacktestDiagno
   const m = d.manifest;
   if (!d.sizing || !d.costModel || !d.fillModel || !d.input) {
     return (
-      <Panel>
-        <PanelHeader title="Assumptions and reproducibility" />
-        <p className="pt-3 type-value text-on-surface-variant" data-testid="assumptions-legacy">
+      <Frame title="Reproducibility">
+        <p className="type-value text-on-surface-variant" data-testid="assumptions-legacy">
           This run was produced by engine {d.engineVersion ?? "(unrecorded)"}, before cost, fill,
           sizing and input-fingerprint records were stored. Its money values were sized
           risk-normalised and are indicative; the data it evaluated cannot be verified.
         </p>
-      </Panel>
+      </Frame>
     );
   }
   const s = d.sizing;
   const conversion = s.conversion;
   return (
-    <Panel>
-      <PanelHeader
-        title="Assumptions and reproducibility"
-        subtitle={m?.disclosure ?? "A historical simulation under the recorded assumptions."}
-      />
-      <div className="mt-4 grid gap-x-8 md:grid-cols-2" data-testid="run-assumptions">
-        <div className="divide-y divide-outline-variant">
+    <Frame title="Reproducibility" meta="Sizing, costs, fills and the data evaluated">
+      <p className="mb-3 max-w-4xl type-meta text-on-surface-variant">
+        {m?.disclosure ?? "A historical simulation under the recorded assumptions."}
+      </p>
+      <div className="grid gap-x-8 md:grid-cols-2" data-testid="run-assumptions">
+        <div className="divide-y divide-outline-variant/70">
           <StatRow
             label="Sizing"
             value={
@@ -74,7 +72,7 @@ export function RunAssumptions({ diagnostics: d }: { diagnostics: BacktestDiagno
             <StatRow label="Declined below minimum size" value={String(s.declinedBelowMinimum)} />
           ) : null}
         </div>
-        <div className="divide-y divide-outline-variant">
+        <div className="divide-y divide-outline-variant/70">
           <StatRow
             label="Fill model"
             value={
@@ -142,6 +140,6 @@ export function RunAssumptions({ diagnostics: d }: { diagnostics: BacktestDiagno
           ))}
         </ul>
       </details>
-    </Panel>
+    </Frame>
   );
 }

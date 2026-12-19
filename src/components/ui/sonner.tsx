@@ -20,7 +20,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
           // single-line ones, which is every other toast in the app.
           title: "group-[.toast]:whitespace-pre-line",
           description: "group-[.toast]:text-muted-foreground",
-          actionButton: "group-[.toast]:bg-primary group-[.toast]:text-primary-foreground",
+          actionButton:
+            "group-[.toast]:bg-primary-container group-[.toast]:text-on-primary-container",
           // Cancel is the quiet action: a real surface step and normal body text,
           // so it reads as secondary without relying on a washed-out tint.
           cancelButton:

@@ -1,31 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 497 504" width="497" height="504" role="img" aria-label="FortaFlow">
   <title>FortaFlow</title>
   <!--
-    The bare mark, kept as the plain "logo" file. The favicon <link> deliberately
-    points at icon.svg instead — the tiled app-icon treatment, which survives 16px
-    and a dark tab strip where this does not. See that file for why.
-
-    Keep the two path strings and the four stop colours byte-identical to
-    src/components/brand/FortaFlowLogo.tsx. Both are traced and measured off
-    brand/source/mark-gradient-large.png and neither is derived from the palette, so
-    unlike the version this replaced there is nothing here to keep in step with
-    src/styles.css. These four stops are interior samples of the brand ramp at the
-    t-values this geometry actually spans, not the declared #5B008F -> #E400FF
-    endpoints, which only a full-bleed shape reaches.
-
-    No padding around the glyph on purpose: a bare mark should sit flush to its box
-    and let the caller decide the margin.
+    The bare mark, FortaFlow Blue edition: flat two-tone. Ledger Blue sail (#2261DD),
+    Signal Azure bolt (#5BA8FC). Geometry and fills are byte-identical to
+    src/components/brand/FortaFlowLogo.tsx — keep the two in step. No padding: a bare
+    mark sits flush to its box and the caller decides the margin. The favicon <link>
+    points at icon.svg (the tiled treatment), which survives 16px and any tab strip.
   -->
-  <defs>
-    <linearGradient id="ff-sail" gradientUnits="userSpaceOnUse" x1="28" y1="28" x2="269.5" y2="269.5">
-      <stop offset="0" stop-color="#5D0090"/>
-      <stop offset="1" stop-color="#A400CB"/>
-    </linearGradient>
-    <linearGradient id="ff-bolt" gradientUnits="userSpaceOnUse" x1="186.5" y1="186.5" x2="295" y2="295">
-      <stop offset="0" stop-color="#8100AE"/>
-      <stop offset="1" stop-color="#CB00EA"/>
-    </linearGradient>
-  </defs>
-  <path fill="url(#ff-sail)" d="M55 0L494 3L496 14L472 18C364.2 38 260.5 74.5 183 163C110.1 245.3 86 347.9 73 455L52 503L1 59C2.3 29.7 25.5 2.9 55 0Z"/>
-  <path fill="url(#ff-bolt)" d="M496 14L315 287L293 193L203 391L185 299L64 500L52 503L73 455L193 259L209 343L298 148L321 251L474 19Z"/>
+  <path fill="#2261DD" d="M55 0L494 3L496 14L472 18C364.2 38 260.5 74.5 183 163C110.1 245.3 86 347.9 73 455L52 503L1 59C2.3 29.7 25.5 2.9 55 0Z"/>
+  <path fill="#5BA8FC" d="M496 14L315 287L293 193L203 391L185 299L64 500L52 503L73 455L193 259L209 343L298 148L321 251L474 19Z"/>
 </svg>

@@ -1,12 +1,5 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ThemeContext, type ThemeContextValue } from "./context";
 
 export type ThemeChoice = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
@@ -34,25 +27,6 @@ const DARK_QUERY = "(prefers-color-scheme: dark)";
  */
 const SSR_CHOICE: ThemeChoice = "system";
 const SSR_RESOLVED: ResolvedTheme = "dark";
-
-interface ThemeContextValue {
-  /** What the user picked. `"system"` is a real choice here, not a resolved value. */
-  choice: ThemeChoice;
-  /** What is actually painted right now — never `"system"`. */
-  resolved: ResolvedTheme;
-  setChoice: (next: ThemeChoice) => void;
-  /**
-   * False until the mount effect has read the cookie and the media query.
-   *
-   * Anything whose output depends on the real theme — an icon, a selected chip —
-   * has to wait for this, because before it the context is still reporting the
-   * SSR defaults above. The page *colours* are already correct by then; only this
-   * component's idea of them is catching up.
-   */
-  ready: boolean;
-}
-
-const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function isChoice(value: string | undefined): value is ThemeChoice {
   return value === "light" || value === "dark" || value === "system";
@@ -96,7 +70,7 @@ function paint(resolved: ResolvedTheme) {
  * `--background` on `:root` in styles.css, and it is dark rather than light for the
  * same reason `SSR_RESOLVED` is: markup with no theme class paints dark.
  */
-export const DARK_THEME_COLOR = "#08070a";
+export const DARK_THEME_COLOR = "#070a0f";
 
 /**
  * Convert any colour the browser can parse into `#rrggbb`.
@@ -104,7 +78,7 @@ export const DARK_THEME_COLOR = "#08070a";
  * Painting one pixel and reading it back, rather than the more usual trick of
  * assigning to `fillStyle` and reading the serialisation. That shortcut used to
  * work because canvas clamped everything to sRGB hex, and it no longer does:
- * current Chrome round-trips `oklch(0 0 305)` back out as `oklch(0 0 305)`,
+ * current Chrome round-trips `oklch(0 0 258)` back out as `oklch(0 0 258)`,
  * unchanged. `getImageData` has to hand back actual sRGB bytes from an `srgb`
  * context, so it is the only part of the pipeline that still forces the issue.
  *
@@ -244,12 +218,4 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
-}
-
-export function useTheme(): ThemeContextValue {
-  const context = useContext(ThemeContext);
-  if (!context) {
-    throw new Error("useTheme must be used inside <ThemeProvider>");
-  }
-  return context;
 }

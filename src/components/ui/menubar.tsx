@@ -52,7 +52,7 @@ const MenubarTrigger = React.forwardRef<
     // gap: keyboard users lost the focus indicator entirely. `cursor-default` also
     // told the pointer this was not clickable.
     className={cn(
-      "flex cursor-pointer select-none items-center rounded-sm px-3 py-1 text-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground",
+      "flex cursor-pointer select-none items-center rounded-sm px-3 py-1 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground",
       className,
     )}
     {...props}

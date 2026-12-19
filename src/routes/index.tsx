@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LandingPage } from "@/components/landing/LandingPage";
+import { SITE_URL, siteUrl } from "@/lib/siteUrl";
 
 /**
  * The public marketing landing page.
@@ -18,42 +19,34 @@ import { LandingPage } from "@/components/landing/LandingPage";
  */
 export const Route = createFileRoute("/")({
   head: () => ({
+    // Only with a configured origin: a relative canonical or og:url is worse than none.
+    links: SITE_URL ? [{ rel: "canonical", href: siteUrl("/") }] : [],
     meta: [
-      // Leads with the brand promise rather than a feature list: this is the one
-      // title that shows up in a shared link, and "Analyze. Test. Evolve." is the
-      // line the rest of the page is built to earn.
-      { title: "FortaFlow — Analyze. Test. Evolve." },
+      ...(SITE_URL ? [{ property: "og:url", content: siteUrl("/") }] : []),
+      // The positioning line first: this is the title that appears in search results and
+      // every shared link, so it says what the product is rather than a slogan.
+      { title: "FortaFlow — Trading strategy research and validation" },
       {
         name: "description",
         content:
-          "FortaFlow turns trading ideas into structured, testable strategies. Build strategy logic, backtest it against Crypto and Forex history, and use the results to improve it. A research and journaling tool — not financial advice.",
+          "Turn trading ideas into versioned rules, backtest them on crypto and forex history with every cost stated, stress-test the result and compare it with how you actually trade. Research software — not a broker, not financial advice.",
       },
-      { property: "og:title", content: "FortaFlow — Analyze. Test. Evolve." },
+      { property: "og:site_name", content: "FortaFlow" },
+      { property: "og:title", content: "FortaFlow — Test the strategy before you trust it" },
       {
         property: "og:description",
         content:
-          "Build structured strategy logic, backtest it across Crypto and Forex, and measure whether you actually traded your plan.",
+          "Versioned strategy rules, transparent backtests, stress scenarios and execution review for crypto and forex traders.",
       },
-      /*
-       * Twitter reads og:title/og:description when its own are absent, so these two
-       * are strictly redundant — they are here because the card is the highest-traffic
-       * preview surface and a silent fallback is a thing to rely on, not to depend on.
-       * `twitter:card` and `twitter:image` already come from the root route.
-       */
-      { name: "twitter:title", content: "FortaFlow — Analyze. Test. Evolve." },
+      { name: "twitter:title", content: "FortaFlow — Test the strategy before you trust it" },
       {
         name: "twitter:description",
         content:
-          "Turn trading ideas into structured, testable logic — then let the backtest tell you what actually works.",
+          "Versioned strategy rules, transparent backtests, stress scenarios and execution review for crypto and forex traders.",
       },
       /*
-       * No <link rel="canonical"> and no absolute og:url, deliberately. Both need an
-       * origin, and nothing in this app knows its own at render time — the same reason
-       * `__root.tsx` keeps og:image root-relative. A hardcoded hostname here would
-       * point every crawler and every social preview at whatever domain was true on
-       * the day it was typed, and would fail silently the day it stopped being. The
-       * fix, when it is needed, is a build-time VITE_SITE_URL prefix applied in one
-       * place, not a literal pasted into this file.
+       * Canonical and og:url come from VITE_SITE_URL (see src/lib/siteUrl.ts) and are
+       * omitted when it is unset, rather than guessing a hostname.
        *
        * Nothing sets `robots` either: this is the one page in the app that should be
        * indexed, and the default is to index. `/login` and `/signup` opt out instead.

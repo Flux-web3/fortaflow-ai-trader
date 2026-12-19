@@ -1,13 +1,17 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { LayoutGrid, List, Plus, RefreshCw, Search } from "lucide-react";
+import { LayoutGrid, Library, List, Plus, RefreshCw, Search, SearchX } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel } from "@/components/ui/panel";
+import { Callout, EmptyState, Frame } from "@/components/ui/report";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { StrategyGridCard, StrategyListRow } from "@/components/strategy/StrategyLibraryItem";
+import {
+  StrategyGridCard,
+  StrategyListHeader,
+  StrategyListRow,
+} from "@/components/strategy/StrategyLibraryItem";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useStoredView } from "@/hooks/use-stored-view";
 import { strategyService } from "@/lib/services";
@@ -104,9 +108,9 @@ function StrategyLibrary() {
               className="pl-9"
             />
           </div>
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <div
-              className="flex min-w-0 gap-2 overflow-x-auto"
+              className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto rounded-md border border-outline-variant bg-surface-container-lowest p-0.5"
               role="group"
               aria-label="Filter by status"
             >
@@ -117,14 +121,13 @@ function StrategyLibrary() {
                   onClick={() => setStatus(f)}
                   aria-pressed={status === f}
                   className={cn(
-                    "shrink-0 rounded-full border px-3 py-1.5 type-meta capitalize transition-colors",
+                    "shrink-0 rounded-[5px] px-3 py-1 type-meta capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     status === f
-                      ? // Selected reads as a raised, bordered chip rather than a tinted
-                        // one: on this canvas an alpha wash is nearly invisible, and a
-                        // coloured label would be the only signal — so weight and surface
-                        // carry it, with aria-pressed carrying it for anyone not looking.
-                        "border-outline bg-surface-raised font-semibold text-on-surface"
-                      : "border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface",
+                      ? // Selected reads as a raised segment rather than a tinted one: on
+                        // this canvas an alpha wash is nearly invisible, so weight and
+                        // surface carry it, with aria-pressed for anyone not looking.
+                        "bg-surface-raised font-semibold text-on-surface shadow-sm"
+                      : "text-on-surface-variant hover:text-on-surface",
                   )}
                 >
                   {f}
@@ -186,19 +189,20 @@ function StrategyLibrary() {
             ))}
           </div>
         ) : isError ? (
-          <Panel className="py-16 text-center">
-            <h3 className="type-section-title text-on-surface">
-              Could not load your strategy library
-            </h3>
-            <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-              {error instanceof Error
-                ? error.message
-                : "The request for your strategies failed before it returned anything."}
-            </p>
-            <Button variant="outline" className="mt-6" onClick={() => void refetch()}>
-              <RefreshCw className="h-4 w-4" /> Try again
-            </Button>
-          </Panel>
+          <Callout
+            tone="danger"
+            role="alert"
+            title="Could not load your strategy library"
+            action={
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>
+                <RefreshCw className="h-3.5 w-3.5" /> Try again
+              </Button>
+            }
+          >
+            {error instanceof Error
+              ? error.message
+              : "The request for your strategies failed before it returned anything."}
+          </Callout>
         ) : data?.length ? (
           view === "list" ? (
             /*
@@ -207,11 +211,12 @@ function StrategyLibrary() {
               and a panel that inset them would leave a gutter of un-highlighted surface
               on each side.
             */
-            <Panel padded={false} className="overflow-hidden">
+            <Frame title="Strategies" meta={`${data.length} shown`} bodyClassName="p-0">
+              <StrategyListHeader />
               {data.map((strategy) => (
                 <StrategyListRow key={strategy.id} strategy={strategy} />
               ))}
-            </Panel>
+            </Frame>
           ) : (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {data.map((strategy) => (
@@ -219,47 +224,44 @@ function StrategyLibrary() {
               ))}
             </div>
           )
-        ) : (
-          /* Two different empty states behind one condition before now. "Build a
+        ) : /* Two different empty states behind one condition before now. "Build a
              strategy" is the right answer to an empty library and the wrong answer
              to a search that missed — the user has strategies, they just cannot see
              the one they typed, and the way out is to clear the filter. */
-          <Panel className="py-16 text-center">
-            {filtered ? (
-              <>
-                <h3 className="type-section-title text-on-surface">
-                  Nothing matches those filters
-                </h3>
-                <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-                  No strategy matches
-                  {debouncedQuery ? ` “${debouncedQuery}”` : ""}
-                  {debouncedQuery && status !== "all" ? " with" : ""}
-                  {status !== "all" ? ` status ${status}` : ""}.
-                </p>
-                <Button
-                  variant="outline"
-                  className="mt-6"
-                  onClick={() => {
-                    setQuery("");
-                    setStatus("all");
-                  }}
-                >
-                  Clear filters
-                </Button>
-              </>
-            ) : (
-              <>
-                <h3 className="type-section-title text-on-surface">No strategies yet</h3>
-                <p className="mt-2 type-value text-on-surface-variant">
-                  Describe a setup in plain English and the conditions it recognises will be
-                  structured for you.
-                </p>
-                <Button asChild className="mt-6">
-                  <Link to="/strategies/new">Build a strategy</Link>
-                </Button>
-              </>
-            )}
-          </Panel>
+        filtered ? (
+          <EmptyState
+            icon={<SearchX className="h-5 w-5" aria-hidden />}
+            title="Nothing matches those filters"
+            action={
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setQuery("");
+                  setStatus("all");
+                }}
+              >
+                Clear filters
+              </Button>
+            }
+          >
+            No strategy matches
+            {debouncedQuery ? ` “${debouncedQuery}”` : ""}
+            {debouncedQuery && status !== "all" ? " with" : ""}
+            {status !== "all" ? ` status ${status}` : ""}.
+          </EmptyState>
+        ) : (
+          <EmptyState
+            icon={<Library className="h-5 w-5" aria-hidden />}
+            title="No strategies yet"
+            action={
+              <Button asChild>
+                <Link to="/strategies/new">Build a strategy</Link>
+              </Button>
+            }
+          >
+            Build one visually, describe it in your own words, or import a Pine Script. Every route
+            ends in an exact definition you review before it can be backtested.
+          </EmptyState>
         )}
       </div>
     </AppShell>

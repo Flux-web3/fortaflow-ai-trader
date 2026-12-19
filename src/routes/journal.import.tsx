@@ -1,11 +1,17 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, CheckCircle2, FileUp, Upload } from "lucide-react";
+import { CheckCircle2, CircleDashed, FileText, FileUp, Upload } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
+import { Callout, Frame, PageHeader, StatStrip } from "@/components/ui/report";
+import { Field, FormSection, StepProgress } from "@/components/ui/form-section";
+import {
+  importStepStatus,
+  missingImportFields,
+  type ImportStep,
+} from "@/components/journal/importProgress";
+import { count } from "@/lib/format";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -193,254 +199,351 @@ function ImportTrades() {
     }
   }
 
+  const mappingComplete = mappingIsComplete(mapping);
+  const missing = missingImportFields(mapping);
+  const stepState = { hasTable: table !== undefined, mappingComplete };
+  const requiredSpecs = IMPORT_FIELDS.filter((spec) => spec.need !== "optional");
+  const optionalSpecs = IMPORT_FIELDS.filter((spec) => spec.need === "optional");
+  const importLabel = importing
+    ? "Importing…"
+    : `Import ${toImport.length} ${toImport.length === 1 ? "trade" : "trades"}`;
+
+  const mappingSelect = (spec: (typeof IMPORT_FIELDS)[number]) => {
+    const mapped = mapping[spec.field] !== undefined;
+    return (
+      <Field
+        key={spec.field}
+        htmlFor={spec.field}
+        label={
+          <span className="flex items-center gap-1.5">
+            {spec.need === "optional" ? null : mapped ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
+            ) : (
+              <CircleDashed
+                className="h-3.5 w-3.5 shrink-0 text-on-surface-variant"
+                aria-hidden="true"
+              />
+            )}
+            {spec.label}
+            {spec.need === "required" ? (
+              <span className="text-destructive" aria-label="required">
+                *
+              </span>
+            ) : spec.need === "either-time" ? (
+              <span className="font-normal text-on-surface-variant">(one of two)</span>
+            ) : null}
+          </span>
+        }
+        hint={spec.hint}
+      >
+        <Select
+          value={mapped ? String(mapping[spec.field]) : UNMAPPED}
+          onValueChange={(value) =>
+            setMapping((prev) => {
+              const next: ColumnMapping = { ...prev };
+              if (value === UNMAPPED) delete next[spec.field];
+              else next[spec.field] = Number(value);
+              return next;
+            })
+          }
+        >
+          <SelectTrigger id={spec.field}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={UNMAPPED}>Not mapped</SelectItem>
+            {(table?.columns ?? []).map((column) => (
+              <SelectItem key={column.index} value={String(column.index)}>
+                {column.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+    );
+  };
+
   return (
     <AppShell title="Import Trades">
-      <div className="flex flex-col gap-6">
-        <Link
-          to="/journal"
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to journal
-        </Link>
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{ to: "/journal", label: "Back to journal" }}
+          eyebrow="Journal"
+          title="Import trades"
+          meta="Upload a broker export, check the preview, then confirm. Nothing is saved until you do."
+        />
+
+        <ImportStepper state={stepState} />
+
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".csv,.tsv,.txt,text/csv,text/plain"
+          className="hidden"
+          onChange={(event) => {
+            void onFile(event.target.files?.[0]);
+            // Cleared so choosing the same file twice fires change again, which is
+            // what a trader does after fixing the export and re-saving it.
+            event.target.value = "";
+          }}
+        />
 
         {/* ------------------------------ step 1 ------------------------------ */}
-        <Panel>
-          <PanelHeader
-            title="Upload your export"
-            subtitle="MetaTrader 4 or 5, cTrader, or any broker CSV with one row per closed trade"
-            {...(table
-              ? {
-                  action: (
-                    <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
-                      Choose another file
-                    </Button>
-                  ),
-                }
-              : {})}
-          />
+        <FormSection
+          id="upload"
+          step={1}
+          title="Upload your export"
+          description="MetaTrader 4 or 5, cTrader, or any broker CSV with one row per closed trade."
+          {...(table
+            ? {
+                aside: (
+                  <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
+                    Choose another file
+                  </Button>
+                ),
+              }
+            : {})}
+        >
+          <div className="flex flex-col gap-4">
+            {!table ? (
+              <button
+                type="button"
+                onClick={() => fileInput.current?.click()}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  void onFile(event.dataTransfer.files[0]);
+                }}
+                className="flex w-full cursor-pointer flex-col items-center gap-3 rounded-lg border border-dashed border-outline-variant bg-surface px-6 py-12 text-center transition-colors hover:border-primary hover:bg-surface-container focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-outline-variant bg-surface-container">
+                  <FileUp className="h-5 w-5 text-on-surface-variant" aria-hidden="true" />
+                </span>
+                <span className="type-value font-medium text-on-surface">
+                  Drop a CSV here, or click to choose one
+                </span>
+                <span className="max-w-md type-meta text-on-surface-variant">
+                  In MetaTrader, right-click the History tab and save a report with comma-separated
+                  values. Nothing is uploaded until you confirm the preview.
+                </span>
+              </button>
+            ) : (
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container">
+                  <FileText className="h-5 w-5 text-on-surface-variant" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate type-value font-medium text-on-surface">{fileName}</p>
+                  <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 type-meta text-on-surface-variant">
+                    <div className="flex gap-1.5">
+                      <dt>Rows</dt>
+                      <dd className="data-mono text-on-surface">{table.rows.length}</dd>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <dt>Columns</dt>
+                      <dd className="data-mono text-on-surface">{table.columns.length}</dd>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <dt>Header</dt>
+                      <dd className="data-mono text-on-surface">line {table.headerLine}</dd>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <dt>Separator</dt>
+                      <dd className="text-on-surface">{DELIMITER_LABELS[table.delimiter]}</dd>
+                    </div>
+                  </dl>
+                  <p className="mt-2 type-meta text-on-surface-variant">
+                    {brokerName === ""
+                      ? "No broker profile matched, so the columns were matched by name. Check them below."
+                      : `Recognised as ${brokerName}.`}
+                  </p>
+                </div>
+              </div>
+            )}
 
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".csv,.tsv,.txt,text/csv,text/plain"
-            className="hidden"
-            onChange={(event) => {
-              void onFile(event.target.files?.[0]);
-              // Cleared so choosing the same file twice fires change again, which is
-              // what a trader does after fixing the export and re-saving it.
-              event.target.value = "";
-            }}
-          />
+            {readError === "" ? null : (
+              <Callout tone="danger" role="alert" title="This file could not be read">
+                {readError}
+              </Callout>
+            )}
 
-          {!table ? (
-            <button
-              type="button"
-              onClick={() => fileInput.current?.click()}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                void onFile(event.dataTransfer.files[0]);
-              }}
-              className="mt-5 flex w-full cursor-pointer flex-col items-center gap-3 rounded-lg border border-dashed border-outline-variant px-6 py-10 text-center transition-colors hover:border-primary hover:bg-surface-container-high"
-            >
-              <FileUp className="h-6 w-6 text-on-surface-variant" />
-              <span className="text-sm font-medium text-on-surface">
-                Drop a CSV here, or click to choose one
-              </span>
-              <span className="max-w-md text-[13px] text-on-surface-variant">
-                In MetaTrader, right-click the History tab and save a report with comma-separated
-                values. Nothing is uploaded until you confirm the preview.
-              </span>
-            </button>
-          ) : (
-            <p className="pt-5 text-[13px] text-on-surface-variant">
-              <span className="text-on-surface">{fileName}</span> — {table.rows.length}{" "}
-              {table.rows.length === 1 ? "row" : "rows"} under a {table.columns.length}-column
-              header on line {table.headerLine}, {DELIMITER_LABELS[table.delimiter]}-separated.
-              {brokerName === ""
-                ? " No broker profile matched, so the columns below were matched by name — check them."
-                : ` Recognised as ${brokerName}.`}
-            </p>
-          )}
-
-          {readError === "" ? null : (
-            <div className="mt-5 flex items-start gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-3">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-              <p className="text-[13px] text-on-surface">{readError}</p>
-            </div>
-          )}
-
-          {table && table.preamble.length > 0 ? (
-            <details className="mt-4 text-[13px] text-on-surface-variant">
-              <summary className="cursor-pointer hover:text-primary">
-                {table.preamble.length} {table.preamble.length === 1 ? "line" : "lines"} above the
-                header were skipped
-              </summary>
-              <ul className="mt-2 flex flex-col gap-1 pl-4">
-                {table.preamble.map((line, index) => (
-                  <li key={index} className="data-mono truncate text-xs">
-                    {line}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-        </Panel>
+            {table && table.preamble.length > 0 ? (
+              <details className="type-meta text-on-surface-variant">
+                <summary className="cursor-pointer hover:text-primary">
+                  {table.preamble.length} {table.preamble.length === 1 ? "line" : "lines"} above the
+                  header were skipped
+                </summary>
+                <ul className="mt-2 flex flex-col gap-1 pl-4">
+                  {table.preamble.map((line, index) => (
+                    <li key={index} className="data-mono truncate text-xs">
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+          </div>
+        </FormSection>
 
         {/* ------------------------------ step 2 ------------------------------ */}
         {table ? (
-          <Panel>
-            <PanelHeader
-              title="Match the columns"
-              subtitle="Required fields are marked. Anything left unmapped is simply not recorded."
-            />
-            <div className="grid gap-5 pt-5 md:grid-cols-2 xl:grid-cols-3">
-              {IMPORT_FIELDS.map((spec) => (
-                <div key={spec.field} className="flex flex-col gap-2">
-                  <Label htmlFor={spec.field}>
-                    {spec.label}
-                    {spec.need === "required" ? (
-                      <span className="ml-1 text-destructive">*</span>
-                    ) : spec.need === "either-time" ? (
-                      <span className="ml-1 text-on-surface-variant">(one of two)</span>
-                    ) : null}
-                  </Label>
-                  <Select
-                    value={
-                      mapping[spec.field] === undefined ? UNMAPPED : String(mapping[spec.field])
-                    }
-                    onValueChange={(value) =>
-                      setMapping((prev) => {
-                        const next: ColumnMapping = { ...prev };
-                        if (value === UNMAPPED) delete next[spec.field];
-                        else next[spec.field] = Number(value);
-                        return next;
-                      })
-                    }
-                  >
-                    <SelectTrigger id={spec.field}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={UNMAPPED}>Not mapped</SelectItem>
-                      {table.columns.map((column) => (
-                        <SelectItem key={column.index} value={String(column.index)}>
-                          {column.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-xs text-on-surface-variant">{spec.hint}</p>
+          <FormSection
+            id="match"
+            step={2}
+            title="Match the columns"
+            description="Anything left unmapped is simply not recorded."
+            aside={
+              mappingComplete ? (
+                <span className="flex items-center gap-1.5 type-meta text-success">
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Ready to preview
+                </span>
+              ) : (
+                <span className="type-meta text-on-surface-variant">
+                  {missing.length} still needed
+                </span>
+              )
+            }
+          >
+            <div className="flex flex-col gap-6">
+              <div>
+                <h3 className="mb-3 label-caps text-on-surface-variant">Required</h3>
+                <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+                  {requiredSpecs.map(mappingSelect)}
                 </div>
-              ))}
-            </div>
-
-            <div className="mt-6 grid gap-5 border-t border-outline-variant pt-5 md:grid-cols-2">
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="dateOrder">Date order</Label>
-                <Select
-                  value={dateOrder}
-                  onValueChange={(value) => setDateOrder(value as DateOrderChoice)}
-                >
-                  <SelectTrigger id="dateOrder">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">Work it out from the file</SelectItem>
-                    <SelectItem value="dmy">Day first — 03/04 is 3 April</SelectItem>
-                    <SelectItem value="mdy">Month first — 03/04 is 4 March</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-on-surface-variant">
-                  Only matters where a column has no day above 12 to give it away.
-                </p>
+                {mappingComplete ? null : (
+                  <p className="mt-4 type-meta text-destructive" role="status">
+                    Still needed: {missing.join(", ")}.
+                  </p>
+                )}
               </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="strategy">Attach to a strategy</Label>
-                <Select value={strategyId} onValueChange={setStrategyId}>
-                  <SelectTrigger id="strategy">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={UNMAPPED}>Discretionary — no strategy</SelectItem>
-                    {(strategies ?? []).map((option) => (
-                      <SelectItem key={option.id} value={option.id}>
-                        {option.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-on-surface-variant">
-                  Applied to every trade in the file. An import carries no rule checklist either
-                  way, so it is never given an adherence score.
-                </p>
+
+              <div className="border-t border-outline-variant pt-5">
+                <h3 className="mb-3 label-caps text-on-surface-variant">Optional</h3>
+                <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+                  {optionalSpecs.map(mappingSelect)}
+                </div>
+              </div>
+
+              <div className="border-t border-outline-variant pt-5">
+                <h3 className="mb-3 label-caps text-on-surface-variant">Import options</h3>
+                <div className="grid gap-5 md:grid-cols-2">
+                  <Field
+                    label="Date order"
+                    htmlFor="dateOrder"
+                    hint="Only matters where a column has no day above 12 to give it away."
+                  >
+                    <Select
+                      value={dateOrder}
+                      onValueChange={(value) => setDateOrder(value as DateOrderChoice)}
+                    >
+                      <SelectTrigger id="dateOrder">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">Work it out from the file</SelectItem>
+                        <SelectItem value="dmy">Day first — 03/04 is 3 April</SelectItem>
+                        <SelectItem value="mdy">Month first — 03/04 is 4 March</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Field
+                    label="Attach to a strategy"
+                    htmlFor="strategy"
+                    hint="Applied to every trade in the file. An import carries no rule checklist either way, so it is never given an adherence score."
+                  >
+                    <Select value={strategyId} onValueChange={setStrategyId}>
+                      <SelectTrigger id="strategy">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={UNMAPPED}>Discretionary — no strategy</SelectItem>
+                        {(strategies ?? []).map((option) => (
+                          <SelectItem key={option.id} value={option.id}>
+                            {option.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </div>
               </div>
             </div>
-
-            {mappingIsComplete(mapping) ? null : (
-              <p className="mt-5 text-[13px] text-destructive">
-                Still needed: a symbol, a size, an entry and exit price, and either a close time or
-                an open time.
-              </p>
-            )}
-          </Panel>
+          </FormSection>
         ) : null}
 
         {/* ------------------------------ step 3 ------------------------------ */}
         {preview ? (
-          <Panel>
-            <PanelHeader
-              title="Check the preview"
-              subtitle={`${preview.drafts.length} readable ${
-                preview.drafts.length === 1 ? "trade" : "trades"
-              }${problems.length ? `, ${problems.length} unreadable` : ""}${
-                benign ? `, ${benign} non-trade ${benign === 1 ? "line" : "lines"} ignored` : ""
-              }`}
-              action={
-                <Button onClick={() => void confirm()} disabled={importing || !toImport.length}>
-                  <Upload className="h-4 w-4" />
-                  {importing
-                    ? "Importing…"
-                    : `Import ${toImport.length} ${toImport.length === 1 ? "trade" : "trades"}`}
-                </Button>
-              }
+          <FormSection
+            id="review"
+            step={3}
+            title="Check the preview"
+            description="Read from your file with the mapping above. Nothing is saved until you import."
+            aside={
+              <Button onClick={() => void confirm()} disabled={importing || !toImport.length}>
+                <Upload className="h-4 w-4" />
+                {importLabel}
+              </Button>
+            }
+            bodyClassName="p-0 md:p-0"
+          >
+            <StatStrip
+              className="rounded-none border-0 border-b"
+              items={[
+                { label: "Readable trades", value: count(preview.drafts.length) },
+                { label: "To import", value: count(toImport.length) },
+                {
+                  label: "Already in journal",
+                  value: count(duplicates.length),
+                  ...(duplicates.length ? { tone: "warning" as const } : {}),
+                },
+                {
+                  label: "Unreadable rows",
+                  value: count(problems.length),
+                  ...(problems.length ? { tone: "negative" as const } : {}),
+                  ...(benign
+                    ? { hint: `${benign} non-trade ${benign === 1 ? "line" : "lines"} ignored` }
+                    : {}),
+                },
+              ]}
             />
 
-            {preview.notes.length > 0 ? (
-              <ul className="flex flex-col gap-2 pt-5">
-                {preview.notes.map((note) => (
-                  <li key={note} className="flex items-start gap-2 text-[13px]">
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-on-surface-variant" />
-                    <span className="text-on-surface-variant">{note}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <div className="flex flex-col gap-4 p-4 md:p-5">
+              {preview.notes.length > 0 ? (
+                <ul className="flex flex-col gap-2">
+                  {preview.notes.map((note) => (
+                    <li key={note} className="flex items-start gap-2 type-meta">
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-on-surface-variant" />
+                      <span className="text-on-surface-variant">{note}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
 
-            {duplicates.length > 0 ? (
-              <div className="mt-5 flex items-start gap-3 rounded-md border border-outline-variant bg-surface-container-high px-4 py-3">
-                <Checkbox
-                  id="includeDuplicates"
-                  checked={includeDuplicates}
-                  onCheckedChange={(checked) => setIncludeDuplicates(checked === true)}
-                  className="mt-0.5 shrink-0"
-                />
-                <Label
+              {duplicates.length > 0 ? (
+                <label
                   htmlFor="includeDuplicates"
-                  className="text-[13px] font-normal text-on-surface-variant"
+                  className="flex cursor-pointer items-start gap-3 rounded-md bg-surface-container px-4 py-3"
                 >
-                  {duplicates.length} of these {duplicates.length === 1 ? "trade" : "trades"}{" "}
-                  already
-                  {duplicates.length === 1 ? " looks" : " look"} to be in your journal — same
-                  instrument, direction and time.{" "}
-                  {includeDuplicates
-                    ? "They will be imported again."
-                    : "They are being left out. Tick to import them anyway."}
-                </Label>
-              </div>
-            ) : null}
+                  <Checkbox
+                    id="includeDuplicates"
+                    checked={includeDuplicates}
+                    onCheckedChange={(checked) => setIncludeDuplicates(checked === true)}
+                    className="mt-0.5 shrink-0"
+                  />
+                  <span className="type-value text-on-surface-variant">
+                    {duplicates.length} of these {duplicates.length === 1 ? "trade" : "trades"}{" "}
+                    already
+                    {duplicates.length === 1 ? " looks" : " look"} to be in your journal — same
+                    instrument, direction and time.{" "}
+                    {includeDuplicates
+                      ? "They will be imported again."
+                      : "They are being left out. Tick to import them anyway."}
+                  </span>
+                </label>
+              ) : null}
+            </div>
 
-            <div className="mt-5 overflow-x-auto">
+            <div className="overflow-x-auto border-t border-outline-variant">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -462,6 +565,9 @@ function ImportTrades() {
                       <TableRow key={draft.line} className={skipped ? "opacity-40" : undefined}>
                         <TableCell className="data-mono text-xs text-on-surface-variant">
                           {draft.line}
+                          {skipped ? (
+                            <span className="sr-only"> (left out: already in journal)</span>
+                          ) : null}
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-[13px]">
                           {new Date(draft.entry.date).toLocaleString()}
@@ -500,36 +606,69 @@ function ImportTrades() {
               </Table>
             </div>
 
-            {preview.drafts.length > 50 ? (
-              <p className="mt-3 text-[13px] text-on-surface-variant">
-                Showing the first 50 of {preview.drafts.length}. All of them are imported.
+            <div className="flex flex-col gap-3 border-t border-outline-variant p-4 sm:flex-row sm:items-center sm:justify-between md:px-5">
+              <p className="type-meta text-on-surface-variant">
+                {preview.drafts.length > 50
+                  ? `Showing the first 50 of ${preview.drafts.length}. All of them are imported.`
+                  : `Showing all ${preview.drafts.length}.`}
               </p>
-            ) : null}
-          </Panel>
+              <Button
+                onClick={() => void confirm()}
+                disabled={importing || !toImport.length}
+                className="w-full sm:w-auto"
+              >
+                <Upload className="h-4 w-4" />
+                {importLabel}
+              </Button>
+            </div>
+          </FormSection>
         ) : null}
 
         {problems.length > 0 ? (
-          <Panel>
-            <PanelHeader
-              title="Rows that could not be read"
-              subtitle="Left out rather than imported as zeroes. Fix them in the file and upload again, or log them by hand."
-            />
-            <ul className="flex flex-col gap-2 pt-5">
+          <Frame
+            title="Rows that could not be read"
+            meta="Left out rather than imported as zeroes. Fix them in the file and upload again, or log them by hand."
+            bodyClassName="p-0"
+          >
+            <ul className="divide-y divide-outline-variant">
               {problems.slice(0, 30).map((row) => (
-                <li key={row.line} className="flex items-start gap-3 text-[13px]">
-                  <SectionLabel className="mt-0.5 shrink-0">Line {row.line}</SectionLabel>
+                <li
+                  key={row.line}
+                  className="grid grid-cols-[5rem_minmax(0,1fr)] gap-3 px-4 py-2.5 type-meta"
+                >
+                  <span className="data-mono text-on-surface">Line {row.line}</span>
                   <span className="text-on-surface-variant">{row.reason}</span>
                 </li>
               ))}
             </ul>
             {problems.length > 30 ? (
-              <p className="mt-3 text-[13px] text-on-surface-variant">
+              <p className="border-t border-outline-variant px-4 py-2.5 type-meta text-on-surface-variant">
                 And {problems.length - 30} more.
               </p>
             ) : null}
-          </Panel>
+          </Frame>
         ) : null}
       </div>
     </AppShell>
+  );
+}
+
+const STEPS: { step: ImportStep; label: string }[] = [
+  { step: "upload", label: "Upload" },
+  { step: "match", label: "Match columns" },
+  { step: "review", label: "Review and import" },
+];
+
+/** Where the trader is in the three steps. Text carries the state, not only the colour. */
+function ImportStepper({ state }: { state: { hasTable: boolean; mappingComplete: boolean } }) {
+  return (
+    <StepProgress
+      label="Import progress"
+      steps={STEPS.map(({ step, label }) => ({
+        id: String(step),
+        label,
+        status: importStepStatus(step, state),
+      }))}
+    />
   );
 }

@@ -1,9 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
+import { Callout, PageHeader } from "@/components/ui/report";
+import { SectionLabel } from "@/components/ui/panel";
+import { FormSection, StepProgress } from "@/components/ui/form-section";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccountPicker } from "@/components/integrations/AccountPicker";
@@ -21,7 +23,6 @@ import {
   useSyncMutation,
 } from "@/components/integrations/queries";
 import { IntegrationError, historyHorizonLabel, integrationService } from "@/lib/services";
-import { cn } from "@/lib/utils";
 import type { PublicAccount, PublicDescriptor, PublicSyncJob } from "@/lib/types";
 import { accountsConnectSearchSchema } from "@/lib/validation/routeSearch";
 
@@ -204,7 +205,15 @@ function ConnectPage() {
 
   return (
     <AppShell title="Connect an account">
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          {...(fromOnboarding
+            ? {}
+            : { back: { to: "/accounts", label: "Back to connected accounts" } })}
+          eyebrow="Accounts"
+          title="Connect an account"
+          meta="Read-only: FortaFlow reads fills, positions and balances, and never trades or withdraws."
+        />
         <StageBar stage={stage} />
 
         {stage === "provider" ? (
@@ -212,6 +221,7 @@ function ConnectPage() {
             providers={providers.data}
             loading={providers.isLoading}
             error={providers.error}
+            onRetry={() => void providers.refetch()}
             providerId={providerId}
             fromOnboarding={fromOnboarding}
             onSelect={(next) => {
@@ -282,49 +292,21 @@ function ConnectPage() {
 /**
  * The step indicator.
  *
- * Numbered rather than a percentage bar because the steps are not equal in length —
- * step 4 is a wait — and a bar that sits at 75% for four minutes reads as stuck.
+ * Numbered steps rather than a percentage because the steps are not equal in length —
+ * the last one is a wait — and a bar that sits at 75% for four minutes reads as stuck.
  */
 function StageBar({ stage }: { stage: Stage }) {
   const current = STAGES.findIndex((s) => s.id === stage);
   return (
-    <ol className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-      {STAGES.map((entry, index) => {
-        const done = index < current;
-        const active = index === current;
-        return (
-          <li
-            key={entry.id}
-            className="flex items-center gap-2"
-            aria-current={active ? "step" : undefined}
-          >
-            <span
-              className={cn(
-                "flex h-5 w-5 items-center justify-center rounded-full border type-meta font-semibold",
-                active && "border-primary bg-primary text-on-primary",
-                // Solid mint on a real surface step. `bg-secondary/15` gave a completed
-                // step almost no fill, so "done" and "not reached yet" looked alike.
-                done && "border-secondary bg-surface-container-highest text-secondary",
-                !active && !done && "border-outline-variant text-on-surface-variant",
-              )}
-            >
-              {done ? <CheckCircle2 className="h-3 w-3" aria-hidden /> : index + 1}
-            </span>
-            <span
-              className={cn(
-                "type-meta",
-                active ? "font-medium text-on-surface" : "text-on-surface-variant",
-              )}
-            >
-              {entry.label}
-            </span>
-            {index < STAGES.length - 1 ? (
-              <ArrowRight className="h-3 w-3 text-on-surface-variant" aria-hidden />
-            ) : null}
-          </li>
-        );
-      })}
-    </ol>
+    <StepProgress
+      label="Connection progress"
+      className="max-w-3xl"
+      steps={STAGES.map((entry, index) => ({
+        id: entry.id,
+        label: entry.label,
+        status: index < current ? "done" : index === current ? "current" : "upcoming",
+      }))}
+    />
   );
 }
 
@@ -332,6 +314,7 @@ function ProviderStage({
   providers,
   loading,
   error,
+  onRetry,
   providerId,
   fromOnboarding,
   onSelect,
@@ -340,6 +323,7 @@ function ProviderStage({
   providers: PublicDescriptor[] | undefined;
   loading: boolean;
   error: unknown;
+  onRetry: () => void;
   providerId: string | null;
   fromOnboarding: boolean;
   onSelect: (provider: PublicDescriptor) => void;
@@ -348,58 +332,81 @@ function ProviderStage({
   const provider = providers?.find((p) => p.id === providerId) ?? null;
 
   return (
-    <>
-      <Panel>
-        <PanelHeader
-          title="Choose where you trade"
-          subtitle="Exchanges and brokers FortaFlow can read from."
-        />
-        <div className="mt-4">
-          {loading ? (
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              <Skeleton className="h-[86px]" />
-              <Skeleton className="h-[86px]" />
-            </div>
-          ) : error ? (
-            <p className="type-value text-destructive" role="alert">
-              {error instanceof Error ? error.message : "Could not load the provider list."}
-            </p>
-          ) : (
-            <ProviderPicker
-              providers={providers ?? []}
-              selectedId={providerId}
-              onSelect={onSelect}
-            />
-          )}
-        </div>
-      </Panel>
+    <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_440px]">
+      <FormSection
+        id="choose-provider"
+        title="Choose where you trade"
+        description="Exchanges and brokers FortaFlow can read from."
+      >
+        {loading ? (
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <Skeleton className="h-[86px]" />
+            <Skeleton className="h-[86px]" />
+          </div>
+        ) : error ? (
+          <Callout
+            tone="danger"
+            role="alert"
+            title="Could not load the provider list"
+            action={
+              <Button size="sm" variant="outline" onClick={onRetry}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                Try again
+              </Button>
+            }
+          >
+            {error instanceof Error ? error.message : "Nothing was connected or changed."}
+          </Callout>
+        ) : (
+          <ProviderPicker providers={providers ?? []} selectedId={providerId} onSelect={onSelect} />
+        )}
+      </FormSection>
 
-      {provider ? (
-        <Panel>
-          <PanelHeader
+      <aside
+        aria-label={provider ? `What ${provider.name} will share` : "What a connection shares"}
+        className="min-w-0 xl:sticky xl:top-20"
+      >
+        {provider ? (
+          <FormSection
+            id="provider-scope"
             title={`What ${provider.name} will share`}
-            subtitle="Read this before you create a key — it is the whole scope of the connection."
-          />
-          <div className="mt-4 flex flex-col gap-4">
+            description="Read this before you create a key — it is the whole scope of the connection."
+            bodyClassName="flex flex-col gap-4"
+          >
             <PermissionNotice provider={provider} />
             <ProviderCapabilityPanel provider={provider} />
+            <div className="flex flex-wrap items-center gap-3 border-t border-outline-variant pt-4">
+              <Button onClick={onContinue}>
+                Continue
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+              <Button variant="ghost" asChild>
+                {fromOnboarding ? (
+                  <Link to="/dashboard">Skip for now</Link>
+                ) : (
+                  <Link to="/accounts">Cancel</Link>
+                )}
+              </Button>
+            </div>
+          </FormSection>
+        ) : (
+          <div className="rounded-lg border border-dashed border-outline-variant p-5">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+              <div>
+                <h2 className="type-value font-medium text-on-surface">
+                  Pick a provider to see its scope
+                </h2>
+                <p className="mt-1 type-meta text-on-surface-variant">
+                  Before you create a key, this shows exactly what FortaFlow will read from it — and
+                  confirms it cannot place an order or withdraw.
+                </p>
+              </div>
+            </div>
           </div>
-          <div className="mt-5 flex items-center gap-3 border-t border-outline-variant pt-4">
-            <Button onClick={onContinue}>
-              Continue
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </Button>
-            <Button variant="ghost" asChild>
-              {fromOnboarding ? (
-                <Link to="/dashboard">Skip for now</Link>
-              ) : (
-                <Link to="/accounts">Cancel</Link>
-              )}
-            </Button>
-          </div>
-        </Panel>
-      ) : null}
-    </>
+        )}
+      </aside>
+    </div>
   );
 }
 
@@ -436,8 +443,9 @@ function CredentialStage({
   const connector = provider.authKind === "connector";
 
   return (
-    <Panel>
-      <PanelHeader
+    <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <FormSection
+        id="credentials"
         title={
           oauth
             ? `Sign in to ${provider.name}`
@@ -445,44 +453,36 @@ function CredentialStage({
               ? `Connect ${provider.name}`
               : `Your ${provider.name} API key`
         }
-        subtitle={
+        description={
           oauth
             ? "You approve the access on their site. FortaFlow never sees your password."
             : connector
               ? "There is nothing to paste. A connector running beside your terminal does the reading."
               : "Create a key with read access only, then paste it here."
         }
-        action={
+        aside={
           <Button variant="ghost" size="sm" onClick={onBack} disabled={connecting}>
-            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+            <ArrowLeft className="h-3.5 w-3.5" />
             Back
           </Button>
         }
-      />
-
-      <div className="mt-4 flex flex-col gap-4">
-        <PermissionNotice provider={provider} />
-
+        bodyClassName="flex flex-col gap-4"
+      >
         {failure ? (
-          // Solid border over a real surface step, and role="alert" because this appears
-          // after an async validation the trader is waiting on. The /40 border and /5 wash
-          // it replaces were both under 3:1 on this canvas (SC 1.4.11), so the one message
-          // explaining why a connection was refused had no boundary at all.
-          <p
-            className="rounded-lg border border-destructive bg-surface-container-high p-3 type-meta text-on-surface"
-            role="alert"
-          >
+          // role="alert" because this appears after an async validation the trader is
+          // waiting on.
+          <Callout tone="danger" role="alert" title="Not connected">
             {failure}
-          </p>
+          </Callout>
         ) : null}
 
         {oauth ? (
           <div>
             <Button onClick={onOauth} disabled={connecting}>
               {connecting ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <ExternalLink className="mr-2 h-4 w-4" />
+                <ExternalLink className="h-4 w-4" />
               )}
               Continue to {provider.name}
             </Button>
@@ -505,8 +505,16 @@ function CredentialStage({
         ) : (
           <CredentialForm provider={provider} submitting={connecting} onSubmit={onSubmit} />
         )}
-      </div>
-    </Panel>
+      </FormSection>
+
+      {/* The scope stays in view beside the form, so the promise is read next to the key. */}
+      <aside
+        aria-label="What this connection can do"
+        className="min-w-0 xl:sticky xl:top-20 xl:mt-12"
+      >
+        <PermissionNotice provider={provider} />
+      </aside>
+    </div>
   );
 }
 
@@ -613,59 +621,58 @@ function AccountStage({
   onStart: () => void;
 }) {
   return (
-    <>
+    <div className="flex max-w-4xl flex-col gap-6">
       <PermissionWarnings warnings={warnings} />
 
-      <Panel>
-        <PanelHeader
-          title="Choose what to sync"
-          subtitle={
-            provider
-              ? `Connected to ${provider.name}. Your credentials were accepted and stored encrypted.`
-              : "Your credentials were accepted and stored encrypted."
-          }
+      <FormSection
+        id="choose-accounts"
+        title="Choose what to sync"
+        description={
+          provider
+            ? `Connected to ${provider.name}. Your credentials were accepted and stored encrypted.`
+            : "Your credentials were accepted and stored encrypted."
+        }
+        bodyClassName="flex flex-col gap-4"
+      >
+        <AccountPicker
+          accounts={accounts}
+          selected={selected}
+          onToggle={onToggle}
+          onSelectAll={onSelectAll}
         />
-        <div className="mt-4 flex flex-col gap-4">
-          <AccountPicker
-            accounts={accounts}
-            selected={selected}
-            onToggle={onToggle}
-            onSelectAll={onSelectAll}
-          />
 
-          {/*
-            The horizon is stated, not hinted at. This branch used to test
-            `historyHorizonDays === null` for a "reads your full history" case that no
-            descriptor produces — the edge type is `number` and every provider declares a
-            finite figure — so the test was always false and its message was unreachable.
-            What replaced it says the actual number, because "as much history as this
-            provider serves" withholds the one fact a trader needs before they read
-            anything into their own P&L: Binance serves ninety days of funding, and a
-            trader who assumes two years will draw the wrong conclusion from the gap.
-          */}
-          <p className="type-meta text-on-surface-variant">
-            {provider
-              ? `${historyHorizonLabel(provider.historyHorizonDays)} — that is as far back as ${provider.name} serves. `
-              : "The first sync reads as much history as this provider serves. "}
-            It can take several minutes, and you can leave this page while it runs.
-          </p>
+        {/*
+          The horizon is stated, not hinted at. This branch used to test
+          `historyHorizonDays === null` for a "reads your full history" case that no
+          descriptor produces — the edge type is `number` and every provider declares a
+          finite figure — so the test was always false and its message was unreachable.
+          What replaced it says the actual number, because "as much history as this
+          provider serves" withholds the one fact a trader needs before they read
+          anything into their own P&L: Binance serves ninety days of funding, and a
+          trader who assumes two years will draw the wrong conclusion from the gap.
+        */}
+        <Callout tone="info" title="How far back the first sync reads">
+          {provider
+            ? `${historyHorizonLabel(provider.historyHorizonDays)} — that is as far back as ${provider.name} serves. `
+            : "The first sync reads as much history as this provider serves. "}
+          It can take several minutes, and you can leave this page while it runs.
+        </Callout>
 
-          <div className="flex items-center gap-3 border-t border-outline-variant pt-4">
-            <Button onClick={onStart} disabled={selected.size === 0}>
-              Start the first sync
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </Button>
-            <Button variant="ghost" asChild>
-              {fromOnboarding ? (
-                <Link to="/dashboard">Do this later</Link>
-              ) : (
-                <Link to="/accounts">Do this later</Link>
-              )}
-            </Button>
-          </div>
+        <div className="flex flex-wrap items-center gap-3 border-t border-outline-variant pt-4">
+          <Button onClick={onStart} disabled={selected.size === 0}>
+            Start the first sync
+            <ArrowRight className="h-4 w-4" />
+          </Button>
+          <Button variant="ghost" asChild>
+            {fromOnboarding ? (
+              <Link to="/dashboard">Do this later</Link>
+            ) : (
+              <Link to="/accounts">Do this later</Link>
+            )}
+          </Button>
         </div>
-      </Panel>
-    </>
+      </FormSection>
+    </div>
   );
 }
 
@@ -696,21 +703,29 @@ function SyncStage({
   const allDone = jobs.length > 0 && !syncing;
 
   return (
-    <Panel>
-      <PanelHeader
+    <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <FormSection
+        id="first-sync"
         title={
           syncing ? "Reading your history" : allDone ? "First sync finished" : "Starting the sync"
         }
-        subtitle={
+        description={
           syncing
             ? "This runs on our servers. You can close this page and it will carry on."
             : failedForGood
               ? "Part of this needs your attention."
               : "Everything below is now stored and will stay up to date."
         }
-      />
-
-      <div className="mt-4 flex flex-col gap-4">
+        aside={
+          syncing ? (
+            <span className="inline-flex items-center gap-1.5 type-meta text-on-surface-variant">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              Syncing
+            </span>
+          ) : null
+        }
+        bodyClassName="flex flex-col gap-4"
+      >
         {loading && jobs.length === 0 ? (
           <Skeleton className="h-20" />
         ) : (
@@ -732,7 +747,7 @@ function SyncStage({
               <Button asChild>
                 <Link to="/dashboard">
                   Go to dashboard
-                  <ArrowRight className="ml-2 h-4 w-4" />
+                  <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
               <Button variant="outline" asChild>
@@ -746,7 +761,7 @@ function SyncStage({
               <Button asChild>
                 <Link to="/accounts/connections/$connectionId" params={{ connectionId }}>
                   Open this connection
-                  <ArrowRight className="ml-2 h-4 w-4" />
+                  <ArrowRight className="h-4 w-4" />
                 </Link>
               </Button>
               <Button variant="ghost" asChild>
@@ -755,19 +770,24 @@ function SyncStage({
             </>
           )}
         </div>
+      </FormSection>
 
-        <div>
+      <aside
+        aria-labelledby="sync-next-title"
+        className="min-w-0 rounded-lg border border-outline-variant bg-surface-container-lowest p-5 xl:mt-12"
+      >
+        <h2 id="sync-next-title">
           <SectionLabel>What happens next</SectionLabel>
-          <ul className="mt-1.5 flex flex-col gap-1 type-meta text-on-surface-variant">
-            <li>Later syncs read only what is new, so they finish in seconds.</li>
-            <li>
-              If your key stops working, the connection says so on this page and tells you whether
-              it is something you need to fix.
-            </li>
-            <li>You can disconnect at any time, and it says exactly what that deletes first.</li>
-          </ul>
-        </div>
-      </div>
-    </Panel>
+        </h2>
+        <ul className="mt-2 flex flex-col gap-2 type-meta text-on-surface-variant">
+          <li>Later syncs read only what is new, so they finish in seconds.</li>
+          <li>
+            If your key stops working, the connection says so on its page and tells you whether it
+            is something you need to fix.
+          </li>
+          <li>You can disconnect at any time, and it says exactly what that deletes first.</li>
+        </ul>
+      </aside>
+    </div>
   );
 }

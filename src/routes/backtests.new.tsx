@@ -1,9 +1,9 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { AlertCircle, AlertTriangle, ArrowLeft, PlayCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, AlertTriangle, PlayCircle, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { FactList, PageHeader } from "@/components/ui/report";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -382,382 +382,435 @@ function NewBacktest() {
   };
 
   return (
-    <AppShell title="Run Backtest">
-      <div className="flex flex-col gap-6">
-        {/* h-9 and not a bare 13px line: this is a standalone navigation control, not a
-            link inside a sentence, so SC 2.5.8's inline exception does not cover it. */}
-        <Link
-          to="/backtests"
-          className="inline-flex h-9 w-fit items-center gap-2 rounded-md type-value text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+    <AppShell title="New backtest">
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{ to: "/backtests", label: "Backtests" }}
+          eyebrow="New backtest"
+          title="Configure a run"
+          meta={
+            <span>
+              Every run is stored against the exact strategy version it tested. Have your own price
+              file? Backtest it on this device under{" "}
+              <Link to="/data" className="text-primary hover:underline">
+                Personal data
+              </Link>
+              ; it is never uploaded.
+            </span>
+          }
+        />
+
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_340px]"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to backtests
-        </Link>
-
-        <p className="max-w-2xl text-[13px] text-on-surface-variant">
-          Have your own price file? Import it and backtest it on this device under{" "}
-          <Link to="/data" className="text-primary hover:underline">
-            Personal data
-          </Link>
-          . It is never uploaded.
-        </p>
-
-        <form onSubmit={handleSubmit} noValidate className="max-w-2xl">
-          <Panel>
-            <PanelHeader
-              title="Backtest setup"
-              subtitle="Every run is stored against the strategy version it tested"
-            />
-
-            <fieldset disabled={running} className="grid gap-5 pt-5 md:grid-cols-2">
-              <legend className="sr-only">Backtest settings</legend>
-              <div className="flex flex-col gap-2 md:col-span-2">
-                <Label htmlFor="strategyId" className="text-on-surface-variant">
-                  Strategy
-                </Label>
-                <Select value={strategyId} onValueChange={setStrategyId} disabled={running}>
-                  <SelectTrigger
-                    id="strategyId"
-                    className={invalidStyles}
-                    aria-invalid={Boolean(errors.strategyId)}
-                    aria-describedby={describedBy("strategyId")}
-                  >
-                    <SelectValue
-                      placeholder={
-                        strategiesLoading ? "Loading your strategies…" : "Choose a strategy"
-                      }
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(strategies ?? []).map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.name} (v{s.version})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FieldError id="strategyId-error" message={errors.strategyId} />
-                <BacktestEligibilityNotice
-                  eligibility={eligibility}
-                  version={selectedDetail?.version}
-                  confirmLink={
-                    <Link
-                      to="/strategies/$strategyId"
-                      params={{ strategyId }}
-                      className="text-primary underline underline-offset-2"
+          <div className="flex min-w-0 flex-col">
+            <FormSection
+              step={1}
+              title="Strategy"
+              description="Only a confirmed version can be backtested."
+            >
+              <fieldset disabled={running} className="grid gap-5">
+                <legend className="sr-only">Backtest settings</legend>
+                <div className="flex flex-col gap-2 md:col-span-2">
+                  <Label htmlFor="strategyId" className="text-on-surface-variant">
+                    Strategy
+                  </Label>
+                  <Select value={strategyId} onValueChange={setStrategyId} disabled={running}>
+                    <SelectTrigger
+                      id="strategyId"
+                      className={invalidStyles}
+                      aria-invalid={Boolean(errors.strategyId)}
+                      aria-describedby={describedBy("strategyId")}
                     >
-                      Review and confirm it
-                    </Link>
-                  }
-                />
-                {strategiesError ? (
-                  /* An empty dropdown reads as "you have no strategies", which is the
+                      <SelectValue
+                        placeholder={
+                          strategiesLoading ? "Loading your strategies…" : "Choose a strategy"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(strategies ?? []).map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.name} (v{s.version})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldError id="strategyId-error" message={errors.strategyId} />
+                  <BacktestEligibilityNotice
+                    eligibility={eligibility}
+                    version={selectedDetail?.version}
+                    confirmLink={
+                      <Link
+                        to="/strategies/$strategyId"
+                        params={{ strategyId }}
+                        className="text-primary underline underline-offset-2"
+                      >
+                        Review and confirm it
+                      </Link>
+                    }
+                  />
+                  {strategiesError ? (
+                    /* An empty dropdown reads as "you have no strategies", which is the
                      wrong story when the read simply broke. */
-                  <div className="flex flex-wrap items-center gap-2">
-                    <AlertTriangle
-                      className="h-3.5 w-3.5 shrink-0 text-destructive"
-                      aria-hidden="true"
-                    />
-                    <p className="type-meta text-on-surface-variant">
-                      Could not load your strategies.
+                    <div className="flex flex-wrap items-center gap-2">
+                      <AlertTriangle
+                        className="h-3.5 w-3.5 shrink-0 text-destructive"
+                        aria-hidden="true"
+                      />
+                      <p className="type-meta text-on-surface-variant">
+                        Could not load your strategies.
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void refetchStrategies()}
+                      >
+                        <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                        Try again
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              </fieldset>
+            </FormSection>
+            <FormSection
+              step={2}
+              title="Market and period"
+              description="The bars the engine replays, fetched for this window."
+            >
+              <fieldset disabled={running} className="grid gap-5 sm:grid-cols-2">
+                <legend className="sr-only">Market and period</legend>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="instrument" className="text-on-surface-variant">
+                    Market
+                  </Label>
+                  <Select
+                    value={instrument}
+                    onValueChange={(v) => setInstrument(v as (typeof instruments)[number])}
+                    disabled={running}
+                  >
+                    <SelectTrigger id="instrument">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {instruments.map((i) => (
+                        <SelectItem key={i} value={i}>
+                          {i}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="timeframe" className="text-on-surface-variant">
+                    Timeframe
+                  </Label>
+                  <Select
+                    value={timeframe}
+                    onValueChange={(v) => setTimeframe(v as Timeframe)}
+                    disabled={running}
+                  >
+                    <SelectTrigger id="timeframe">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {timeframes.map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {t} · {timeframeLabels[t]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="periodStart" className="text-on-surface-variant">
+                    Test from
+                  </Label>
+                  <Input
+                    id="periodStart"
+                    type="date"
+                    max={today()}
+                    value={periodStart}
+                    disabled={running}
+                    onChange={(e) => setPeriodStart(e.target.value)}
+                    className={invalidStyles}
+                    aria-invalid={Boolean(errors.periodStart)}
+                    aria-describedby={describedBy("periodStart")}
+                  />
+                  <FieldError id="periodStart-error" message={errors.periodStart} />
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="periodEnd" className="text-on-surface-variant">
+                    Test until
+                  </Label>
+                  <Input
+                    id="periodEnd"
+                    type="date"
+                    max={today()}
+                    value={periodEnd}
+                    disabled={running}
+                    onChange={(e) => setPeriodEnd(e.target.value)}
+                    className={invalidStyles}
+                    aria-invalid={Boolean(errors.periodEnd)}
+                    aria-describedby={describedBy("periodEnd")}
+                  />
+                  <FieldError id="periodEnd-error" message={errors.periodEnd} />
+                </div>
+              </fieldset>
+            </FormSection>
+            <FormSection
+              step={3}
+              title="Capital and risk"
+              description="Each trade is sized to risk this share of equity at its stop."
+            >
+              <fieldset disabled={running} className="grid gap-5 sm:grid-cols-2">
+                <legend className="sr-only">Capital and risk</legend>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="initialCapital" className="text-on-surface-variant">
+                    Starting balance (USD)
+                  </Label>
+                  <Input
+                    id="initialCapital"
+                    type="number"
+                    inputMode="decimal"
+                    min="0.01"
+                    step="1000"
+                    value={initialCapital}
+                    disabled={running}
+                    onChange={(e) => setInitialCapital(e.target.value)}
+                    className={invalidStyles}
+                    aria-invalid={Boolean(errors.initialCapital)}
+                    aria-describedby={describedBy(
+                      "initialCapital",
+                      capitalFromProfile && "initialCapital-source",
+                    )}
+                  />
+                  <FieldError id="initialCapital-error" message={errors.initialCapital} />
+                  {capitalFromProfile && !errors.initialCapital ? (
+                    <p id="initialCapital-source" className="type-meta text-on-surface-variant">
+                      Your balance from Settings. Editing it here only changes this run.
                     </p>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="riskPerTradePct" className="text-on-surface-variant">
+                    Risk per trade (%)
+                  </Label>
+                  <Input
+                    id="riskPerTradePct"
+                    type="number"
+                    inputMode="decimal"
+                    min="0.01"
+                    max="100"
+                    step="0.1"
+                    value={riskPerTradePct}
+                    disabled={running}
+                    onChange={(e) => setRiskOverride(e.target.value)}
+                    className={invalidStyles}
+                    aria-invalid={Boolean(errors.riskPerTradePct)}
+                    aria-describedby={describedBy(
+                      "riskPerTradePct",
+                      riskSource && "riskPerTradePct-source",
+                      riskIsAggressive && "riskPerTradePct-caution",
+                    )}
+                  />
+                  <FieldError id="riskPerTradePct-error" message={errors.riskPerTradePct} />
+                  {!errors.riskPerTradePct ? (
+                    <p
+                      id="riskPerTradePct-source"
+                      className="type-meta text-on-surface-variant"
+                      data-testid="risk-source"
+                      data-source={risk.source}
+                    >
+                      {riskSource}
+                    </p>
+                  ) : null}
+                  {risk.source === "override" ? (
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => void refetchStrategies()}
+                      className="self-start"
+                      onClick={() => {
+                        resetRisk();
+                        setErrors((current) => {
+                          const { riskPerTradePct: _cleared, ...rest } = current;
+                          return rest;
+                        });
+                      }}
                     >
-                      <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                      Try again
+                      Use the default
                     </Button>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="instrument" className="text-on-surface-variant">
-                  Market
-                </Label>
-                <Select
-                  value={instrument}
-                  onValueChange={(v) => setInstrument(v as (typeof instruments)[number])}
-                  disabled={running}
-                >
-                  <SelectTrigger id="instrument">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {instruments.map((i) => (
-                      <SelectItem key={i} value={i}>
-                        {i}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="timeframe" className="text-on-surface-variant">
-                  Timeframe
-                </Label>
-                <Select
-                  value={timeframe}
-                  onValueChange={(v) => setTimeframe(v as Timeframe)}
-                  disabled={running}
-                >
-                  <SelectTrigger id="timeframe">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {timeframes.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {t} · {timeframeLabels[t]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="periodStart" className="text-on-surface-variant">
-                  Test from
-                </Label>
-                <Input
-                  id="periodStart"
-                  type="date"
-                  max={today()}
-                  value={periodStart}
-                  disabled={running}
-                  onChange={(e) => setPeriodStart(e.target.value)}
-                  className={invalidStyles}
-                  aria-invalid={Boolean(errors.periodStart)}
-                  aria-describedby={describedBy("periodStart")}
-                />
-                <FieldError id="periodStart-error" message={errors.periodStart} />
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="periodEnd" className="text-on-surface-variant">
-                  Test until
-                </Label>
-                <Input
-                  id="periodEnd"
-                  type="date"
-                  max={today()}
-                  value={periodEnd}
-                  disabled={running}
-                  onChange={(e) => setPeriodEnd(e.target.value)}
-                  className={invalidStyles}
-                  aria-invalid={Boolean(errors.periodEnd)}
-                  aria-describedby={describedBy("periodEnd")}
-                />
-                <FieldError id="periodEnd-error" message={errors.periodEnd} />
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="initialCapital" className="text-on-surface-variant">
-                  Starting balance (USD)
-                </Label>
-                <Input
-                  id="initialCapital"
-                  type="number"
-                  inputMode="decimal"
-                  min="0.01"
-                  step="1000"
-                  value={initialCapital}
-                  disabled={running}
-                  onChange={(e) => setInitialCapital(e.target.value)}
-                  className={invalidStyles}
-                  aria-invalid={Boolean(errors.initialCapital)}
-                  aria-describedby={describedBy(
-                    "initialCapital",
-                    capitalFromProfile && "initialCapital-source",
-                  )}
-                />
-                <FieldError id="initialCapital-error" message={errors.initialCapital} />
-                {capitalFromProfile && !errors.initialCapital ? (
-                  <p id="initialCapital-source" className="type-meta text-on-surface-variant">
-                    Your balance from Settings. Editing it here only changes this run.
-                  </p>
-                ) : null}
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="riskPerTradePct" className="text-on-surface-variant">
-                  Risk per trade (%)
-                </Label>
-                <Input
-                  id="riskPerTradePct"
-                  type="number"
-                  inputMode="decimal"
-                  min="0.01"
-                  max="100"
-                  step="0.1"
-                  value={riskPerTradePct}
-                  disabled={running}
-                  onChange={(e) => setRiskOverride(e.target.value)}
-                  className={invalidStyles}
-                  aria-invalid={Boolean(errors.riskPerTradePct)}
-                  aria-describedby={describedBy(
-                    "riskPerTradePct",
-                    riskSource && "riskPerTradePct-source",
-                    riskIsAggressive && "riskPerTradePct-caution",
-                  )}
-                />
-                <FieldError id="riskPerTradePct-error" message={errors.riskPerTradePct} />
-                {!errors.riskPerTradePct ? (
-                  <p
-                    id="riskPerTradePct-source"
-                    className="type-meta text-on-surface-variant"
-                    data-testid="risk-source"
-                    data-source={risk.source}
-                  >
-                    {riskSource}
-                  </p>
-                ) : null}
-                {risk.source === "override" ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="self-start"
-                    onClick={() => {
-                      resetRisk();
-                      setErrors((current) => {
-                        const { riskPerTradePct: _cleared, ...rest } = current;
-                        return rest;
-                      });
-                    }}
-                  >
-                    Use the default
-                  </Button>
-                ) : null}
-                {riskIsAggressive && !errors.riskPerTradePct ? (
-                  /* A caution, not a rejection. The engine will run it and the arithmetic
+                  ) : null}
+                  {riskIsAggressive && !errors.riskPerTradePct ? (
+                    /* A caution, not a rejection. The engine will run it and the arithmetic
                      is sound; it is the trader's risk appetite, and telling them what it
                      implies is more use than refusing. */
-                  <p
-                    id="riskPerTradePct-caution"
-                    className="flex items-start gap-1.5 type-meta text-on-surface-variant"
-                  >
-                    <AlertTriangle
-                      className="mt-[3px] h-3.5 w-3.5 shrink-0 text-warning"
-                      aria-hidden="true"
-                    />
-                    <span>
-                      Risking {riskValue}% per trade is aggressive — a run of ten losers takes
-                      roughly two thirds of the account. The result will be volatile by
-                      construction.
-                    </span>
-                  </p>
-                ) : null}
-              </div>
-            </fieldset>
-
-            <fieldset className="mt-5 grid gap-4 sm:grid-cols-2" disabled={running}>
-              <legend className="label-caps mb-2 text-on-surface-variant">Account and costs</legend>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="accountCurrency" className="text-on-surface-variant">
-                  Account currency
-                </Label>
-                <Select
-                  value={accountCurrency}
-                  onValueChange={(v) => {
-                    setAccountCurrency(v);
-                    setAccountCurrencyChosen(true);
-                  }}
-                >
-                  <SelectTrigger id="accountCurrency" aria-describedby="accountCurrency-hint">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ACCOUNT_CURRENCIES.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p id="accountCurrency-hint" className="type-meta text-on-surface-variant">
-                  {accountCurrencyChosen
-                    ? "Your choice."
-                    : "Default (USD) — change it if your account is in another currency."}{" "}
-                  Money is exact only for instruments with a registered contract; otherwise it is
-                  labelled indicative.
-                </p>
-              </div>
-              {needsRate ? (
+                    <p
+                      id="riskPerTradePct-caution"
+                      className="flex items-start gap-1.5 type-meta text-on-surface-variant"
+                    >
+                      <AlertTriangle
+                        className="mt-[3px] h-3.5 w-3.5 shrink-0 text-warning"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Risking {riskValue}% per trade is aggressive — a run of ten losers takes
+                        roughly two thirds of the account. The result will be volatile by
+                        construction.
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
+              </fieldset>
+            </FormSection>
+            <FormSection
+              step={4}
+              title="Account and costs"
+              description="Leave a cost empty to use the instrument default; every value used is recorded with the run."
+            >
+              <fieldset className="grid gap-5 sm:grid-cols-2" disabled={running}>
+                <legend className="sr-only">Account and costs</legend>
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="conversionRate" className="text-on-surface-variant">
-                    {needsRate.quote} to {accountCurrency} rate ({needsRate.pair})
+                  <Label htmlFor="accountCurrency" className="text-on-surface-variant">
+                    Account currency
                   </Label>
-                  <Input
-                    id="conversionRate"
-                    inputMode="decimal"
-                    placeholder="e.g. 1.25"
-                    value={conversionRate}
-                    onChange={(e) => setConversionRate(e.target.value)}
-                    className={invalidStyles}
-                    aria-invalid={Boolean(errors.conversionRate)}
-                    aria-describedby={describedBy("conversionRate", "conversionRate-hint")}
-                  />
-                  <FieldError id="conversionRate-error" message={errors.conversionRate} />
-                  <p id="conversionRate-hint" className="type-meta text-on-surface-variant">
-                    Neither currency of this pair is {accountCurrency}. One fixed rate is applied to
-                    every trade; leave it empty and money is labelled indicative.
+                  <Select
+                    value={accountCurrency}
+                    onValueChange={(v) => {
+                      setAccountCurrency(v);
+                      setAccountCurrencyChosen(true);
+                    }}
+                  >
+                    <SelectTrigger id="accountCurrency" aria-describedby="accountCurrency-hint">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ACCOUNT_CURRENCIES.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p id="accountCurrency-hint" className="type-meta text-on-surface-variant">
+                    {accountCurrencyChosen
+                      ? "Your choice."
+                      : "Default (USD) — change it if your account is in another currency."}{" "}
+                    Money is exact only for instruments with a registered contract; otherwise it is
+                    labelled indicative.
                   </p>
                 </div>
-              ) : null}
-              {(
-                [
-                  ["spread", `Spread (${costUnit.plural}, round trip)`, spread, setSpread],
-                  ["slippage", `Slippage (${costUnit.plural} per side)`, slippage, setSlippage],
-                  ["commissionPct", "Commission (% per side)", commissionPct, setCommissionPct],
-                ] as const
-              ).map(([field, label, value, set]) => (
-                <div key={field} className="flex flex-col gap-2">
-                  <Label htmlFor={field} className="text-on-surface-variant">
-                    {label}
-                  </Label>
-                  <Input
-                    id={field}
-                    inputMode="decimal"
-                    placeholder="Default"
-                    value={value}
-                    onChange={(e) => set(e.target.value)}
-                    className={invalidStyles}
-                    aria-invalid={Boolean(errors[field] ?? liveCostError(field))}
-                    aria-describedby={describedBy(field)}
-                  />
-                  <FieldError
-                    id={`${field}-error`}
-                    message={errors[field] ?? liveCostError(field)}
-                  />
-                </div>
-              ))}
-            </fieldset>
+                {needsRate ? (
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="conversionRate" className="text-on-surface-variant">
+                      {needsRate.quote} to {accountCurrency} rate ({needsRate.pair})
+                    </Label>
+                    <Input
+                      id="conversionRate"
+                      inputMode="decimal"
+                      placeholder="e.g. 1.25"
+                      value={conversionRate}
+                      onChange={(e) => setConversionRate(e.target.value)}
+                      className={invalidStyles}
+                      aria-invalid={Boolean(errors.conversionRate)}
+                      aria-describedby={describedBy("conversionRate", "conversionRate-hint")}
+                    />
+                    <FieldError id="conversionRate-error" message={errors.conversionRate} />
+                    <p id="conversionRate-hint" className="type-meta text-on-surface-variant">
+                      Neither currency of this pair is {accountCurrency}. One fixed rate is applied
+                      to every trade; leave it empty and money is labelled indicative.
+                    </p>
+                  </div>
+                ) : null}
+                {(
+                  [
+                    ["spread", `Spread (${costUnit.plural}, round trip)`, spread, setSpread],
+                    ["slippage", `Slippage (${costUnit.plural} per side)`, slippage, setSlippage],
+                    ["commissionPct", "Commission (% per side)", commissionPct, setCommissionPct],
+                  ] as const
+                ).map(([field, label, value, set]) => (
+                  <div key={field} className="flex flex-col gap-2">
+                    <Label htmlFor={field} className="text-on-surface-variant">
+                      {label}
+                    </Label>
+                    <Input
+                      id={field}
+                      inputMode="decimal"
+                      placeholder="Default"
+                      value={value}
+                      onChange={(e) => set(e.target.value)}
+                      className={invalidStyles}
+                      aria-invalid={Boolean(errors[field] ?? liveCostError(field))}
+                      aria-describedby={describedBy(field)}
+                    />
+                    <FieldError
+                      id={`${field}-error`}
+                      message={errors[field] ?? liveCostError(field)}
+                    />
+                  </div>
+                ))}
+              </fieldset>
+              <div className="mt-6">
+                <CostPreview
+                  instrument={instrument}
+                  initialCapital={capitalForPreview}
+                  riskPerTradePct={riskValue}
+                  accountCurrency={accountCurrency}
+                  costs={{
+                    spread: spread.trim() === "" ? null : Number(spread),
+                    slippage: slippage.trim() === "" ? null : Number(slippage),
+                    commissionPct: commissionPct.trim() === "" ? null : Number(commissionPct),
+                  }}
+                />
+              </div>
+            </FormSection>
+          </div>
 
-            <div className="mt-5">
-              <CostPreview
-                instrument={instrument}
-                initialCapital={capitalForPreview}
-                riskPerTradePct={riskValue}
-                accountCurrency={accountCurrency}
-                costs={{
-                  spread: spread.trim() === "" ? null : Number(spread),
-                  slippage: slippage.trim() === "" ? null : Number(slippage),
-                  commissionPct: commissionPct.trim() === "" ? null : Number(commissionPct),
-                }}
+          <aside className="flex flex-col gap-4 lg:sticky lg:top-20">
+            <div className="rounded-lg border border-outline-variant bg-surface-container-lowest">
+              <p className="label-caps border-b border-outline-variant px-4 py-3 text-on-surface">
+                Run summary
+              </p>
+              <FactList
+                className="px-4 pb-2 [&>div:last-child]:border-0"
+                facts={[
+                  {
+                    label: "Strategy",
+                    value:
+                      (strategies ?? []).find((x) => x.id === strategyId)?.name ?? "Not chosen",
+                    mono: false,
+                  },
+                  { label: "Market", value: `${instrument} · ${timeframe}` },
+                  { label: "From", value: periodStart || "—" },
+                  { label: "Until", value: periodEnd || "—" },
+                  { label: "Starting balance", value: initialCapital || "—" },
+                  { label: "Risk per trade", value: riskPerTradePct ? `${riskPerTradePct}%` : "—" },
+                  {
+                    label: "Costs",
+                    value:
+                      spread.trim() || slippage.trim() || commissionPct.trim()
+                        ? "Your values"
+                        : "Defaults",
+                    mono: false,
+                  },
+                ]}
               />
             </div>
-
-            {running ? (
-              <RunStages stages={stages} activeIndex={stageIndex} className="mt-5" />
-            ) : null}
+            {running ? <RunStages stages={stages} activeIndex={stageIndex} /> : null}
 
             {failure && !running ? (
               <div
                 role="alert"
-                className="mt-5 rounded-lg border border-destructive/40 bg-surface-container-low p-4"
+                className="rounded-lg border border-destructive/40 bg-surface-container-low p-4"
               >
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
@@ -777,14 +830,46 @@ function NewBacktest() {
             <Button
               type="submit"
               disabled={running || eligibility === "unconfirmed"}
-              className="mt-6 w-full"
+              size="lg"
+              className="w-full"
             >
               <PlayCircle className="h-4 w-4" aria-hidden="true" />
               {running ? "Running backtest…" : "Run backtest"}
             </Button>
-          </Panel>
+            <p className="type-meta text-on-surface-variant">
+              A historical simulation under the costs above — not a prediction or advice.
+            </p>
+          </aside>
         </form>
       </div>
     </AppShell>
+  );
+}
+
+/**
+ * One numbered step of the run configuration: what it is on the left, its fields on the
+ * right, divided from the next by a hairline. Steps are read top to bottom, and the
+ * summary rail beside them shows what the run will cost before anything is submitted.
+ */
+function FormSection({
+  step,
+  title,
+  description,
+  children,
+}: {
+  step: number;
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="grid gap-4 border-t border-outline-variant py-6 first:border-t-0 first:pt-0 md:grid-cols-[200px_minmax(0,1fr)] md:gap-8">
+      <div>
+        <p className="data-mono type-meta text-primary">{String(step).padStart(2, "0")}</p>
+        <h3 className="mt-1 type-section-title text-on-surface">{title}</h3>
+        <p className="mt-1 type-meta text-on-surface-variant">{description}</p>
+      </div>
+      <div className="min-w-0">{children}</div>
+    </section>
   );
 }
