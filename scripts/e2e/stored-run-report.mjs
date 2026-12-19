@@ -12,6 +12,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { submitLoginForm } from "./lib/login-form.mjs";
 
 const require = createRequire(import.meta.url);
 const pw = require("playwright");
@@ -51,10 +52,7 @@ const check = async (label, fn) => {
 };
 
 await check("sign in", async () => {
-  await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
-  await page.locator("#email").fill("trader.a@fortaflow.example.test");
-  await page.locator("#password").fill("local-only-trader-a-1");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitLoginForm(page, APP, "trader.a@fortaflow.example.test", "local-only-trader-a-1");
   await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
   // The signed-in app has rendered, so the sign-in navigation is over (as in the smoke).
   await page.getByRole("button", { name: "Account menu" }).waitFor({ timeout: 30_000 });

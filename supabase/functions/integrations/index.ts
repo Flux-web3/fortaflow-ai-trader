@@ -21,7 +21,13 @@ import { supabaseRepo } from "./repo/db.ts";
 import { fetchTransport, isConfigured, readConfig, type IntegrationsConfig } from "./config.ts";
 import { retryingTransport } from "./core/http.ts";
 import type { Transport } from "./core/adapter.ts";
-import { badRequest, IntegrationError, isIntegrationError, redact, redactDeep } from "./core/errors.ts";
+import {
+  badRequest,
+  IntegrationError,
+  isIntegrationError,
+  redact,
+  redactDeep,
+} from "./core/errors.ts";
 import { providers } from "./providers/index.ts";
 import type { LimiterLike, LoggerLike } from "./sync/ports.ts";
 import { systemClock } from "./sync/ports.ts";
@@ -34,6 +40,12 @@ import {
   verifyAction,
 } from "./actions/connections.ts";
 import { oauthCallbackAction, oauthUrlAction } from "./actions/oauth.ts";
+import {
+  managedConnectAction,
+  managedRevokeAction,
+  type ManagedContext,
+  type ManagedGatewayPort,
+} from "./actions/managed.ts";
 import {
   classifySchedulerCredential,
   reconcileAction,
@@ -360,6 +372,50 @@ export type Handler = (context: RouteContext) => Promise<unknown>;
  * shaping to do it. A handler returns a value and throws an `IntegrationError`; it
  * never builds a `Response`, which is what keeps the error contract in one place.
  */
+/**
+ * FFB-134: the managed-gateway actions talk to migration 0025's `security definer`
+ * functions with the CALLER'S OWN JWT, so `auth.uid()` (never the request body) decides
+ * whose connection is created or revoked. No service-role client is involved.
+ */
+function managedContext(ctx: RouteContext): ManagedContext {
+  const db = createClient(ctx.config.supabaseUrl, ctx.config.anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${ctx.caller.token}` } },
+  });
+  const call = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => {
+    const { data, error } = await db.rpc(fn, args);
+    if (error) {
+      throw new IntegrationError(
+        error.message.includes("limit reached") ? "badRequest" : "unknown",
+        error.message.includes("limit reached")
+          ? "You have reached the free plan's limit of managed MetaTrader connections."
+          : "The managed connection could not be saved.",
+        { retryable: false },
+      );
+    }
+    return data as T;
+  };
+  const port: ManagedGatewayPort = {
+    create: (i) =>
+      call<string>("mt_gateway_create", {
+        p_server: i.server,
+        p_login: i.login,
+        p_consent_version: i.consentVersion,
+        p_label: i.label,
+      }),
+    storeCredential: (id, s) =>
+      call<void>("mt_gateway_store_credential", {
+        p_connection_id: id,
+        p_ciphertext: s.ciphertext,
+        p_iv: s.iv,
+        p_key_version: s.keyVersion,
+      }),
+    revoke: (id) => call<boolean>("mt_gateway_revoke", { p_connection_id: id }),
+    remove: (id) => call<boolean>("mt_gateway_delete", { p_connection_id: id }),
+  };
+  return { caller: ctx.caller, body: ctx.body, config: ctx.config, log: ctx.log, port };
+}
+
 export const ROUTES: Record<string, Handler> = {
   /**
    * Everything the connect screen needs to render itself, for every provider.
@@ -368,8 +424,7 @@ export const ROUTES: Record<string, Handler> = {
    * of the no-provider-conditionals rule: a seventh provider gets a working form
    * without a component being touched.
    */
-  providers: () =>
-    Promise.resolve({ providers: providers.publicDescriptors(isConfigured) }),
+  providers: () => Promise.resolve({ providers: providers.publicDescriptors(isConfigured) }),
 
   /**
    * Hand over a credential: check it against the provider, then store it sealed.
@@ -424,6 +479,19 @@ export const ROUTES: Record<string, Handler> = {
    * machine they have already removed gets the state they asked for, not an error.
    */
   "connector-revoke": connectorRevokeAction,
+
+  /**
+   * FFB-134: connect a MetaTrader 5 account to the FortaFlow-managed gateway with the
+   * INVESTOR password. Seals it to the gateway's public key (this function cannot open it)
+   * and queues validation. Nothing is installed or run on the customer's machine.
+   */
+  "managed-connect": (ctx) => managedConnectAction(managedContext(ctx)),
+
+  /**
+   * FFB-134: revoke a managed connection (credential deleted, jobs cancelled, worker
+   * stopped), or with `purge` also delete its synced broker history. Idempotent.
+   */
+  "managed-revoke": (ctx) => managedRevokeAction(managedContext(ctx)),
 
   /**
    * Queue a sync for a connection, or for one account under it.

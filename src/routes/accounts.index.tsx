@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IntegrationsSection } from "@/components/integrations/IntegrationsSection";
+import { ManagedMtPanel } from "@/components/integrations/ManagedMtPanel";
 import { ProviderAccountPanel } from "@/components/providers/ProviderAccountPanel";
 import {
   brokerService,
@@ -493,28 +494,14 @@ function AccountsPage() {
       <div className="border-t border-outline-variant pt-5">
         {isMt5 ? (
           /*
-           * No form, deliberately. Everything the legacy path asked for here — login,
-           * investor password, server — is information the connector already has by
-           * being inside the terminal session, and asking for it again would be
-           * collecting a credential we have no use for. The one thing MT5 needs from
-           * this page is a way into the flow that mints a pairing code, which lives on
-           * the connection's own page behind `/accounts/connect`.
+           * FFB-134: MT5 connects through FortaFlow-MANAGED infrastructure. The customer
+           * enters server, account number and INVESTOR password; a FortaFlow worker signs in
+           * and syncs whether the customer's computer is on or off. This supersedes the
+           * customer-installed connector doorway that used to sit here (the
+           * `/accounts/connect?provider=metatrader5` flow still exists for already-paired
+           * connections, but new customers are no longer sent to install anything).
            */
-          <div className="flex flex-col gap-4">
-            <SafetyNote>
-              MetaTrader 5 connects through a small{" "}
-              <strong className="text-on-surface">connector you install</strong> on the Windows
-              computer your terminal already runs on. You log in to MetaTrader yourself, so your
-              broker password never leaves that computer and FortaFlow never sees it. The connector
-              only ever sends — it cannot place, change or cancel an order.
-            </SafetyNote>
-            <Button asChild className="self-start">
-              <Link to="/accounts/connect" search={{ provider: "metatrader5" }}>
-                <Plug className="h-4 w-4" />
-                Set up MetaTrader 5
-              </Link>
-            </Button>
-          </div>
+          <ManagedMtPanel />
         ) : isMt ? (
           <div className="flex flex-col gap-4">
             <SafetyNote>

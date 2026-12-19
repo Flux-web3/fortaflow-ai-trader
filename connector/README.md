@@ -1,5 +1,10 @@
 # FortaFlow Connector
 
+> **Superseded for new customers (FFB-134, 2026-12-07).** New MetaTrader 5 connections use the
+> FortaFlow-managed gateway: the customer installs nothing. See
+> [`docs/integrations/mt-managed-gateway.md`](../docs/integrations/mt-managed-gateway.md). This document is kept for already-paired connectors and
+> as history; it no longer describes what `/accounts` offers.
+
 ## What this does
 
 The FortaFlow Connector is a small program you install on your own Windows PC or your own Windows VPS. It reads your MetaTrader 5 terminal and sends a copy of your account information to FortaFlow: balance and equity, open positions, open orders, and closed trade history.

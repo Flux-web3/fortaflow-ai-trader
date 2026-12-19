@@ -281,13 +281,15 @@ describe("the frozen wire contract", () => {
     expect(report).toBe("");
   });
 
-  test("the contract is the thirteen actions both sides were built against", () => {
+  test("the contract is the fifteen actions both sides were built against", () => {
     // Pinned deliberately. The two tests above check the halves agree with *each other*,
     // which they would also do if a rename were applied consistently to both — and a rename
     // is a breaking change for any client already deployed in a browser. This is the third
     // party to that agreement: the count and the spelling, written down.
     //
-    // It grew from eleven to thirteen when the MetaTrader connector arrived, and the
+    // It grew from eleven to thirteen when the MetaTrader connector arrived, and to fifteen
+    // with the FortaFlow-managed gateway (FFB-134, `managed-connect`/`managed-revoke`) — both
+    // additive, and the
     // direction of that change is the whole reason this pin is safe to edit here. Adding an
     // action is additive: a browser running the old bundle never sends `connector-pair`, so
     // it cannot break. Renaming or removing one is not, and the fix for a failure here is
@@ -303,6 +305,9 @@ describe("the frozen wire contract", () => {
       "connector-pair",
       "connector-revoke",
       "disconnect",
+      // FFB-134: the customer's two touch points with the FortaFlow-managed MT5 gateway.
+      "managed-connect",
+      "managed-revoke",
       "oauth-callback",
       "oauth-url",
       "providers",

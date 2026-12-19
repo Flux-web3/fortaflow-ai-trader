@@ -22,6 +22,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { submitLoginForm } from "./lib/login-form.mjs";
 import { MOCK_CONNECTIONS, mockIntegrations } from "./fixtures/integrations-mock.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -60,10 +61,7 @@ async function signedIn(width) {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
-  await page.locator("#email").fill("trader.a@fortaflow.example.test");
-  await page.locator("#password").fill("local-only-trader-a-1");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitLoginForm(page, APP, "trader.a@fortaflow.example.test", "local-only-trader-a-1");
   await page.waitForURL((url) => !url.pathname.startsWith("/login"));
   return { page, context, errors };
 }

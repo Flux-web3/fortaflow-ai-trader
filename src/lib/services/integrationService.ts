@@ -1,4 +1,5 @@
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
+import { managedConnectionFromRow, type ManagedConnection } from "@/lib/integrations/managedMt";
 import type {
   IntegrationDataset,
   IntegrationErrorKind,
@@ -544,6 +545,71 @@ export const integrationService = {
    */
   connectorRevoke(deviceId: string): Promise<ConnectorRevokeResult> {
     return call<ConnectorRevokeResult>({ action: "connector-revoke", deviceId });
+  },
+
+  /**
+   * FFB-134 — connects a MetaTrader 5 account to the FortaFlow-MANAGED gateway.
+   *
+   * The customer enters the broker's trade server, account number and INVESTOR (read-only)
+   * password here, and that is all: no download, no Expert Advisor, no terminal, no VPS.
+   * The Edge Function seals the password to the gateway's public key immediately; neither
+   * the browser nor the Edge Function can read it back. Pass the password straight from the
+   * form field and let it fall out of scope — never store it in state, a cache, analytics,
+   * storage or a log.
+   *
+   * @returns the new connection id; its status starts `pending` and moves to `validating`
+   *   when a FortaFlow worker signs in with the investor password.
+   */
+  managedConnect(input: {
+    server: string;
+    login: string;
+    investorPassword: string;
+    consent: boolean;
+    label?: string;
+  }): Promise<{ connectionId: string; state: "pending" }> {
+    return call<{ connectionId: string; state: "pending" }>({
+      action: "managed-connect",
+      platform: "mt5",
+      ...input,
+    });
+  },
+
+  /**
+   * FFB-134 — the caller's managed MetaTrader connections, newest first. Read straight from
+   * `mt_gateway_connections` under RLS (select-own); that table carries no secret, and the
+   * credential table is not selectable from the browser at all.
+   */
+  async listManagedConnections(): Promise<ManagedConnection[]> {
+    const { data, error } = await getSupabase()
+      .from("mt_gateway_connections")
+      .select(
+        "connection_id,user_id,server,login,state,reason,last_success_at,history_from,history_to,history_partial,cursor_at,consent_at,consent_version,revoked_at,created_at",
+      )
+      .order("created_at", { ascending: false });
+    if (error) {
+      // Migration 0025 not applied on this deployment: the feature is absent, not broken.
+      if (error.code === "PGRST205" || error.code === "42P01") {
+        throw new IntegrationError(
+          "FortaFlow-managed MetaTrader connections are not available on this deployment yet.",
+          "notSupported",
+        );
+      }
+      throw new IntegrationError("Could not load your MetaTrader connections.", "unknown", true);
+    }
+    return ((data ?? []) as Record<string, unknown>[]).map(managedConnectionFromRow);
+  },
+
+  /**
+   * FFB-134 — disconnects a managed MetaTrader connection: the credential is deleted, queued
+   * syncs are cancelled and FortaFlow's terminal for it is stopped. With `purge`, the synced
+   * broker history is deleted too. Idempotent.
+   */
+  managedRevoke(connectionId: string, purge = false): Promise<{ revoked: true; purged: boolean }> {
+    return call<{ revoked: true; purged: boolean }>({
+      action: "managed-revoke",
+      connectionId,
+      purge,
+    });
   },
 
   /**
