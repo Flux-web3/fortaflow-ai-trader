@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { AlertCircle, AlertTriangle, ArrowLeft, PlayCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, AlertTriangle, PlayCircle, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { FactList, PageHeader } from "@/components/ui/report";
 import { Button } from "@/components/ui/button";

@@ -3,14 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   ArrowDownRight,
-  ArrowLeft,
   ArrowUpRight,
   Crosshair,
-  Dices,
   RotateCcw,
   ScrollText,
   ShieldCheck,
-  TriangleAlert,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/panel";
@@ -105,6 +102,9 @@ const expectancyR = (value: number) => rMultiple(value, { digits: 2 });
  * figures above"), because the banners sit between the header and the metric grid and every
  * section they qualify is below them.
  */
+/** Severity of a run notice; carried by the Callout's rule and icon as well as its wording. */
+type NoticeTone = "warning" | "failed";
+
 function runNoticeCopy(notice: RunNotice): { title: string; body: string; tone: NoticeTone } {
   switch (notice.kind) {
     case "unfinished":
@@ -145,13 +145,6 @@ function runNoticeCopy(notice: RunNotice): { title: string; body: string; tone: 
     }
   }
 }
-
-/** Severity is carried by colour as well as by wording, so it survives being skim-read. */
-type NoticeTone = "warning" | "failed";
-const noticeTone: Record<NoticeTone, { border: string; icon: string }> = {
-  warning: { border: "border-warning", icon: "text-warning" },
-  failed: { border: "border-destructive", icon: "text-destructive" },
-};
 
 function BacktestDetail() {
   const { backtestId } = Route.useParams();

@@ -1,8 +1,9 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft, Check, ListChecks, Scissors, TriangleAlert } from "lucide-react";
+import { Check, ListChecks, Scissors, TriangleAlert } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/ui/report";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -99,12 +100,12 @@ function NewAlert() {
   return (
     <AppShell title="New Alert">
       <div className="flex flex-col gap-6">
-        <Link
-          to="/alerts"
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to alerts
-        </Link>
+        <PageHeader
+          back={{ to: "/alerts", label: "Back to alerts" }}
+          eyebrow="Alerts"
+          title="Write an alert"
+          meta="Describe the setup in your own words; it is split into conditions you can check one by one."
+        />
 
         <div className="grid gap-6 xl:grid-cols-2">
           <Panel>

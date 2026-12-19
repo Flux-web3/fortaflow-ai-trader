@@ -1,8 +1,9 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft, Save } from "lucide-react";
+import { Save } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/ui/report";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -132,12 +133,12 @@ function NewJournalEntry() {
   return (
     <AppShell title="Log Trade">
       <div className="flex flex-col gap-6">
-        <Link
-          to="/journal"
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to journal
-        </Link>
+        <PageHeader
+          back={{ to: "/journal", label: "Back to journal" }}
+          eyebrow="Journal"
+          title="Log a trade"
+          meta="Record the execution and tick the rules you followed — adherence is scored from your checklist."
+        />
 
         <div className="grid gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <Panel>
