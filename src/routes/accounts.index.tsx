@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link2, Plug, RefreshCw, ShieldCheck, TriangleAlert, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/ui/report";
 import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { StatRow } from "@/components/ui/metric-card";
@@ -406,7 +407,12 @@ function AccountsPage() {
 
   return (
     <AppShell title="Connected accounts">
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-6">
+        <PageHeader
+          eyebrow="Accounts"
+          title="Connected accounts"
+          meta="Read-only connections. FortaFlow reads your history and balances, and never places an order."
+        />
         {/*
           Exchanges and brokers, above the MetaTrader and cTrader form rather than
           replacing it. The two systems are deliberately parallel: legacy connections

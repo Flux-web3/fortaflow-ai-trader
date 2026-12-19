@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
+import { Callout, PageHeader } from "@/components/ui/report";
 import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -101,21 +102,24 @@ function PersonalData() {
   return (
     <AppShell title="Personal data">
       <div className="flex flex-col gap-6">
-        <Panel>
-          <div className="flex items-start gap-3 text-[13px] text-on-surface-variant">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-            <p>
-              Files you import here stay <strong>in this browser on this device</strong>. They are
-              not uploaded to FortaFlow, not shared with other users and not shown to anyone else.
-              Use only data you are entitled to use for your own research. Server price data is
-              separate: see{" "}
-              <Link to="/backtests/new" className="text-primary hover:underline">
-                New backtest
-              </Link>
-              .
-            </p>
-          </div>
-        </Panel>
+        <PageHeader
+          eyebrow={
+            <>
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> Stays on this device
+            </>
+          }
+          title="Personal data"
+          meta="Import your own price files and backtest on them in the browser."
+        />
+        <Callout title="Your files never leave this browser.">
+          Files you import here stay <strong>in this browser on this device</strong>. They are not
+          uploaded to FortaFlow, not shared with other users and not shown to anyone else. Use only
+          data you are entitled to use for your own research. Server price data is separate: see{" "}
+          <Link to="/backtests/new" className="text-primary hover:underline">
+            New backtest
+          </Link>
+          .
+        </Callout>
 
         <ImportPanel
           onSaved={async () => {

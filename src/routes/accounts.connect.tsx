@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/ui/report";
 import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -204,7 +205,15 @@ function ConnectPage() {
 
   return (
     <AppShell title="Connect an account">
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-6">
+        <PageHeader
+          {...(fromOnboarding
+            ? {}
+            : { back: { to: "/accounts", label: "Back to connected accounts" } })}
+          eyebrow="Accounts"
+          title="Connect an account"
+          meta="Read-only: FortaFlow reads fills, positions and balances, and never trades or withdraws."
+        />
         <StageBar stage={stage} />
 
         {stage === "provider" ? (
