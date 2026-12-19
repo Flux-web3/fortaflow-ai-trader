@@ -432,6 +432,32 @@ await check("failed reads: provider list and connection detail say so, with a re
   await context.close();
 });
 
+/* ------------------------------ Personal data ----------------------------- */
+// Real app, real sign-in; datasets live in this browser's IndexedDB. The full import →
+// save → backtest flow is covered by scripts/e2e/personal-data.mjs.
+
+await check("personal data: datasets, numbered import groups, privacy rail (1440)", async () => {
+  await open(d, "/data");
+  await d.getByRole("heading", { name: "Your datasets" }).waitFor();
+  await d.getByRole("heading", { name: "Import a price file" }).waitFor();
+  for (const id of ["import-file", "import-instrument", "import-format", "import-rights"]) {
+    expect((await d.locator(`section#${id}`).count()) === 1, `missing import group ${id}`);
+  }
+  const rail = d.getByRole("complementary", { name: "Privacy and storage" });
+  await rail.getByText("Your files never leave this browser.").waitFor();
+  await d.getByRole("button", { name: "Validate file" }).click();
+  await d.getByRole("alert").getByText("Choose a file first.").waitFor();
+  await d.screenshot({ path: join(OUT, "data-1440.png"), fullPage: true });
+});
+
+await check("personal data (390): no overflow", async () => {
+  await open(m, "/data");
+  await m.getByRole("heading", { name: "Import a price file" }).waitFor();
+  const x = await overflow(m);
+  await m.screenshot({ path: join(OUT, "data-390.png"), fullPage: true });
+  expect(x <= 0, `overflows by ${x}px`);
+});
+
 /* --------------------------------- summary --------------------------------- */
 
 await check("no uncaught page errors", async () => {
