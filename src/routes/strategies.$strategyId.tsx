@@ -62,7 +62,7 @@ import { currentVersionRow } from "@/lib/strategy/versionLabel";
 const MEANINGFUL_SAMPLE = 30;
 
 /**
- * `toneFor` for a `MetricCard`, whose `tone` prop is an enum rather than a class name.
+ * `toneFor` for a `StatStrip` cell, whose `tone` prop is an enum (`StatTone`) rather than a class name.
  *
  * The branching is deliberately identical to `toneFor`'s — strictly greater, strictly less,
  * and flat falls through to neutral. The `>= 0` this replaces painted a flat 0.00 green,

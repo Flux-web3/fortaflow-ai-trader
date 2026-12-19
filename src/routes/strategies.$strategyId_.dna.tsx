@@ -71,7 +71,7 @@ const perTradeR = (value: number) => rMultiple(value, { digits: 2 });
 const hourLabel = (label: string) => `${label.padStart(2, "0")}:00`;
 
 /**
- * `toneFor` for `MetricCard`, whose `tone` is an enum rather than a class name.
+ * `toneFor` for `StatStrip`, whose `tone` is an enum (`StatTone`) rather than a class name.
  *
  * Same three-way branch as `toneFor`: strictly positive, strictly negative, and flat falls
  * through to neutral. The `>= 0` this replaces painted a flat 0.00R green — an expectancy of

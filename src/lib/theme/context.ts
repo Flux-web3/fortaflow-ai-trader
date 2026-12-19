@@ -16,7 +16,7 @@ export interface ThemeContextValue {
    *
    * Anything whose output depends on the real theme — an icon, a selected chip —
    * has to wait for this, because before it the context is still reporting the
-   * SSR defaults above. The page *colours* are already correct by then; only this
+   * SSR defaults in ThemeProvider.tsx. The page *colours* are already correct by then; only this
    * component's idea of them is catching up.
    */
   ready: boolean;
