@@ -25,6 +25,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { submitLoginForm } from "./lib/login-form.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -310,10 +311,7 @@ const reportValue = async (label) =>
       .textContent()
   )?.trim();
 async function signInViaForm(u) {
-  await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
-  await page.locator("#email").fill(u.email);
-  await page.locator("#password").fill(u.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await submitLoginForm(page, APP, u.email, u.password);
   await page.waitForURL((url) => url.pathname.startsWith("/dashboard"), { timeout: 20_000 });
 }
 async function signOutViaMenu() {

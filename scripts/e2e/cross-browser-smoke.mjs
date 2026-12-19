@@ -11,6 +11,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { submitLoginForm } from "./lib/login-form.mjs";
 
 const require = createRequire(import.meta.url);
 const pw = require("playwright");
@@ -57,10 +58,7 @@ for (const name of ENGINES) {
     }
   };
   await check("sign in through the app's form", async () => {
-    await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
-    await page.locator("#email").fill(A.email);
-    await page.locator("#password").fill(A.password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await submitLoginForm(page, APP, A.email, A.password);
     await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
     await page.getByRole("button", { name: "Account menu" }).waitFor({ timeout: 30_000 });
   });
