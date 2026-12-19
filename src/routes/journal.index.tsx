@@ -1,15 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Plus, Sparkles, Upload } from "lucide-react";
+import { Fragment, useState } from "react";
+import { ChevronDown, NotebookPen, Plus, SearchX, Upload } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
-import { MetricCard } from "@/components/ui/metric-card";
+import { EmptyState, Frame, StatStrip, type StatTone } from "@/components/ui/report";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { journalService } from "@/lib/services";
-import { currency, percent, rMultiple, shortDate } from "@/lib/format";
+import { currency, percent, rMultiple, shortDate, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -34,6 +33,23 @@ export const Route = createFileRoute("/journal/")({
 
 const outcomes = ["all", "win", "loss", "breakeven"] as const;
 
+const signed = (v: number): StatTone => (v > 0 ? "positive" : v < 0 ? "negative" : "neutral");
+
+/** "November 2026" for an ISO date — the ledger's group heading. */
+function monthOf(iso: string): string {
+  return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(
+    new Date(iso),
+  );
+}
+
+/**
+ * Ledger columns, shared by the header and every row so they line up. Below `md` the row
+ * folds into two lines (trade + date on the left, P&L + R on the right) and the header is
+ * hidden, rather than squeezing six columns into a phone.
+ */
+const ROW_GRID =
+  "grid grid-cols-[minmax(0,1fr)_auto_1.25rem] items-center gap-x-4 md:grid-cols-[7rem_minmax(0,1.1fr)_minmax(0,1.4fr)_6rem_5rem_7rem_1.25rem]";
+
 function JournalPage() {
   const [outcome, setOutcome] = useState<(typeof outcomes)[number]>("all");
   const { data, isLoading } = useQuery({
@@ -45,6 +61,16 @@ function JournalPage() {
     queryFn: () => journalService.stats(),
   });
   const [openId, setOpenId] = useState<string | null>(null);
+
+  // Grouped in the order the service returns (newest first); a month's figures are the
+  // sum of the rows shown under it, so they follow the outcome filter.
+  const groups: { month: string; entries: NonNullable<typeof data> }[] = [];
+  for (const entry of data ?? []) {
+    const month = monthOf(entry.date);
+    const last = groups[groups.length - 1];
+    if (last && last.month === month) last.entries.push(entry);
+    else groups.push({ month, entries: [entry] });
+  }
 
   return (
     <AppShell
@@ -66,32 +92,36 @@ function JournalPage() {
     >
       <div className="flex flex-col gap-6">
         {stats ? (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard
-              label="Net P&L"
-              value={currency(stats.totalPnl, { sign: true })}
-              tone={stats.totalPnl >= 0 ? "positive" : "negative"}
-            />
-            <MetricCard label="Win rate" value={percent(stats.winRate)} tone="accent" />
-            <MetricCard
-              label="Average R"
-              value={rMultiple(stats.avgR)}
-              tone={stats.avgR >= 0 ? "positive" : "negative"}
-            />
-            <MetricCard label="Logged trades" value={stats.trades} />
-          </div>
+          <StatStrip
+            items={[
+              {
+                label: "Net P&L",
+                value: currency(stats.totalPnl, { sign: true }),
+                tone: signed(stats.totalPnl),
+              },
+              { label: "Win rate", value: percent(stats.winRate) },
+              { label: "Average R", value: rMultiple(stats.avgR), tone: signed(stats.avgR) },
+              { label: "Logged trades", value: String(stats.trades) },
+            ]}
+          />
         ) : null}
 
-        <div className="flex gap-2 overflow-x-auto">
+        <div
+          className="flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-md border border-outline-variant bg-surface-container-lowest p-0.5"
+          role="group"
+          aria-label="Filter by outcome"
+        >
           {outcomes.map((o) => (
             <button
               key={o}
+              type="button"
               onClick={() => setOutcome(o)}
+              aria-pressed={outcome === o}
               className={cn(
-                "shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-medium capitalize transition-colors",
+                "shrink-0 rounded-[5px] px-3 py-1 type-meta capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 outcome === o
-                  ? "border-primary bg-primary/15 text-primary"
-                  : "border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface",
+                  ? "bg-surface-raised font-semibold text-on-surface shadow-sm"
+                  : "text-on-surface-variant hover:text-on-surface",
               )}
             >
               {o}
@@ -101,159 +131,254 @@ function JournalPage() {
 
         {isLoading ? (
           <Skeleton className="h-72 rounded-lg" />
+        ) : !data?.length ? (
+          outcome === "all" ? (
+            <EmptyState
+              icon={<NotebookPen className="h-5 w-5" aria-hidden />}
+              title="No trades logged"
+              action={
+                <>
+                  <Button asChild>
+                    <Link to="/journal/new">Log a trade</Link>
+                  </Button>
+                  <Button asChild variant="outline">
+                    <Link to="/journal/import">Import a broker export</Link>
+                  </Button>
+                </>
+              }
+            >
+              Log a trade to start measuring how closely you follow your own strategies.
+            </EmptyState>
+          ) : (
+            <EmptyState
+              icon={<SearchX className="h-5 w-5" aria-hidden />}
+              title={`No ${outcome} trades`}
+              action={
+                <Button variant="outline" onClick={() => setOutcome("all")}>
+                  Show all trades
+                </Button>
+              }
+            />
+          )
         ) : (
-          <div className="flex flex-col gap-4">
-            {(data ?? []).map((entry) => {
-              const open = openId === entry.id;
+          <Frame bodyClassName="p-0">
+            <div
+              aria-hidden
+              className={cn(
+                ROW_GRID,
+                "hidden border-b border-outline-variant bg-surface-container-low px-4 py-2 md:grid",
+              )}
+            >
+              {["Date", "Trade", "Session · strategy", "Adherence", "R", "P&L", ""].map((h, i) => (
+                <span
+                  key={i}
+                  className={cn(
+                    "label-caps text-on-surface-variant",
+                    i >= 3 && i <= 5 && "text-right",
+                  )}
+                >
+                  {h}
+                </span>
+              ))}
+            </div>
+            {groups.map((group) => {
+              const monthPnl = group.entries.reduce((t, e) => t + e.pnl, 0);
               return (
-                <Panel key={entry.id}>
-                  <button
-                    type="button"
-                    onClick={() => setOpenId(open ? null : entry.id)}
-                    className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4 text-left"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="data-mono text-sm font-semibold text-on-surface">
-                          {entry.instrument}
-                        </span>
-                        <span
-                          className={cn(
-                            "text-[11px] font-bold uppercase",
-                            entry.direction === "long" ? "text-secondary" : "text-destructive",
-                          )}
-                        >
-                          {entry.direction}
-                        </span>
-                        <StatusPill status={entry.outcome} />
-                      </div>
-                      <p className="mt-1 truncate text-[12px] text-on-surface-variant">
-                        {shortDate(entry.date)} · {entry.session} session · {entry.strategyName}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p
-                        className={cn(
-                          "data-mono text-sm",
-                          entry.pnl >= 0 ? "text-secondary" : "text-destructive",
-                        )}
-                      >
-                        {currency(entry.pnl, { sign: true })}
-                      </p>
-                      <p className="data-mono text-[12px] text-on-surface-variant">
-                        {rMultiple(entry.rMultiple)}
-                      </p>
-                    </div>
-                  </button>
-
-                  {open ? (
-                    <div className="mt-5 grid gap-6 border-t border-outline-variant pt-5 lg:grid-cols-3">
-                      <div>
-                        <span className="label-caps text-on-surface-variant">Execution</span>
-                        <dl className="mt-3 flex flex-col gap-2 text-[13px]">
-                          {[
-                            ["Entry", entry.entry],
-                            ["Exit", entry.exit],
-                            ["Size", entry.positionSize],
-                            ["Risk", percent(entry.riskPct)],
-                          ].map(([label, value]) => (
-                            <div key={String(label)} className="flex justify-between gap-3">
-                              <dt className="text-on-surface-variant">{label}</dt>
-                              <dd className="data-mono text-on-surface">{value}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                        <p className="mt-4 text-[13px] leading-relaxed text-on-surface-variant">
-                          {entry.notes}
-                        </p>
-                      </div>
-
-                      <div>
-                        <span className="label-caps text-on-surface-variant">Rule adherence</span>
-                        {entry.rulesFollowed.length === 0 ? (
-                          // A trade brought in from a broker export has no checklist, so
-                          // its stored score of 0 means "not recorded". Drawing that as an
-                          // empty progress bar reading 0% asserts the opposite — that the
-                          // trader broke every rule they had.
-                          <p className="mt-3 text-[13px] text-on-surface-variant">
-                            — no rule checklist on this trade, so there is no adherence score.
-                          </p>
-                        ) : (
-                          <div className="mt-3 flex items-center gap-3">
-                            <Progress value={entry.adherenceScore} className="flex-1" />
-                            <span className="data-mono shrink-0 text-sm text-on-surface">
-                              {entry.adherenceScore}%
+                <section key={group.month} aria-label={group.month}>
+                  <div className="flex items-baseline justify-between gap-3 border-b border-outline-variant bg-surface-container-lowest px-4 pb-2 pt-4">
+                    <h3 className="type-value font-semibold text-on-surface">{group.month}</h3>
+                    <p className="data-mono type-meta text-on-surface-variant">
+                      {group.entries.length} {group.entries.length === 1 ? "trade" : "trades"} ·{" "}
+                      <span className={toneFor(monthPnl)}>
+                        {currency(monthPnl, { sign: true })}
+                      </span>
+                    </p>
+                  </div>
+                  <ul className="divide-y divide-outline-variant/70">
+                    {group.entries.map((entry) => {
+                      const open = openId === entry.id;
+                      const panelId = `journal-entry-${entry.id}`;
+                      const scored = entry.rulesFollowed.length > 0;
+                      return (
+                        <li key={entry.id}>
+                          <button
+                            type="button"
+                            onClick={() => setOpenId(open ? null : entry.id)}
+                            aria-expanded={open}
+                            aria-controls={panelId}
+                            className={cn(
+                              ROW_GRID,
+                              "w-full px-4 py-3 text-left transition-colors hover:bg-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                              open && "bg-surface-container",
+                            )}
+                          >
+                            <span className="hidden data-mono type-meta text-on-surface-variant md:block">
+                              {shortDate(entry.date)}
                             </span>
-                          </div>
-                        )}
-                        <ul className="mt-4 flex flex-col gap-2">
-                          {entry.rulesFollowed.map((rule) => (
-                            <li
-                              key={rule.rule}
-                              className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 text-[13px]"
-                            >
-                              <span className="min-w-0 truncate text-on-surface-variant">
-                                {rule.rule}
+                            <span className="min-w-0">
+                              <span className="flex flex-wrap items-center gap-2">
+                                <span className="data-mono type-value font-semibold text-on-surface">
+                                  {entry.instrument}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "label-caps",
+                                    entry.direction === "long"
+                                      ? "text-success"
+                                      : "text-destructive",
+                                  )}
+                                >
+                                  {entry.direction}
+                                </span>
+                                <StatusPill status={entry.outcome} />
                               </span>
+                              <span className="mt-0.5 block truncate type-meta text-on-surface-variant md:hidden">
+                                {shortDate(entry.date)} · {entry.session} · {entry.strategyName}
+                              </span>
+                            </span>
+                            <span className="hidden min-w-0 truncate type-meta text-on-surface-variant md:block">
+                              {entry.session} · {entry.strategyName}
+                            </span>
+                            <span className="hidden data-mono text-right type-meta text-on-surface-variant md:block">
+                              {scored ? `${entry.adherenceScore}%` : "—"}
+                            </span>
+                            <span className="hidden data-mono text-right type-value text-on-surface-variant md:block">
+                              {rMultiple(entry.rMultiple)}
+                            </span>
+                            <span className="text-right">
                               <span
                                 className={cn(
-                                  "shrink-0 font-semibold",
-                                  rule.followed ? "text-secondary" : "text-destructive",
+                                  "data-mono block type-value font-semibold",
+                                  toneFor(entry.pnl),
                                 )}
                               >
-                                {rule.followed ? "Followed" : "Broken"}
+                                {currency(entry.pnl, { sign: true })}
                               </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                              <span className="data-mono block type-meta text-on-surface-variant md:hidden">
+                                {rMultiple(entry.rMultiple)}
+                              </span>
+                            </span>
+                            <ChevronDown
+                              aria-hidden
+                              className={cn(
+                                "h-4 w-4 text-on-surface-variant transition-transform",
+                                open && "rotate-180",
+                              )}
+                            />
+                          </button>
 
-                      <div className="rounded-lg border border-primary/30 bg-primary/5 p-4">
-                        <div className="flex items-center gap-2">
-                          <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-                          {/*
-                            Not "AI review", and matching the wording already used on the
-                            trade detail page. reviewFor() in journalService is arithmetic:
-                            it names the rules broken on this trade and compares the R of
-                            rule-following against rule-breaking trades in this journal,
-                            declining to quote a gap until both cohorts hold three trades.
-                          */}
-                          <span className="label-caps text-primary">Rule adherence review</span>
-                        </div>
-                        <p className="mt-3 text-[13px] leading-relaxed text-on-surface-variant">
-                          {entry.aiReview}
-                        </p>
-                        <p className="mt-4 text-[12px] text-on-surface-variant">
-                          <span className="label-caps block text-on-surface-variant">
-                            Market context
-                          </span>
-                          {entry.marketConditions}
-                        </p>
-                        <Button asChild variant="outline" size="sm" className="mt-4 w-full">
-                          <Link to="/journal/$entryId" params={{ entryId: entry.id }}>
-                            Open full review
-                          </Link>
-                        </Button>
-                      </div>
-                    </div>
-                  ) : null}
-                </Panel>
+                          {open ? (
+                            <div
+                              id={panelId}
+                              className="grid gap-6 border-t border-outline-variant/70 bg-surface-container-lowest px-4 py-5 lg:grid-cols-3"
+                            >
+                              <div>
+                                <span className="label-caps text-on-surface-variant">
+                                  Execution
+                                </span>
+                                <dl className="mt-3 flex flex-col gap-2 type-value">
+                                  {[
+                                    ["Entry", entry.entry],
+                                    ["Exit", entry.exit],
+                                    ["Size", entry.positionSize],
+                                    ["Risk", percent(entry.riskPct)],
+                                  ].map(([label, value]) => (
+                                    <div key={String(label)} className="flex justify-between gap-3">
+                                      <dt className="text-on-surface-variant">{label}</dt>
+                                      <dd className="data-mono text-on-surface">{value}</dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                                {entry.notes ? (
+                                  <p className="mt-4 type-value text-on-surface-variant">
+                                    {entry.notes}
+                                  </p>
+                                ) : null}
+                              </div>
+
+                              <div>
+                                <span className="label-caps text-on-surface-variant">
+                                  Rule adherence
+                                </span>
+                                {!scored ? (
+                                  // A trade brought in from a broker export has no checklist,
+                                  // so its stored score of 0 means "not recorded". Drawing that
+                                  // as an empty bar reading 0% asserts the opposite — that the
+                                  // trader broke every rule they had.
+                                  <p className="mt-3 type-value text-on-surface-variant">
+                                    — no rule checklist on this trade, so there is no adherence
+                                    score.
+                                  </p>
+                                ) : (
+                                  <div className="mt-3 flex items-center gap-3">
+                                    <Progress value={entry.adherenceScore} className="flex-1" />
+                                    <span className="data-mono shrink-0 type-value text-on-surface">
+                                      {entry.adherenceScore}%
+                                    </span>
+                                  </div>
+                                )}
+                                <ul className="mt-4 flex flex-col gap-2">
+                                  {entry.rulesFollowed.map((rule) => (
+                                    <li
+                                      key={rule.rule}
+                                      className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 type-value"
+                                    >
+                                      <span className="min-w-0 truncate text-on-surface-variant">
+                                        {rule.rule}
+                                      </span>
+                                      <span
+                                        className={cn(
+                                          "shrink-0 font-semibold",
+                                          rule.followed ? "text-success" : "text-destructive",
+                                        )}
+                                      >
+                                        {rule.followed ? "Followed" : "Broken"}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+
+                              {/*
+                                Not "AI review", matching the trade detail page. reviewFor() in
+                                journalService is arithmetic: it names the rules broken on this
+                                trade and compares the R of rule-following against rule-breaking
+                                trades in this journal, declining to quote a gap until both
+                                cohorts hold three trades.
+                              */}
+                              <figure className="border-l-2 border-primary pl-4">
+                                <figcaption className="label-caps text-primary">
+                                  Rule adherence review
+                                </figcaption>
+                                <p className="mt-2 type-value text-on-surface-variant">
+                                  {entry.aiReview}
+                                </p>
+                                {entry.marketConditions ? (
+                                  <Fragment>
+                                    <p className="label-caps mt-4 text-on-surface-variant">
+                                      Market context
+                                    </p>
+                                    <p className="mt-1 type-meta text-on-surface-variant">
+                                      {entry.marketConditions}
+                                    </p>
+                                  </Fragment>
+                                ) : null}
+                                <Button asChild variant="outline" size="sm" className="mt-4">
+                                  <Link to="/journal/$entryId" params={{ entryId: entry.id }}>
+                                    Open full review
+                                  </Link>
+                                </Button>
+                              </figure>
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
               );
             })}
-            {!data?.length ? (
-              <Panel className="py-16 text-center">
-                <h3 className="font-display text-lg font-semibold text-on-surface">
-                  No trades logged
-                </h3>
-                <p className="mt-2 text-[13px] text-on-surface-variant">
-                  Log a trade to start measuring how closely you follow your own strategies.
-                </p>
-                <Button asChild className="mt-6">
-                  <Link to="/journal/new">Log a trade</Link>
-                </Button>
-              </Panel>
-            ) : null}
-          </div>
+          </Frame>
         )}
       </div>
     </AppShell>
