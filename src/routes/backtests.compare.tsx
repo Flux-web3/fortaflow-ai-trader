@@ -1,6 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { RotateCcw, Scale, Trophy } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Callout, EmptyState, Frame, PageHeader } from "@/components/ui/report";
@@ -14,6 +13,7 @@ import { cn } from "@/lib/utils";
 import type { Backtest } from "@/lib/types";
 import { costsDiffer } from "@/lib/backtest/costs";
 import { assumptionDifferences } from "@/lib/backtest/manifest";
+import { compareSearchSchema, parseCompareIds } from "@/lib/validation/routeSearch";
 
 /**
  * What differs between two runs besides the strategy (FFB-010): costs, sizing currency,
@@ -61,6 +61,7 @@ export const Route = createFileRoute("/backtests/compare")({
       },
     ],
   }),
+  validateSearch: compareSearchSchema,
   component: CompareBacktests,
 });
 
@@ -194,9 +195,18 @@ function CompareBacktests() {
     queryKey: ["backtests"],
     queryFn: () => backtestService.list(),
   });
-  const [selected, setSelected] = useState<string[]>([]);
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
 
-  const ids = selected.length ? selected : (all ?? []).slice(0, 2).map((b) => b.id);
+  /*
+   * The URL is the selection. `?ids=` names the runs explicitly (a shared link, the
+   * stored-run e2e); with none, the two newest runs are shown, as before. Ids that are not
+   * among this trader's runs are dropped and counted, never silently replaced by others.
+   */
+  const requested = parseCompareIds(search.ids, MAX);
+  const known = all ? requested.filter((id) => all.some((b) => b.id === id)) : requested;
+  const missing = all ? requested.length - known.length : 0;
+  const ids = known.length ? known : (all ?? []).slice(0, 2).map((b) => b.id);
   const runs = (all ?? []).filter((b) => ids.includes(b.id));
   const thinRuns = runs.filter((b) => b.metrics.totalTrades < MEANINGFUL_SAMPLE);
 
@@ -211,11 +221,15 @@ function CompareBacktests() {
   });
 
   function toggle(id: string) {
-    setSelected((prev) => {
-      const base = prev.length ? prev : ids;
-      if (base.includes(id)) return base.length > 1 ? base.filter((x) => x !== id) : base;
-      return base.length >= MAX ? [...base.slice(1), id] : [...base, id];
-    });
+    const next = ids.includes(id)
+      ? ids.length > 1
+        ? ids.filter((x) => x !== id)
+        : ids
+      : ids.length >= MAX
+        ? [...ids.slice(1), id]
+        : [...ids, id];
+    // replace: picking runs is refining one view, not a trail of pages for Back to walk.
+    void navigate({ search: { ids: next.join(",") }, replace: true });
   }
 
   return (
@@ -322,6 +336,16 @@ function CompareBacktests() {
             </aside>
 
             <div className="flex min-w-0 flex-col gap-8">
+              {missing > 0 ? (
+                <Callout tone="warning" role="status" title="Part of this link was not found">
+                  {missing === 1
+                    ? "One run named in the link is not among your backtests"
+                    : `${missing} runs named in the link are not among your backtests`}
+                  {known.length
+                    ? ", so it is left out of the comparison."
+                    : ", so your two newest runs are shown instead."}
+                </Callout>
+              ) : null}
               {runs.length < 2 ? (
                 <EmptyState
                   icon={<Scale className="h-5 w-5" />}
