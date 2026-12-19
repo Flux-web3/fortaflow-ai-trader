@@ -138,7 +138,7 @@ export function StrategyActions({ strategy, context, align = "end", className, o
           className={cn(
             "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-transparent text-on-surface-variant transition-colors",
             "hover:border-outline-variant hover:bg-surface-container-high hover:text-on-surface",
-            "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             "data-[state=open]:border-outline-variant data-[state=open]:bg-surface-container-high",
             "disabled:pointer-events-none disabled:opacity-50",
             className,

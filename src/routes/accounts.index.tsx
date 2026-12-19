@@ -1,12 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { Link2, Plug, RefreshCw, ShieldCheck, TriangleAlert, Unplug } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link2, Plug, Plus, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
+import { Callout, Frame, PageHeader, ReportSection } from "@/components/ui/report";
+import { SectionLabel } from "@/components/ui/panel";
+import { Segmented } from "@/components/ui/segmented";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
-import { StatRow } from "@/components/ui/metric-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -405,11 +406,221 @@ function AccountsPage() {
     }
   }
 
+  const platformMethod: Record<BrokerPlatform, string> = {
+    mt5: "Connector on your computer",
+    mt4: "Investor password",
+    ctrader: "Sign in with cTrader",
+  };
+
+  const connectPanel = (
+    <section
+      aria-labelledby="add-account-title"
+      className="flex min-w-0 flex-col gap-5 rounded-lg border border-outline-variant bg-surface-container-lowest p-5"
+    >
+      <div>
+        <h3 id="add-account-title" className="type-section-title text-on-surface">
+          Add an account
+        </h3>
+        <p className="mt-1 type-meta text-on-surface-variant">
+          FortaFlow reads your closed trades and account details. It never places orders.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        {platforms.map((option) => {
+          const provisioned = isProvisioned(option);
+          const supported = isConnectablePlatform(option);
+          const available = provisioned && supported;
+          const selected = platform === option;
+          return (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setPlatform(option)}
+              disabled={!available}
+              aria-describedby={
+                !supported ? unsupportedNoteId : provisioned ? undefined : unconfiguredNoteId
+              }
+              aria-pressed={selected}
+              className={cn(
+                "flex min-h-11 min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3.5 py-2.5 text-left transition-colors",
+                "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                selected
+                  ? // Solid stroke, a further surface rung and semibold: three carriers, so
+                    // the selection never rests on the blue alone.
+                    "border-primary bg-surface-container-high"
+                  : "border-outline-variant bg-surface hover:border-outline",
+                !available && "cursor-not-allowed opacity-50 hover:border-outline-variant",
+              )}
+            >
+              <span
+                className={cn(
+                  "type-value",
+                  selected ? "font-semibold text-on-surface" : "font-medium text-on-surface",
+                )}
+              >
+                {platformLabels[option]}
+              </span>
+              <span className="type-meta text-on-surface-variant">
+                {available ? platformMethod[option] : supported ? "Not set up here" : "Not yet"}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {unsupportedLabels.length > 0 || unconfiguredLabels.length > 0 ? (
+        <div className="-mt-2 flex flex-col gap-1">
+          {unsupportedLabels.length > 0 ? (
+            <p id={unsupportedNoteId} className="type-meta text-on-surface-variant">
+              {unsupportedLabels.join(" and ")} cannot be connected yet
+              {connectableLabels.length > 0
+                ? ` — ${connectableLabels.join(" and ")} ${
+                    connectableLabels.length === 1 ? "is" : "are"
+                  } supported today.`
+                : "."}
+            </p>
+          ) : null}
+          {unconfiguredLabels.length > 0 ? (
+            <p id={unconfiguredNoteId} className="type-meta text-on-surface-variant">
+              {unconfiguredLabels.join(" and ")} {unconfiguredLabels.length === 1 ? "is" : "are"}{" "}
+              not set up on this FortaFlow deployment yet, so connecting would fail. Nothing you can
+              fix from here.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="border-t border-outline-variant pt-5">
+        {isMt5 ? (
+          /*
+           * FFB-134: MT5 connects through FortaFlow-MANAGED infrastructure. The customer
+           * enters server, account number and INVESTOR password; a FortaFlow worker signs in
+           * and syncs whether the customer's computer is on or off. This supersedes the
+           * customer-installed connector doorway that used to sit here (the
+           * `/accounts/connect?provider=metatrader5` flow still exists for already-paired
+           * connections, but new customers are no longer sent to install anything).
+           */
+          <ManagedMtPanel />
+        ) : isMt ? (
+          <div className="flex flex-col gap-4">
+            <SafetyNote>
+              Use your <strong className="text-on-surface">investor password</strong> — the
+              read-only one. In MetaTrader it is under Tools → Options → Server, or your broker's
+              client area. It can read the account and cannot trade it.
+            </SafetyNote>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mt-login">Account number</Label>
+                <Input
+                  id="mt-login"
+                  value={form.login}
+                  onChange={(e) => setForm((f) => ({ ...f, login: e.target.value }))}
+                  placeholder="1234567"
+                  autoComplete="off"
+                  inputMode="numeric"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mt-password">Investor password</Label>
+                <Input
+                  id="mt-password"
+                  type="password"
+                  value={form.password}
+                  onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+                  placeholder="••••••••"
+                  autoComplete="off"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mt-server">Server</Label>
+                <Input
+                  id="mt-server"
+                  value={form.server}
+                  onChange={(e) => setForm((f) => ({ ...f, server: e.target.value }))}
+                  placeholder="ICMarketsSC-Live12"
+                  autoComplete="off"
+                />
+                <p className="type-meta text-on-surface-variant">
+                  Exactly as MetaTrader shows it, including the part after the dash.
+                </p>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="mt-label">Name (optional)</Label>
+                <Input
+                  id="mt-label"
+                  value={form.label}
+                  onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+                  placeholder="Main funded account"
+                  autoComplete="off"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Segmented
+                label="Account type"
+                value={isLive ? "live" : "demo"}
+                onChange={(value) => setIsLive(value === "live")}
+                options={[
+                  { value: "live", label: "Live" },
+                  { value: "demo", label: "Demo" },
+                ]}
+              />
+              <Button onClick={connectMt} disabled={!formReady || busy === "connect"}>
+                <Plug className="h-4 w-4" />
+                {busy === "connect" ? "Connecting…" : `Connect ${platformLabels[platform]}`}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <SafetyNote>
+              cTrader asks you to sign in on its own site — no password is typed here. FortaFlow
+              requests view-only access, so it can read your history and cannot place a trade. If
+              you open another cTrader account later, authorise again to add it — a grant only
+              covers the accounts you already had.
+            </SafetyNote>
+            <Button
+              onClick={connectCtrader}
+              // `providers` may still be loading, in which case isProvisioned answers true,
+              // so the cTrader chip is briefly clickable before the answer arrives, and
+              // the platform it selects then sticks. Without this guard the trader lands
+              // on a live Authorise button that hands them to cTrader and fails on the
+              // way back, with no credentials on this deployment to complete the grant.
+              disabled={busy === "connect" || !isProvisioned("ctrader")}
+              aria-describedby={isProvisioned("ctrader") ? undefined : unconfiguredNoteId}
+              className="self-start"
+            >
+              <Link2 className="h-4 w-4" />
+              {busy === "connect" ? "Opening cTrader…" : "Authorise with cTrader"}
+            </Button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
   return (
     <AppShell title="Connected accounts">
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-10">
+        <PageHeader
+          eyebrow="Accounts"
+          title="Connected accounts"
+          meta="Read-only connections. FortaFlow reads your history and balances, and never places an order."
+          actions={
+            <Button asChild>
+              <Link to="/accounts/connect">
+                <Plus className="h-4 w-4" />
+                Connect an account
+              </Link>
+            </Button>
+          }
+        />
+
         {/*
-          Exchanges and brokers, above the MetaTrader and cTrader form rather than
+          Exchanges and brokers, above the MetaTrader and cTrader section rather than
           replacing it. The two systems are deliberately parallel: legacy connections
           keep their own service, tables and cards, and adding a provider here changes
           nothing about them.
@@ -427,402 +638,267 @@ function AccountsPage() {
         */}
         <ProviderAccountPanel />
 
-        <Panel>
-          <PanelHeader
-            title="Connect a trading account"
-            subtitle="MetaTrader and cTrader. FortaFlow reads your closed trades and account details. It never places orders."
-          />
-
-          <div className="mt-4 flex gap-2 overflow-x-auto">
-            {platforms.map((option) => {
-              // Two independent questions, and a chip is offered only when both answer yes.
-              // `providers` reports what this *deployment* holds secrets for, and its single
-              // `mt` flag cannot separate MT4 from MT5. `isConnectablePlatform` is the product
-              // answer and does not vary by environment — which is what makes MT4 unavailable
-              // even on a deployment that does hold the MetaTrader secrets.
-              const provisioned = isProvisioned(option);
-              const supported = isConnectablePlatform(option);
-              const available = provisioned && supported;
-              return (
-                <button
-                  key={option}
-                  type="button"
-                  onClick={() => setPlatform(option)}
-                  // `opacity-50` alone left the chip fully clickable, so MT4 could be selected
-                  // and the form filled in before `connectMt` refused it at submit. Disabling
-                  // it is still only a courtesy — the service refuses independently.
-                  disabled={!available}
-                  // A disabled button leaves the tab order but stays in the accessibility
-                  // tree, so this is what carries the reason to a screen reader. Whichever
-                  // of the two sentences is actually about this chip: a missing deployment
-                  // secret used to be treated as ops-only and left undescribed, which meant
-                  // the cTrader chip announced itself as unavailable with no reason given.
-                  aria-describedby={
-                    !supported ? unsupportedNoteId : provisioned ? undefined : unconfiguredNoteId
-                  }
-                  aria-pressed={platform === option}
-                  className={cn(
-                    "inline-flex min-h-11 shrink-0 items-center rounded-full border px-4 type-meta transition-colors",
-                    "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-                    // Base surface unconditional and one rung above the Panel, so the
-                    // selected branch can only override it, never delete it via twMerge.
-                    "bg-surface-container-high",
-                    platform === option
-                      ? // Solid stroke, a further rung, and semibold — three carriers, so the
-                        // chosen platform survives without colour vision (SC 1.4.1).
-                        // `bg-primary/15` was a ~1.1:1 lift on this canvas: invisible.
-                        "border-primary bg-surface-container-highest font-semibold text-on-surface"
-                      : "border-outline-variant font-medium text-on-surface-variant hover:border-outline hover:text-on-surface",
-                    // No hover promise on something that cannot be chosen.
-                    !available && "cursor-not-allowed opacity-50 hover:border-outline-variant",
-                  )}
-                >
-                  {platformLabels[option]}
-                </button>
-              );
-            })}
-          </div>
-
-          {unsupportedLabels.length > 0 ? (
-            <p id={unsupportedNoteId} className="mt-2 type-meta text-on-surface-variant">
-              {unsupportedLabels.join(" and ")} cannot be connected yet
-              {connectableLabels.length > 0
-                ? ` — ${connectableLabels.join(" and ")} ${
-                    connectableLabels.length === 1 ? "is" : "are"
-                  } supported today.`
-                : "."}
-            </p>
-          ) : null}
-
-          {unconfiguredLabels.length > 0 ? (
-            <p id={unconfiguredNoteId} className="mt-2 type-meta text-on-surface-variant">
-              {unconfiguredLabels.join(" and ")} {unconfiguredLabels.length === 1 ? "is" : "are"}{" "}
-              not set up on this FortaFlow deployment yet, so connecting would fail. Nothing you can
-              fix from here.
-            </p>
-          ) : null}
-
-          {isMt5 ? (
-            /*
-             * FFB-134: MT5 connects through FortaFlow-MANAGED infrastructure. The customer
-             * enters server, account number and INVESTOR password; a FortaFlow worker signs in
-             * and syncs whether the customer's computer is on or off. This supersedes the
-             * customer-installed connector doorway that used to sit here (the
-             * `/accounts/connect?provider=metatrader5` flow still exists for already-paired
-             * connections, but new customers are no longer sent to install anything).
-             */
-            <ManagedMtPanel />
-          ) : isMt ? (
-            <div className="mt-5 flex flex-col gap-4">
-              <div className="flex items-start gap-2.5 rounded-lg border border-secondary bg-surface-container-high p-3.5">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden />
-                <p className="type-meta text-on-surface-variant">
-                  Use your <strong className="text-on-surface">investor password</strong> — the
-                  read-only one. In MetaTrader it is under Tools → Options → Server, or your
-                  broker's client area. It can read the account and cannot trade it.
-                </p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="mt-login">Account number</Label>
-                  <Input
-                    id="mt-login"
-                    value={form.login}
-                    onChange={(e) => setForm((f) => ({ ...f, login: e.target.value }))}
-                    placeholder="1234567"
-                    autoComplete="off"
-                    inputMode="numeric"
-                  />
+        <ReportSection
+          id="trading-accounts"
+          title="MetaTrader and cTrader"
+          description="Trading accounts read through their own platform. Each card is a live connection; disconnecting one deletes what was pulled from it."
+        >
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
+            <div className="min-w-0">
+              {connections.isLoading ? (
+                <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+                  {Array.from({ length: 2 }).map((_, i) => (
+                    <Skeleton key={i} className="h-64 rounded-lg" />
+                  ))}
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="mt-password">Investor password</Label>
-                  <Input
-                    id="mt-password"
-                    type="password"
-                    value={form.password}
-                    onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-                    placeholder="••••••••"
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="mt-server">Server</Label>
-                  <Input
-                    id="mt-server"
-                    value={form.server}
-                    onChange={(e) => setForm((f) => ({ ...f, server: e.target.value }))}
-                    placeholder="ICMarketsSC-Live12"
-                    autoComplete="off"
-                  />
-                  <p className="type-meta text-on-surface-variant">
-                    Exactly as MetaTrader shows it, including the part after the dash.
+              ) : connections.data?.length ? (
+                <ul className="grid gap-4 lg:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+                  {connections.data.map((connection) => (
+                    <li key={connection.id} className="min-w-0">
+                      <TradingAccountCard
+                        connection={connection}
+                        busy={busy === connection.id}
+                        confirming={confirming === connection.id}
+                        onSync={() => void sync(connection)}
+                        onAskDisconnect={() => setConfirming(connection.id)}
+                        onCancelDisconnect={() => setConfirming(null)}
+                        onDisconnect={() => void disconnect(connection)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="flex h-full min-h-48 flex-col items-center justify-center rounded-lg border border-dashed border-outline-variant px-6 py-12 text-center">
+                  <h4 className="type-value font-medium text-on-surface">
+                    No trading account connected yet
+                  </h4>
+                  <p className="mx-auto mt-1.5 max-w-md text-balance type-meta text-on-surface-variant">
+                    Add MetaTrader or cTrader and your closed trades appear here automatically — no
+                    more copying a statement into a spreadsheet.
                   </p>
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="mt-label">Name (optional)</Label>
-                  <Input
-                    id="mt-label"
-                    value={form.label}
-                    onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
-                    placeholder="Main funded account"
-                    autoComplete="off"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex gap-2">
-                  {[true, false].map((live) => (
-                    <button
-                      key={String(live)}
-                      type="button"
-                      onClick={() => setIsLive(live)}
-                      aria-pressed={isLive === live}
-                      className={cn(
-                        // min-h-9 rather than min-h-11: this pair sits on one row with the
-                        // submit Button, whose default is h-9, and a 44px pill beside a 36px
-                        // button reads as a mistake. 36px still clears SC 2.5.8's 24px floor.
-                        "inline-flex min-h-9 items-center rounded-full border px-3.5 type-meta transition-colors",
-                        "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-                        "bg-surface-container-high",
-                        isLive === live
-                          ? "border-primary bg-surface-container-highest font-semibold text-on-surface"
-                          : "border-outline-variant font-medium text-on-surface-variant hover:border-outline hover:text-on-surface",
-                      )}
-                    >
-                      {live ? "Live" : "Demo"}
-                    </button>
-                  ))}
-                </div>
-                <Button onClick={connectMt} disabled={!formReady || busy === "connect"}>
-                  <Plug className="h-4 w-4" />
-                  {busy === "connect" ? "Connecting…" : `Connect ${platformLabels[platform]}`}
-                </Button>
-              </div>
+              )}
             </div>
-          ) : (
-            <div className="mt-5 flex flex-col gap-4">
-              <div className="flex items-start gap-2.5 rounded-lg border border-secondary bg-surface-container-high p-3.5">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden />
-                <p className="type-meta text-on-surface-variant">
-                  cTrader asks you to sign in on its own site — no password is typed here. FortaFlow
-                  requests view-only access, so it can read your history and cannot place a trade.
-                  If you open another cTrader account later, authorise again to add it — a grant
-                  only covers the accounts you already had.
-                </p>
-              </div>
-              <Button
-                onClick={connectCtrader}
-                // Reachable even while the chip is disabled: `providers` starts unresolved,
-                // so the cTrader chip is briefly clickable before the answer arrives, and
-                // the platform it selects then sticks. Without this guard the trader lands
-                // on a live Authorise button that hands them to cTrader and fails on the
-                // way back, with no credentials on this deployment to complete the grant.
-                disabled={busy === "connect" || !isProvisioned("ctrader")}
-                aria-describedby={isProvisioned("ctrader") ? undefined : unconfiguredNoteId}
-                className="self-start"
-              >
-                <Link2 className="h-4 w-4" />
-                {busy === "connect" ? "Opening cTrader…" : "Authorise with cTrader"}
-              </Button>
-            </div>
-          )}
-        </Panel>
-
-        {connections.isLoading ? (
-          <div className="grid gap-4 lg:grid-cols-2">
-            {Array.from({ length: 2 }).map((_, i) => (
-              <Skeleton key={i} className="h-64 rounded-lg" />
-            ))}
+            <div className="min-w-0 xl:sticky xl:top-20 xl:self-start">{connectPanel}</div>
           </div>
-        ) : connections.data?.length ? (
-          <div className="grid gap-4 lg:grid-cols-2">
-            {connections.data.map((connection) => {
-              const pill = statusPill[connection.status];
-              // The account's own denomination, not USD with a code stapled on the
-              // end. `currency(12430.55)` renders "$12,430.55", so appending the code
-              // produced "$12,430.55 EUR" — two currencies in one figure, of which
-              // one was wrong.
-              const money = (value: number | null) => {
-                if (value === null) return "—";
-                return connection.currency
-                  ? currency(value, { code: connection.currency })
-                  : currency(value);
-              };
-
-              return (
-                <Panel key={connection.id} className="flex flex-col">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
-                    <div className="min-w-0">
-                      <h3 className="type-section-title truncate text-on-surface">
-                        {connection.label ||
-                          `${platformLabels[connection.platform]} ${connection.accountLogin}`}
-                      </h3>
-                      <p className="data-mono type-meta mt-1 truncate text-on-surface-variant">
-                        {platformLabels[connection.platform]} · {connection.accountLogin}
-                        {connection.server ? ` · ${connection.server}` : ""} ·{" "}
-                        {connection.isLive ? "Live" : "Demo"}
-                      </p>
-                    </div>
-                    <StatusPill status={pill.tone} label={pill.label} />
-                  </div>
-
-                  <div className="mt-4 divide-y divide-outline-variant border-t border-outline-variant pt-1">
-                    <StatRow label="Broker" value={connection.brokerName || "—"} />
-                    <StatRow label="Balance" value={money(connection.balance)} />
-                    <StatRow
-                      label="Equity"
-                      value={
-                        connection.equity === null && connection.platform === "ctrader"
-                          ? "Not reported"
-                          : money(connection.equity)
-                      }
-                    />
-                    <StatRow
-                      label="Leverage"
-                      value={connection.leverage ? `1:${connection.leverage}` : "—"}
-                    />
-                    <StatRow label="Trades stored" value={connection.syncedTrades} />
-                    <StatRow
-                      label="Last synced"
-                      value={connection.lastSyncedAt ? dateTime(connection.lastSyncedAt) : "Never"}
-                    />
-                  </div>
-
-                  {connection.lastError ? (
-                    <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-warning bg-surface-container-high p-3">
-                      <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
-                      <p className="type-meta text-on-surface-variant">{connection.lastError}</p>
-                    </div>
-                  ) : null}
-
-                  {confirming === connection.id ? (
-                    <div
-                      className="mt-4 rounded-lg border border-destructive bg-surface-container-high p-3.5"
-                      role="alert"
-                    >
-                      <p className="type-value text-on-surface">
-                        Disconnecting deletes the <strong>{connection.syncedTrades} trades</strong>{" "}
-                        pulled from this account, along with FortaFlow's access to it. Your journal
-                        entries are not touched. This cannot be undone.
-                      </p>
-                      <div className="mt-3 flex gap-2">
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => disconnect(connection)}
-                          disabled={busy === connection.id}
-                        >
-                          {busy === connection.id ? "Disconnecting…" : "Yes, disconnect"}
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-                          Keep it
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="mt-auto flex gap-2 border-t border-outline-variant pt-4">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => sync(connection)}
-                        disabled={busy === connection.id || connection.status === "syncing"}
-                      >
-                        <RefreshCw
-                          className={cn(
-                            "h-3.5 w-3.5",
-                            (busy === connection.id || connection.status === "syncing") &&
-                              "animate-spin",
-                          )}
-                        />
-                        {busy === connection.id ? "Syncing…" : "Sync now"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-on-surface-variant hover:text-destructive"
-                        onClick={() => setConfirming(connection.id)}
-                      >
-                        <Unplug className="h-3.5 w-3.5" /> Disconnect
-                      </Button>
-                    </div>
-                  )}
-                </Panel>
-              );
-            })}
-          </div>
-        ) : (
-          <Panel className="py-16 text-center">
-            <h3 className="type-section-title text-on-surface">No accounts connected yet</h3>
-            <p className="type-value mx-auto mt-2 max-w-md text-balance text-on-surface-variant">
-              Connect MetaTrader or cTrader above and your closed trades appear here automatically —
-              no more copying a statement into a spreadsheet.
-            </p>
-          </Panel>
-        )}
+        </ReportSection>
 
         {trades.data?.length ? (
-          <Panel padded={false}>
-            <div className="p-5">
-              <PanelHeader
-                title="Recently pulled trades"
-                subtitle="Read from your broker. A mirror of their records, not your journal."
-              />
-            </div>
-            <div className="overflow-x-auto">
-              <table className="type-value w-full min-w-[620px]">
-                <thead>
-                  <tr className="border-b border-outline-variant text-left">
-                    {["Closed", "Symbol", "Side", "Volume", "Gross", "Costs", "Net"].map((head) => (
-                      <th key={head} className="px-5 py-2.5">
-                        <SectionLabel>{head}</SectionLabel>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {trades.data.map((trade) => (
-                    <tr key={trade.id} className="border-b border-outline-variant last:border-0">
-                      <td className="data-mono px-5 py-2.5 text-on-surface-variant">
-                        {dateTime(trade.closedAt)}
-                      </td>
-                      <td className="px-5 py-2.5 text-on-surface">{trade.symbol || "—"}</td>
-                      <td className="px-5 py-2.5 capitalize text-on-surface-variant">
-                        {/* Deposits and withdrawals arrive in the same feed and have
-                            no side; a dash is the truthful answer, not "long". */}
-                        {trade.direction ?? "—"}
-                      </td>
-                      <td className="data-mono px-5 py-2.5 text-on-surface-variant">
-                        {trade.volume ? trade.volume.toFixed(2) : "—"}
-                      </td>
-                      <td className="data-mono px-5 py-2.5 text-on-surface-variant">
-                        {currency(trade.profit, { sign: true })}
-                      </td>
-                      <td className="data-mono px-5 py-2.5 text-on-surface-variant">
-                        {currency(trade.commission + trade.swap, { sign: true })}
-                      </td>
-                      <td
-                        className={cn(
-                          // One rule for sign colour, in `format`, rather than three
-                          // inline comparisons per table. `--success` and `--secondary`
-                          // are the same mint in both themes, so this is a no-op visually.
-                          // `currency(..., { sign: true })` keeps the +/- glyph, so the
-                          // sign is never carried by colour alone (SC 1.4.1).
-                          "data-mono px-5 py-2.5",
-                          toneFor(trade.netPnl),
-                        )}
-                      >
-                        {currency(trade.netPnl, { sign: true })}
-                      </td>
+          <ReportSection
+            id="pulled-trades"
+            title="Recently pulled trades"
+            description="Read from your broker. A mirror of their records, not your journal."
+          >
+            <Frame bodyClassName="p-0">
+              <div className="overflow-x-auto">
+                <table className="type-value w-full min-w-[620px]">
+                  <thead>
+                    <tr className="border-b border-outline-variant text-left">
+                      {["Closed", "Symbol", "Side", "Volume", "Gross", "Costs", "Net"].map(
+                        (head) => (
+                          <th key={head} className="px-4 py-2.5">
+                            <SectionLabel>{head}</SectionLabel>
+                          </th>
+                        ),
+                      )}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
+                  </thead>
+                  <tbody>
+                    {trades.data.map((trade) => (
+                      <tr
+                        key={trade.id}
+                        className="border-b border-outline-variant transition-colors last:border-0 hover:bg-surface-container"
+                      >
+                        <td className="data-mono px-4 py-2.5 text-on-surface-variant">
+                          {dateTime(trade.closedAt)}
+                        </td>
+                        <td className="px-4 py-2.5 text-on-surface">{trade.symbol || "—"}</td>
+                        <td className="px-4 py-2.5 capitalize text-on-surface-variant">
+                          {/* Deposits and withdrawals arrive in the same feed and have
+                              no side; a dash is the truthful answer, not "long". */}
+                          {trade.direction ?? "—"}
+                        </td>
+                        <td className="data-mono px-4 py-2.5 text-on-surface-variant">
+                          {trade.volume ? trade.volume.toFixed(2) : "—"}
+                        </td>
+                        <td className="data-mono px-4 py-2.5 text-on-surface-variant">
+                          {currency(trade.profit, { sign: true })}
+                        </td>
+                        <td className="data-mono px-4 py-2.5 text-on-surface-variant">
+                          {currency(trade.commission + trade.swap, { sign: true })}
+                        </td>
+                        <td
+                          className={cn(
+                            // `currency(..., { sign: true })` keeps the +/- glyph, so the
+                            // sign is never carried by colour alone (SC 1.4.1).
+                            "data-mono px-4 py-2.5",
+                            toneFor(trade.netPnl),
+                          )}
+                        >
+                          {currency(trade.netPnl, { sign: true })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Frame>
+          </ReportSection>
         ) : null}
       </div>
     </AppShell>
+  );
+}
+
+/** A read-only promise, with the shield that marks it. */
+function SafetyNote({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-md bg-surface-container px-3.5 py-3">
+      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
+      <p className="type-meta text-on-surface-variant">{children}</p>
+    </div>
+  );
+}
+
+const platformMonogram: Record<BrokerPlatform, string> = { mt4: "MT4", mt5: "MT5", ctrader: "cT" };
+
+/**
+ * One MetaTrader or cTrader connection: the three figures a trader opens this page for
+ * (balance, equity, trades stored) first, then where it comes from, then what is wrong
+ * with it, then what can be done.
+ */
+function TradingAccountCard({
+  connection,
+  busy,
+  confirming,
+  onSync,
+  onAskDisconnect,
+  onCancelDisconnect,
+  onDisconnect,
+}: {
+  connection: BrokerConnection;
+  busy: boolean;
+  confirming: boolean;
+  onSync: () => void;
+  onAskDisconnect: () => void;
+  onCancelDisconnect: () => void;
+  onDisconnect: () => void;
+}) {
+  const pill = statusPill[connection.status];
+  // The account's own denomination, not USD with a code stapled on the end.
+  // `currency(12430.55)` renders "$12,430.55", so appending the code produced
+  // "$12,430.55 EUR" — two currencies in one figure, of which one was wrong.
+  const money = (value: number | null) => {
+    if (value === null) return "—";
+    return connection.currency ? currency(value, { code: connection.currency }) : currency(value);
+  };
+  const title =
+    connection.label || `${platformLabels[connection.platform]} ${connection.accountLogin}`;
+
+  return (
+    <article
+      aria-label={title}
+      className="flex h-full min-w-0 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest"
+    >
+      <div className="flex items-start gap-3 p-5 pb-4">
+        <span
+          className="data-mono flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container text-[11px] font-semibold text-on-surface"
+          aria-hidden="true"
+        >
+          {platformMonogram[connection.platform]}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h4 className="truncate type-value font-semibold text-on-surface">{title}</h4>
+          <p className="data-mono mt-0.5 truncate type-meta text-on-surface-variant">
+            {platformLabels[connection.platform]} · {connection.accountLogin}
+            {connection.server ? ` · ${connection.server}` : ""}
+          </p>
+        </div>
+        <StatusPill status={pill.tone} label={pill.label} className="shrink-0" />
+      </div>
+
+      <dl className="grid grid-cols-3 gap-px border-y border-outline-variant bg-outline-variant">
+        {[
+          ["Balance", money(connection.balance)],
+          [
+            "Equity",
+            connection.equity === null && connection.platform === "ctrader"
+              ? "Not reported"
+              : money(connection.equity),
+          ],
+          ["Trades stored", String(connection.syncedTrades)],
+        ].map(([label, value]) => (
+          <div key={label} className="min-w-0 bg-surface-container-lowest px-3 py-3 sm:px-4">
+            <dt className="label-caps text-on-surface-variant">{label}</dt>
+            <dd className="data-mono mt-1 type-value font-semibold break-words text-on-surface tabular-nums">
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      <dl className="flex flex-wrap gap-x-5 gap-y-1.5 px-5 py-3 type-meta">
+        {[
+          ["Broker", connection.brokerName || "—"],
+          ["Account", connection.isLive ? "Live" : "Demo"],
+          ["Leverage", connection.leverage ? `1:${connection.leverage}` : "—"],
+          ["Last synced", connection.lastSyncedAt ? dateTime(connection.lastSyncedAt) : "Never"],
+        ].map(([label, value]) => (
+          <div key={label} className="flex min-w-0 gap-1.5">
+            <dt className="text-on-surface-variant">{label}</dt>
+            <dd className="truncate text-on-surface">{value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {connection.lastError ? (
+        <div className="px-5 pb-4">
+          <Callout tone="warning">{connection.lastError}</Callout>
+        </div>
+      ) : null}
+
+      {confirming ? (
+        <div className="mt-auto border-t border-outline-variant p-4" role="alert">
+          <p className="type-value text-on-surface">
+            Disconnecting deletes the <strong>{connection.syncedTrades} trades</strong> pulled from
+            this account, along with FortaFlow's access to it. Your journal entries are not touched.
+            This cannot be undone.
+          </p>
+          <div className="mt-3 flex gap-2">
+            <Button size="sm" variant="destructive" onClick={onDisconnect} disabled={busy}>
+              {busy ? "Disconnecting…" : "Yes, disconnect"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onCancelDisconnect}>
+              Keep it
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-auto flex gap-2 border-t border-outline-variant px-4 py-3">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={onSync}
+            disabled={busy || connection.status === "syncing"}
+          >
+            <RefreshCw
+              className={cn(
+                "h-3.5 w-3.5",
+                (busy || connection.status === "syncing") && "animate-spin",
+              )}
+            />
+            {busy ? "Syncing…" : "Sync now"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-on-surface-variant hover:text-destructive"
+            onClick={onAskDisconnect}
+          >
+            <Unplug className="h-3.5 w-3.5" /> Disconnect
+          </Button>
+        </div>
+      )}
+    </article>
   );
 }

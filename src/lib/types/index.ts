@@ -1,4 +1,16 @@
 import type { StrategySpec } from "../strategy/spec/types";
+import type {
+  CostModelRecord,
+  DataQualityRecord,
+  FillModelRecord,
+  InputFingerprint,
+  InstrumentContract,
+  MetricAuditRecord,
+  RunManifest,
+  SizingRecord,
+} from "./quant";
+
+export type * from "./quant";
 /** Core FortaFlow domain types. Shared by strategies, backtests, alerts and journal. */
 
 export type Direction = "long" | "short";
@@ -582,6 +594,33 @@ export interface BacktestDiagnostics {
    * its numbers is no longer identifiable. Do not default it to the current version.
    */
   engineVersion?: string;
+  /*
+   * SPR-06 / SPR-07 records (engine 1.5.0+). Absent on older runs: absence means "not
+   * recorded", never "the current default applied".
+   */
+  /** The registry contract the run resolved (null: none, sizing was risk-normalised). */
+  instrumentContract?: InstrumentContract | null;
+  sizing?: SizingRecord;
+  costModel?: CostModelRecord;
+  fillModel?: FillModelRecord;
+  /** Fingerprint of the exact bars the engine evaluated. */
+  input?: InputFingerprint;
+  dataQuality?: DataQualityRecord;
+  metricAudit?: MetricAuditRecord;
+  /** Signals the stress variant deliberately did not fill. */
+  signalsSkippedByVariant?: number;
+  /** The reproducibility manifest (service layer). */
+  manifest?: RunManifest;
+  /** Per-trade exit reason, size and costs (AC-009.5), keyed by trade id. */
+  tradeDetails?: {
+    id: string;
+    exitReason: string;
+    quantity: number | null;
+    quantityUnit: "lot" | "coin" | null;
+    baseUnits: number;
+    spreadAndSlippage: number;
+    commission: number;
+  }[];
 }
 
 export type BacktestStatus = "queued" | "running" | "complete" | "failed";

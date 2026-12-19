@@ -106,6 +106,13 @@ jobs:
           npx playwright install --with-deps firefox webkit
           eval "$(scripts/local-supabase/stack.sh env)"
           node scripts/e2e/cross-browser-smoke.mjs e2e-xb-out firefox,webkit
+      - name: Stored-run report, comparison and stress (SPR-06/07; Chromium, Firefox, WebKit)
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          IDS="$(bun scripts/e2e/seed-stored-runs.ts)"
+          for engine in chromium firefox webkit; do
+            node scripts/e2e/stored-run-report.mjs "e2e-stored-out/$engine" "$IDS" "$engine"
+          done
       - name: Mocked UI regression (labelled mocked; no Supabase)
         if: always()
         run: |
@@ -122,6 +129,7 @@ jobs:
             e2e-out
             e2e-sb1-out
             e2e-xb-out
+            e2e-stored-out
             e2e-mock-out
           retention-days: 14
       - name: Stop local Supabase

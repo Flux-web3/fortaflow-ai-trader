@@ -41,6 +41,7 @@
  */
 
 import { CLOSE, HIGH, LOW, OPEN, OPEN_TIME, VOLUME, type Candle } from "../marketData/types";
+import type { DataQualityRecord } from "../types/quant";
 
 const DAY_MS = 86_400_000;
 
@@ -85,6 +86,17 @@ export interface DataQualityReport {
   fatal: DataQualityFinding[];
   /** Faults worth showing beside the result, in the order they are worth reading. */
   advisory: DataQualityFinding[];
+  /**
+   * The counts behind the findings (FFB-008), so the distinction between a market closure
+   * and missing data survives into the stored record rather than only into a sentence.
+   */
+  stats: {
+    intervalMs: number;
+    expectedClosureGaps: number;
+    unexplainedGaps: number;
+    flatBars: number;
+    volumeReported: boolean;
+  };
 }
 
 /** UTC, to the minute — enough to find a bar in a chart, short enough to read. */
@@ -318,6 +330,8 @@ export function inspectCandles(candles: Candle[]): DataQualityReport {
   fatal.sort((a, b) => a.firstIndex - b.firstIndex);
 
   const interval = modalInterval(candles);
+  let expectedClosureGaps = 0;
+  let unexplainedGaps = 0;
   if (interval > 0 && !fatal.length) {
     /*
      * Gaps are only measured on a series that is otherwise sound. On an unsorted or
@@ -351,6 +365,8 @@ export function inspectCandles(candles: Candle[]): DataQualityReport {
     }
 
     const unexplained = gaps - weekendGaps;
+    expectedClosureGaps = weekendGaps;
+    unexplainedGaps = unexplained;
     if (unexplained > 0 && firstGap >= 0) {
       const hours = largestGap / 3_600_000;
       const size = hours >= 24 ? `${(hours / 24).toFixed(1)} days` : `${hours.toFixed(1)} hours`;
@@ -400,7 +416,34 @@ export function inspectCandles(candles: Candle[]): DataQualityReport {
     });
   }
 
-  return { fatal, advisory };
+  return {
+    fatal,
+    advisory,
+    stats: {
+      intervalMs: interval,
+      expectedClosureGaps,
+      unexplainedGaps,
+      flatBars: stale,
+      volumeReported: volumeSeen,
+    },
+  };
+}
+
+export const DATA_QUALITY_VERSION = "dq-1";
+
+/** The stored data-quality record of a run's input (FFB-008). */
+export function dataQualityRecord(report: DataQualityReport): DataQualityRecord {
+  return {
+    version: DATA_QUALITY_VERSION,
+    status: report.advisory.length ? "advisory" : "clean",
+    ...report.stats,
+    findings: report.advisory.map((f) => ({
+      kind: f.kind,
+      count: f.count,
+      firstTime: f.firstTime,
+      message: f.message,
+    })),
+  };
 }
 
 /**

@@ -87,3 +87,32 @@ export const accountsOauthSearchSchema = z.object({
   error: optionalSearchText,
   error_description: optionalSearchText,
 });
+
+/**
+ * /backtests/compare: `?ids=<id>,<id>[,<id>]` — the runs to put side by side.
+ *
+ * One comma-separated text field rather than an array, so the schema keeps holding only
+ * scalars (see zod-bounds.test.ts); `parseCompareIds` splits it with a hard bound. The URL
+ * is the selection's source of truth, so a comparison can be bookmarked and shared, and
+ * the stored-run e2e can open the exact pair it seeded.
+ */
+export const compareSearchSchema = z.object({ ids: optionalSearchText });
+
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The run ids a compare URL asks for, in the order written: trimmed, lower-cased,
+ * UUID-shaped only, de-duplicated, at most `max`. Anything else is dropped, never guessed
+ * at. The input is cut to a bounded length before splitting, so a hostile URL costs a
+ * fixed amount of work.
+ */
+export function parseCompareIds(raw: string | undefined, max: number): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const part of raw.slice(0, 40 * (max + 2)).split(",")) {
+    const id = part.trim().toLowerCase();
+    if (RUN_ID.test(id) && !out.includes(id)) out.push(id);
+    if (out.length >= max) break;
+  }
+  return out;
+}

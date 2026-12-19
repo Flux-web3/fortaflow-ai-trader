@@ -198,7 +198,7 @@ describe("no lookahead in the engine", () => {
     // SMA within hours). Confirmed-only fires at day 20's close: fill at 00:00 day 21.
     expect(first).toBeGreaterThanOrEqual(day21);
     expect(first).toBe(day21);
-    expect(result.diagnostics.engineVersion).toBe("1.4.0");
+    expect(result.diagnostics.engineVersion).toBe("1.5.0");
     expect(result.diagnostics.timeframes?.[0]).toMatchObject({
       timeframe: "D1",
       bars: 26,

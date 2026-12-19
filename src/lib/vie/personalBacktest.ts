@@ -26,6 +26,11 @@ import { IncrementalSha256 } from "./fingerprint";
 import { classifyGaps } from "./fx";
 import { ResearchStoreError, type ResearchStore } from "./researchStore";
 import { SeriesTracker } from "./seriesTracker";
+import type { AccountSettings } from "../backtest/instruments";
+import { buildManifest } from "../backtest/manifest";
+import { compareInput } from "../backtest/inputFingerprint";
+import type { CostSource, RunManifest } from "../types/quant";
+import type { BacktestDiagnostics } from "../types";
 
 /**
  * The rules to replay. Callers pass a saved version's own rules (rulesOfVersion of its
@@ -49,6 +54,8 @@ export interface PersonalBacktestRequest {
   initialCapital: number;
   riskPerTradePct: number;
   costs?: Partial<InstrumentSpec>;
+  costSources?: Partial<Record<"spread" | "slippage" | "commission", CostSource>>;
+  account?: AccountSettings;
   now?: Date;
 }
 
@@ -99,6 +106,13 @@ export interface PersonalRunProvenance {
   range?: { fromMs: number | null; toMs: number | null } | null;
   datasetBars?: number;
   readBatches?: number;
+  /** FFB-007: the reproducibility manifest (engine 1.5.0+ runs). */
+  manifest?: RunManifest;
+  /** FFB-009..012: the engine's stored records for this run. */
+  records?: Pick<
+    BacktestDiagnostics,
+    "sizing" | "costModel" | "fillModel" | "dataQuality" | "metricAudit" | "instrumentContract"
+  >;
 }
 
 export interface ExecutionAssumptions {
@@ -229,6 +243,8 @@ export async function runPersonalDatasetBacktest(
     periodStart,
     periodEnd,
     ...(req.costs ? { costs: req.costs } : {}),
+    ...(req.costSources ? { costSources: req.costSources } : {}),
+    ...(req.account ? { account: req.account } : {}),
   });
 
   const attribution = [...bridge.attribution];
@@ -277,8 +293,154 @@ export async function runPersonalDatasetBacktest(
       expectedClosureGaps: record.quality.expectedClosureGaps ?? 0,
       genuineGaps: record.quality.genuineGaps ?? bridge.gaps.length,
       executionAssumptions: executionAssumptions(symbol, market, priceSide, req.costs),
+      ...personalRecords(result, record, req, startedAt, null),
     },
   };
+}
+
+/** The manifest and engine records of a personal run (FFB-007). */
+function personalRecords(
+  result: BacktestRunResult,
+  record: {
+    id: string;
+    instrumentId: string;
+    intervalMs: number;
+    sourceName: string;
+    fileSha256: string | null;
+    priceSide?: PriceSide | null;
+    volumeSemantics?: string | null;
+  },
+  req: { strategy: ReplayStrategy; initialCapital: number; riskPerTradePct: number },
+  startedAt: string,
+  range: { fromMs?: number; toMs?: number } | null,
+): Pick<PersonalRunProvenance, "manifest" | "records"> {
+  const d = result.diagnostics;
+  if (!d.input) return {};
+  const iso = (ms: number | undefined) => (ms === undefined ? null : new Date(ms).toISOString());
+  return {
+    manifest: buildManifest({
+      kind: "personal",
+      strategy: {
+        id: req.strategy.id ?? null,
+        name: req.strategy.name,
+        versionId: req.strategy.versionId ?? null,
+        version: req.strategy.version ?? null,
+        confirmed: req.strategy.versionConfirmed ?? null,
+      },
+      instrument: record.instrumentId,
+      diagnostics: d,
+      dataset: {
+        id: record.id,
+        datasetFingerprint: record.fileSha256,
+        source: record.sourceName,
+        providerSymbol: record.instrumentId,
+        timeframe: `${record.intervalMs / 60_000}m`,
+        requested: { from: iso(range?.fromMs), to: iso(range?.toMs) },
+        clamped: null,
+        priceBasis: `${record.priceSide ?? "trade"} prices`,
+        volumeSemantics: record.volumeSemantics ?? "none",
+        retention: "retained-on-device",
+        retentionNote:
+          "The dataset is kept in this browser's research store (IndexedDB), readable only through your signed-in FortaFlow session; it is not encrypted by FortaFlow. Deleting the dataset or clearing browser data makes this run unverifiable.",
+      },
+      config: { initialCapital: req.initialCapital, riskPerTradePct: req.riskPerTradePct },
+      lifecycle: { startedAt, completedAt: new Date().toISOString(), status: "completed" },
+    }),
+    records: {
+      ...(d.sizing ? { sizing: d.sizing } : {}),
+      ...(d.costModel ? { costModel: d.costModel } : {}),
+      ...(d.fillModel ? { fillModel: d.fillModel } : {}),
+      ...(d.dataQuality ? { dataQuality: d.dataQuality } : {}),
+      ...(d.metricAudit ? { metricAudit: d.metricAudit } : {}),
+      instrumentContract: d.instrumentContract ?? null,
+    },
+  };
+}
+
+export type RunVerification =
+  | { state: "identical"; detail: string }
+  | { state: "data-changed"; detail: string }
+  | { state: "result-differs"; detail: string }
+  | { state: "unverifiable"; detail: string };
+
+/**
+ * Re-run a stored personal run from its retained dataset and compare (AC-006.3): the input
+ * bars against the stored fingerprint, then trades-derived metrics against the stored ones.
+ * The caller supplies the strategy resolved from the run's own version id.
+ */
+export async function verifyResearchRun(
+  store: ResearchStore,
+  summary: PersonalRunSummary,
+  strategy: ReplayStrategy,
+): Promise<RunVerification> {
+  const p = summary.provenance;
+  const m = p.manifest;
+  if (!m)
+    return { state: "unverifiable", detail: "This run predates the reproducibility manifest." };
+  if (strategy.versionId !== p.strategyVersionId) {
+    return {
+      state: "unverifiable",
+      detail: "The saved strategy version this run used could not be resolved.",
+    };
+  }
+  let outcome: PersonalBacktestOutcome;
+  try {
+    const a = p.executionAssumptions;
+    const conversion = p.records?.sizing?.conversion;
+    outcome = await runResearchDatasetBacktest({
+      datasetId: p.datasetId,
+      ownerUserId: p.ownerUserId,
+      store,
+      strategy,
+      initialCapital: p.initialCapital,
+      riskPerTradePct: p.riskPerTradePct,
+      costs: { spread: a.spread, slippage: a.slippage, commissionRate: a.commissionRate },
+      ...(m.config.accountCurrency
+        ? {
+            account: {
+              currency: m.config.accountCurrency,
+              currencySource: m.config.accountCurrencySource ?? "default",
+              ...(conversion?.kind === "fixed-user-rate" && conversion.rate
+                ? {
+                    fixedRate: {
+                      rate: conversion.rate,
+                      source: conversion.source,
+                      asOf: conversion.asOf ?? "",
+                    },
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      ...(p.range
+        ? {
+            range: {
+              ...(p.range.fromMs !== null ? { fromMs: p.range.fromMs } : {}),
+              ...(p.range.toMs !== null ? { toMs: p.range.toMs } : {}),
+            },
+          }
+        : {}),
+    });
+  } catch (e) {
+    return {
+      state: "unverifiable",
+      detail: `The dataset could not be replayed (${e instanceof Error ? e.message : String(e)}).`,
+    };
+  }
+  const input = compareInput(m.input, outcome.bridge.candles);
+  if (input.state !== "identical") {
+    return { state: "data-changed", detail: input.detail };
+  }
+  const same = JSON.stringify(outcome.result.metrics) === JSON.stringify(summary.metrics);
+  return same && outcome.result.trades.length === summary.trades
+    ? {
+        state: "identical",
+        detail: `Same ${m.input.bars} input bars and the same ${summary.trades} trades and metrics.`,
+      }
+    : {
+        state: "result-differs",
+        detail: `Same input bars, but the replay produced different results (engine now ${outcome.result.diagnostics.engineVersion}, run used ${m.versions.engine}).`,
+      };
 }
 
 /** What a stored run keeps: metrics and provenance only. Never bars, never trade prices. */
@@ -350,6 +512,8 @@ export interface ResearchBacktestRequest {
   initialCapital: number;
   riskPerTradePct: number;
   costs?: Partial<InstrumentSpec>;
+  costSources?: Partial<Record<"spread" | "slippage" | "commission", CostSource>>;
+  account?: AccountSettings;
   now?: Date;
   range?: { fromMs?: number; toMs?: number };
   maxBars?: number;
@@ -459,6 +623,8 @@ export async function runResearchDatasetBacktest(
     periodStart,
     periodEnd,
     ...(req.costs ? { costs: req.costs } : {}),
+    ...(req.costSources ? { costSources: req.costSources } : {}),
+    ...(req.account ? { account: req.account } : {}),
   });
   const gaps = tracker.gaps();
   const classes = classifyGaps(gaps, record.productType);
@@ -521,6 +687,7 @@ export async function runResearchDatasetBacktest(
       range: req.range ? { fromMs: req.range.fromMs ?? null, toMs: req.range.toMs ?? null } : null,
       datasetBars: record.barCount,
       readBatches: batches,
+      ...personalRecords(result, record, req, startedAt, req.range ?? null),
     },
   };
 }

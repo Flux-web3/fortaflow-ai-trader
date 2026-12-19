@@ -63,7 +63,7 @@ const SheetContent = React.forwardRef<
     <SheetPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
       {/* Was `data-[state=open]:bg-secondary`, which turned the close X mint-green —
           the P&L colour spent on a close button. Matches dialog.tsx exactly. */}
-      <SheetPrimitive.Close className="absolute right-4 top-4 inline-flex h-7 w-7 items-center justify-center rounded-sm text-on-surface-variant cursor-pointer transition-colors hover:bg-accent hover:text-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none">
+      <SheetPrimitive.Close className="absolute right-4 top-4 inline-flex h-7 w-7 items-center justify-center rounded-sm text-on-surface-variant cursor-pointer transition-colors hover:bg-accent hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </SheetPrimitive.Close>

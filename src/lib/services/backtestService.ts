@@ -12,6 +12,9 @@ import { TIMEFRAMES } from "@/lib/backtest/calendar";
 import { replayRules } from "@/lib/backtest/replay";
 import { rulesOfVersion } from "@/lib/backtest/versionRules";
 import { buildBacktestSummary } from "@/lib/backtest/summary";
+import { validateCosts, type CostInput } from "@/lib/backtest/costs";
+import type { AccountSettings } from "@/lib/backtest/instruments";
+import { buildManifest, serverFeedSemantics } from "@/lib/backtest/manifest";
 import { marketDataService } from "@/lib/services/marketDataService";
 import { strategyService } from "@/lib/services/strategyService";
 import { limitationSummary, type Disposition } from "@/lib/strategy/confirmation";
@@ -47,6 +50,10 @@ export interface BacktestConfig {
   periodEnd: string;
   initialCapital: number;
   riskPerTradePct: number;
+  /** FFB-009: the account the money is stated in. Absent -> risk-normalised, indicative. */
+  account?: AccountSettings;
+  /** FFB-010: the trader's cost overrides; anything not given is the default estimate. */
+  costs?: CostInput;
 }
 
 export const backtestService = {
@@ -173,6 +180,11 @@ export const backtestService = {
       );
     }
     const rules = rulesOfVersion(resolved.definition);
+    // Costs are validated before any data is fetched: a typo is the trader's to fix, not a
+    // number to run with (FFB-010).
+    const costCheck = validateCosts(config.instrument, config.costs ?? {});
+    if (!costCheck.ok) throw new Error(costCheck.errors.map((e) => e.message).join(" "));
+    const startedAt = nowIso();
 
     const series = await marketDataService.candles({
       instrument: config.instrument,
@@ -198,15 +210,59 @@ export const backtestService = {
       riskPerTradePct: config.riskPerTradePct,
       periodStart: effectiveStart,
       periodEnd: config.periodEnd,
+      costs: costCheck.overrides,
+      costSources: costCheck.sources,
+      ...(config.account ? { account: config.account } : {}),
+      // The provider's own ticker identifies the contract (Binance serves BTC/USD as the
+      // BTCUSDT spot pair); FX feeds are resolved from the pair the trader chose.
+      ...(series.provider === "binance"
+        ? { contractSymbol: series.ticker, productType: "spot" }
+        : {}),
     });
 
-    const diagnostics: BacktestDiagnostics = {
+    const engineDiagnostics: BacktestDiagnostics = {
       ...result.diagnostics,
       // What the trader acknowledged or excluded when they confirmed this version travels
       // with every run of it, so a partial test is never shown as the whole strategy.
       notes: [...limitations, ...result.diagnostics.notes],
       sourceLabel: series.sourceLabel,
       dataNotice: series.notice,
+    };
+    const feed = serverFeedSemantics(
+      series.provider,
+      engineDiagnostics.dataQuality?.volumeReported ?? false,
+    );
+    const diagnostics: BacktestDiagnostics = {
+      ...engineDiagnostics,
+      manifest: buildManifest({
+        kind: "server",
+        strategy: {
+          id: strategy.id,
+          name: rules.name,
+          versionId: versionRowId,
+          version: resolved.version,
+          confirmed: true,
+        },
+        instrument: config.instrument,
+        diagnostics: engineDiagnostics,
+        dataset: {
+          id: null,
+          datasetFingerprint: null,
+          source: series.sourceLabel,
+          providerSymbol: series.ticker,
+          timeframe: config.timeframe,
+          requested: { from: config.periodStart, to: config.periodEnd },
+          clamped: series.clampedFrom,
+          priceBasis: feed.priceBasis,
+          volumeSemantics: feed.volumeSemantics,
+          retention: "not-retained",
+          retentionNote:
+            "Provider bars are not stored with the run (no retention right established). Reopening re-fetches the window and compares it with the input fingerprint.",
+        },
+        config: { initialCapital: config.initialCapital, riskPerTradePct: config.riskPerTradePct },
+        // Completed here = computed; the stored status column is the persistence authority.
+        lifecycle: { startedAt, completedAt: nowIso(), status: "computed" },
+      }),
     };
 
     const draft = {
