@@ -29,13 +29,13 @@
  * of prose, and the fetch has a deadline. See shared.ts for the tool and the prompt.
  */
 
+import { withCors } from "../_shared/cors.ts";
 import {
   asDraft,
   asImage,
   asNote,
   type ChartImage,
   ChartVisionError,
-  cors,
   type DraftResult,
   DRAFT_TOOL,
   json,
@@ -316,21 +316,25 @@ async function handle(request: Request): Promise<Response> {
   });
 }
 
-Deno.serve(async (request) => {
-  if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
-  if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+Deno.serve(
+  withCors(
+    async (request) => {
+      if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
-  try {
-    return await handle(request);
-  } catch (error) {
-    const known = error instanceof ChartVisionError;
-    const message = known
-      ? error.message
-      : `Something went wrong reading that chart: ${(error as Error).message}`;
-    const retryable = known && error.retryable;
-    // Same contract as coach, the broker and market-data functions: 202 plus a
-    // `retryable` flag in the body, because supabase-js hands the caller a parsed body
-    // and not a status code.
-    return json({ error: message, retryable }, retryable ? 202 : 400);
-  }
-});
+      try {
+        return await handle(request);
+      } catch (error) {
+        const known = error instanceof ChartVisionError;
+        const message = known
+          ? error.message
+          : `Something went wrong reading that chart: ${(error as Error).message}`;
+        const retryable = known && error.retryable;
+        // Same contract as coach, the broker and market-data functions: 202 plus a
+        // `retryable` flag in the body, because supabase-js hands the caller a parsed body
+        // and not a status code.
+        return json({ error: message, retryable }, retryable ? 202 : 400);
+      }
+    },
+    { methods: "POST, OPTIONS", allowedOrigins: () => Deno.env.get("ALLOWED_ORIGINS") },
+  ),
+);
