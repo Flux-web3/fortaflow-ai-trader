@@ -317,7 +317,7 @@ function Chip({
       aria-label={removable ? `Remove ${label}` : undefined}
       onClick={onClick}
       className={cn(
-        "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+        "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         selected
           ? "border-primary bg-primary/10 text-on-surface"
           : "border-outline-variant text-on-surface-variant hover:text-on-surface",

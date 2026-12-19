@@ -33,18 +33,18 @@ import { toast } from "sonner";
 const highlights = [
   {
     icon: Bot,
-    title: "Describe it in plain English",
-    body: "Your plain-English idea becomes structured IF/AND/THEN logic you can review and edit.",
+    title: "Define it exactly",
+    body: "Build rules visually, describe them in words or import Pine Script — then confirm a versioned definition.",
   },
   {
     icon: LineChart,
-    title: "Backtest before you risk",
-    body: "Equity curves, R-distribution and session breakdowns on every run.",
+    title: "Test it honestly",
+    body: "Backtests with every cost stated, plus stress scenarios and Monte Carlo ranges.",
   },
   {
     icon: ShieldCheck,
-    title: "Rule adherence scoring",
-    body: "The journal grades how closely you traded your own strategy.",
+    title: "Review how you trade it",
+    body: "Journal trades and see how closely each one followed the version you meant to trade.",
   },
 ];
 
@@ -81,14 +81,14 @@ const RESEND_COOLDOWN_S = 60;
  * The one treatment every inline action in this column shares — "Create an
  * account", "Sign in", "Send a new code", "Start again".
  *
- * They were purple, which is now reserved for fills, strokes and the mark. White
+ * They were brand-coloured, which is now reserved for accents, strokes and the mark. White
  * plus semibold is the replacement, but weight and colour alone do not mark a link
  * sitting inside a grey sentence, so the underline is always painted and only
  * *brightens* on hover. That keeps the affordance visible at rest (WCAG 1.4.1) and
  * still gives the pointer something to answer to.
  */
 const inlineAction =
-  "font-semibold text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+  "font-semibold text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }) {
   const {
@@ -249,36 +249,34 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
 
   return (
     <div className="grid min-h-screen lg:grid-cols-[1.05fr_1fr]">
-      <section className="relative isolate hidden flex-col justify-between overflow-hidden border-r border-outline-variant bg-surface-container-low p-10 xl:p-14 lg:flex">
-        {/* The two blurred brand-colour orbs that used to sit here are gone. They were
-            there to stop a full-height panel of flat surface colour reading as an
-            unstyled block, which was a fair problem on a true-black canvas — but the
-            answer is now the palette itself: container-low is a real rung above the
-            page, so the panel separates on its own and needs no decoration. A pair of
-            coloured glows is also the one thing a research terminal never does. */}
-
+      <section className="relative isolate hidden flex-col justify-between overflow-hidden border-r border-outline-variant bg-surface-container-lowest p-10 xl:p-14 lg:flex">
+        {/* The landing page's atmosphere — a faint ledger grid and one low azure bloom —
+            so sign-in reads as the same product the visitor just came from. Both are
+            CSS backgrounds with no meaning, and both sit behind the content. */}
+        <div aria-hidden className="bg-hairline-grid absolute inset-0 -z-10" />
+        <div aria-hidden className="bg-hero-glow absolute inset-0 -z-10" />
         <FortaFlowLockup className="relative" badge markClassName="h-12 w-12" />
 
         <div className="relative max-w-lg">
-          <h2 className="font-display text-[2.6rem] font-bold leading-[1.08] tracking-tight text-on-surface">
-            Trade the strategy you actually tested.
+          <h2 className="font-display text-[2.6rem] leading-[1.06] font-semibold tracking-[-0.03em] text-on-surface">
+            Test the strategy <span className="text-primary">before you trust it.</span>
           </h2>
           <p className="mt-5 max-w-md text-[15px] leading-relaxed text-on-surface-variant">
-            FortaFlow turns trading ideas into structured, testable logic — then measures whether
-            you followed it.
+            Turn a trading idea into explicit, versioned rules, test them with every assumption
+            stated, and check how closely you trade them.
           </p>
-          <ul className="mt-11 flex flex-col gap-3">
+          {/* A ruled list, not three boxed cards: three short claims do not need three
+              containers, and the boxes made the panel read as a stack of blocks. */}
+          <ul className="mt-10 border-t border-outline-variant">
             {highlights.map(({ icon: Icon, title, body }) => (
               <li
                 key={title}
-                className="flex items-start gap-4 rounded-xl border border-outline-variant bg-surface-container p-4"
+                className="flex items-start gap-4 border-b border-outline-variant py-4"
               >
-                {/* Was a green tile with a green glyph. Green is a P&L signal in this
-                    product, and three of them stacked above a sign-in form claimed
-                    something had gone right. A real surface step and a grey glyph:
-                    the tile still separates the icon from the copy, without saying
-                    anything. */}
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-raised text-on-surface-variant">
+                {/* Brand azure, never green: green is a P&L signal in this product, and
+                    three green glyphs above a sign-in form would claim something had
+                    gone right. Azure on an outlined tile is brand, not status. */}
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container text-primary">
                   <Icon className="h-[18px] w-[18px]" />
                 </span>
                 <div className="min-w-0">
@@ -293,7 +291,7 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
         </div>
 
         <p className="relative text-xs text-on-surface-variant">
-          Research and journaling tool. Not financial advice.
+          Research software, not a broker. FortaFlow places no trades and gives no financial advice.
         </p>
       </section>
 
@@ -489,7 +487,7 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                     <button
                       type="button"
                       onClick={() => setShowPassword((shown) => !shown)}
-                      className="absolute right-0 top-0 flex h-10 w-10 items-center justify-center rounded-r-md text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      className="absolute right-0 top-0 flex h-10 w-10 items-center justify-center rounded-r-md text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label={showPassword ? "Hide password" : "Show password"}
                       aria-pressed={showPassword}
                       tabIndex={-1}

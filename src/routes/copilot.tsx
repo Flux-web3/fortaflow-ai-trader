@@ -242,7 +242,7 @@ function Copilot() {
                     key={suggestion}
                     type="button"
                     onClick={() => send(suggestion)}
-                    className="rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 type-meta text-on-surface-variant transition-colors hover:border-outline hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                    className="rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 type-meta text-on-surface-variant transition-colors hover:border-outline hover:text-on-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     {suggestion}
                   </button>
@@ -305,7 +305,7 @@ function Avatar({ role, failed }: { role: Message["role"]; failed?: boolean }) {
           ? "border-outline-variant bg-surface-container-high text-on-surface-variant"
           : failed
             ? "border-destructive/40 bg-surface-container-high text-destructive"
-            : "border-primary/40 bg-primary text-primary-foreground",
+            : "border-primary/40 bg-primary-container text-on-primary-container",
       )}
     >
       {role === "user" ? (

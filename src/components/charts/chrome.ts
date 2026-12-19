@@ -17,9 +17,11 @@ export const axisStyle = {
 };
 
 export const tooltipStyle = {
-  backgroundColor: "var(--color-surface-container-high)",
+  backgroundColor: "var(--color-surface-dialog)",
   border: "1px solid var(--color-outline-variant)",
   borderRadius: 8,
+  boxShadow: "var(--shadow-elevation-2)",
+  padding: "8px 10px",
   fontSize: 12,
   fontFamily: "JetBrains Mono, monospace",
   color: "var(--color-on-surface)",

@@ -462,7 +462,7 @@ function AccountsPage() {
                   aria-pressed={platform === option}
                   className={cn(
                     "inline-flex min-h-11 shrink-0 items-center rounded-full border px-4 type-meta transition-colors",
-                    "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                    "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                     // Base surface unconditional and one rung above the Panel, so the
                     // selected branch can only override it, never delete it via twMerge.
                     "bg-surface-container-high",
@@ -600,7 +600,7 @@ function AccountsPage() {
                         // submit Button, whose default is h-9, and a 44px pill beside a 36px
                         // button reads as a mistake. 36px still clears SC 2.5.8's 24px floor.
                         "inline-flex min-h-9 items-center rounded-full border px-3.5 type-meta transition-colors",
-                        "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+                        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                         "bg-surface-container-high",
                         isLive === live
                           ? "border-primary bg-surface-container-highest font-semibold text-on-surface"

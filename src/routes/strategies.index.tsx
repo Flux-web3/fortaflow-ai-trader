@@ -104,9 +104,9 @@ function StrategyLibrary() {
               className="pl-9"
             />
           </div>
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <div
-              className="flex min-w-0 gap-2 overflow-x-auto"
+              className="flex min-w-0 flex-1 gap-2 overflow-x-auto"
               role="group"
               aria-label="Filter by status"
             >

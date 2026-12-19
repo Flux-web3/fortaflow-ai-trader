@@ -388,7 +388,7 @@ function NewBacktest() {
             link inside a sentence, so SC 2.5.8's inline exception does not cover it. */}
         <Link
           to="/backtests"
-          className="inline-flex h-9 w-fit items-center gap-2 rounded-md type-value text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          className="inline-flex h-9 w-fit items-center gap-2 rounded-md type-value text-on-surface-variant transition-colors hover:text-on-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to backtests
         </Link>

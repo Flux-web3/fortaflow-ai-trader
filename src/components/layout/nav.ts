@@ -92,3 +92,12 @@ export const compareNav = {
   label: "Compare runs",
   icon: GitCompare,
 } as const;
+
+/**
+ * The phone's bottom bar: the workspace list minus Alerts. The grid holds five, and
+ * Personal data made the workspace six, so the sixth wrapped onto a second row under
+ * the bar. Alerts is the one to leave because it has a permanent duplicate in
+ * AppShell's header (the bell is shown at every width), which no other workspace
+ * destination has.
+ */
+export const mobileTabNav = workspaceNav.filter((item) => item.to !== "/alerts");

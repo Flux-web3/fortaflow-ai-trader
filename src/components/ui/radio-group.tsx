@@ -21,10 +21,10 @@ const RadioGroupItem = React.forwardRef<
       ref={ref}
       className={cn(
         // `border-input`, not `border-primary`: an unselected radio tinted with the
-        // brand violet claims selection it does not have, and the ring is then
-        // violet-on-violet once it IS selected. `--input` is the neutral boundary
+        // brand blue claims selection it does not have, and the ring is then
+        // blue-on-blue once it IS selected. `--input` is the neutral boundary
         // token, so it reads against the dot in both states.
-        "aspect-square h-4 w-4 rounded-full border border-input text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+        "aspect-square h-4 w-4 rounded-full border border-input text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}

@@ -94,7 +94,7 @@ function accountSubtitle({ account, connection }: ActiveAccount): string {
  * (SC 1.4.1). min-h-11 gives the 44px touch target (SC 2.5.8) that px-1 py-1 did not.
  */
 const inlineAction =
-  "inline-flex min-h-11 shrink-0 items-center rounded-md px-2 type-value font-medium text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none";
+  "inline-flex min-h-11 shrink-0 items-center rounded-md px-2 type-value font-medium text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 export function AccountSwitcher({ className }: { className?: string }) {
   const { active, options, isFallback, isPending, isError, error, refetch } = useActiveAccount();
@@ -186,7 +186,7 @@ export function AccountSwitcher({ className }: { className?: string }) {
       <DropdownMenuTrigger
         className={cn(
           "group flex w-full items-center gap-3 rounded-lg border border-outline-variant bg-surface-container px-4 py-3 text-left transition-colors",
-          "hover:border-outline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+          "hover:border-outline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           "data-[state=open]:border-primary",
           className,
         )}

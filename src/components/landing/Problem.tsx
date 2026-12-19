@@ -1,63 +1,68 @@
-import type { LucideIcon } from "lucide-react";
-import { Brain, ClipboardList, Eye } from "lucide-react";
-import { IconTile, Section, SectionHeading } from "./_shared";
+import { Section, SectionHeading } from "./_shared";
 
 /**
- * The problem framing — deliberately the quietest section on the page.
+ * The problem, stated once.
  *
- * The argument here is epistemic, not emotional: informal review isn't a
- * measurement. That case is stronger stated plainly than dramatised, so there is
- * no fear-mongering, no "most traders fail" statistic (we have no honest source
- * for one), and no call to action. The reader should arrive at the next section
- * already wanting a repeatable test.
+ * Replaces two earlier sections that made the same argument twice ("The gap" and "Why
+ * FortaFlow"). Each row pairs the way strategies are usually judged with what FortaFlow
+ * puts in its place — so the problem and the answer are read together, and no row
+ * describes a capability the product does not have. A ruled list rather than cards: three
+ * short claims do not need three boxes.
  */
-
-type Gap = {
-  icon: LucideIcon;
-  title: string;
-  body: string;
-};
-
-const GAPS: ReadonlyArray<Gap> = [
+const ROWS: ReadonlyArray<{ before: string; after: string; detail: string }> = [
   {
-    icon: Brain,
-    title: "Recall is not a record",
-    body: "Memory over-weights the most recent trade and the most dramatic one. A logged history weights every trade equally, which is the only condition under which an average means anything.",
+    before: "Rules that live in your head",
+    after: "Explicit, versioned definitions",
+    detail:
+      "A strategy is saved as structured rules. Each change is a new version, so a result always points at exactly what was tested.",
   },
   {
-    icon: Eye,
-    title: "A screenshot is one sample",
-    body: "A folder of good charts describes the times a rule worked. It says nothing about how that same rule behaved across every occurrence, including the ones nobody screenshots.",
+    before: "A folder of winning screenshots",
+    after: "Every occurrence, over history",
+    detail:
+      "A backtest replays the rule over the full period — the trades you remember and the ones you don't — with its costs written down.",
   },
   {
-    icon: ClipboardList,
-    title: "Unwritten rules can't be tested",
-    body: "If the entry condition exists only as a feeling, there is nothing to run over history, nothing to measure, and no way to tell a small adjustment from a different strategy.",
+    before: "“I think I follow my plan”",
+    after: "Execution measured against the rules",
+    detail:
+      "Journal manual or imported trades and see how closely each one followed the version you meant to trade.",
   },
 ];
 
-export function Problem({ tone }: { tone?: "base" | "alt" | undefined }) {
+export function Problem() {
   return (
-    <Section labelledBy="problem-title" {...(tone ? { tone } : {})}>
-      <SectionHeading
-        id="problem-title"
-        eyebrow="The gap"
-        title="An idea isn't evidence."
-        lead="Most strategies are judged on memory, a handful of saved screenshots and the mood of the last few trades. That is a recollection, not a measurement — and a recollection can't tell you whether a rule works or whether you simply remember the times it did. FortaFlow replaces that with a test you can repeat."
-      />
+    <Section labelledBy="problem-title">
+      <div className="grid gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
+        <SectionHeading
+          id="problem-title"
+          eyebrow="Why it exists"
+          title="An idea isn't evidence."
+          lead="Most strategies are judged on memory, a few saved charts and the mood of the last week. FortaFlow replaces that with a definition you can test, a result you can reproduce and a record you can check."
+        />
 
-      <ul className="mt-12 grid gap-6 md:grid-cols-3">
-        {GAPS.map(({ icon: Icon, title, body }) => (
-          <li
-            key={title}
-            className="rounded-xl border border-outline-variant bg-surface-container p-5 md:p-6"
-          >
-            <IconTile icon={Icon} className="mb-4" />
-            <h3 className="font-display text-base font-semibold text-on-surface">{title}</h3>
-            <p className="mt-2 text-sm leading-relaxed text-on-surface-variant">{body}</p>
-          </li>
-        ))}
-      </ul>
+        <ul className="border-t border-outline-variant">
+          {ROWS.map((row) => (
+            <li
+              key={row.after}
+              className="grid gap-2 border-b border-outline-variant py-6 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-8"
+            >
+              <p className="text-sm text-on-surface-variant line-through decoration-outline/60">
+                <span className="sr-only">Instead of: </span>
+                {row.before}
+              </p>
+              <div>
+                <h3 className="font-display text-base font-semibold text-on-surface">
+                  {row.after}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-pretty text-on-surface-variant">
+                  {row.detail}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
     </Section>
   );
 }
