@@ -25,6 +25,8 @@ imported by the app and are not served by it.
 | ------------------------------------- | ------------------------------------------------------------------ |
 | `01`–`16`                             | Redesigned screens, desktop, dark                                  |
 | `11-compare-ids-link-desktop`         | Compare opened from a `?ids=` link holding one unknown id          |
+| `19-compare-tied-rows-desktop`        | Compare: level values marked "tied", firm leader crowned           |
+| `19b-compare-not-ranked-desktop`      | Compare: a run with no trades, so nothing is ranked or marked best |
 | `17-copilot-styling-only-desktop`     | Copilot — shared styling only, layout unchanged                    |
 | `18-journal-new-styling-only-desktop` | New journal entry — page header and panel styling only             |
 | `20`–`23`                             | Mobile (390 / 375 px)                                              |
