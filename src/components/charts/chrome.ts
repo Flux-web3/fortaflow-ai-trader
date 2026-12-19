@@ -69,3 +69,10 @@ export const gridProps = {
   stroke: "var(--color-outline-variant)",
   vertical: false,
 } as const;
+
+/** Series colours for overlaid runs, in assignment order. */
+export const comparisonColors = [
+  "var(--color-primary)",
+  "var(--color-secondary)",
+  "var(--color-warning)",
+];

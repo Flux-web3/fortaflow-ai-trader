@@ -14,7 +14,7 @@ import {
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MetricCard, StatRow } from "@/components/ui/metric-card";
-import type { MetricTone } from "@/components/ui/metric-card";
+import type { MetricTone } from "@/components/ui/metric-tone";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { LogicTree } from "@/components/strategy/LogicTree";
