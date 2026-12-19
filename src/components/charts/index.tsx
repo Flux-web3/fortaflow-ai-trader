@@ -16,7 +16,17 @@ import {
 } from "recharts";
 import type { AdherenceTrendPoint, EquityPoint, RBucket } from "@/lib/types";
 import { compactCurrency, shortDate } from "@/lib/format";
-import { axisStyle, gridProps, tooltipStyle } from "./chrome";
+import { axisStyle, comparisonColors, gridProps, tooltipStyle } from "./chrome";
+
+/**
+ * Date ticks for curves whose points carry either a calendar date or a full ISO timestamp.
+ * Backtest equity points are bar timestamps (`2025-03-27T22:00:00.000Z`), and printing
+ * those raw filled the axis with 24-character labels. Anything that does not look like a
+ * date passes through untouched, so an index-keyed curve still reads as before.
+ */
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+const dateTick = (value: unknown) =>
+  typeof value === "string" && ISO_DATE.test(value) ? shortDate(value) : String(value);
 
 export function EquityCurveChart({ data, height = 300 }: { data: EquityPoint[]; height?: number }) {
   return (
@@ -29,7 +39,14 @@ export function EquityCurveChart({ data, height = 300 }: { data: EquityPoint[]; 
           </linearGradient>
         </defs>
         <CartesianGrid {...gridProps} />
-        <XAxis dataKey="date" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={48} />
+        <XAxis
+          dataKey="date"
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          minTickGap={48}
+          tickFormatter={dateTick}
+        />
         <YAxis
           tick={axisStyle}
           tickLine={false}
@@ -40,6 +57,7 @@ export function EquityCurveChart({ data, height = 300 }: { data: EquityPoint[]; 
         />
         <Tooltip
           contentStyle={tooltipStyle}
+          labelFormatter={dateTick}
           formatter={(value: number) => [compactCurrency(value), "Equity"]}
         />
         <Area
@@ -65,7 +83,14 @@ export function DrawdownChart({ data, height = 180 }: { data: EquityPoint[]; hei
           </linearGradient>
         </defs>
         <CartesianGrid {...gridProps} />
-        <XAxis dataKey="date" tick={axisStyle} tickLine={false} axisLine={false} minTickGap={60} />
+        <XAxis
+          dataKey="date"
+          tick={axisStyle}
+          tickLine={false}
+          axisLine={false}
+          minTickGap={60}
+          tickFormatter={dateTick}
+        />
         <YAxis
           tick={axisStyle}
           tickLine={false}
@@ -75,6 +100,7 @@ export function DrawdownChart({ data, height = 180 }: { data: EquityPoint[]; hei
         />
         <Tooltip
           contentStyle={tooltipStyle}
+          labelFormatter={dateTick}
           formatter={(value: number) => [`${value.toFixed(2)}%`, "Drawdown"]}
         />
         <Area
@@ -119,10 +145,20 @@ export function RDistributionChart({ data, height = 200 }: { data: RBucket[]; he
   );
 }
 
-export function Sparkline({ data, positive = true }: { data: EquityPoint[]; positive?: boolean }) {
+export function Sparkline({
+  data,
+  positive = true,
+  height = 48,
+}: {
+  data: EquityPoint[];
+  positive?: boolean;
+  height?: number;
+}) {
   return (
-    <ResponsiveContainer width="100%" height={48}>
+    <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+        {/* Scaled to the curve's own range: from zero, a ±10% equity path is a flat line. */}
+        <YAxis hide domain={["dataMin", "dataMax"]} />
         <Line
           type="monotone"
           dataKey="equity"
@@ -206,12 +242,6 @@ export function VolatilityScatter({
     </ResponsiveContainer>
   );
 }
-
-export const comparisonColors = [
-  "var(--color-primary)",
-  "var(--color-secondary)",
-  "var(--color-warning)",
-];
 
 /** Overlays several equity curves normalised to % growth so runs of different sizes compare fairly. */
 export function ComparisonEquityChart({
@@ -328,7 +358,7 @@ export function AdherenceTrendChart({
 }) {
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <LineChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+      <LineChart data={data} margin={{ top: 8, right: 24, left: 0, bottom: 0 }}>
         <CartesianGrid {...gridProps} />
         <XAxis
           dataKey="date"
@@ -351,8 +381,10 @@ export function AdherenceTrendChart({
           formatter={(value: number) => [`${value}%`, "Adherence"]}
           labelFormatter={(label: string) => shortDate(label)}
         />
+        {/* Straight segments: each point is one trade's score, and a smoothed curve
+            would draw dips below the lowest real score between two trades. */}
         <Line
-          type="monotone"
+          type="linear"
           dataKey="score"
           strokeWidth={2}
           stroke="var(--color-primary)"

@@ -2,7 +2,6 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import {
   ArrowLeft,
-  Clock,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -12,7 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader, SectionLabel } from "@/components/ui/panel";
+import { Callout, EmptyState, Frame, PageHeader, ReportSection } from "@/components/ui/report";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -87,19 +86,49 @@ function ConnectionDetailPage() {
   }
 
   if (!connection) {
+    // A failed read is not a missing connection. Saying "no longer exists" to someone whose
+    // list simply did not load would tell them something has been deleted when nothing has.
+    const failed = connections.isError;
     return (
       <AppShell title="Connection">
-        <Panel>
-          <p className="text-[13px] text-on-surface-variant">
-            That connection no longer exists. It may have been disconnected in another tab.
-          </p>
-          <Button variant="ghost" className="mt-3" asChild>
-            <Link to="/accounts">
-              <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-              Back to connections
-            </Link>
-          </Button>
-        </Panel>
+        <div className="flex flex-col gap-8">
+          <PageHeader
+            back={{ to: "/accounts", label: "All connections" }}
+            eyebrow="Connection"
+            title={failed ? "Could not load this connection" : "Connection not found"}
+          />
+          {failed ? (
+            <Callout
+              tone="danger"
+              role="alert"
+              title="Your connections could not be read"
+              action={
+                <Button size="sm" variant="outline" onClick={() => void connections.refetch()}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Try again
+                </Button>
+              }
+            >
+              {connections.error instanceof Error
+                ? connections.error.message
+                : "Nothing has changed with the connection — only this page failed to read it."}
+            </Callout>
+          ) : (
+            <EmptyState
+              title="That connection no longer exists"
+              action={
+                <Button variant="outline" asChild>
+                  <Link to="/accounts">
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back to connections
+                  </Link>
+                </Button>
+              }
+            >
+              It may have been disconnected in another tab.
+            </EmptyState>
+          )}
+        </div>
       </AppShell>
     );
   }
@@ -221,205 +250,233 @@ function ConnectionDetail({
     }
   }
 
+  const accountSync = (accountId: string) =>
+    syncMutation
+      .mutateAsync({ connectionId: connection.id, accountId, mode: "incremental" })
+      .then(() => toast.success("Sync queued for this account."))
+      .catch((error: unknown) =>
+        toast.error(error instanceof Error ? error.message : "Could not start that sync."),
+      );
+
+  const facts: { label: string; value: string }[] = [
+    { label: "Provider", value: connection.providerName },
+    { label: "Connected", value: dateTime(connection.createdAt) },
+    { label: "Sync", value: lastSyncedLabel(connection) },
+    {
+      label: "Credentials",
+      value: connection.lastVerifiedAt
+        ? `Last checked ${dateTime(connection.lastVerifiedAt)}`
+        : "Not re-checked since connecting",
+    },
+    {
+      label: "Accounts",
+      value:
+        connection.accounts.length === 0
+          ? "None yet"
+          : `${connection.accounts.length} account${connection.accounts.length === 1 ? "" : "s"}`,
+    },
+    ...(pulled ? [{ label: "Holding", value: pulled }] : []),
+  ];
+
   return (
     <AppShell title={connection.label}>
-      <div className="flex flex-col gap-5">
-        <Button variant="ghost" size="sm" className="self-start" asChild>
-          <Link to="/accounts">
-            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-            All connections
-          </Link>
-        </Button>
-
-        <Panel>
-          <PanelHeader
-            title={connection.providerName}
-            subtitle={`Connected ${dateTime(connection.createdAt)}`}
-            action={<StatusPill status={pill.tone} label={pill.label} />}
-          />
-
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            <p className="flex items-center gap-1.5 text-[12px] text-on-surface-variant">
-              <Clock className="h-3.5 w-3.5 shrink-0" />
-              {lastSyncedLabel(connection)}
-            </p>
-            <p className="flex items-center gap-1.5 text-[12px] text-on-surface-variant">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-              {connection.lastVerifiedAt
-                ? `Credentials last checked ${dateTime(connection.lastVerifiedAt)}`
-                : "Credentials not re-checked since connecting"}
-            </p>
-          </div>
-          {pulled ? (
-            <p className="mt-2 text-[12px] text-on-surface-variant">Holding {pulled}.</p>
-          ) : null}
-
-          {connection.lastError ? (
-            <ConnectionErrorLine error={connection.lastError} retryingNow={retryingNow} />
-          ) : null}
-
-          {verifyMutation.data ? (
-            verifyMutation.data.warnings.length > 0 ? (
-              <PermissionWarnings warnings={verifyMutation.data.warnings} className="mt-3" />
-            ) : permissionChecked ? (
-              <PermissionAllClear className="mt-3" />
-            ) : (
-              <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-relaxed text-on-surface-variant">
-                <KeyRound className="mt-0.5 h-3 w-3 shrink-0" />
-                Your credentials work. This provider will not say what a key is permitted to do, so
-                FortaFlow cannot check the permissions for you and will not pretend it did.
-              </p>
-            )
-          ) : null}
-
-          <div className="mt-4 flex flex-wrap gap-2 border-t border-outline-variant pt-4">
-            <Button size="sm" onClick={syncAll} disabled={syncMutation.isPending || live}>
-              {syncMutation.isPending ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              )}
-              {live ? "Sync running" : "Sync now"}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={verify}
-              disabled={verifyMutation.isPending}
-            >
-              {verifyMutation.isPending ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <ShieldCheck className="mr-1.5 h-3.5 w-3.5" />
-              )}
-              Check credentials
-            </Button>
-            <Button size="sm" variant="outline" asChild>
-              <Link to="/accounts/connect" search={{ provider: connection.providerId }}>
-                <KeyRound className="mr-1.5 h-3.5 w-3.5" />
-                Reconnect with a new key
-              </Link>
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-destructive hover:text-destructive"
-              onClick={() => setConfirming(true)}
-            >
-              <Unplug className="mr-1.5 h-3.5 w-3.5" />
-              Disconnect
-            </Button>
-          </div>
-        </Panel>
-
-        {/*
-          Above sync activity deliberately. A MetaTrader connection with nothing paired has
-          no accounts and no jobs, so every panel below this one is empty on the exact visit
-          where pairing is the only thing the trader came here to do.
-        */}
-        {connectorProvider ? <ConnectorPanel connection={connection} /> : null}
-
-        <Panel>
-          <PanelHeader
-            title="Sync activity"
-            subtitle={
-              live
-                ? "Running now. This page updates on its own."
-                : "Every sync run on this connection, newest first."
-            }
-          />
-          <div className="mt-4">
-            {jobsLoading && jobs.length === 0 ? (
-              <Skeleton className="h-20" />
-            ) : (
-              <SyncJobList jobs={jobs} accountLabels={accountLabels} />
-            )}
-          </div>
-        </Panel>
-
-        <Panel>
-          <PanelHeader
-            title="Does this match the provider?"
-            subtitle="Compares what FortaFlow stored against what the provider reports."
-            action={
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={reconcile}
-                disabled={reconcileMutation.isPending}
-              >
-                {reconcileMutation.isPending ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{ to: "/accounts", label: "All connections" }}
+          eyebrow="Connection"
+          title={connection.label}
+          meta={
+            <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <StatusPill status={pill.tone} label={pill.label} />
+              <span>
+                {connection.providerName} · {lastSyncedLabel(connection)}
+              </span>
+            </span>
+          }
+          actions={
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={syncAll} disabled={syncMutation.isPending || live}>
+                {syncMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <ScanSearch className="mr-1.5 h-3.5 w-3.5" />
+                  <RefreshCw className="h-4 w-4" />
                 )}
-                Run a check
+                {live ? "Sync running" : "Sync now"}
               </Button>
-            }
-          />
-          <div className="mt-4">
-            {reconcileMutation.data ? (
-              <ReconciliationPanel report={reconcileMutation.data} />
-            ) : (
-              <p className="text-[12px] leading-relaxed text-on-surface-variant">
-                Worth running if your numbers here look different from your provider's. It reads
-                counts from the provider and compares them with what is stored — nothing is changed
-                or deleted by it.
-              </p>
-            )}
-          </div>
-        </Panel>
+              <Button variant="outline" onClick={verify} disabled={verifyMutation.isPending}>
+                {verifyMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4" />
+                )}
+                Check credentials
+              </Button>
+            </div>
+          }
+        />
 
-        {connection.accounts.map((account) => (
-          <Panel key={account.id}>
-            <PanelHeader
-              title={account.label}
-              subtitle={[
-                account.segment.replace(/_/g, " "),
-                account.externalId,
-                account.environment === "live" ? null : account.environment,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+        {connection.lastError || verifyMutation.data ? (
+          <div className="flex flex-col gap-3">
+            {connection.lastError ? (
+              <ConnectionErrorLine error={connection.lastError} retryingNow={retryingNow} />
+            ) : null}
+
+            {verifyMutation.data ? (
+              verifyMutation.data.warnings.length > 0 ? (
+                <PermissionWarnings warnings={verifyMutation.data.warnings} />
+              ) : permissionChecked ? (
+                <PermissionAllClear />
+              ) : (
+                <Callout tone="info" title="Your credentials work">
+                  This provider will not say what a key is permitted to do, so FortaFlow cannot
+                  check the permissions for you and will not pretend it did.
+                </Callout>
+              )
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="flex min-w-0 flex-col gap-10">
+            {/*
+              First deliberately. A MetaTrader connection with nothing paired has no accounts
+              and no jobs, so every section below this one is empty on the exact visit where
+              pairing is the only thing the trader came here to do.
+            */}
+            {connectorProvider ? <ConnectorPanel connection={connection} /> : null}
+
+            <ReportSection
+              id="sync-activity"
+              title="Sync activity"
+              description={
+                live
+                  ? "Running now. This page updates on its own."
+                  : "Every sync run on this connection, newest first."
+              }
+            >
+              {jobsLoading && jobs.length === 0 ? (
+                <Skeleton className="h-20" />
+              ) : (
+                <SyncJobList jobs={jobs} accountLabels={accountLabels} />
+              )}
+            </ReportSection>
+
+            {connection.accounts.length > 0 ? (
+              <ReportSection
+                id="connection-accounts"
+                title="Accounts"
+                description="Balances, positions and recent executions, as the last sync stored them."
+              >
+                <div className="flex flex-col gap-4">
+                  {connection.accounts.map((account) => (
+                    <Frame
+                      key={account.id}
+                      title={account.label}
+                      meta={[
+                        account.segment.replace(/_/g, " "),
+                        account.externalId,
+                        account.environment === "live" ? null : account.environment,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      action={
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={syncMutation.isPending || live}
+                          onClick={() => void accountSync(account.id)}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Sync
+                        </Button>
+                      }
+                      bodyClassName="p-4"
+                    >
+                      <AccountDataPanel account={account} />
+                    </Frame>
+                  ))}
+                </div>
+              </ReportSection>
+            ) : null}
+
+            <ReportSection
+              id="reconciliation"
+              title="Does this match the provider?"
+              description="Compares what FortaFlow stored against what the provider reports."
               action={
                 <Button
                   size="sm"
-                  variant="ghost"
-                  disabled={syncMutation.isPending || live}
-                  onClick={() =>
-                    syncMutation
-                      .mutateAsync({
-                        connectionId: connection.id,
-                        accountId: account.id,
-                        mode: "incremental",
-                      })
-                      .then(() => toast.success("Sync queued for this account."))
-                      .catch((error: unknown) =>
-                        toast.error(
-                          error instanceof Error ? error.message : "Could not start that sync.",
-                        ),
-                      )
-                  }
+                  variant="outline"
+                  onClick={reconcile}
+                  disabled={reconcileMutation.isPending}
                 >
-                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                  Sync
+                  {reconcileMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ScanSearch className="h-3.5 w-3.5" />
+                  )}
+                  Run a check
                 </Button>
               }
-            />
-            <AccountDataPanel account={account} className="mt-4" />
-          </Panel>
-        ))}
+            >
+              {reconcileMutation.data ? (
+                <ReconciliationPanel report={reconcileMutation.data} />
+              ) : (
+                <p className="max-w-2xl type-meta text-on-surface-variant">
+                  Worth running if your numbers here look different from your provider's. It reads
+                  counts from the provider and compares them with what is stored — nothing is
+                  changed or deleted by it.
+                </p>
+              )}
+            </ReportSection>
+          </div>
 
-        <Panel>
-          <SectionLabel>What FortaFlow can and cannot do here</SectionLabel>
-          <p className="mt-1.5 text-[12px] leading-relaxed text-on-surface-variant">
-            This connection is read-only. FortaFlow reads your history, balances and open positions
-            from {connection.providerName}. It cannot place, change or cancel an order, and it
-            cannot move funds — not with this key, and not with any key. Your credentials are
-            encrypted on our servers and are never sent back to your browser, which is why nothing
-            on this page shows them.
-          </p>
-        </Panel>
+          <aside
+            aria-label="Connection details"
+            className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-20"
+          >
+            <Frame title="Connection" bodyClassName="p-0">
+              <dl className="flex flex-col">
+                {facts.map((fact) => (
+                  <div
+                    key={fact.label}
+                    className="flex flex-col gap-0.5 border-b border-outline-variant/70 px-4 py-2.5 last:border-0"
+                  >
+                    <dt className="label-caps text-on-surface-variant">{fact.label}</dt>
+                    <dd className="type-value text-on-surface">{fact.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Frame>
+
+            <Frame title="Manage" bodyClassName="p-2">
+              <div className="flex flex-col gap-1">
+                <Button variant="ghost" className="justify-start" asChild>
+                  <Link to="/accounts/connect" search={{ provider: connection.providerId }}>
+                    <KeyRound className="h-4 w-4" />
+                    Reconnect with a new key
+                  </Link>
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="justify-start text-destructive hover:text-destructive"
+                  onClick={() => setConfirming(true)}
+                >
+                  <Unplug className="h-4 w-4" />
+                  Disconnect
+                </Button>
+              </div>
+            </Frame>
+
+            <Callout tone="info" title="What FortaFlow can and cannot do here">
+              This connection is read-only. FortaFlow reads your history, balances and open
+              positions from {connection.providerName}. It cannot place, change or cancel an order,
+              and it cannot move funds — not with this key, and not with any key. Your credentials
+              are encrypted on our servers and are never sent back to your browser, which is why
+              nothing on this page shows them.
+            </Callout>
+          </aside>
+        </div>
 
         <DisconnectDialog
           connection={connection}

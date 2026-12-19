@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 
 import { NOT_REPORTED, instrumentAmount, netResult } from "@/components/providers/tableFormat";
@@ -103,9 +104,16 @@ export function ExecutionsTable({
 }: ExecutionsTableProps) {
   const columns = compact ? COLUMNS.filter((column) => !column.costs) : COLUMNS;
 
+  /*
+    Compact is only ever hosted inside a panel that already titles it (the dashboard's
+    "Recent broker trades"), so it renders bare: a second frame and a second header inside
+    the first read as two nested cards saying the same thing.
+  */
+  const Frame = compact ? BareFrame : Panel;
+
   return (
-    <Panel padded={false}>
-      <div className="p-5">
+    <Frame padded={false}>
+      <div className={compact ? "hidden" : "p-5"}>
         <PanelHeader
           title={compact ? "Recent fills" : "Trade history"}
           /*
@@ -118,7 +126,14 @@ export function ExecutionsTable({
       </div>
 
       {executions.length === 0 ? (
-        <p className="px-5 pb-5 pt-4 type-value text-on-surface-variant">{emptyLabel}</p>
+        <p
+          className={cn(
+            "type-value text-on-surface-variant",
+            compact ? "py-6 text-center" : "px-5 pb-5 pt-4",
+          )}
+        >
+          {emptyLabel}
+        </p>
       ) : (
         /*
           Horizontal scroll rather than a responsive card stack, matching `PositionsTable`
@@ -265,6 +280,11 @@ export function ExecutionsTable({
           </table>
         </div>
       )}
-    </Panel>
+    </Frame>
   );
+}
+
+/** The compact variant's frame: no surface, no border — the host panel supplies both. */
+function BareFrame({ children }: { children: ReactNode; padded?: boolean }) {
+  return <div className="-mx-1">{children}</div>;
 }

@@ -1,12 +1,13 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft, Save } from "lucide-react";
+import { Save } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { FactList, PageHeader } from "@/components/ui/report";
+import { Field, FormSection } from "@/components/ui/form-section";
+import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -20,6 +21,8 @@ import { journalService, strategyService } from "@/lib/services";
 import { invalidateAfterJournalChange } from "@/lib/queryInvalidation";
 import { phraseCondition } from "@/lib/strategy/ruleLanguage";
 import type { Direction, Session, TradeOutcome } from "@/lib/types";
+import { currency, rMultiple } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/journal/new")({
@@ -129,159 +132,284 @@ function NewJournalEntry() {
     }
   }
 
+  const followed = ruleList.length - broken.length;
+  const numberFields: [string, string, number, (n: number) => void, number, boolean][] = [
+    ["entry-price", "Entry price", entry, setEntry, 0.0001, true],
+    ["exit-price", "Exit price", exit, setExit, 0.0001, true],
+    ["position-size", "Position size (lots)", positionSize, setPositionSize, 0.01, true],
+  ];
+  const resultFields: [string, string, number, (n: number) => void, number][] = [
+    ["pnl", "P&L (USD)", pnl, setPnl, 1],
+    ["r-multiple", "R multiple", rMultipleValue, setRMultiple, 0.1],
+    ["risk-pct", "Risk (%)", riskPct, setRiskPct, 0.1],
+  ];
+
   return (
     <AppShell title="Log Trade">
-      <div className="flex flex-col gap-6">
-        <Link
-          to="/journal"
-          className="inline-flex items-center gap-2 text-[13px] text-on-surface-variant hover:text-primary"
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{ to: "/journal", label: "Back to journal" }}
+          eyebrow="Journal"
+          title="Log a trade"
+          meta="Record the execution, then tick any rule you broke. Adherence is scored from that checklist."
+        />
+
+        <form
+          className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_320px]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
         >
-          <ArrowLeft className="h-4 w-4" /> Back to journal
-        </Link>
+          <div className="flex min-w-0 flex-col gap-8">
+            <FormSection
+              id="trade"
+              step={1}
+              title="The trade"
+              description="What you traded, which way, and under which plan."
+            >
+              <div className="grid gap-5 md:grid-cols-2">
+                <Field label="Instrument" htmlFor="instrument">
+                  <Select value={instrument} onValueChange={setInstrument}>
+                    <SelectTrigger id="instrument">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {instruments.map((i) => (
+                        <SelectItem key={i} value={i}>
+                          {i}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field
+                  label="Strategy"
+                  htmlFor="strategy"
+                  hint={strategy ? undefined : "None picked: logged as discretionary."}
+                >
+                  <Select value={strategyId} onValueChange={setStrategyId}>
+                    <SelectTrigger id="strategy">
+                      <SelectValue placeholder="Discretionary" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(strategies ?? []).map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Direction" labelId="direction-label">
+                  <Segmented
+                    labelledBy="direction-label"
+                    fullWidth
+                    value={direction}
+                    onChange={setDirection}
+                    options={[
+                      { value: "long", label: "Long" },
+                      { value: "short", label: "Short" },
+                    ]}
+                  />
+                </Field>
+                <Field label="Session" labelId="session-label">
+                  <Segmented
+                    labelledBy="session-label"
+                    fullWidth
+                    value={session}
+                    onChange={setSession}
+                    options={sessions.map((s) => ({ value: s, label: s }))}
+                  />
+                </Field>
+              </div>
+            </FormSection>
 
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <Panel>
-            <PanelHeader title="Trade details" />
-            <div className="grid gap-5 pt-5 md:grid-cols-2">
-              <div className="flex flex-col gap-2">
-                <Label>Instrument</Label>
-                <Select value={instrument} onValueChange={setInstrument}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {instruments.map((i) => (
-                      <SelectItem key={i} value={i}>
-                        {i}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+            <FormSection
+              id="execution"
+              step={2}
+              title="Execution"
+              description="Required. A trade with no price or size is not saved."
+            >
+              <div className="grid gap-5 sm:grid-cols-3">
+                {numberFields.map(([id, label, value, setter, step, required]) => (
+                  <Field key={id} label={label} htmlFor={id} required={required}>
+                    <Input
+                      id={id}
+                      type="number"
+                      inputMode="decimal"
+                      step={step}
+                      value={value}
+                      aria-required={required}
+                      onChange={(e) => setter(Number(e.target.value))}
+                      className="data-mono tabular-nums"
+                    />
+                  </Field>
+                ))}
               </div>
-              <div className="flex flex-col gap-2">
-                <Label>Direction</Label>
-                <Select value={direction} onValueChange={(v) => setDirection(v as Direction)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="long">Long</SelectItem>
-                    <SelectItem value="short">Short</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label>Session</Label>
-                <Select value={session} onValueChange={(v) => setSession(v as Session)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {sessions.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {s}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-2">
-                <Label>Strategy</Label>
-                <Select value={strategyId} onValueChange={setStrategyId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Discretionary" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(strategies ?? []).map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+            </FormSection>
 
-              {[
-                ["Entry price", entry, setEntry, 0.0001],
-                ["Exit price", exit, setExit, 0.0001],
-                ["Position size (lots)", positionSize, setPositionSize, 0.01],
-                ["Risk (%)", riskPct, setRiskPct, 0.1],
-                ["R multiple", rMultipleValue, setRMultiple, 0.1],
-                ["P&L (USD)", pnl, setPnl, 1],
-              ].map(([label, value, setter, step]) => (
-                <div key={String(label)} className="flex flex-col gap-2">
-                  <Label htmlFor={String(label)}>{String(label)}</Label>
-                  <Input
-                    id={String(label)}
-                    type="number"
-                    step={step as number}
-                    value={value as number}
-                    onChange={(e) => (setter as (n: number) => void)(Number(e.target.value))}
+            <FormSection
+              id="result"
+              step={3}
+              title="Result and risk"
+              description="The outcome is read from the P&L sign."
+            >
+              <div className="grid gap-5 sm:grid-cols-3">
+                {resultFields.map(([id, label, value, setter, step]) => (
+                  <Field key={id} label={label} htmlFor={id}>
+                    <Input
+                      id={id}
+                      type="number"
+                      inputMode="decimal"
+                      step={step}
+                      value={value}
+                      onChange={(e) => setter(Number(e.target.value))}
+                      className="data-mono tabular-nums"
+                    />
+                  </Field>
+                ))}
+              </div>
+            </FormSection>
+
+            <FormSection
+              id="rules"
+              step={4}
+              title="Rule check"
+              description={
+                strategy
+                  ? `The entry rules of ${strategy.name}. Tick any you broke.`
+                  : "A general checklist. Pick a strategy to check against its own rules."
+              }
+              aside={
+                <span className="data-mono type-meta text-on-surface-variant tabular-nums">
+                  {followed}/{ruleList.length} kept
+                </span>
+              }
+              bodyClassName="p-0 md:p-0"
+            >
+              <ul className="divide-y divide-outline-variant">
+                {ruleList.map((rule) => {
+                  const isBroken = broken.includes(rule);
+                  return (
+                    <li key={rule}>
+                      <label
+                        htmlFor={`rule-${rule}`}
+                        className="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-surface-container md:px-5"
+                      >
+                        <Checkbox
+                          id={`rule-${rule}`}
+                          checked={isBroken}
+                          onCheckedChange={(checked) =>
+                            setBroken((prev) =>
+                              checked ? [...prev, rule] : prev.filter((r) => r !== rule),
+                            )
+                          }
+                          className="mt-0.5 shrink-0"
+                        />
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 type-value",
+                            isBroken ? "text-on-surface" : "text-on-surface-variant",
+                          )}
+                        >
+                          {rule}
+                        </span>
+                        {isBroken ? (
+                          <span className="shrink-0 label-caps text-destructive">Broken</span>
+                        ) : null}
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </FormSection>
+
+            <FormSection
+              id="review"
+              step={5}
+              title="Review"
+              description="Optional, and the part you will read again."
+            >
+              <div className="grid gap-5">
+                <Field label="Notes" htmlFor="notes">
+                  <Textarea
+                    id="notes"
+                    rows={4}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="What did you see, and why did you take it?"
+                    className="resize-y"
+                  />
+                </Field>
+                <Field label="Market conditions" htmlFor="context">
+                  <Textarea
+                    id="context"
+                    rows={2}
+                    value={marketConditions}
+                    onChange={(e) => setMarketConditions(e.target.value)}
+                    placeholder="Volatility, news, session behaviour…"
+                    className="resize-y"
+                  />
+                </Field>
+              </div>
+            </FormSection>
+          </div>
+
+          {/* The live read of what is about to be saved, beside the fields on wide screens. */}
+          <aside aria-label="Trade summary" className="min-w-0 xl:sticky xl:top-20 xl:self-start">
+            <div className="flex flex-col gap-5 rounded-lg border border-outline-variant bg-surface-container-lowest p-5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="label-caps text-on-surface-variant">Summary</span>
+                <span className="data-mono type-meta text-on-surface-variant">
+                  {instrument} · {direction === "long" ? "Long" : "Short"} · {session}
+                </span>
+              </div>
+              <div>
+                <span className="label-caps text-on-surface-variant">Adherence</span>
+                <p className="mt-1 type-metric text-on-surface tabular-nums">{adherenceScore}%</p>
+                <div
+                  className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-container-high"
+                  aria-hidden="true"
+                >
+                  <div
+                    className="h-full rounded-full bg-primary transition-[width]"
+                    style={{ width: `${adherenceScore}%` }}
                   />
                 </div>
-              ))}
-
-              <div className="flex flex-col gap-2 md:col-span-2">
-                <Label htmlFor="notes">Notes</Label>
-                <Textarea
-                  id="notes"
-                  rows={3}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="What did you see, and why did you take it?"
-                  className="resize-none"
-                />
+                <p className="mt-1.5 type-meta text-on-surface-variant">
+                  {followed} of {ruleList.length} rules kept
+                </p>
               </div>
-              <div className="flex flex-col gap-2 md:col-span-2">
-                <Label htmlFor="context">Market conditions</Label>
-                <Textarea
-                  id="context"
-                  rows={2}
-                  value={marketConditions}
-                  onChange={(e) => setMarketConditions(e.target.value)}
-                  placeholder="Volatility, news, session behaviour…"
-                  className="resize-none"
-                />
+              <FactList
+                facts={[
+                  {
+                    label: "Outcome",
+                    value: outcome === "win" ? "Win" : outcome === "loss" ? "Loss" : "Breakeven",
+                    tone:
+                      outcome === "win" ? "positive" : outcome === "loss" ? "negative" : "neutral",
+                    mono: false,
+                  },
+                  {
+                    label: "P&L",
+                    value: currency(pnl),
+                    tone: pnl > 0 ? "positive" : pnl < 0 ? "negative" : "neutral",
+                  },
+                  { label: "R multiple", value: rMultiple(rMultipleValue) },
+                  { label: "Strategy", value: strategy?.name ?? "Discretionary", mono: false },
+                ]}
+              />
+              <div className="flex flex-col gap-2">
+                <Button type="submit" disabled={saving} className="w-full">
+                  <Save className="h-4 w-4" /> {saving ? "Saving…" : "Save trade"}
+                </Button>
+                <Button asChild variant="ghost" className="w-full">
+                  <Link to="/journal">Cancel</Link>
+                </Button>
               </div>
             </div>
-          </Panel>
-
-          <div className="flex flex-col gap-6">
-            <Panel>
-              <PanelHeader
-                title="Rule adherence"
-                subtitle="Tick any rule you broke on this trade"
-                action={<span className="data-mono text-lg text-primary">{adherenceScore}%</span>}
-              />
-              <ul className="flex flex-col gap-3 pt-5">
-                {ruleList.map((rule) => (
-                  <li key={rule} className="flex items-start gap-3">
-                    <Checkbox
-                      id={rule}
-                      checked={broken.includes(rule)}
-                      onCheckedChange={(checked) =>
-                        setBroken((prev) =>
-                          checked ? [...prev, rule] : prev.filter((r) => r !== rule),
-                        )
-                      }
-                      className="mt-0.5 shrink-0"
-                    />
-                    <Label
-                      htmlFor={rule}
-                      className="min-w-0 text-[13px] font-normal text-on-surface-variant"
-                    >
-                      {rule}
-                    </Label>
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-
-            <Button onClick={save} disabled={saving}>
-              <Save className="h-4 w-4" /> {saving ? "Saving…" : "Save trade"}
-            </Button>
-          </div>
-        </div>
+          </aside>
+        </form>
       </div>
     </AppShell>
   );

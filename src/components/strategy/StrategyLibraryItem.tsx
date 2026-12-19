@@ -1,6 +1,5 @@
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
-import { Panel } from "@/components/ui/panel";
 import { StatusPill } from "@/components/ui/status-pill";
 import { StrategyActions } from "@/components/strategy/StrategyActions";
 import { count, percent, ratio, shortDate, toneFor } from "@/lib/format";
@@ -64,11 +63,37 @@ type ItemProps = {
  * a phone reduces each to two or three characters wide, and the honest version of a row
  * that cannot show its figures is one that shows the name, the status and the way in.
  */
+/**
+ * Column captions for the list. They exist once, above the rows, rather than as tiny
+ * labels repeated inside every row, so each row is one line of figures that lines up
+ * with the one above it. The tracks mirror the row's widths exactly.
+ */
+export function StrategyListHeader() {
+  return (
+    <div
+      aria-hidden
+      className="hidden items-center gap-3 border-b border-outline-variant bg-surface-container-low px-4 py-2 md:flex"
+    >
+      <span className="label-caps flex-1 text-on-surface-variant">Strategy</span>
+      <div className="flex shrink-0 items-center gap-6">
+        <span className="label-caps w-14 text-right text-on-surface-variant">Trades</span>
+        <span className="label-caps w-16 text-right text-on-surface-variant">Win</span>
+        <span className="label-caps w-16 text-right text-on-surface-variant">PF</span>
+        <span className="label-caps w-20 text-right text-on-surface-variant">Net</span>
+      </div>
+      <span className="label-caps hidden w-24 text-right text-on-surface-variant sm:block">
+        Status
+      </span>
+      <span className="w-8 shrink-0" />
+    </div>
+  );
+}
+
 export function StrategyListRow({ strategy }: ItemProps) {
   const thin = strategy.stats.trades > 0 && strategy.stats.trades < MEANINGFUL_SAMPLE;
 
   return (
-    <div className="relative flex items-center gap-3 border-b border-outline-variant px-4 py-3 transition-colors last:border-b-0 hover:bg-surface-container-high">
+    <div className="relative flex items-center gap-3 border-b border-outline-variant/70 px-4 py-3.5 transition-colors last:border-b-0 hover:bg-surface-container">
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <Link
@@ -105,26 +130,44 @@ export function StrategyListRow({ strategy }: ItemProps) {
         </p>
       </div>
 
-      <div className="hidden shrink-0 items-center gap-6 md:flex">
-        <div className="w-16 text-right">
-          <p className="label-caps text-on-surface-variant">Win</p>
-          <p className="data-mono type-value text-on-surface">
-            {strategy.stats.trades ? percent(strategy.stats.winRate) : "—"}
-          </p>
+      {/* Visually-hidden labels keep each figure named for a screen reader, since the
+          visible captions live once in StrategyListHeader. */}
+      <dl className="hidden shrink-0 items-center gap-6 md:flex">
+        <div className="w-14 text-right">
+          <dt className="sr-only">Trades</dt>
+          <dd
+            className={cn(
+              "data-mono type-value",
+              strategy.stats.trades ? "text-on-surface-variant" : "text-outline",
+            )}
+          >
+            {strategy.stats.trades ? count(strategy.stats.trades) : "—"}
+          </dd>
         </div>
         <div className="w-16 text-right">
-          <p className="label-caps text-on-surface-variant">PF</p>
-          <p className="data-mono type-value text-on-surface">
+          <dt className="sr-only">Win rate</dt>
+          <dd className="data-mono type-value text-on-surface">
+            {strategy.stats.trades ? percent(strategy.stats.winRate) : "—"}
+          </dd>
+        </div>
+        <div className="w-16 text-right">
+          <dt className="sr-only">Profit factor</dt>
+          <dd className="data-mono type-value text-on-surface">
             {strategy.stats.trades ? ratio(strategy.stats.profitFactor) : "—"}
-          </p>
+          </dd>
         </div>
         <div className="w-20 text-right">
-          <p className="label-caps text-on-surface-variant">Net</p>
-          <p className={cn("data-mono type-value", toneFor(strategy.stats.netReturnPct))}>
+          <dt className="sr-only">Net return</dt>
+          <dd
+            className={cn(
+              "data-mono type-value font-semibold",
+              toneFor(strategy.stats.netReturnPct),
+            )}
+          >
             {strategy.stats.trades ? percent(strategy.stats.netReturnPct, { sign: true }) : "—"}
-          </p>
+          </dd>
         </div>
-      </div>
+      </dl>
 
       {/*
         A fixed slot, not a content-width pill, and it is the difference between a list
@@ -157,7 +200,7 @@ export function StrategyGridCard({ strategy }: ItemProps) {
   return (
     /* Hover lifts the border to the solid outline token, not a half-alpha brand tint.
        Flat and architectural: the card gains an edge, it does not light up. */
-    <Panel className="relative flex h-full flex-col transition-colors hover:border-outline">
+    <div className="relative flex h-full flex-col rounded-lg border border-outline-variant bg-surface-container-lowest p-5 transition-colors hover:border-outline">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
         <div className="min-w-0">
           <h3 className="truncate type-section-title text-on-surface">
@@ -219,6 +262,6 @@ export function StrategyGridCard({ strategy }: ItemProps) {
           <span>{sampleCaveat(strategy.stats.trades)}</span>
         </p>
       ) : null}
-    </Panel>
+    </div>
   );
 }

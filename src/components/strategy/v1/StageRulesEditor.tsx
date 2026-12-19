@@ -1,4 +1,6 @@
-import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   BUILDER_INDICATORS,
@@ -149,10 +151,20 @@ export function StageRulesEditor({
   timeframe: string;
 }) {
   const set = (leaves: StagedLeaf[]) => onChange({ ...rules, leaves });
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= rules.leaves.length || from === to) return;
+    const next = [...rules.leaves];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item!);
+    set(next);
+  };
+  const joinWord = rules.join === "all" ? "and" : "or";
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {rules.leaves.length > 1 ? (
-        <div className="flex items-center gap-2 text-[12px] text-on-surface-variant">
+        <div className="flex flex-wrap items-center gap-2 type-meta text-on-surface-variant">
           <span>Require</span>
           <NativeSelect
             label={`${label} logic`}
@@ -167,77 +179,161 @@ export function StageRulesEditor({
         </div>
       ) : null}
       {rules.leaves.length === 0 ? (
-        <p className="text-[12px] text-on-surface-variant">
+        <p className="rounded-lg border border-dashed border-outline-variant px-4 py-5 text-center type-meta text-on-surface-variant">
           Not defined yet — add a pattern or a rule.
         </p>
       ) : null}
-      <ul className="flex flex-col gap-2">
+      <ol className="flex flex-col" aria-label={`${label} conditions`}>
         {rules.leaves.map((leaf, i) => {
           const leafLabel = `${label} rule ${i + 1}`;
+          const statement =
+            leaf.kind === "pattern"
+              ? (findPattern(leaf.pattern)?.definition ?? "unknown pattern")
+              : ruleSentence(leaf.selection);
           return (
-            <li
-              key={i}
-              className="flex flex-col gap-1 rounded-md border border-outline-variant p-2"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <NativeSelect
-                  label={`${leafLabel} type`}
-                  value={leaf.kind}
-                  options={[
-                    { value: "pattern", label: "Candle pattern" },
-                    { value: "rule", label: "Indicator rule" },
-                  ]}
-                  onChange={(kind) => {
-                    const next: StagedLeaf | null =
-                      kind === "pattern"
-                        ? { kind: "pattern", pattern: EXECUTABLE_PATTERNS[0]!.id }
-                        : (() => {
-                            const s = defaultSelection("ema");
-                            return s ? { kind: "rule", selection: s } : null;
-                          })();
-                    if (next) set(rules.leaves.map((l, k) => (k === i ? next : l)));
-                  }}
-                />
-                {leaf.kind === "pattern" ? (
-                  <NativeSelect
-                    label={`${leafLabel} pattern`}
-                    value={leaf.pattern}
-                    options={PATTERN_OPTIONS}
-                    onChange={(pattern) =>
-                      set(rules.leaves.map((l, k) => (k === i ? { kind: "pattern", pattern } : l)))
-                    }
-                  />
-                ) : (
-                  <RuleLeafEditor
-                    label={leafLabel}
-                    selection={leaf.selection}
-                    onChange={(selection) =>
-                      set(rules.leaves.map((l, k) => (k === i ? { kind: "rule", selection } : l)))
-                    }
-                  />
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Remove ${leafLabel}`}
-                  onClick={() => set(rules.leaves.filter((_, k) => k !== i))}
+            <li key={i} className="flex flex-col">
+              {i > 0 ? (
+                // The join between two conditions, said where it applies rather than only
+                // once above the list.
+                <span
+                  aria-hidden="true"
+                  className="ml-6 flex h-7 items-center gap-2 border-l border-dashed border-outline-variant pl-3"
                 >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+                  <span className="label-caps rounded-sm bg-surface-container-high px-1.5 py-0.5 text-on-surface-variant">
+                    {joinWord}
+                  </span>
+                </span>
+              ) : null}
+              <div
+                draggable={rules.leaves.length > 1}
+                onDragStart={(e) => {
+                  setDragFrom(i);
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(e) => {
+                  if (dragFrom === null) return;
+                  e.preventDefault();
+                  setDropAt(i);
+                }}
+                onDragLeave={() => setDropAt((d) => (d === i ? null : d))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragFrom !== null) move(dragFrom, i);
+                  setDragFrom(null);
+                  setDropAt(null);
+                }}
+                onDragEnd={() => {
+                  setDragFrom(null);
+                  setDropAt(null);
+                }}
+                className={cn(
+                  "group flex flex-col gap-3 rounded-lg border bg-surface-container-lowest p-3 transition-colors",
+                  dropAt === i && dragFrom !== i
+                    ? "border-primary"
+                    : "border-outline-variant hover:border-outline",
+                  dragFrom === i && "opacity-60",
+                )}
+              >
+                {/* Statement first: what will be tested, in words generated from the
+                    selection itself, with the controls that produce it underneath. */}
+                <div className="flex items-start gap-2">
+                  {rules.leaves.length > 1 ? (
+                    <GripVertical
+                      className="mt-0.5 h-4 w-4 shrink-0 cursor-grab text-on-surface-variant/70 active:cursor-grabbing"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  <p className="min-w-0 flex-1 type-value text-on-surface">
+                    <span className="label-caps mr-2 text-on-surface-variant">
+                      {leaf.kind === "pattern" ? "Exactly" : "Tested as"}
+                    </span>
+                    {statement}.
+                  </p>
+                  <div className="flex shrink-0 items-center">
+                    {rules.leaves.length > 1 ? (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          disabled={i === 0}
+                          aria-label={`Move ${leafLabel} up`}
+                          onClick={() => move(i, i - 1)}
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          disabled={i === rules.leaves.length - 1}
+                          aria-label={`Move ${leafLabel} down`}
+                          onClick={() => move(i, i + 1)}
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </Button>
+                      </>
+                    ) : null}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      aria-label={`Remove ${leafLabel}`}
+                      onClick={() => set(rules.leaves.filter((_, k) => k !== i))}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <NativeSelect
+                    label={`${leafLabel} type`}
+                    value={leaf.kind}
+                    options={[
+                      { value: "pattern", label: "Candle pattern" },
+                      { value: "rule", label: "Indicator rule" },
+                    ]}
+                    onChange={(kind) => {
+                      const next: StagedLeaf | null =
+                        kind === "pattern"
+                          ? { kind: "pattern", pattern: EXECUTABLE_PATTERNS[0]!.id }
+                          : (() => {
+                              const s = defaultSelection("ema");
+                              return s ? { kind: "rule", selection: s } : null;
+                            })();
+                      if (next) set(rules.leaves.map((l, k) => (k === i ? next : l)));
+                    }}
+                  />
+                  {leaf.kind === "pattern" ? (
+                    <NativeSelect
+                      label={`${leafLabel} pattern`}
+                      value={leaf.pattern}
+                      options={PATTERN_OPTIONS}
+                      onChange={(pattern) =>
+                        set(
+                          rules.leaves.map((l, k) => (k === i ? { kind: "pattern", pattern } : l)),
+                        )
+                      }
+                    />
+                  ) : (
+                    <RuleLeafEditor
+                      label={leafLabel}
+                      selection={leaf.selection}
+                      onChange={(selection) =>
+                        set(rules.leaves.map((l, k) => (k === i ? { kind: "rule", selection } : l)))
+                      }
+                    />
+                  )}
+                </div>
               </div>
-              <p className="text-[11px] text-on-surface-variant">
-                {leaf.kind === "pattern"
-                  ? `Exactly: ${findPattern(leaf.pattern)?.definition ?? "unknown pattern"}.`
-                  : `Tested as: ${ruleSentence(leaf.selection)}.`}
-              </p>
             </li>
           );
         })}
-      </ul>
+      </ol>
       <Button
         variant="outline"
         size="sm"
-        className="self-start"
+        className="self-start border-dashed"
         onClick={() =>
           set([...rules.leaves, { kind: "pattern", pattern: EXECUTABLE_PATTERNS[0]!.id }])
         }

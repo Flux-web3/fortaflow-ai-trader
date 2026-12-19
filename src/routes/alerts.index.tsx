@@ -1,9 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Plus, Pause, Play, TriangleAlert } from "lucide-react";
+import { Bell, Plus, Pause, Play } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/panel";
+import { Callout, EmptyState } from "@/components/ui/report";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { alertService } from "@/lib/services";
@@ -35,7 +36,7 @@ export const Route = createFileRoute("/alerts/")({
 const filters: (AlertStatus | "all")[] = ["all", "active", "triggered", "paused", "expired"];
 
 const conditionTone = {
-  met: "text-secondary",
+  met: "text-success",
   waiting: "text-warning",
   pending: "text-on-surface-variant",
   failed: "text-destructive",
@@ -75,29 +76,29 @@ function AlertsPage() {
           non-empty: a trader arriving at an empty list is about to create an
           alert, which is exactly when this matters most.
         */}
-        <div className="flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-          <p className="type-value text-on-surface-variant">
-            <span className="font-semibold text-on-surface">
-              Alerts are saved but not yet monitored.
-            </span>{" "}
-            FortaFlow has no alert evaluator running, so no alert here is being checked against
-            price, every condition stays pending however the market moves, and no notification will
-            be sent. Treat these as a written record of what you intend to watch, and keep watching
-            it yourself.
-          </p>
-        </div>
+        <Callout tone="warning" title="Alerts are saved but not yet monitored.">
+          FortaFlow has no alert evaluator running, so no alert here is being checked against price,
+          every condition stays pending however the market moves, and no notification will be sent.
+          Treat these as a written record of what you intend to watch, and keep watching it
+          yourself.
+        </Callout>
 
-        <div className="flex gap-2 overflow-x-auto">
+        <div
+          className="flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-md border border-outline-variant bg-surface-container-lowest p-0.5"
+          role="group"
+          aria-label="Filter by status"
+        >
           {filters.map((f) => (
             <button
               key={f}
+              type="button"
               onClick={() => setStatus(f)}
+              aria-pressed={status === f}
               className={cn(
-                "shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-medium capitalize transition-colors",
+                "shrink-0 rounded-[5px] px-3 py-1 type-meta capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 status === f
-                  ? "border-primary bg-primary/15 text-primary"
-                  : "border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface",
+                  ? "bg-surface-raised font-semibold text-on-surface shadow-sm"
+                  : "text-on-surface-variant hover:text-on-surface",
               )}
             >
               {f}
@@ -117,10 +118,17 @@ function AlertsPage() {
               <Panel key={alert.id} className="flex flex-col">
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                   <div className="min-w-0">
-                    <h3 className="truncate font-display text-base font-semibold text-on-surface">
-                      {alert.name}
+                    {/* The only way into the alert's own page. */}
+                    <h3 className="truncate type-section-title text-on-surface">
+                      <Link
+                        to="/alerts/$alertId"
+                        params={{ alertId: alert.id }}
+                        className="rounded-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {alert.name}
+                      </Link>
                     </h3>
-                    <p className="data-mono mt-1 text-[12px] text-on-surface-variant">
+                    <p className="data-mono mt-1 type-meta text-on-surface-variant">
                       {alert.instrument} · {alert.timeframe}
                       {alert.strategyName ? ` · ${alert.strategyName}` : ""}
                     </p>
@@ -128,7 +136,7 @@ function AlertsPage() {
                   <StatusPill status={alert.status} />
                 </div>
 
-                <p className="mt-3 text-[13px] italic text-on-surface-variant">
+                <p className="mt-3 border-l-2 border-outline-variant pl-3 type-value italic text-on-surface-variant">
                   “{alert.naturalLanguage}”
                 </p>
 
@@ -138,15 +146,10 @@ function AlertsPage() {
                       key={condition.id}
                       className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
                     >
-                      <span className="min-w-0 truncate text-[13px] text-on-surface">
+                      <span className="min-w-0 truncate type-value text-on-surface">
                         {condition.label}
                       </span>
-                      <span
-                        className={cn(
-                          "shrink-0 text-[11px] font-semibold uppercase tracking-wide",
-                          conditionTone[condition.state],
-                        )}
-                      >
+                      <span className={cn("label-caps shrink-0", conditionTone[condition.state])}>
                         {condition.state}
                       </span>
                     </li>
@@ -154,7 +157,7 @@ function AlertsPage() {
                 </ul>
 
                 <div className="mt-auto grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-outline-variant pt-4">
-                  <span className="min-w-0 truncate text-[11px] text-on-surface-variant">
+                  <span className="min-w-0 truncate type-meta text-on-surface-variant">
                     {alert.triggeredAt
                       ? `Triggered ${dateTime(alert.triggeredAt)}`
                       : alert.lastCheckedAt
@@ -182,16 +185,18 @@ function AlertsPage() {
             ))}
           </div>
         ) : (
-          <Panel className="py-16 text-center">
-            <h3 className="font-display text-lg font-semibold text-on-surface">No alerts here</h3>
-            <p className="mt-2 text-[13px] text-on-surface-variant">
-              Write down the conditions that define a setup and they stay here, criterion by
-              criterion, beside the strategy they came from.
-            </p>
-            <Button asChild className="mt-6">
-              <Link to="/alerts/new">Create alert</Link>
-            </Button>
-          </Panel>
+          <EmptyState
+            icon={<Bell className="h-5 w-5" aria-hidden />}
+            title="No alerts here"
+            action={
+              <Button asChild>
+                <Link to="/alerts/new">Create alert</Link>
+              </Button>
+            }
+          >
+            Write down the conditions that define a setup and they stay here, criterion by
+            criterion, beside the strategy they came from.
+          </EmptyState>
         )}
       </div>
     </AppShell>

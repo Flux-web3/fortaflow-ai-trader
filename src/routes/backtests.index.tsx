@@ -1,9 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Plus, RefreshCw } from "lucide-react";
+import { History, Plus, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { compareNav } from "@/components/layout/nav";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Callout, EmptyState, Frame, StatStrip } from "@/components/ui/report";
+import { Sparkline } from "@/components/charts";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { backtestService } from "@/lib/services";
@@ -82,127 +83,163 @@ function BacktestList() {
         /* A failed read is not an empty library. The empty state below reads as "you
            have never run a backtest", which is the wrong story — and the worst possible
            one to tell a trader deciding whether a strategy has been tested at all. */
-        <Panel className="border-destructive/40 py-16 text-center">
-          <div className="flex items-center justify-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
-            <h3 className="type-section-title text-on-surface">Could not load your backtests</h3>
-          </div>
-          <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-            {error instanceof Error ? error.message : "Could not load your backtests."}
-          </p>
-          <Button size="sm" variant="outline" className="mt-6" onClick={() => void refetch()}>
-            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-            Try again
-          </Button>
-        </Panel>
+        <Callout
+          tone="danger"
+          role="alert"
+          title="Could not load your backtests"
+          action={
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>
+              <RefreshCw className="h-3.5 w-3.5" /> Try again
+            </Button>
+          }
+        >
+          {error instanceof Error ? error.message : "The request did not come back."}
+        </Callout>
       ) : data?.length ? (
-        <Panel padded={false}>
-          <div className="p-5">
-            <PanelHeader
-              title="Run history"
-              subtitle={`${count(data.length)} ${data.length === 1 ? "run" : "runs"}`}
-            />
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-left">
-              <thead>
-                <tr className="border-y border-outline-variant bg-surface-container-low">
-                  {[
-                    "Strategy",
-                    "Instrument",
-                    "Period",
-                    "Trades",
-                    "Win rate",
-                    "PF",
-                    "Net",
-                    "Max DD",
-                    "Status",
-                  ].map((header) => (
-                    <th
-                      key={header}
-                      className="label-caps whitespace-nowrap px-5 py-3 text-on-surface-variant"
-                    >
-                      {header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((backtest) => (
-                  <tr
-                    key={backtest.id}
-                    className="border-b border-outline-variant transition-colors last:border-0 hover:bg-surface-container-high"
-                  >
-                    <td className="px-5 py-3">
-                      <Link
-                        to="/backtests/$backtestId"
-                        params={{ backtestId: backtest.id }}
-                        className="block max-w-[220px] truncate type-value font-medium text-on-surface hover:underline"
+        <div className="flex flex-col gap-6">
+          <StatStrip
+            columns={4}
+            items={[
+              { label: "Runs", value: count(data.length) },
+              {
+                label: "Strategies tested",
+                value: count(new Set(data.map((b) => b.strategyId)).size),
+              },
+              {
+                label: "Ended up",
+                value: count(data.filter((b) => b.metrics.netReturnPct > 0).length),
+                hint: "runs with a positive net return",
+              },
+              {
+                label: "Latest run",
+                value: shortDate(data[0]!.runAt),
+                hint: `${data[0]!.strategyName}`,
+              },
+            ]}
+          />
+          <Frame
+            title="Run history"
+            meta={`${count(data.length)} ${data.length === 1 ? "run" : "runs"}, newest first`}
+            bodyClassName="p-0"
+          >
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] text-left">
+                <thead>
+                  <tr className="border-b border-outline-variant">
+                    {[
+                      "Strategy",
+                      "Equity",
+                      "Instrument",
+                      "Period",
+                      "Trades",
+                      "Win rate",
+                      "PF",
+                      "Net",
+                      "Max DD",
+                      "Status",
+                    ].map((header) => (
+                      <th
+                        key={header}
+                        className="label-caps whitespace-nowrap px-3 py-3 font-normal text-on-surface-variant"
                       >
-                        {backtest.strategyName}
-                        <span className="data-mono ml-1.5 type-meta text-on-surface-variant">
-                          v{backtest.strategyVersion}
-                        </span>
-                      </Link>
-                    </td>
-                    <td className="data-mono whitespace-nowrap px-5 py-3 type-value text-on-surface">
-                      {backtest.instrument} · {backtest.timeframe}
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-3 type-meta text-on-surface-variant">
-                      {shortDate(backtest.periodStart)} – {shortDate(backtest.periodEnd)}
-                    </td>
-                    <td className="data-mono px-5 py-3 type-value tabular-nums text-on-surface">
-                      {count(backtest.metrics.totalTrades)}
-                    </td>
-                    <td className="data-mono px-5 py-3 type-value tabular-nums text-on-surface">
-                      {percent(backtest.metrics.winRate)}
-                    </td>
-                    {/* Profit factor left untinted. Its threshold is 1.00 and the number
+                        {header}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.map((backtest) => (
+                    <tr
+                      key={backtest.id}
+                      className="border-b border-outline-variant/70 transition-colors last:border-0 hover:bg-surface-container"
+                    >
+                      <td className="px-5 py-3">
+                        <Link
+                          to="/backtests/$backtestId"
+                          params={{ backtestId: backtest.id }}
+                          className="block max-w-[220px] truncate type-value font-medium text-on-surface hover:underline"
+                        >
+                          {backtest.strategyName}
+                          <span className="data-mono ml-1.5 type-meta text-on-surface-variant">
+                            v{backtest.strategyVersion}
+                          </span>
+                        </Link>
+                      </td>
+                      {/* A shape, not a figure: the net return column carries the number. */}
+                      <td className="px-4 py-1" aria-hidden="true">
+                        {backtest.equityCurve.length < 2 ? (
+                          <span className="type-meta text-on-surface-variant">—</span>
+                        ) : (
+                          <div className="h-10 w-28">
+                            <Sparkline
+                              data={backtest.equityCurve}
+                              positive={backtest.metrics.netReturnPct >= 0}
+                              height={40}
+                            />
+                          </div>
+                        )}
+                      </td>
+                      <td className="data-mono whitespace-nowrap px-3 py-3 type-value text-on-surface">
+                        {backtest.instrument} · {backtest.timeframe}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 type-meta text-on-surface-variant">
+                        {shortDate(backtest.periodStart)} – {shortDate(backtest.periodEnd)}
+                      </td>
+                      <td className="data-mono px-3 py-3 type-value tabular-nums text-on-surface">
+                        {count(backtest.metrics.totalTrades)}
+                      </td>
+                      <td className="data-mono px-3 py-3 type-value tabular-nums text-on-surface">
+                        {percent(backtest.metrics.winRate)}
+                      </td>
+                      {/* Profit factor left untinted. Its threshold is 1.00 and the number
                         itself says which side of it you are on, so a colour would be the
                         only carrier of nothing the digits do not already state — and this
                         column reads at a glance either way. */}
-                    <td className="data-mono px-5 py-3 type-value tabular-nums text-on-surface">
-                      {ratio(backtest.metrics.profitFactor)}
-                    </td>
-                    {/* toneFor, not `>= 0`. A flat 0.00% is neither a gain nor a loss, and
+                      <td className="data-mono px-3 py-3 type-value tabular-nums text-on-surface">
+                        {ratio(backtest.metrics.profitFactor)}
+                      </td>
+                      {/* toneFor, not `>= 0`. A flat 0.00% is neither a gain nor a loss, and
                         the inline comparison painted it green — the same bug that was in
                         the Strategy DNA table. One helper means one answer everywhere. */}
-                    <td
-                      className={cn(
-                        "data-mono px-5 py-3 type-value tabular-nums",
-                        toneFor(backtest.metrics.netReturnPct),
-                      )}
-                    >
-                      {percent(backtest.metrics.netReturnPct, { sign: true })}
-                    </td>
-                    {/* Drawdown is red as a category, not as a sign: it is a cost column and
+                      <td
+                        className={cn(
+                          "data-mono px-3 py-3 type-value tabular-nums",
+                          toneFor(backtest.metrics.netReturnPct),
+                        )}
+                      >
+                        {percent(backtest.metrics.netReturnPct, { sign: true })}
+                      </td>
+                      {/* Drawdown is red as a category, not as a sign: it is a cost column and
                         cannot go the other way, so there is no direction for the colour to
                         encode and nothing is being carried by it alone. */}
-                    <td className="data-mono px-5 py-3 type-value tabular-nums text-destructive">
-                      {percent(backtest.metrics.maxDrawdownPct)}
-                    </td>
-                    <td className="px-5 py-3">
-                      <StatusPill status={backtest.status} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
+                      <td className="data-mono px-3 py-3 type-value tabular-nums text-destructive">
+                        {percent(backtest.metrics.maxDrawdownPct)}
+                      </td>
+                      <td className="px-5 py-3">
+                        <StatusPill status={backtest.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Frame>
+        </div>
       ) : (
-        <Panel className="py-16 text-center">
-          <h3 className="type-section-title text-on-surface">No backtests yet</h3>
-          <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-            A backtest replays one of your strategies bar by bar over real price history, so you
-            find out how it would have behaved before you risk anything on it.
-          </p>
-          <Button asChild size="sm" className="mt-6">
-            <Link to="/backtests/new">
-              <Plus className="h-4 w-4" /> Run your first backtest
-            </Link>
-          </Button>
-        </Panel>
+        <EmptyState
+          icon={<History className="h-5 w-5" />}
+          title="No backtests yet"
+          action={
+            <Button asChild size="sm">
+              <Link to="/backtests/new">
+                <Plus className="h-4 w-4" /> Run your first backtest
+              </Link>
+            </Button>
+          }
+        >
+          A backtest replays one of your strategies bar by bar over real price history, so you find
+          out how it would have behaved before you risk anything on it.
+        </EmptyState>
       )}
     </AppShell>
   );

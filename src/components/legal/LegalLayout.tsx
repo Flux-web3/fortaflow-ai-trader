@@ -41,7 +41,7 @@ export function LegalList({ children }: { children: ReactNode }) {
 
 /**
  * The link treatment, matching the `inlineAction` rule the auth screen settled on:
- * purple is reserved for fills, strokes and the mark, so a link is white-and-semibold
+ * brand blue is reserved for accents, strokes and the mark, so a link is white-and-semibold
  * with an underline that is always painted and only brightens on hover. Weight and
  * colour alone do not mark a link sitting in a grey sentence, and a legal page is the
  * last place to make someone hunt for the one they need.
@@ -51,7 +51,7 @@ export function LegalList({ children }: { children: ReactNode }) {
  * the page.
  */
 const legalLink =
-  "inline-flex min-h-11 items-center rounded-sm font-semibold text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+  "inline-flex min-h-11 items-center rounded-sm font-semibold text-on-surface underline decoration-outline underline-offset-2 transition-colors hover:decoration-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function LegalLayout({
   title,
@@ -76,7 +76,7 @@ export function LegalLayout({
               lockup is the only thing on the page that says whose policy this is. */}
           <Link
             to="/"
-            className="inline-flex min-h-11 items-center rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="inline-flex min-h-11 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <FortaFlowLockup markClassName="h-8 w-8" wordmarkClassName="text-lg" />
           </Link>
@@ -140,7 +140,7 @@ export function LegalLayout({
             )}
             <Link
               to="/"
-              className="inline-flex min-h-11 items-center rounded-sm text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="inline-flex min-h-11 items-center rounded-sm text-on-surface-variant transition-colors hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Home
             </Link>

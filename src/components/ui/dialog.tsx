@@ -50,7 +50,7 @@ const DialogContent = React.forwardRef<
       {/* A bare 16px icon is under the 24px SC 2.5.8 floor, so the button carries its
           own 28px box. Hover is a surface change rather than an opacity fade, and the
           focus ring is `focus-visible` so it does not flash on every mouse close. */}
-      <DialogPrimitive.Close className="absolute right-4 top-4 inline-flex h-7 w-7 items-center justify-center rounded-sm text-on-surface-variant cursor-pointer transition-colors hover:bg-accent hover:text-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none">
+      <DialogPrimitive.Close className="absolute right-4 top-4 inline-flex h-7 w-7 items-center justify-center rounded-sm text-on-surface-variant cursor-pointer transition-colors hover:bg-accent hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none">
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>

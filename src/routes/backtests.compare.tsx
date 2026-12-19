@@ -1,18 +1,21 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { ArrowLeft, RotateCcw, Scale, TriangleAlert, Trophy } from "lucide-react";
+import { RotateCcw, Scale, Trophy } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
-import { Panel, PanelHeader } from "@/components/ui/panel";
+import { Callout, EmptyState, Frame, PageHeader } from "@/components/ui/report";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ComparisonEquityChart, comparisonColors } from "@/components/charts";
+import { ComparisonEquityChart } from "@/components/charts";
+import { comparisonColors } from "@/components/charts/chrome";
 import { backtestService, comparisonService } from "@/lib/services";
 import { count, percent, ratio, rMultiple, shortDate, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Backtest } from "@/lib/types";
 import { costsDiffer } from "@/lib/backtest/costs";
 import { assumptionDifferences } from "@/lib/backtest/manifest";
+import { compareSearchSchema, parseCompareIds } from "@/lib/validation/routeSearch";
+import { CompareRanking } from "@/components/backtest/CompareRanking";
+import { markRow, rankingState } from "@/components/backtest/rankingRules";
 
 /**
  * What differs between two runs besides the strategy (FFB-010): costs, sizing currency,
@@ -60,6 +63,7 @@ export const Route = createFileRoute("/backtests/compare")({
       },
     ],
   }),
+  validateSearch: compareSearchSchema,
   component: CompareBacktests,
 });
 
@@ -193,11 +197,39 @@ function CompareBacktests() {
     queryKey: ["backtests"],
     queryFn: () => backtestService.list(),
   });
-  const [selected, setSelected] = useState<string[]>([]);
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
 
-  const ids = selected.length ? selected : (all ?? []).slice(0, 2).map((b) => b.id);
+  /*
+   * The URL is the selection. `?ids=` names the runs explicitly (a shared link, the
+   * stored-run e2e); with none, the two newest runs are shown, as before. Ids that are not
+   * among this trader's runs are dropped and counted, never silently replaced by others.
+   */
+  const requested = parseCompareIds(search.ids, MAX);
+  const known = all ? requested.filter((id) => all.some((b) => b.id === id)) : requested;
+  const missing = all ? requested.length - known.length : 0;
+  const ids = known.length ? known : (all ?? []).slice(0, 2).map((b) => b.id);
   const runs = (all ?? []).filter((b) => ids.includes(b.id));
-  const thinRuns = runs.filter((b) => b.metrics.totalTrades < MEANINGFUL_SAMPLE);
+  // Runs with no trades at all are not "thin": they are covered by the not-ranked notice.
+  const thinRuns = runs.filter(
+    (b) => b.metrics.totalTrades > 0 && b.metrics.totalTrades < MEANINGFUL_SAMPLE,
+  );
+  const ranking =
+    runs.length >= 2
+      ? rankingState(
+          runs.map((b) => ({
+            id: b.id,
+            name: `${b.strategyName} v${b.strategyVersion}`,
+            totalTrades: b.metrics.totalTrades,
+            score: comparisonService.score(b),
+          })),
+          MEANINGFUL_SAMPLE,
+        )
+      : null;
+  // The trophy is for a firm lead only: a provisional ranking is named in its panel, with
+  // its caveat, but not crowned in the matrix header where the caveat is out of sight.
+  const crownedId =
+    ranking?.kind === "ranked" && !ranking.provisional ? ranking.winnerId : undefined;
 
   const {
     data: verdict,
@@ -206,54 +238,71 @@ function CompareBacktests() {
   } = useQuery({
     queryKey: ["comparison-verdict", ids.join(",")],
     queryFn: () => comparisonService.verdict(ids),
-    enabled: runs.length >= 2,
+    // Only a lead the page will show is worth fetching a headline for.
+    enabled: ranking?.kind === "ranked",
   });
 
   function toggle(id: string) {
-    setSelected((prev) => {
-      const base = prev.length ? prev : ids;
-      if (base.includes(id)) return base.length > 1 ? base.filter((x) => x !== id) : base;
-      return base.length >= MAX ? [...base.slice(1), id] : [...base, id];
-    });
+    const next = ids.includes(id)
+      ? ids.length > 1
+        ? ids.filter((x) => x !== id)
+        : ids
+      : ids.length >= MAX
+        ? [...ids.slice(1), id]
+        : [...ids, id];
+    // replace: picking runs is refining one view, not a trail of pages for Back to walk.
+    void navigate({ search: { ids: next.join(",") }, replace: true });
   }
 
   return (
-    <AppShell title="Strategy Comparison">
-      <div className="flex flex-col gap-6">
-        <Link
-          to="/backtests"
-          className="inline-flex items-center gap-2 type-value text-on-surface-variant transition-colors hover:text-on-surface"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to backtests
-        </Link>
+    <AppShell title="Compare runs">
+      <div className="flex flex-col gap-8">
+        <PageHeader
+          back={{ to: "/backtests", label: "Backtests" }}
+          eyebrow="Compare"
+          title="Compare backtests"
+          meta={
+            <span>
+              Pick up to {MAX} runs. Curves are normalised to percentage growth so different account
+              sizes compare fairly.
+            </span>
+          }
+        />
 
         {isError ? (
           // The list is what populates the picker, so a failed fetch used to leave an empty
           // chip row and a "select at least two runs" prompt — the page blaming the trader
           // for a request that never landed.
-          <Panel className="border-destructive py-16 text-center">
-            <h2 className="type-section-title text-on-surface">Could not load your backtests</h2>
-            <p className="mx-auto mt-2 max-w-md type-value text-on-surface-variant">
-              The list of runs did not come back, so there is nothing to pick from. Your backtests
-              are unaffected — this is the page failing to fetch them.
-            </p>
-            <Button className="mt-6" onClick={() => void refetch()}>
-              <RotateCcw className="h-4 w-4" /> Try again
-            </Button>
-          </Panel>
+          <Callout
+            tone="danger"
+            role="alert"
+            title="Could not load your backtests"
+            action={
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>
+                <RotateCcw className="h-4 w-4" /> Try again
+              </Button>
+            }
+          >
+            The list of runs did not come back, so there is nothing to pick from. Your backtests are
+            unaffected — this is the page failing to fetch them.
+          </Callout>
         ) : isLoading ? (
           <div role="status" aria-live="polite">
             <span className="sr-only">Loading your backtests</span>
             <Skeleton className="h-96 rounded-lg" />
           </div>
         ) : (
-          <>
-            <Panel>
-              <PanelHeader
-                title="Select runs"
-                subtitle={`Pick up to ${MAX} backtests to compare · ${runs.length} selected`}
-              />
-              <div className="mt-4 flex flex-wrap gap-2">
+          <div className="grid items-start gap-8 xl:grid-cols-[280px_minmax(0,1fr)]">
+            {/* The selector doubles as the legend: a selected run carries its series colour,
+                so the list beside the chart says which line is which. */}
+            <aside className="flex flex-col gap-3 xl:sticky xl:top-20">
+              <div className="flex items-baseline justify-between">
+                <p className="label-caps text-on-surface">Runs</p>
+                <p className="type-meta text-on-surface-variant">
+                  {runs.length} of {MAX} selected
+                </p>
+              </div>
+              <div className="flex max-h-[60vh] flex-col gap-1 overflow-y-auto pr-1">
                 {(all ?? []).map((b) => {
                   const active = ids.includes(b.id);
                   const colorIndex = ids.indexOf(b.id);
@@ -267,298 +316,269 @@ function CompareBacktests() {
                          bg-primary/10 barely registered as a surface against the canvas, and
                          the dot beside the label already carries the series colour. */
                       className={cn(
-                        "flex items-center gap-2 rounded-full border px-3 py-1.5 type-meta transition-colors",
+                        "flex w-full items-start gap-3 rounded-md border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         active
-                          ? "border-primary bg-surface-raised font-semibold text-on-surface"
-                          : "border-outline-variant bg-surface-container text-on-surface-variant hover:text-on-surface",
+                          ? "border-outline bg-surface-container-high"
+                          : "border-transparent hover:bg-surface-container",
                       )}
                     >
-                      {active ? (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "mt-1 h-2.5 w-2.5 shrink-0 rounded-full",
+                          !active && "border border-outline",
+                        )}
+                        style={
+                          active
+                            ? {
+                                backgroundColor:
+                                  comparisonColors[colorIndex % comparisonColors.length],
+                              }
+                            : undefined
+                        }
+                      />
+                      <span className="min-w-0 flex-1">
                         <span
-                          className="h-2 w-2 rounded-full"
-                          style={{
-                            backgroundColor: comparisonColors[colorIndex % comparisonColors.length],
-                          }}
-                        />
-                      ) : null}
-                      <span className="max-w-[200px] truncate">{b.strategyName}</span>
-                      <span className="data-mono type-meta text-on-surface-variant">
-                        v{b.strategyVersion} · {b.instrument}
+                          className={cn(
+                            "block truncate type-value",
+                            active ? "font-semibold text-on-surface" : "text-on-surface-variant",
+                          )}
+                        >
+                          {b.strategyName}
+                        </span>
+                        <span className="data-mono block truncate type-meta text-on-surface-variant">
+                          v{b.strategyVersion} · {b.instrument} · {b.timeframe} ·{" "}
+                          {percent(b.metrics.netReturnPct, { sign: true })}
+                        </span>
                       </span>
                     </button>
                   );
                 })}
               </div>
-            </Panel>
+            </aside>
 
-            {runs.length < 2 ? (
-              <Panel className="py-16 text-center">
-                <h3 className="type-section-title text-on-surface">Select at least two runs</h3>
-                <p className="mt-2 type-value text-on-surface-variant">
-                  Comparison needs two or more completed backtests.
-                </p>
-                <Button asChild className="mt-6">
-                  <Link to="/backtests/new">Run a backtest</Link>
-                </Button>
-              </Panel>
-            ) : (
-              <>
-                {/*
+            <div className="flex min-w-0 flex-col gap-8">
+              {missing > 0 ? (
+                <Callout tone="warning" role="status" title="Part of this link was not found">
+                  {missing === 1
+                    ? "One run named in the link is not among your backtests"
+                    : `${missing} runs named in the link are not among your backtests`}
+                  {known.length
+                    ? ", so it is left out of the comparison."
+                    : ", so your two newest runs are shown instead."}
+                </Callout>
+              ) : null}
+              {runs.length < 2 ? (
+                <EmptyState
+                  icon={<Scale className="h-5 w-5" />}
+                  title="Select at least two runs"
+                  action={
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/backtests/new">Run a backtest</Link>
+                    </Button>
+                  }
+                >
+                  Comparison needs two or more completed backtests. Choose them from the list.
+                </EmptyState>
+              ) : (
+                <>
+                  {/*
                   Ranking two thin runs against each other is the most misleading thing this
                   page can do: the gap between a 14-trade run and an 11-trade run is noise,
                   and the matrix presents it in the same type as a gap between two long ones.
                   Named runs rather than a count, because the reader has to know which.
                 */}
-                {thinRuns.length ? (
-                  <div className="flex items-start gap-3 rounded-lg border border-warning bg-surface-container-high p-4">
-                    <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                    <p className="type-value text-on-surface-variant">
-                      <span className="font-semibold text-on-surface">
-                        {thinRuns.length === 1
-                          ? `${thinRuns[0]?.strategyName} has too few trades to compare on.`
-                          : `${thinRuns.length} of these runs have too few trades to compare on.`}
-                      </span>{" "}
-                      {thinRuns
-                        .map(
-                          (b) =>
-                            `${b.strategyName} v${b.strategyVersion}: ${count(b.metrics.totalTrades)}`,
-                        )
-                        .join(" · ")}{" "}
-                      {thinRuns.length === 1 ? "trade" : "trades"}. Under {MEANINGFUL_SAMPLE} trades
-                      the metrics move too much on a single result for a difference between runs to
-                      mean anything, so treat the ranking below as provisional whichever way it
-                      falls.
-                    </p>
-                  </div>
-                ) : null}
+                  {thinRuns.length ? (
+                    <Callout tone="warning">
+                      <p>
+                        <span className="font-semibold text-on-surface">
+                          {thinRuns.length === 1
+                            ? `${thinRuns[0]?.strategyName} has too few trades to compare on.`
+                            : `${thinRuns.length} of these runs have too few trades to compare on.`}
+                        </span>{" "}
+                        {thinRuns
+                          .map(
+                            (b) =>
+                              `${b.strategyName} v${b.strategyVersion}: ${count(b.metrics.totalTrades)} ${b.metrics.totalTrades === 1 ? "trade" : "trades"}`,
+                          )
+                          .join(" · ")}
+                        . Under {MEANINGFUL_SAMPLE} trades the metrics move too much on a single
+                        result for a difference between runs to mean anything,{" "}
+                        {ranking?.kind === "ranked"
+                          ? "so treat the ranking below as provisional whichever way it falls."
+                          : "so read the differences below with care."}
+                      </p>
+                    </Callout>
+                  ) : null}
 
-                {runs.length > 1 ? (
-                  <Panel>
-                    <PanelHeader
+                  {runs.length > 1 ? (
+                    <Frame
                       title="What differs besides the strategy"
-                      subtitle={`Compared with ${runs[0]!.strategyName} v${runs[0]!.strategyVersion}`}
-                    />
-                    <ul className="mt-3 flex flex-col gap-1.5" data-testid="assumption-differences">
-                      {runs.slice(1).map((b) => {
-                        const diffs = assumptionDiff(runs[0]!, b);
-                        return (
-                          <li key={b.id} className="type-value text-on-surface-variant">
-                            <span className="font-semibold text-on-surface">
-                              {b.strategyName} v{b.strategyVersion}:
-                            </span>{" "}
-                            {diffs.length
-                              ? `differs in ${diffs.join("; ")}. Part of any difference in results may come from these, not from the strategy.`
-                              : "same costs, sizing, fill model, engine and input data — differences in results come from the strategy."}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </Panel>
-                ) : null}
-
-                <Panel>
-                  <PanelHeader
-                    title="Equity curves"
-                    subtitle="Normalised to percentage growth so different account sizes compare fairly"
-                  />
-                  <div className="pt-4">
-                    <ComparisonEquityChart
-                      series={runs.map((b, i) => ({
-                        key: `run${i}`,
-                        name: `${b.strategyName} v${b.strategyVersion}`,
-                        points: b.equityCurve,
-                      }))}
-                    />
-                  </div>
-                  <div className="mt-4 flex flex-wrap gap-4 border-t border-outline-variant pt-4">
-                    {runs.map((b, i) => (
-                      <span
-                        key={b.id}
-                        className="flex items-center gap-2 type-meta text-on-surface-variant"
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: comparisonColors[i % comparisonColors.length] }}
-                        />
-                        {b.strategyName} v{b.strategyVersion}
-                      </span>
-                    ))}
-                  </div>
-                </Panel>
-
-                {verdictFailed ? (
-                  // The matrix below still renders — the metrics came with the list. Only the
-                  // ranking is missing, so say that rather than silently dropping the panel and
-                  // leaving the reader to wonder whether these runs simply tied.
-                  <Panel className="border-destructive">
-                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
-                      <div className="min-w-0">
-                        <span className="label-caps text-on-surface-variant">Ranking</span>
-                        <p className="mt-2 max-w-2xl type-value text-on-surface-variant">
-                          The ranking did not load. The metric matrix below is unaffected — it comes
-                          from the runs themselves — so you can still compare the figures directly.
-                        </p>
-                      </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="shrink-0"
-                        onClick={() => void refetchVerdict()}
-                      >
-                        <RotateCcw className="h-4 w-4" /> Try again
-                      </Button>
-                    </div>
-                  </Panel>
-                ) : verdict ? (
-                  /* Emphasis is a surface step plus the border. The /5 washes this replaced
-                     were passed to Panel in className, where twMerge resolved them against
-                     Panel's own bg-surface-container and dropped the real surface. */
-                  <Panel
-                    className={cn(
-                      "bg-surface-container-high",
-                      verdict.provisional ? "border-warning" : "border-primary/40",
-                    )}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Scale
-                        className={cn(
-                          "h-4 w-4 shrink-0",
-                          verdict.provisional ? "text-warning" : "text-on-surface-variant",
-                        )}
-                      />
-                      {/*
-                        "Ranking" and not "AI verdict": comparisonService.score is a
-                        weighted sum of this run's own metrics, and calling arithmetic a
-                        verdict invites more trust than a weighting nobody agreed on
-                        deserves.
-                      */}
-                      <span
-                        className={cn(
-                          "label-caps",
-                          verdict.provisional ? "text-warning" : "text-on-surface-variant",
-                        )}
-                      >
-                        {verdict.provisional ? "Provisional ranking" : "Ranking"}
-                      </span>
-                    </div>
-                    <h3 className="mt-3 type-section-title text-on-surface">{verdict.headline}</h3>
-                    <p className="mt-2 max-w-4xl type-value text-on-surface-variant">
-                      {verdict.body}
-                    </p>
-                    <ul className="mt-4 flex flex-col gap-1.5">
-                      {verdict.notes.map((note) => (
-                        <li key={note} className="type-meta text-on-surface-variant">
-                          · {note}
-                        </li>
-                      ))}
-                    </ul>
-                  </Panel>
-                ) : null}
-
-                <Panel padded={false}>
-                  <div className="p-5">
-                    <PanelHeader
-                      title="Metric matrix"
-                      subtitle="Best value in each row is highlighted"
-                    />
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[720px] text-left">
-                      <thead>
-                        <tr className="border-y border-outline-variant bg-surface-raised">
-                          <th className="label-caps px-5 py-3 text-on-surface-variant">Metric</th>
-                          {runs.map((b, i) => (
-                            <th key={b.id} className="px-5 py-3">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-full"
-                                  style={{
-                                    backgroundColor: comparisonColors[i % comparisonColors.length],
-                                  }}
-                                />
-                                <Link
-                                  to="/backtests/$backtestId"
-                                  params={{ backtestId: b.id }}
-                                  className="max-w-[200px] truncate type-value font-medium text-on-surface underline-offset-2 hover:underline"
-                                >
-                                  {b.strategyName}
-                                </Link>
-                                {verdict?.winnerId === b.id ? (
-                                  <>
-                                    <Trophy
-                                      className="h-3.5 w-3.5 shrink-0 text-warning"
-                                      aria-hidden="true"
-                                    />
-                                    <span className="sr-only">Ranked first</span>
-                                  </>
-                                ) : null}
-                              </div>
-                              <span className="data-mono type-meta text-on-surface-variant">
-                                v{b.strategyVersion} · {b.instrument} · {b.timeframe}
-                              </span>
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((row) => {
-                          const numbers = row.num ? runs.map(row.num) : [];
-                          const bestValue = numbers.length
-                            ? row.higherIsBetter
-                              ? Math.max(...numbers)
-                              : Math.min(...numbers)
-                            : null;
+                      meta={`compared with ${runs[0]!.strategyName} v${runs[0]!.strategyVersion}`}
+                    >
+                      <ul className="flex flex-col gap-1.5" data-testid="assumption-differences">
+                        {runs.slice(1).map((b) => {
+                          const diffs = assumptionDiff(runs[0]!, b);
                           return (
-                            <tr
-                              key={row.label}
-                              /* Hover goes to -highest rather than -high: --surface-raised on
+                            <li key={b.id} className="type-value text-on-surface-variant">
+                              <span className="font-semibold text-on-surface">
+                                {b.strategyName} v{b.strategyVersion}:
+                              </span>{" "}
+                              {diffs.length
+                                ? `differs in ${diffs.join("; ")}. Part of any difference in results may come from these, not from the strategy.`
+                                : "same costs, sizing, fill model, engine and input data — differences in results come from the strategy."}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </Frame>
+                  ) : null}
+
+                  <Frame title="Equity curves" meta="% growth from each run's start">
+                    <div>
+                      <ComparisonEquityChart
+                        series={runs.map((b, i) => ({
+                          key: `run${i}`,
+                          name: `${b.strategyName} v${b.strategyVersion}`,
+                          points: b.equityCurve,
+                        }))}
+                      />
+                    </div>
+                    <div className="mt-4 flex flex-wrap gap-4 border-t border-outline-variant pt-4">
+                      {runs.map((b, i) => (
+                        <span
+                          key={b.id}
+                          className="flex items-center gap-2 type-meta text-on-surface-variant"
+                        >
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{
+                              backgroundColor: comparisonColors[i % comparisonColors.length],
+                            }}
+                          />
+                          {b.strategyName} v{b.strategyVersion}
+                        </span>
+                      ))}
+                    </div>
+                  </Frame>
+
+                  {ranking ? (
+                    <CompareRanking
+                      state={ranking}
+                      verdict={verdict}
+                      failed={verdictFailed}
+                      onRetry={() => void refetchVerdict()}
+                    />
+                  ) : null}
+
+                  <Frame
+                    title="Metric matrix"
+                    meta="best value in each row is marked; runs without trades are not ranked"
+                    bodyClassName="p-0"
+                  >
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[720px] text-left">
+                        <thead>
+                          <tr className="border-b border-outline-variant">
+                            <th className="label-caps px-5 py-3 text-on-surface-variant">Metric</th>
+                            {runs.map((b, i) => (
+                              <th key={b.id} className="px-5 py-3">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-full"
+                                    style={{
+                                      backgroundColor:
+                                        comparisonColors[i % comparisonColors.length],
+                                    }}
+                                  />
+                                  <Link
+                                    to="/backtests/$backtestId"
+                                    params={{ backtestId: b.id }}
+                                    className="max-w-[200px] truncate type-value font-medium text-on-surface underline-offset-2 hover:underline"
+                                  >
+                                    {b.strategyName}
+                                  </Link>
+                                  {crownedId === b.id ? (
+                                    <>
+                                      <Trophy
+                                        className="h-3.5 w-3.5 shrink-0 text-warning"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="sr-only">Ranked first</span>
+                                    </>
+                                  ) : null}
+                                </div>
+                                <span className="data-mono type-meta text-on-surface-variant">
+                                  v{b.strategyVersion} · {b.instrument} · {b.timeframe}
+                                </span>
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((row) => {
+                            const marks =
+                              row.num && row.higherIsBetter !== undefined
+                                ? markRow(
+                                    runs.map((b) => ({
+                                      num: row.num!(b),
+                                      display: row.value(b),
+                                      ranked: b.metrics.totalTrades > 0,
+                                    })),
+                                    row.higherIsBetter,
+                                  )
+                                : runs.map(() => null);
+                            return (
+                              <tr
+                                key={row.label}
+                                /* Hover goes to -highest rather than -high: --surface-raised on
                                  the header is an alias of -high, so a hovered first row would
                                  otherwise sit at exactly the header's luminance. */
-                              className="border-b border-outline-variant transition-colors last:border-0 hover:bg-surface-container-highest"
-                            >
-                              <td className="whitespace-nowrap px-5 py-3 type-value text-on-surface-variant">
-                                {row.label}
-                              </td>
-                              {runs.map((b, i) => {
-                                const isBest =
-                                  bestValue !== null && row.num ? row.num(b) === bestValue : false;
-                                return (
-                                  /*
+                                className="border-b border-outline-variant transition-colors last:border-0 hover:bg-surface-container-highest"
+                              >
+                                <td className="whitespace-nowrap px-5 py-3 type-value text-on-surface-variant">
+                                  {row.label}
+                                </td>
+                                {runs.map((b, i) => {
+                                  const mark = marks[i];
+                                  return (
+                                    /*
                                     "Best" is marked by weight and the word, not by the mint that
                                     means profit elsewhere. This row can be Max drawdown, where
                                     the best value is still a loss — painting the shallowest
                                     drawdown green said "this number is a gain" about a fall.
                                   */
-                                  <td
-                                    key={b.id}
-                                    className={cn(
-                                      "data-mono whitespace-nowrap px-5 py-3 type-value tabular-nums",
-                                      row.signed && row.num
-                                        ? toneFor(row.num(b))
-                                        : "text-on-surface",
-                                      isBest && "font-semibold",
-                                    )}
-                                  >
-                                    {row.value(b)}
-                                    {isBest ? (
-                                      <span className="ml-1.5 label-caps text-on-surface-variant">
-                                        best
-                                      </span>
-                                    ) : null}
-                                    <span className="sr-only">{` for run ${i + 1}`}</span>
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </Panel>
-              </>
-            )}
-          </>
+                                    <td
+                                      key={b.id}
+                                      className={cn(
+                                        "data-mono whitespace-nowrap px-5 py-3 type-value tabular-nums",
+                                        row.signed && row.num
+                                          ? toneFor(row.num(b))
+                                          : "text-on-surface",
+                                        mark === "best" && "font-semibold",
+                                      )}
+                                    >
+                                      {row.value(b)}
+                                      {mark ? (
+                                        <span className="ml-1.5 label-caps text-on-surface-variant">
+                                          {mark === "best" ? "best" : "tied"}
+                                        </span>
+                                      ) : null}
+                                      <span className="sr-only">{` for run ${i + 1}`}</span>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Frame>
+                </>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </AppShell>

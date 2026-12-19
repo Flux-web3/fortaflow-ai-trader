@@ -78,7 +78,7 @@ export function AppShell({
         {/* h-14 rather than h-16: 8px off every screen's vertical budget, which is
             a whole table row back above the fold, and the tallest thing in here is
             a 36px control. */}
-        <header className="sticky top-0 z-40 grid h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-outline-variant bg-surface px-4 md:px-6">
+        <header className="sticky top-0 z-40 grid h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-outline-variant bg-surface/85 px-4 backdrop-blur-md supports-[not(backdrop-filter:blur(0))]:bg-surface md:px-6">
           {/* AppSidebar carries the brand and starts at md, so below that breakpoint
               this is the app's only mark. Mark alone and not the sidebar's lockup: the
               wordmark would land immediately left of the page title, two pieces of
@@ -110,14 +110,14 @@ export function AppShell({
           <div className="flex shrink-0 items-center gap-1 md:gap-2">
             <Link
               to="/alerts"
-              className="flex h-9 w-9 items-center justify-center rounded-md text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex h-9 w-9 items-center justify-center rounded-md text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               aria-label="Alerts"
             >
               <Bell className="h-[18px] w-[18px]" />
             </Link>
             <Link
               to="/copilot"
-              className="flex h-9 w-9 items-center justify-center rounded-md text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex h-9 w-9 items-center justify-center rounded-md text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               aria-label="AI trading coach"
             >
               <Bot className="h-[18px] w-[18px]" />
@@ -126,14 +126,17 @@ export function AppShell({
                 WCAG 2.2 SC 2.5.8 puts the minimum target at 24x24 CSS px; an 18-20px
                 svg with no padding is below it in both dimensions, and these are the
                 controls most likely to be pressed on a phone. The icons carry no
-                colour of their own any more — a violet bell and a green bot in the
-                chrome of a research terminal is decoration competing with the data. */}
-            <ThemeToggleButton className="flex h-9 w-9 items-center justify-center" />
+                colour of their own any more — a tinted bell and a green bot in the
+                chrome of a research terminal is decoration competing with the data.
+                Below `sm` the theme toggle steps aside so a page's own actions fit
+                at 375px; the theme choice is still in Settings. The bell stays: it
+                is how Alerts is reached on a phone (see `mobileTabNav`). */}
+            <ThemeToggleButton className="hidden h-9 w-9 items-center justify-center sm:flex" />
             {action}
             <DropdownMenu>
               <DropdownMenuTrigger
                 aria-label="Account menu"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-outline-variant bg-surface-container text-[11px] font-bold text-on-surface transition-colors hover:bg-surface-container-high focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-outline-variant bg-surface-container text-[11px] font-bold text-on-surface transition-colors hover:bg-surface-container-high focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 {user?.initials ?? "—"}
               </DropdownMenuTrigger>

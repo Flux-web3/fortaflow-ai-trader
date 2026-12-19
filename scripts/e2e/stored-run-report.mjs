@@ -93,10 +93,13 @@ await check("report: assumptions and reproducibility panel from the stored recor
 
 await check("report: undefined metrics read n/a, never a stand-in number", async () => {
   // 0 trades over a 60-day window: profit factor, Sharpe, CAGR are not defined.
-  // The tile's value element itself must read n/a (a truncated value is a failure).
+  // The headline cell's value element itself must read n/a (a truncated value is a
+  // failure). The headline figures are a StatStrip: one <dl>, a <dt>/<dd> pair per cell.
   for (const label of ["Profit factor", "Win rate", "Max drawdown"]) {
-    const tile = page.locator("div.h-24", { has: page.getByText(label, { exact: true }) });
-    const value = (await tile.locator("span.type-metric").textContent())?.trim();
+    const tile = page
+      .locator("dl > div", { has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }) })
+      .first();
+    const value = (await tile.locator("dd.type-metric").textContent())?.trim();
     if (value !== "n/a") throw new Error(`${label} tile shows "${value}"`);
   }
   for (const label of ["CAGR", "Sharpe", "Sortino", "Calmar"]) {
