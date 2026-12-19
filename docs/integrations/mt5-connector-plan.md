@@ -19,16 +19,16 @@ not verifiable from this machine it says so rather than guessing.
 **Six of the eight tables the brief proposed are already there**, under `provider_*`
 names in `0008_integrations.sql`:
 
-| Brief's name | Reality |
-| --- | --- |
-| `trading_connections` | `provider_connections` (`0008:249`) |
-| `trading_accounts` | `provider_accounts` (`0008:360`) — already carries `login` (`:377`) and `server` (`:379`) for exactly this |
-| `trading_positions` | `provider_positions` (`0008:618`) |
-| `trading_orders` | `provider_orders` (`0008:500`) |
-| `trading_deals` | `provider_executions` (`0008:565`) — note the name; there is no `provider_deals` |
-| `sync_runs` | `provider_sync_jobs` (`0008:777`) + `provider_sync_cursors` (`0008:867`) |
+| Brief's name                | Reality                                                                                                                                                                                            |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trading_connections`       | `provider_connections` (`0008:249`)                                                                                                                                                                |
+| `trading_accounts`          | `provider_accounts` (`0008:360`) — already carries `login` (`:377`) and `server` (`:379`) for exactly this                                                                                         |
+| `trading_positions`         | `provider_positions` (`0008:618`)                                                                                                                                                                  |
+| `trading_orders`            | `provider_orders` (`0008:500`)                                                                                                                                                                     |
+| `trading_deals`             | `provider_executions` (`0008:565`) — note the name; there is no `provider_deals`                                                                                                                   |
+| `sync_runs`                 | `provider_sync_jobs` (`0008:777`) + `provider_sync_cursors` (`0008:867`)                                                                                                                           |
 | `trading_account_snapshots` | **Deliberately absent.** `0008:340-346` rejects a snapshot table by name: the snapshot is columns on the account row, and equity-over-time is derived. Creating it reverses a documented decision. |
-| `connector_devices` | **Genuinely new.** Zero matches for `device`/`connector`/`heartbeat` in any migration. |
+| `connector_devices`         | **Genuinely new.** Zero matches for `device`/`connector`/`heartbeat` in any migration.                                                                                                             |
 
 **The MT5 → `provider_*` field mapping is already written**, in
 `supabase/functions/integrations/providers/metatrader/map/`. It is MetaApi-shaped, but
@@ -41,7 +41,7 @@ cannot report (`map/positions.ts:140-142`). This is adapted, not rewritten.
 **`provider_id` is plain `text` with no enum and no check constraint** (`0008:252-255`,
 verified — the only `check (` in that file is on `provider_credentials.key_version`).
 Adding or changing a provider id needs no migration. That was designed:
-*"a seventh provider is a code deploy."*
+_"a seventh provider is a code deploy."_
 
 **Idempotency keys already exist** and are mirrored in
 `repo/tables.ts:73-82`. Every synced row is written with `upsert`, never `insert`, and a
@@ -58,7 +58,7 @@ accounts:    unique (user_id, connection_id, external_id)     0008:407
 
 Positions are keyed on symbol+side rather than ticket on purpose (`0008:603-615`):
 most providers give an open position no durable id, and `side` keeps hedge-mode legs
-apart. MT5 *does* have position tickets, which is an improvement available later — but
+apart. MT5 _does_ have position tickets, which is an improvement available later — but
 changing that key is a schema change plus a code change in lockstep, not a free win.
 
 ---
@@ -92,7 +92,7 @@ The deliberate act already exists and already works: the CSV import at
 `tradeImport.ts:404-421` writes `Ticket <n>` into `notes` and parses it back with
 `TICKET_NOTE`, so a re-import is recognised across sessions with no schema column.
 
-**Therefore:** phase 7 adds a second *source* to that existing flow — "import from a
+**Therefore:** phase 7 adds a second _source_ to that existing flow — "import from a
 connected account" beside "upload a CSV" — reusing `buildImportPreview`, its duplicate
 detection, and its review step. No migration, no new write path, and the trader still
 chooses what enters their journal.
@@ -105,7 +105,7 @@ is what makes it show up in analytics.
 
 ## 3. Structural read-only — the mechanisms, not the promise
 
-The brief asks for execution to be *structurally unavailable*. Four mechanisms, in
+The brief asks for execution to be _structurally unavailable_. Four mechanisms, in
 descending order of strength:
 
 1. **There is no command channel.** The connector only ever POSTs. It never polls for
@@ -113,7 +113,7 @@ descending order of strength:
    compromised FortaFlow server cannot make a connector place a trade, because no
    message exists that would tell it to. This is the load-bearing one.
 2. **An allowlist wrapper.** One module, `mt5_readonly.py`, imports `MetaTrader5` and
-   re-exports *only* read functions. Nothing else in the connector imports
+   re-exports _only_ read functions. Nothing else in the connector imports
    `MetaTrader5`. Of the 32 functions in the package exactly one mutates trading state
    (`order_send`); `order_check` / `order_calc_margin` / `order_calc_profit` are
    evaluation-only and are still excluded, because a wrapper that admits "harmless"
@@ -127,11 +127,11 @@ descending order of strength:
 4. **No credentials, therefore no login.** See §4.
 
 Also worth carrying forward honestly: under MetaApi, the read-only guarantee came from
-the *broker* refusing writes on an investor password —
+the _broker_ refusing writes on an investor password —
 `metatrader.md:117-121` says it "holds even if the token leaked or the code changed,
 because the refusal comes from the broker." Against a terminal the trader has already
 logged into themselves, that external refusal is gone. `metatrader.md:118-120` already
-names the weaker state: *"it is our code policing our code."* The docs must say so
+names the weaker state: _"it is our code policing our code."_ The docs must say so
 rather than inherit the stronger claim.
 
 ---
@@ -147,17 +147,17 @@ Consequence: the connector holds no MT5 secret at all, so there is nothing to le
 nothing to encrypt, and nothing to transit. `login()` is excluded from the allowlist
 wrapper alongside `order_send`.
 
-The connector verifies it attached to the *expected* account by reading
+The connector verifies it attached to the _expected_ account by reading
 `account_info().login` and `.server` and comparing against the paired connection —
-failing closed on mismatch, per the rule at `metatrader.md:97-102` (*"the alternative to
-failing is matching everything, which hands one trader another's brokers and logins"*).
+failing closed on mismatch, per the rule at `metatrader.md:97-102` (_"the alternative to
+failing is matching everything, which hands one trader another's brokers and logins"_).
 
 ---
 
 ## 5. Pairing and device identity
 
-`.env.example:59-63` states an invariant this design must not break: *"there must never
-be one — a shared key would make every trader's data reachable through one secret."*
+`.env.example:59-63` states an invariant this design must not break: _"there must never
+be one — a shared key would make every trader's data reachable through one secret."_
 `METAAPI_TOKEN` was the tolerated exception. **A single shared connector secret would
 violate it**, so pairing mints one token per device.
 
@@ -183,11 +183,11 @@ its devices.
 Derived, not stored, from `connector_devices.last_seen_at` +
 `connector_devices.terminal_online` + `provider_accounts.last_synced_at`:
 
-| State | Condition |
-| --- | --- |
-| **Connected** | heartbeat within the stale window and `terminal_online` |
-| **MT terminal offline** | heartbeat fresh, `terminal_online` false |
-| **Offline** | no heartbeat inside the window (or no device paired at all) |
+| State                   | Condition                                                   |
+| ----------------------- | ----------------------------------------------------------- |
+| **Connected**           | heartbeat within the stale window and `terminal_online`     |
+| **MT terminal offline** | heartbeat fresh, `terminal_online` false                    |
+| **Offline**             | no heartbeat inside the window (or no device paired at all) |
 
 No new enum value: `provider_connection_status` is a closed Postgres enum and deriving
 avoids a migration on it. This also fills the gap that removing `METAAPI_TOKEN` opens —
@@ -229,7 +229,7 @@ provider budget.
 
 `run-jobs` therefore accepts **either** credential, with different scope:
 
-- **User JWT** → claims *only that user's* jobs. Fixes the hole. Keeps the browser poll
+- **User JWT** → claims _only that user's_ jobs. Fixes the hole. Keeps the browser poll
   in `queries.ts:107-120` working, which matters because it is currently the only thing
   that advances the queue at all.
 - **`RUN_JOBS_SECRET`** → claims globally. This is the unattended scheduler path the
@@ -251,7 +251,7 @@ concept is unchanged; only the auth model changes. This is also the option that 
 under both possibilities for live data, which cannot be checked from this machine (no
 service-role key, no `psql`): if `provider_connections` rows exist with that id they
 keep resolving to an adapter and simply report "connector not paired" — which is
-already one of the three states — and if none exist, nothing happens. A *new* id plus a
+already one of the three states — and if none exist, nothing happens. A _new_ id plus a
 deleted old descriptor would instead orphan rows against no adapter.
 
 `AuthKind` gains `"connector"`. `"bridge"` (`core/capabilities.ts:125-127`) is defined as
@@ -325,17 +325,17 @@ satisfy, not to edit.
 Next migration number is **`0012`** — `0011_backtest_trade_geometry.sql` landed during
 this investigation. Re-check immediately before writing it; the tree is shared.
 
-| # | Phase | Depends on |
-| --- | --- | --- |
-| 0 | Migration `0012`: pairing + device tables with RLS; queue functions gain `p_user_id`; MT5 columns worth promoting out of `raw` (position SL/TP/swap/commission, order SL/TP, execution magic/comment) | — |
-| 1 | `connector` Edge Function: device auth, `/pair`, `/heartbeat`, `/ingest` | 0 |
-| 2 | `integrations`: descriptor → `kind: "connector"`, `AuthKind` gains it, mappers re-keyed, `metatrader4` unregistered | — |
-| 3 | Python connector: Windows service, allowlist wrapper, platform adapter seam | 1 |
-| 4 | UI: pairing panel, copy-to-clipboard (**does not exist anywhere in `src/`** — must be built), three-state health | 2 |
-| 5 | `RUN_JOBS_SECRET` + user-scoped `run-jobs` | 0 |
-| 6 | MetaApi removal: delete `providers/metatrader/client.ts`, cut `connect-mt`, unset env vars | 2 |
-| 7 | Journal import from a connected account (§2) | 0 |
-| 8 | Tests + docs: connector read-only gate, 19 brief items labelled PASS/MOCKED/NOT RUN/BLOCKED, `metatrader.md` rewrite | all |
+| #   | Phase                                                                                                                                                                                                 | Depends on |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| 0   | Migration `0012`: pairing + device tables with RLS; queue functions gain `p_user_id`; MT5 columns worth promoting out of `raw` (position SL/TP/swap/commission, order SL/TP, execution magic/comment) | —          |
+| 1   | `connector` Edge Function: device auth, `/pair`, `/heartbeat`, `/ingest`                                                                                                                              | 0          |
+| 2   | `integrations`: descriptor → `kind: "connector"`, `AuthKind` gains it, mappers re-keyed, `metatrader4` unregistered                                                                                   | —          |
+| 3   | Python connector: Windows service, allowlist wrapper, platform adapter seam                                                                                                                           | 1          |
+| 4   | UI: pairing panel, copy-to-clipboard (**does not exist anywhere in `src/`** — must be built), three-state health                                                                                      | 2          |
+| 5   | `RUN_JOBS_SECRET` + user-scoped `run-jobs`                                                                                                                                                            | 0          |
+| 6   | MetaApi removal: delete `providers/metatrader/client.ts`, cut `connect-mt`, unset env vars                                                                                                            | 2          |
+| 7   | Journal import from a connected account (§2)                                                                                                                                                          | 0          |
+| 8   | Tests + docs: connector read-only gate, 19 brief items labelled PASS/MOCKED/NOT RUN/BLOCKED, `metatrader.md` rewrite                                                                                  | all        |
 
 Parallel: {1}, {2}, {5}, {7} once 0 lands; then {3}, {4}, {6}.
 
@@ -343,7 +343,7 @@ Sequencing note on 6: `broker/shared.ts` exports are all consumed by `ctrader.ts
 `index.ts`, so removing `metaapi.ts` leaves no dead export. But once `METAAPI_TOKEN` is
 unset, `requireEnv` throws a `BrokerError` → 400, and `action: "sync"` on any `mt4`/`mt5`
 row writes that message into `broker_connections.last_error` on every retry. Cut
-`connect-mt` and the MT sync branch *before* unsetting the secret, not after.
+`connect-mt` and the MT sync branch _before_ unsetting the secret, not after.
 
 ---
 
