@@ -397,7 +397,7 @@ Deno.serve(async (request) => {
         // Never left as 'syncing': a status nothing will ever clear reads as a
         // hung account and hides the reason it stopped.
         //
-        // Retryable does not write `last_error`, for the reason spelled out in connectMt:
+        // Retryable does not write `last_error`:
         // that column is the connection card's "needs attention" text, and a provider
         // saying "come back in a minute" is not that. Leaving it empty is also what keeps
         // the row in 'pending', which is the signal the client polls on.
