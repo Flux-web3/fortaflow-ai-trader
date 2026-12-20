@@ -145,3 +145,20 @@ planned-versus-actual reports any backtest-to-live gap.
 
 Which rule should fm-1 use for same-bar ambiguity, and should the run report disclose it
 (E)? Nothing changes until the owner decides.
+
+## Decision and implementation (A + E, owner-approved 19 Dec 2026)
+
+**Decision.** Keep stop-first (fill model fm-1 and the engine are unchanged, so every stored run still reproduces exactly). Disclose the affected trades wherever results are read. Lower-timeframe resolution is deferred.
+
+**Implemented** on `claude/friendly-thompson-t08dom` (PR #35). This is not merged or deployed.
+
+| Surface         | What it shows                                                                                                                                                                                |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backtest report | An info callout when any trade is affected; otherwise a one-line statement. It gives "N of M trades (p%)", the rule, the fill model version, and says the alternative ordering is not shown. |
+| Stress test     | A per-scenario **Same-bar stops** column with change against the baseline, and a baseline sentence above the matrix.                                                                         |
+| Monte Carlo     | A sentence inside the sample-size callout. Every path inherits the assumption.                                                                                                               |
+| Strategy DNA    | A pooled count across the runs the profile pools.                                                                                                                                            |
+
+The source of the count is the engine's recorded `exitReason` (`diagnostics.tradeDetails`). A run saved without per-trade exit reasons, or with a list that does not cover every trade, is reported as **not recorded**, never as zero.
+
+Tests are in `tests/backtest/same-bar-disclosure.test.ts` (8). A mutation of the exit-reason constant fails 3 of them.

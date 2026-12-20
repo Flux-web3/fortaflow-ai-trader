@@ -30,6 +30,7 @@ import { RunAssumptions } from "@/components/backtest/RunAssumptions";
 import { auditFor, metricText, moneyLabel } from "@/lib/backtest/metricView";
 import { backtestService } from "@/lib/services";
 import { runIntegrityNotices, type RunNotice } from "@/lib/backtest/runIntegrity";
+import { storedRunSameBar, sameBarSentence } from "@/lib/backtest/sameBar";
 import { count, currency, percent, ratio, shortDate, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -220,6 +221,9 @@ function BacktestDetail() {
   // can be wrong — the write sequence and the saved trade log — so this is a list, and it is
   // rendered above the metric grid because it changes how to read everything in it.
   const notices = runIntegrityNotices(data);
+  // Owner decision A + E: the stop-first same-bar rule stays, and how many trades it decided is
+  // stated beside the result rather than left to the fill-model appendix.
+  const sameBar = storedRunSameBar(data);
 
   // Skipped rules change what every other number on the page means, so the panel
   // explaining them goes above the charts when there are any. With nothing skipped
@@ -345,6 +349,13 @@ function BacktestDetail() {
               how you trade.
             </Callout>
           ) : null}
+          {sameBar.affected > 0 ? (
+            <Callout tone="info" title="Same-bar exits were decided by the stop-first rule.">
+              {sameBarSentence(sameBar)}
+            </Callout>
+          ) : (
+            <p className="text-sm text-on-surface-variant">{sameBarSentence(sameBar)}</p>
+          )}
           {/*
             "Run summary", not "AI summary": the paragraph is computed from this run's own
             metrics in lib/backtest/summary.ts. Set as a lead paragraph under the numbers it

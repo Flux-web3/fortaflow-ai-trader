@@ -2,6 +2,7 @@ import type { MonteCarloSimulation, StreakAnalysis } from "@/lib/types";
 import { runMonteCarlo } from "@/lib/analysis/montecarlo";
 import { buildStreakAnalysis } from "@/lib/analysis/probability";
 import { backtestService } from "@/lib/services/backtestService";
+import { storedRunSameBar, type SameBarDisclosure } from "@/lib/backtest/sameBar";
 
 /**
  * Monte Carlo and streak probabilities for one backtest.
@@ -29,7 +30,13 @@ import { backtestService } from "@/lib/services/backtestService";
 export type MonteCarloReport =
   | { state: "missing" }
   | { state: "empty"; strategyName: string; strategyVersion: string }
-  | { state: "ready"; simulation: MonteCarloSimulation; streaks: StreakAnalysis };
+  | {
+      state: "ready";
+      simulation: MonteCarloSimulation;
+      streaks: StreakAnalysis;
+      /** Decision A + E: how many of the resampled trades the stop-first same-bar rule decided. */
+      sameBar: SameBarDisclosure;
+    };
 
 export const monteCarloService = {
   async report(backtestId: string): Promise<MonteCarloReport> {
@@ -50,6 +57,6 @@ export const monteCarloService = {
       };
     }
 
-    return { state: "ready", simulation, streaks };
+    return { state: "ready", simulation, streaks, sameBar: storedRunSameBar(backtest) };
   },
 };
