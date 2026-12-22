@@ -25,6 +25,14 @@ interface ImportMetaEnv {
    * access control: see src/lib/vieAlerts/flag.ts.
    */
   readonly VITE_VIE_ALERTS_UI_ENABLED?: string;
+  /**
+   * Optional, fail-closed. Exactly "true" shows the SPR-08 journal attribution UI (version
+   * attribution, trade times and zones, the identity-based CSV import, planned versus
+   * actual, event history); anything else (including unset) keeps the pre-SPR-08 journal.
+   * Set it only where migration 0027 is applied. Not an access control: see
+   * src/lib/journalAttribution/flag.ts.
+   */
+  readonly VITE_JOURNAL_ATTRIBUTION_UI_ENABLED?: string;
 }
 
 interface ImportMeta {
