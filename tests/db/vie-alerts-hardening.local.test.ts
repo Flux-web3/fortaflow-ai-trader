@@ -249,7 +249,11 @@ d("FFR-070 hardening on the real local database", () => {
     // On time for the burst's first window, then four runs are missed.
     const r1 = await runEvaluation(store, { nowMs: first + T5 + 30_000, policy: POLICY });
     expect(r1.stats["outcome.opened"]).toBe(1);
-    const r2 = await runEvaluation(store, { nowMs: now, policy: POLICY });
+    // The catch-up run is on time for the latest window (30 s after it closed), so only the
+    // four missed windows are judged at their past deadlines. A fixed instant, not the wall
+    // clock: a run later than the freshness limit would rightly flag the latest one as well.
+    const onTime = latest + T5 + 30_000;
+    const r2 = await runEvaluation(store, { nowMs: onTime, policy: POLICY });
     expect(r2.status).toBe("succeeded");
     expect(r2.stats["windows_recovered"]).toBe(4);
     expect(r2.stats["outcome.continued"]).toBe(5);
@@ -279,12 +283,13 @@ d("FFR-070 hardening on the real local database", () => {
       "continued",
       "continued",
     ]);
-    expect(evals.data!.filter((e) => (e.detail as { recovered?: boolean }).recovered)).toHaveLength(
-      4,
+    const flagged = evals.data!.map(
+      (e) => (e.detail as { recovered?: boolean }).recovered === true,
     );
+    expect(flagged).toEqual([false, true, true, true, true, false]);
 
     // Re-running is idempotent: nothing new is written.
-    const r3 = await runEvaluation(store, { nowMs: now + 1000, policy: POLICY });
+    const r3 = await runEvaluation(store, { nowMs: onTime + 1000, policy: POLICY });
     expect(r3.stats["outcome.replayed"]).toBe(1);
     const after = await service.from("vie_alert_evaluations").select("id").eq("rule_id", ruleId);
     expect(after.data).toHaveLength(6);
