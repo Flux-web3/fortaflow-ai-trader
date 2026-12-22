@@ -77,7 +77,29 @@ insert into expected_privileges values
   ('service_role',  'public.provider_claim_sync_jobs(integer, timestamptz, integer, integer, uuid)',  true),
   ('service_role',  'public.provider_count_runnable_sync_jobs(timestamptz, integer, uuid)',           true),
   ('service_role',  'public.claim_connector_pairing(text, timestamptz, uuid, text, text, text, text)', true),
-  ('service_role',  'public.save_strategy_version(uuid, jsonb, text)',                                 false);
+  ('service_role',  'public.save_strategy_version(uuid, jsonb, text)',                                 false),
+  -- 0026 (FFR-070): server-only alert functions; trigger functions callable by nobody.
+  ('anon',          'public.vie_alert_apply(uuid, integer, text, timestamptz, text, text, jsonb)', false),
+  ('authenticated', 'public.vie_alert_apply(uuid, integer, text, timestamptz, text, text, jsonb)', false),
+  ('service_role',  'public.vie_alert_apply(uuid, integer, text, timestamptz, text, text, jsonb)', true),
+  ('anon',          'public.vie_alert_expire_due()', false),
+  ('authenticated', 'public.vie_alert_expire_due()', false),
+  ('service_role',  'public.vie_alert_expire_due()', true),
+  ('anon',          'public.vie_alert_claim_deliveries(integer, integer)', false),
+  ('authenticated', 'public.vie_alert_claim_deliveries(integer, integer)', false),
+  ('service_role',  'public.vie_alert_claim_deliveries(integer, integer)', true),
+  ('anon',          'public.vie_alert_finish_delivery(uuid, integer, text, text, text, integer)', false),
+  ('authenticated', 'public.vie_alert_finish_delivery(uuid, integer, text, text, text, integer)', false),
+  ('service_role',  'public.vie_alert_finish_delivery(uuid, integer, text, text, text, integer)', true),
+  ('anon',          'public.vie_alert_purge(integer)', false),
+  ('authenticated', 'public.vie_alert_purge(integer)', false),
+  ('service_role',  'public.vie_alert_purge(integer)', true),
+  ('anon'          , 'public.vie_alert_rule_version()', false),
+  ('authenticated' , 'public.vie_alert_rule_version()', false),
+  ('service_role'  , 'public.vie_alert_rule_version()', false),
+  ('anon'          , 'public.vie_alert_caps()', false),
+  ('authenticated' , 'public.vie_alert_caps()', false),
+  ('service_role'  , 'public.vie_alert_caps()', false);
 
 -- Each signature must resolve. to_regprocedure returns null rather than raising,
 -- so a renamed or re-typed function is reported by name instead of as a cast error.

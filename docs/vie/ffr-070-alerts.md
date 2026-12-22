@@ -1,0 +1,142 @@
+# FFR-070 — Evidence-backed alerts, recurrence history and watchlists
+
+Status vocabulary (handoff): Not started · In progress · Blocked · Implemented · Tested · Merged · Deployed.
+
+**Overall: Implemented and Tested locally on a draft PR. It is not Merged and not Deployed. No
+staging or production acceptance exists.** FFR-070 is not Done or Verified: those need
+staging and production acceptance on approved, licensed data (see "What remains" below).
+
+FFR-070 is MVP / P0 and is distinct from FFR-023 (generic live condition alerts, P2). This
+build evaluates one signal only: unusual crypto quote turnover against each venue's own
+seven-day average (FFR-067 primary RVOL), with cross-venue confluence. It does not touch
+MAVI (FX/metals), and it adds no data source.
+
+## What was built
+
+| Layer                 | Files                                                                                                                                            | Notes                                                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Migration             | `supabase/migrations/0026_vie_alerts.sql`                                                                                                        | 8 tables, 5 server functions, 2 trigger functions. Numbered 0026 so it does not collide with PR #34's 0025. Independent of 0025.        |
+| Rollback              | `supabase/rollback/0026_rollback.sql`                                                                                                            | Drops only what 0026 created. Parity is proven over the whole `public` schema.                                                          |
+| Evaluator core (pure) | `supabase/functions/vie-alerts/core/{types,baseline,evaluate,lifecycle,recurrence,delivery,config,run}.ts`                                       | No Deno and no supabase-js, so the same code runs in the Edge Function and in bun tests.                                                |
+| Store                 | `supabase/functions/vie-alerts/repo.ts`                                                                                                          | Postgres through the 0026 functions. It never sends a `user_id` for server-written rows.                                                |
+| Edge Function         | `supabase/functions/vie-alerts/{handler,index}.ts`                                                                                               | Unattended actions only: `evaluate`, `deliver`, `tick` and `purge`. Requires the shared secret `x-vie-alerts-secret`. **Not deployed.** |
+| Client                | `src/lib/vieAlerts/model.ts`, `src/lib/services/vieAlertService.ts`, `src/components/vieAlerts/shared.tsx`                                       | All user-facing wording lives in one tested module.                                                                                     |
+| UI                    | `src/routes/vie-alerts.index.tsx`, `vie-alerts.$alertId.tsx`, `vie-alerts.log.tsx`, `vie-alerts.setup.tsx`; nav entry "Volume alerts" (Analysis) | Alert list, evidence page, evaluation log (suppressions and their reasons), and watchlists & rules.                                     |
+
+### Tables (0026)
+
+| Table                                           | Who writes                       | API access                                                                            |
+| ----------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------- |
+| `vie_watchlists`, `vie_alert_rules`             | The user                         | authenticated: CRUD on own rows (RLS)                                                 |
+| `vie_watchlist_items`                           | The user                         | authenticated: select/insert/delete own rows. Composite FK `(watchlist_id, user_id)`. |
+| `vie_alert_events`                              | Evaluator (service role)         | authenticated: SELECT own rows only                                                   |
+| `vie_alert_evaluations`, `vie_alert_deliveries` | Evaluator                        | authenticated: SELECT own rows only                                                   |
+| `vie_observations`                              | Trusted ingestion (service role) | none (RLS on, no policy)                                                              |
+| `vie_alert_runs`                                | Evaluator                        | none                                                                                  |
+
+### Concurrency and idempotency mechanism
+
+1. **`vie_alert_evaluations`** is unique on `(rule_id, market_key, window_start)`. `vie_alert_apply` inserts this row first. If the insert conflicts, the call is a replay and does nothing else.
+2. **`vie_alert_events`** has two constraints:
+   - `dedupe_key` is UNIQUE. The key is SHA-256 of signal rule id/version, user rule, market, timeframe and episode start.
+   - A partial unique index allows only one `status = 'open'` row per `(rule_id, market_key)`.
+
+   A losing concurrent "open" is recorded as `deduplicated`.
+
+3. **`vie_alert_deliveries`** is unique on `(event_id, channel)`:
+   - The only channel allowed is `channel = 'in_app'`, enforced by a CHECK.
+   - `attempts` is at most 5, also by CHECK.
+   - Workers claim rows with `FOR UPDATE SKIP LOCKED` and a lease. Each attempt is counted when it is claimed.
+   - A finish call for a stale attempt is ignored.
+4. **Owner** is taken from the rule row inside `vie_alert_apply`. The payload cannot set it.
+5. **Rule version** is set by a trigger, never by the client. It starts at 1 and increases whenever an evaluated field changes. An evaluation computed under an older version is refused with `rule_changed`.
+
+### Lifecycle rules
+
+- **Episode.** Consecutive qualifying windows for one rule and market form one episode, which produces one alert and one delivery. Each later qualifying window extends the alert and its expiry.
+- **Invalidation.** A later window that is evaluated cleanly and is below threshold invalidates the alert.
+- **Suppressed windows** neither extend nor invalidate an alert, because unknown data is not evidence either way.
+- **Expiry.** An alert with no qualifying window before `expires_at` expires.
+- **Cooldown.** After an episode closes, a new episode cannot open until the cooldown has passed. That window is recorded as `suppressed_cooldown`.
+- **Suppression reasons, in severity order:** unlicensed, unsupported, invalid, missing, incomplete, stale, insufficient_baseline.
+  - A market is suppressed, rather than reported as qualified or not, when the blocked venues could have changed the answer.
+  - A feed that is behind by more than one window plus the freshness limit is stale, not missing.
+
+## Acceptance-criterion matrix
+
+"Tested" below means tested locally: unit tests, the real local Supabase stack, and browser E2E. It does not mean staging or production.
+
+| Criterion                                                | Implementation                                                                                                                                                                                                    | Tests                                                                                                                              | Status                                                                                                   |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **FFR-070** signal/rule provenance                       | `evidence.signalRule` (id, version, statistic, lookback, slot policy, min samples, max lag, alignment), `evidence.userRule` with version, `engine.version`; columns `signal_rule_id/version`, `rule_version`      | core "records exact rule ids and versions"; db "alert carries evidence"; E2E D3                                                    | Implemented, Tested                                                                                      |
+| FFR-070 current and prior windows                        | `currentWindow`, `baselineWindow`; `last_evidence` for the latest window                                                                                                                                          | core baseline suite; db evidence test                                                                                              | Implemented, Tested                                                                                      |
+| FFR-070 venue-level values and units                     | Per venue: turnover as an exact decimal string, quote currency, 7-day mean, multiple, sample/expected count, exclusions by reason                                                                                 | core "evidence"; db; E2E D3                                                                                                        | Implemented, Tested                                                                                      |
+| FFR-070 data health                                      | Per venue: quality, source/receive time, provider, entitlement, synthetic flag, every gate with detail                                                                                                            | core gates; E2E D3                                                                                                                 | Implemented, Tested                                                                                      |
+| FFR-070 recurrence count                                 | `recurrence` snapshot at open: 7/14/30-day episode counts and previous episodes                                                                                                                                   | core recurrence; db; E2E D3                                                                                                        | Implemented, Tested                                                                                      |
+| FFR-070 invalidation and expiry                          | `invalidation` text, `expires_at`, statuses `invalidated`/`expired` with `status_reason`                                                                                                                          | core lifecycle; SQL §5/6                                                                                                           | Implemented, Tested                                                                                      |
+| FFR-070 deduplication key                                | `dedupe_key` (UNIQUE) and one-open index                                                                                                                                                                          | SQL §5; db concurrency (8 evaluators)                                                                                              | Implemented, Tested                                                                                      |
+| FFR-070 cooldown                                         | `decideLifecycle` uses the last close, or expiry, plus the cooldown                                                                                                                                               | core cooldown tests                                                                                                                | Implemented, Tested                                                                                      |
+| FFR-070 stale suppression                                | `fresh` and `current_present` gates (feed lag); `maxLagMs` from config                                                                                                                                            | core suppression table; db missing feed                                                                                            | Implemented, Tested                                                                                      |
+| FFR-070 retries                                          | Idempotent apply; bounded, leased delivery retries (≤5) with backoff and last error kept                                                                                                                          | SQL §7; db 4 concurrent deliverers; handler partial-failure                                                                        | Implemented, Tested                                                                                      |
+| FFR-070 per-user ownership                               | RLS, composite FKs, owner taken from the rule, read-only server tables                                                                                                                                            | SQL §1–3; db RLS via PostgREST; E2E F1                                                                                             | Implemented, Tested                                                                                      |
+| AC-VIE-01 identity                                       | Instrument id is venue:product:symbol; a market is keyed by product; spot and perpetual are never merged                                                                                                          | SQL generated-column check; core "spot never reads perpetual"                                                                      | Implemented, Tested                                                                                      |
+| AC-VIE-04 baseline                                       | `computeBaseline`: arithmetic mean over 7 days. Excludes the current window and incomplete, missing, stale and invalid windows. Insufficient samples suppress; the period is never widened; missing is never zero | core baseline suite (6 tests)                                                                                                      | Implemented, Tested. **Production minimum-sample, slot and freshness values: Blocked (owner decision).** |
+| AC-VIE-06 explainability                                 | Every gate is recorded as passed or failed with detail; no score or probability                                                                                                                                   | core; model wording test; E2E D3/D4                                                                                                | Implemented, Tested                                                                                      |
+| AC-VIE-08 alert integrity                                | As above: burst dedupe, cooldown, expiry, retries, stale, ownership                                                                                                                                               | core, SQL, db concurrency, E2E                                                                                                     | Implemented, Tested                                                                                      |
+| AC-VIE-10 rights before activation                       | Fail-closed licence gate: real data alerts only under entitlement ids configured in `VIE_ALERTS_ALERT_ENTITLEMENTS`. Synthetic data alerts only when `VIE_ALERTS_ENVIRONMENT=local`                               | core licensing; handler config tests                                                                                               | Gate Implemented, Tested. **Activation Blocked: no provider is approved for alerts.**                    |
+| AC-VIE-11/12/17 no execution                             | No order, broker or exchange path. The DB action whitelist has exactly 4 actions; the handler has exactly 4 actions; no network calls                                                                             | `tests/security/vie-alerts-no-order-write.test.ts` (45), `no-order-write.test.ts`, SQL unknown action, handler `place_order` → 400 | Implemented, Tested                                                                                      |
+| AC-VIE-13 cross-exchange                                 | Each venue is judged against its own baseline. Confluence counts qualifying venues and never sums. Alignment is the same window start (tolerance 0, recorded in evidence)                                         | core confluence suite (6)                                                                                                          | Implemented, Tested                                                                                      |
+| AC-VIE-14 recurrence and watchlist                       | Watchlist CRUD; recurrence counts distinct episodes; outcomes are a measured close-to-close change or "not recorded"                                                                                              | core recurrence; SQL; E2E B1/D3                                                                                                    | Implemented, Tested                                                                                      |
+| AC-VIE-16 copy and severity                              | Disclaimer on every screen and message; severity is `threshold`/`elevated` relative to the user's own multiple                                                                                                    | model wording test; core copy test; E2E D3 "no trade controls"                                                                     | Implemented, Tested                                                                                      |
+| FFB-096 AC1 add/remove watchlist instrument              | Setup page                                                                                                                                                                                                        | E2E B1/B2                                                                                                                          | Implemented, Tested (from the setup page; adding from a signal view awaits the FFB-098 scanner)          |
+| FFB-096 AC2 unique episodes                              | Counts events, not evaluations or retries                                                                                                                                                                         | core recurrence dedupe; db                                                                                                         | Implemented, Tested                                                                                      |
+| FFB-096 AC3 history fields                               | Event time, venues, product, timeframe, current and reference volume, multiple, price response, data quality                                                                                                      | evidence page                                                                                                                      | Implemented, Tested                                                                                      |
+| FFB-096 AC4 filter recurrence by timeframe/product/venue | Recurrence is scoped to market (product) and timeframe; no venue filter control                                                                                                                                   | —                                                                                                                                  | **Partial: venue filter Not started**                                                                    |
+| FFB-096 AC5 descriptive outcomes                         | No probability anywhere                                                                                                                                                                                           | wording tests                                                                                                                      | Implemented, Tested                                                                                      |
+| FFB-096 AC6 RLS and trusted worker ownership             | As above                                                                                                                                                                                                          | SQL, db                                                                                                                            | Implemented, Tested                                                                                      |
+| FFB-096 AC7 retention per DataRightsProfile              | `vie_alert_purge` (unlinked evaluations and runs)                                                                                                                                                                 | SQL retention                                                                                                                      | **Partial: DataRightsProfile-driven retention Blocked on approved rights**                               |
+| FFB-098 AC2/3/4/5/6/7                                    | Gate detail; clue wording; severity meaning; in-app only; cooldown, dedupe, retries, expiry and quiet hours end to end; delivery failure observable (status, attempts, last_error)                                | SQL §7, core delivery, E2E                                                                                                         | Implemented, Tested                                                                                      |
+| FFB-098 AC1 scanner filters                              | —                                                                                                                                                                                                                 | —                                                                                                                                  | Not started (separate scanner surface)                                                                   |
+
+### Reconciliation with FFB-094–104
+
+- **FFB-094/095 (baseline, episodes).** The deterministic baseline, confluence and episode identity were missing from `src/lib/vie`. They are built here inside the alert evaluator core, which is the only implementation in the repository, so this is not a parallel engine. FFB-094/095 also cover the shared research and event-study use of the baseline. That broader scope is not done.
+- **FFB-096 / FFB-098 (alerts).** Delivered as shown in the matrix.
+- **FFB-097 / FFB-099 (classification, listing context).** Not started. Out of scope for FFR-070.
+- **FFB-100–104.** Not started; this build does not depend on them.
+
+### Known limitations (stated, not hidden)
+
+- **No ingestion path writes `vie_observations` yet.** It needs an approved, licensed provider (FFB-093 and the rights work). Until then no real alert can occur anywhere, and the UI says so ("not been evaluated yet").
+- **Missed scheduler runs are not back-filled.** Each run evaluates the latest closed window only.
+- **Per-user caps are soft under exact concurrency.** The limits are 20 watchlists, 50 instruments each and 25 rules; two simultaneous inserts can exceed a cap by one.
+- **Quiet hours suppress delivery to the inbox; they do not defer it.** The alert stays in history with the reason shown.
+
+## Verification run locally (this PR)
+
+- **Fresh database:** all migrations 0001→0026 apply with `stack.sh reset`. 0026 re-applies idempotently.
+- **SQL suites:** `vie_alerts.sql` PASS, plus every existing suite.
+  - `advisor_hardening` and `ensure_rls` show the same documented KNOWN-ENV-DIFF as CI.
+  - `function_privileges` and `fk_indexes` now cover 0026.
+- **Rollback parity:** `vie_alerts_rollback_parity.sql` at 0024 PASS, compared over the whole public schema. The four existing parity suites also PASS.
+- **Real local stack:** `tests/db/vie-alerts.local.test.ts` (8): 8 concurrent evaluators produce 1 alert; 4 concurrent deliverers deliver once; RLS holds through PostgREST.
+- **Browser E2E:** `scripts/e2e/vie-alerts.mjs`, 19 steps on desktop Chromium and mobile (Pixel 7 emulation). Synthetic observations and test policy values, labelled as such.
+- **Regression:** the full `bun test tests` suite and the quality gate. CI results are recorded on the PR.
+
+All data used in these tests is synthetic or a labelled fake. None of it is evidence of live or production behaviour.
+
+## What remains for staging and production
+
+See `docs/operations/vie-alerts-runbook.md`. In summary:
+
+1. **Owner decisions:**
+   - the minimum-sample rule, slot policy and freshness limit;
+   - the approved provider and entitlement for alerts (AC-VIE-10).
+2. **A trusted ingestion path** into `vie_observations` for the approved provider (separate work).
+3. **Staging:**
+   - apply 0026;
+   - deploy `vie-alerts`;
+   - set the secrets and config;
+   - run the verification checklist;
+   - turn on a staging schedule.
+4. **Production:** the same steps, each separately approved.

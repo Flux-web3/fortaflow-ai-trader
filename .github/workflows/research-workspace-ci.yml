@@ -101,6 +101,7 @@ jobs:
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4319/login && break; sleep 2; done
           node scripts/e2e/research-workspace.mjs e2e-out
           node scripts/e2e/strategy-builder.mjs e2e-sb1-out
+          node scripts/e2e/vie-alerts.mjs e2e-vie-out
       - name: Firefox and WebKit smoke (Strategy Builder, real auth)
         run: |
           npx playwright install --with-deps firefox webkit
@@ -128,6 +129,7 @@ jobs:
           path: |
             e2e-out
             e2e-sb1-out
+            e2e-vie-out
             e2e-xb-out
             e2e-stored-out
             e2e-mock-out

@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bell,
   BookOpen,
   Bot,
@@ -55,6 +56,9 @@ export const primaryNav = [
    * a single link below a divider, in its own colour, outside every group.
    */
   { group: "analysis", to: "/analytics", label: "Analytics", icon: LineChart },
+  // FFR-070: unusual crypto turnover, with evidence. A clue to investigate, not a signal to
+  // trade, so it sits with analysis rather than with the trader's own workspace records.
+  { group: "analysis", to: "/vie-alerts", label: "Volume alerts", icon: Activity },
   { group: "analysis", to: "/copilot", label: "AI Coach", icon: Bot },
   // Configured once and then forgotten, unlike everything above it.
   { group: "account", to: "/accounts", label: "Accounts", icon: Plug },
