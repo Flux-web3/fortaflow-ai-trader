@@ -26,6 +26,7 @@ import {
 import { monteCarloService, type MonteCarloReport } from "@/lib/services/monteCarloService";
 import { count, currency, dateTime, percent, ratio, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { sameBarSentence } from "@/lib/backtest/sameBar";
 import type { MonteCarloMethod, MonteCarloReliability } from "@/lib/types";
 
 export const Route = createFileRoute("/backtests/$backtestId_/monte-carlo")({
@@ -254,6 +255,12 @@ function MonteCarloPage() {
             {count(simulation.sampleTrades)} realised trades · {count(result.tradesPerPath)} trades
             per simulated path · {count(result.paths)} paths. The seed is derived from the backtest
             id, so a refresh returns the same figures rather than a fresh roll.
+          </p>
+          <p className="mt-2" data-testid="mc-same-bar">
+            {sameBarSentence(data.sameBar, "the trades resampled here")}
+            {data.sameBar.affected
+              ? " Every path deals those same trades, so every path inherits the assumption."
+              : null}
           </p>
         </Callout>
 
