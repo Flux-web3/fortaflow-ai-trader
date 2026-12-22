@@ -33,14 +33,38 @@ The alerts UI stays **off** in that deployment, because `VITE_VIE_ALERTS_UI_ENAB
 - `tests/vieAlerts/flag.test.ts`;
 - `scripts/e2e/vie-alerts-disabled.mjs`, run in CI and against a production build with the flag absent. It uses real sign-in against a database that has the tables, and records every request.
 
-**Enabling the UI** is the last step of a release, never the first:
+**Preview and Production are separate.** Vercel keeps a separate set of variables for each environment, and this flag must be decided for each one on its own:
 
-1. It goes after stages 1–4 below have passed for that environment: 0026 applied, function deployed and verified, schedule approved.
-2. Set `VITE_VIE_ALERTS_UI_ENABLED=true` for that Vercel environment only, as a separate approved change. Only the exact value `true` works; anything else leaves the UI off.
-3. Redeploy. `VITE_*` values are compiled in at build time, so changing the variable alone does nothing until the next build.
-4. Check that "Volume alerts" appears and the pages load without errors.
+| Vercel environment | Built from                               | Supabase it talks to                                   | Who sees the flag                                    |
+| ------------------ | ---------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------- |
+| **Production**     | every push to `main`                     | the production project                                 | every production user                                |
+| **Preview**        | every push to any other branch, every PR | the staging project (`VITE_SUPABASE_*` Preview values) | every preview build of every branch, not just one PR |
 
-To hide the UI again: remove the variable and redeploy.
+Today `VITE_VIE_ALERTS_UI_ENABLED` is set in **neither**, so both are off.
+
+**The flag is build-time configuration.** Vite compiles `VITE_*` values into the JavaScript bundle when Vercel builds the deployment. As a result:
+
+- Adding, changing or removing the variable has **no effect** on deployments that already exist. It takes effect only in the next build for that environment, which means a new push or a redeploy.
+- A deployment keeps the value it was built with forever. Rolling back to an older deployment brings back that deployment's flag state.
+- The value is public: it is readable in the shipped bundle. It must never hold a secret.
+
+**Do not enable the flag in an environment until all of these are released and verified in that same environment.** This applies to Preview (staging) and Production alike:
+
+1. migration 0026 applied to that environment's Supabase database (stage 1);
+2. the `vie-alerts` Edge Function deployed there and verified (stage 2);
+3. the function's required secrets set there (stage 2);
+4. the evaluator schedule approved and running correctly there (stages 3–4).
+
+Enabling it before then exposes pages that query tables or functions that do not exist. Users would see errors, and the app would send failing requests. A green CI run, a merged PR or a working local stack does **not** meet these conditions. Only the released environment itself does.
+
+**Enabling the UI** is therefore the last step of a release, never the first:
+
+1. Confirm the four prerequisites above for that environment, and record the evidence.
+2. As a separate, explicitly approved change, set `VITE_VIE_ALERTS_UI_ENABLED=true` for **that Vercel environment only**. Use Preview for staging, Production for production; never "All environments". Only the exact value `true` works; anything else leaves the UI off.
+3. Redeploy that environment (see build-time above).
+4. Check that "Volume alerts" appears and the pages load without errors or failing `vie_*` requests.
+
+To hide the UI again: remove the variable from that environment and redeploy. Existing deployments keep the UI until they are replaced.
 
 **The flag is not an access control.** It is public build configuration. What a signed-in user can read or write is decided by RLS and by the service_role-only functions, whether the flag is on or off.
 
@@ -142,7 +166,7 @@ Repeat stages 1–4 against production. Each stage needs its own approval. Use:
 
 Do not create test alert records in production.
 
-Last, and separately approved: turn on the production UI with `VITE_VIE_ALERTS_UI_ENABLED=true` on Vercel Production, then redeploy (see "Merging PR #37" above).
+Last, and separately approved: turn on the production UI with `VITE_VIE_ALERTS_UI_ENABLED=true` on Vercel **Production** only, then redeploy. Do this only once 0026, the function, its secrets and the schedule are released and verified in production (see "Do not enable the flag" above). Staging/Preview being ready is not enough.
 
 ## Monitoring
 

@@ -285,5 +285,5 @@ See `docs/operations/vie-alerts-runbook.md`. In summary:
    - set the secrets and config;
    - run the verification checklist;
    - turn on a staging schedule;
-   - last, set `VITE_VIE_ALERTS_UI_ENABLED=true` for Vercel Preview/staging and redeploy.
-4. **Production:** the same steps, each separately approved.
+   - last, and only once all of the above are verified on staging, set `VITE_VIE_ALERTS_UI_ENABLED=true` for Vercel **Preview** and redeploy. Preview variables apply to every branch's preview build, not just one PR (runbook: "Preview and Production are separate").
+4. **Production:** the same steps, each separately approved. The flag is set for Vercel **Production** last, only after 0026, the function, its secrets and the schedule are verified in production.
