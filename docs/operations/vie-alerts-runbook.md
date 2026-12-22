@@ -10,6 +10,40 @@ The function fails closed:
 - Only real data under a configured alert entitlement can alert.
 - Synthetic data can alert only when `VIE_ALERTS_ENVIRONMENT=local`.
 
+The UI fails closed too. It is hidden unless the app is **built** with `VITE_VIE_ALERTS_UI_ENABLED=true` (see "Merging PR #37" below).
+
+## Merging PR #37 deploys the app to production, with the alerts UI switched off
+
+The Vercel project builds every push to `main` as a **production deployment**. Merging PR #37 therefore ships the new code to production at once. It does **not**:
+
+- apply migration 0026;
+- deploy the `vie-alerts` function;
+- set any secret, policy value or schedule.
+
+No GitHub workflow runs on a push to `main`.
+
+The alerts UI stays **off** in that deployment, because `VITE_VIE_ALERTS_UI_ENABLED` is not set for Vercel Production. While it is off:
+
+- "Volume alerts" is not in the navigation (desktop or mobile);
+- `/vie-alerts`, `/vie-alerts/log`, `/vie-alerts/setup` and `/vie-alerts/<id>` are the app's ordinary "Page not found" (HTTP 404 from the server);
+- the app sends **no** request to any `vie_*` table or function. Every route's `beforeLoad` stops first, and the alert service refuses before calling Supabase.
+
+**Proof:**
+
+- `tests/vieAlerts/flag.test.ts`;
+- `scripts/e2e/vie-alerts-disabled.mjs`, run in CI and against a production build with the flag absent. It uses real sign-in against a database that has the tables, and records every request.
+
+**Enabling the UI** is the last step of a release, never the first:
+
+1. It goes after stages 1–4 below have passed for that environment: 0026 applied, function deployed and verified, schedule approved.
+2. Set `VITE_VIE_ALERTS_UI_ENABLED=true` for that Vercel environment only, as a separate approved change. Only the exact value `true` works; anything else leaves the UI off.
+3. Redeploy. `VITE_*` values are compiled in at build time, so changing the variable alone does nothing until the next build.
+4. Check that "Volume alerts" appears and the pages load without errors.
+
+To hide the UI again: remove the variable and redeploy.
+
+**The flag is not an access control.** It is public build configuration. What a signed-in user can read or write is decided by RLS and by the service_role-only functions, whether the flag is on or off.
+
 ## 0. Preconditions (owner decisions, not engineering)
 
 | Decision                                         | Setting                         | Why it is not defaulted                              |
@@ -108,6 +142,8 @@ Repeat stages 1–4 against production. Each stage needs its own approval. Use:
 
 Do not create test alert records in production.
 
+Last, and separately approved: turn on the production UI with `VITE_VIE_ALERTS_UI_ENABLED=true` on Vercel Production, then redeploy (see "Merging PR #37" above).
+
 ## Monitoring
 
 ```sql
@@ -149,6 +185,7 @@ So a manual run during catch-up is safe: it is refused, or it finds nothing left
 
 ## Kill switch and rollback
 
+0. **Hide the UI.** Remove `VITE_VIE_ALERTS_UI_ENABLED` from the Vercel environment and redeploy. Users then see neither the menu entry nor the pages. Data and the evaluator are untouched.
 1. **Stop evaluating, keeping all data.** Unset `VIE_ALERTS_ENABLED`, or set it to anything other than `true`. Every call then returns 503.
 2. **Stop the schedule.**
    ```sql

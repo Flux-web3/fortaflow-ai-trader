@@ -96,12 +96,21 @@ jobs:
       - name: Real-auth browser E2E against the local stack
         run: |
           eval "$(scripts/local-supabase/stack.sh env)"
+          # The FFR-070 volume-alerts UI is off unless a build sets VITE_VIE_ALERTS_UI_ENABLED=true.
+          # This server turns it on (the local stack has migration 0026)...
+          VITE_VIE_ALERTS_UI_ENABLED=true \
           VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
             nohup npx vite dev --host 127.0.0.1 --port 4319 > vite.log 2>&1 &
+          # ...and this one is the production default: the flag absent.
+          env -u VITE_VIE_ALERTS_UI_ENABLED \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4320 > vite-vie-off.log 2>&1 &
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4319/login && break; sleep 2; done
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4320/login && break; sleep 2; done
           node scripts/e2e/research-workspace.mjs e2e-out
           node scripts/e2e/strategy-builder.mjs e2e-sb1-out
           node scripts/e2e/vie-alerts.mjs e2e-vie-out
+          node scripts/e2e/vie-alerts-disabled.mjs e2e-vie-off-out
       - name: Firefox and WebKit smoke (Strategy Builder, real auth)
         run: |
           npx playwright install --with-deps firefox webkit
@@ -130,6 +139,7 @@ jobs:
             e2e-out
             e2e-sb1-out
             e2e-vie-out
+            e2e-vie-off-out
             e2e-xb-out
             e2e-stored-out
             e2e-mock-out

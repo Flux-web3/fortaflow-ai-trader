@@ -1,5 +1,6 @@
 import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase, requireUserId } from "@/lib/supabase/client";
+import { assertVieAlertsUiEnabled } from "@/lib/vieAlerts/flag";
 import {
   type AlertEvent,
   type AlertRule,
@@ -151,7 +152,7 @@ const toEvaluation = (r: Row): Evaluation => {
   };
 };
 
-export const vieAlertService = {
+const service = {
   /* Watchlists ------------------------------------------------------- */
   async listWatchlists(): Promise<Watchlist[]> {
     const db = getSupabase();
@@ -350,3 +351,22 @@ export const vieAlertService = {
     return ((data ?? []) as Row[]).map(toEvaluation);
   },
 };
+
+/**
+ * Every method refuses first, before validating input or touching Supabase, while the
+ * volume-alerts UI is switched off (src/lib/vieAlerts/flag.ts): no alert table is queried
+ * in an environment that may not have them yet. The routes are gated too; this is the
+ * second line. Neither is an access control: RLS is.
+ */
+function gated<S extends Record<string, (...args: never[]) => Promise<unknown>>>(svc: S): S {
+  const out: Record<string, unknown> = {};
+  for (const [name, fn] of Object.entries(svc)) {
+    out[name] = async (...args: never[]) => {
+      assertVieAlertsUiEnabled();
+      return fn(...args);
+    };
+  }
+  return out as S;
+}
+
+export const vieAlertService = gated(service);

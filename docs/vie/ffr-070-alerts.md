@@ -234,6 +234,43 @@ The job log lists every `recovery.test.ts` case as `(pass)`, including:
 | **AC-VIE-10** rights before activation                                                             | Fail-closed entitlement gate; synthetic data only in `local`                                                                                                                                           | —                                                                                                                                                          | **No provider approved for alerts; no ingestion into `vie_observations`**                                     |
 | **NFR-003** reliability and recovery (NAC-003.2 idempotent retries, NAC-003.4 stale never current) | Bounded, point-in-time recovery; one evaluator (lease and fencing); idempotent apply and delivery; stale and late data suppressed and flagged; run log with recovery, horizon, refused and lease stats | Recovery beyond 12 windows (counted, alarmed, not scanned)                                                                                                 | Monitoring and alarms need the hosted deployment                                                              |
 
+## UI feature flag (production-safe merge)
+
+Merging to `main` makes a Vercel production deployment. The alerts UI therefore ships **off**, behind a build-time flag that fails closed.
+
+**The flag.** `VITE_VIE_ALERTS_UI_ENABLED`, read once in `src/lib/vieAlerts/flag.ts` (the same pattern as `VITE_SITE_URL`). Only the exact value `true` enables the UI. Unset, empty, `false`, `1`, `yes` and `TRUE` all leave it off.
+
+**What it gates:**
+
+- **Navigation:** `navFor` in `src/components/layout/nav.ts` drops the entry from the rail and the mobile lists.
+- **Routes:** all four `/vie-alerts` routes have a `beforeLoad` that throws `notFound()`. The app shows its standard 404 before any component renders.
+- **Service:** `vieAlertService` refuses every method before it validates input or touches Supabase. This is the second line of defence.
+
+**What it is not.** It is not an authorization boundary. RLS and the service_role-only functions are unchanged.
+
+**Tests:**
+
+- `tests/vieAlerts/flag.test.ts` (24):
+  - parsing;
+  - off by default;
+  - no nav entry;
+  - every route answers not-found;
+  - every service method refuses with zero Supabase calls;
+  - nothing else in `src/` links to the pages or uses the service;
+  - with the variable set (child process), the nav entry appears and the guard passes.
+  - Mutation-checked: one route ungated, nav unfiltered, service ungated, case-insensitive parsing, and a guard that throws a plain error are each caught.
+- `scripts/e2e/vie-alerts-disabled.mjs` (31, desktop and mobile, real sign-in against a database that has the tables):
+  - nav rendered without the entry;
+  - each path is the standard not-found page on a full load and on in-app navigation;
+  - zero `vie_*` requests;
+  - no console error about alert tables.
+  - Against a flag-on server the same script fails 28 of 31 checks (negative control).
+- `scripts/e2e/vie-alerts.mjs` now runs with the flag on and asserts the nav entry (20/20). Against a flag-off server it fails, as it should.
+- **Production build with the flag absent** (`vite build`, Nitro `node-server` preset, served by its own server):
+  - `/vie-alerts` and `/vie-alerts/setup` return HTTP 404;
+  - the disabled E2E passes 31/31.
+  - The alert code still ships in a lazily loaded chunk that never runs. It holds no secret, only table and column names, which RLS already protects.
+
 ## What remains for staging and production
 
 See `docs/operations/vie-alerts-runbook.md`. In summary:
@@ -247,5 +284,6 @@ See `docs/operations/vie-alerts-runbook.md`. In summary:
    - deploy `vie-alerts`;
    - set the secrets and config;
    - run the verification checklist;
-   - turn on a staging schedule.
+   - turn on a staging schedule;
+   - last, set `VITE_VIE_ALERTS_UI_ENABLED=true` for Vercel Preview/staging and redeploy.
 4. **Production:** the same steps, each separately approved.

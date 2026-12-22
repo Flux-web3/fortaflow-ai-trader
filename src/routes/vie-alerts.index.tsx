@@ -17,6 +17,7 @@ import {
   WhatThisIs,
 } from "@/components/vieAlerts/shared";
 import { vieAlertService } from "@/lib/services/vieAlertService";
+import { vieAlertsRouteGuard } from "@/lib/vieAlerts/flag";
 import { dateTime } from "@/lib/format";
 import {
   DELIVERY_TEXT,
@@ -27,6 +28,8 @@ import {
 } from "@/lib/vieAlerts/model";
 
 export const Route = createFileRoute("/vie-alerts/")({
+  // Off unless VITE_VIE_ALERTS_UI_ENABLED=true: a plain "not found", and no query runs.
+  beforeLoad: () => vieAlertsRouteGuard(),
   head: () => ({
     meta: [
       { title: "Volume alerts — FortaFlow" },

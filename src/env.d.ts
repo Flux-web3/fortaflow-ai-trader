@@ -19,6 +19,12 @@ interface ImportMetaEnv {
    * absolute, which LinkedIn, X and Facebook require. When unset they stay root-relative.
    */
   readonly VITE_SITE_URL?: string;
+  /**
+   * Optional, fail-closed. Exactly "true" shows the FFR-070 volume-alerts UI; anything
+   * else (including unset) hides it. Set it only where migration 0026 is applied. Not an
+   * access control: see src/lib/vieAlerts/flag.ts.
+   */
+  readonly VITE_VIE_ALERTS_UI_ENABLED?: string;
 }
 
 interface ImportMeta {

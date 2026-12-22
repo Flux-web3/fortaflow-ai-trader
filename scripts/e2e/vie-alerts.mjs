@@ -18,7 +18,8 @@
  *   G. Mobile (Pixel 7 emulation): list, evidence and setup fit the screen with no
  *      horizontal overflow, and the evidence is readable.
  *
- * Usage: stack started and env exported, vite dev on :4319 with the local URL and ANON key:
+ * Usage: stack started and env exported, vite dev on :4319 with the local URL and ANON key
+ * and VITE_VIE_ALERTS_UI_ENABLED=true (the alerts UI is off without it):
  *   node scripts/e2e/vie-alerts.mjs <outDir>
  */
 import { createRequire } from "node:module";
@@ -154,6 +155,19 @@ const step = stepper(page, "desktop ");
 let alertId = "";
 
 await step("A1. sign in as A", () => signIn(page, USERS.a));
+
+await step(
+  "A1b. flag on (VITE_VIE_ALERTS_UI_ENABLED=true): the navigation links to volume alerts",
+  async () => {
+    await page
+      .locator('a[href="/analytics"]')
+      .first()
+      .waitFor({ state: "attached", timeout: 20_000 });
+    const links = await page.locator('a[href="/vie-alerts"]').count();
+    if (links < 1)
+      throw new Error("no /vie-alerts link in the navigation; is the flag set for this server?");
+  },
+);
 
 await step("A2. no rules: says nothing is evaluated until a rule exists", async () => {
   await page.goto(`${APP}/vie-alerts`, { waitUntil: "networkidle" });

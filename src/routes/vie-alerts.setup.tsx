@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { NativeSelect } from "@/components/strategy/v1/fields";
 import { QueryError, Section, VieAlertsNav } from "@/components/vieAlerts/shared";
 import { vieAlertService } from "@/lib/services/vieAlertService";
+import { vieAlertsRouteGuard } from "@/lib/vieAlerts/flag";
 import {
   type AlertProduct,
   type AlertRule,
@@ -35,6 +36,8 @@ import {
 } from "@/lib/vieAlerts/model";
 
 export const Route = createFileRoute("/vie-alerts/setup")({
+  // Off unless VITE_VIE_ALERTS_UI_ENABLED=true: a plain "not found", and no query runs.
+  beforeLoad: () => vieAlertsRouteGuard(),
   head: () => ({
     meta: [
       { title: "Volume alert watchlists and rules — FortaFlow" },
