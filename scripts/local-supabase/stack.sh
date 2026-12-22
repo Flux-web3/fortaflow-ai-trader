@@ -49,6 +49,7 @@ parity_target() {
     confirmation_rollback_parity.sql) echo 0021 ;;
     lineage_rollback_parity.sql) echo 0022 ;;
     spec_rollback_parity.sql) echo 0023 ;;
+    vie_alerts_rollback_parity.sql) echo 0024 ;;
     *) echo "" ;;
   esac
 }
