@@ -4,6 +4,7 @@
 #   scripts/local-supabase/stack.sh start     # start (Postgres, GoTrue, PostgREST, Kong), migrate, seed
 #   scripts/local-supabase/stack.sh reset     # drop + re-apply every migration, then re-seed
 #   scripts/local-supabase/stack.sh seed      # (re)seed users A and B
+#   scripts/local-supabase/stack.sh reset-at V  # rebuild at migration V (e.g. 0026), then seed
 #   scripts/local-supabase/stack.sh test      # Auth/RLS test (real stack) + the repo SQL suites
 #   scripts/local-supabase/stack.sh env       # print LOCAL_SUPABASE_* exports (contains local keys)
 #   scripts/local-supabase/stack.sh stop      # stop and discard the stack (no backup)
@@ -145,6 +146,12 @@ case "${1:-}" in
     "$CLI" db reset --local
     node scripts/local-supabase/seed.mjs ;;
   seed)
+    node scripts/local-supabase/seed.mjs ;;
+  reset-at)
+    # Rebuild the local database at an EARLIER migration and seed it, e.g. 0026 for the
+    # SPR-08 flag-off E2E (a database without 0027, as production is). Local only.
+    [ -n "${2:-}" ] || { echo "usage: stack.sh reset-at <migration version>"; exit 1; }
+    "$CLI" db reset --local --version "$2"
     node scripts/local-supabase/seed.mjs ;;
   test)
     load_env
