@@ -93,13 +93,23 @@ export const CHECK_LABELS: Record<CheckId, string> = {
 
 /** Plan fields pva-1 deliberately does not compare, and why. Shown with every result. */
 export const NOT_CHECKED: ReadonlyArray<{ field: string; reason: string }> = [
-  { field: "Entry and exit conditions", reason: "need the market data at the time of the trade, which FortaFlow does not have rights to." },
+  {
+    field: "Entry and exit conditions",
+    reason:
+      "need the market data at the time of the trade, which FortaFlow does not have rights to.",
+  },
   { field: "Timeframe", reason: "a trade does not record which chart it was taken from." },
-  { field: "Target and exit reason", reason: "the journal does not record why a trade was closed." },
+  {
+    field: "Target and exit reason",
+    reason: "the journal does not record why a trade was closed.",
+  },
   { field: "Break-even and trailing rules", reason: "need the price path during the trade." },
   { field: "Maximum bars in trade", reason: "needs bar data to count bars." },
   { field: "Maximum daily loss", reason: "needs account equity, which the journal does not hold." },
-  { field: "Maximum concurrent positions", reason: "needs every open position, and the journal is not a complete record of the account." },
+  {
+    field: "Maximum concurrent positions",
+    reason: "needs every open position, and the journal is not a complete record of the account.",
+  },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -157,21 +167,42 @@ function result(
   detail: string,
   deviation?: CheckResult["deviation"],
 ): CheckResult {
-  return { id, label: CHECK_LABELS[id], status, planned, actual, detail, ...(deviation ? { deviation } : {}) };
+  return {
+    id,
+    label: CHECK_LABELS[id],
+    status,
+    planned,
+    actual,
+    detail,
+    ...(deviation ? { deviation } : {}),
+  };
 }
 
 function checkInstrument(definition: StrategyDefinition, trade: PvaTrade): CheckResult {
   const listed = (definition.instruments ?? []).filter((i) => i.trim() !== "");
   const planned = listed.join(", ") || "none listed";
   if (listed.length === 0) {
-    return result("instrument", "not-evaluable", planned, trade.instrument, "The plan lists no instruments.");
+    return result(
+      "instrument",
+      "not-evaluable",
+      planned,
+      trade.instrument,
+      "The plan lists no instruments.",
+    );
   }
   const symbol = normaliseSymbol(trade.instrument);
   if (listed.some((i) => normaliseSymbol(i) === symbol)) {
     return result("instrument", "matched", planned, trade.instrument, "");
   }
   if (resolveContract(trade.instrument)) {
-    return result("instrument", "deviated", planned, trade.instrument, "Traded an instrument the plan does not list.", "other");
+    return result(
+      "instrument",
+      "deviated",
+      planned,
+      trade.instrument,
+      "Traded an instrument the plan does not list.",
+      "other",
+    );
   }
   return result(
     "instrument",
@@ -186,15 +217,33 @@ function checkInstrument(definition: StrategyDefinition, trade: PvaTrade): Check
 function checkDirection(definition: StrategyDefinition, trade: PvaTrade): CheckResult {
   const spec = definition.spec;
   if (!spec) {
-    return result("direction", "not-evaluable", "not stated", trade.direction,
-      "This version predates the structured strategy spec, which is where direction is stated.");
+    return result(
+      "direction",
+      "not-evaluable",
+      "not stated",
+      trade.direction,
+      "This version predates the structured strategy spec, which is where direction is stated.",
+    );
   }
   if (spec.direction === null) {
-    return result("direction", "not-evaluable", "not stated", trade.direction, "The plan does not state a direction.");
+    return result(
+      "direction",
+      "not-evaluable",
+      "not stated",
+      trade.direction,
+      "The plan does not state a direction.",
+    );
   }
   return spec.direction === trade.direction
     ? result("direction", "matched", spec.direction, trade.direction, "")
-    : result("direction", "deviated", spec.direction, trade.direction, "Traded against the plan's direction.", "other");
+    : result(
+        "direction",
+        "deviated",
+        spec.direction,
+        trade.direction,
+        "Traded against the plan's direction.",
+        "other",
+      );
 }
 
 function checkSession(definition: StrategyDefinition, trade: PvaTrade): CheckResult {
@@ -211,92 +260,200 @@ function checkSession(definition: StrategyDefinition, trade: PvaTrade): CheckRes
   const actual = `${hhmm} UTC (${primarySession(at)})`;
   return sessions.some((s) => inSession(at, s))
     ? result("session", "matched", planned, actual, "")
-    : result("session", "deviated", planned, actual,
-        "Entered outside every session the plan lists (engine session hours, fixed UTC).", "other");
+    : result(
+        "session",
+        "deviated",
+        planned,
+        actual,
+        "Entered outside every session the plan lists (engine session hours, fixed UTC).",
+        "other",
+      );
 }
 
 function checkRisk(definition: StrategyDefinition, trade: PvaTrade): CheckResult {
   const plannedPct = definition.spec?.risk.riskPerTradePct ?? null;
   const actual = trade.actualRiskPct === null ? "not recorded" : `${trade.actualRiskPct}%`;
   if (!definition.spec) {
-    return result("risk", "not-evaluable", "not stated", actual,
-      "This version predates the structured spec; its legacy risk figure may be a form default, so it is not used.");
+    return result(
+      "risk",
+      "not-evaluable",
+      "not stated",
+      actual,
+      "This version predates the structured spec; its legacy risk figure may be a form default, so it is not used.",
+    );
   }
   if (plannedPct === null) {
-    return result("risk", "not-evaluable", "not stated", actual, "The plan does not state a risk per trade.");
+    return result(
+      "risk",
+      "not-evaluable",
+      "not stated",
+      actual,
+      "The plan does not state a risk per trade.",
+    );
   }
   const planned = `${plannedPct}%`;
   if (trade.actualRiskPct === null) {
-    return result("risk", "not-evaluable", planned, actual, "The actual risk taken was not recorded.");
+    return result(
+      "risk",
+      "not-evaluable",
+      planned,
+      actual,
+      "The actual risk taken was not recorded.",
+    );
   }
   const p = atScale(plannedPct, 3);
   const a = atScale(trade.actualRiskPct, 3);
   if (p === undefined) {
-    return result("risk", "not-evaluable", planned, actual,
-      "The plan states risk more precisely than the journal records (3 decimals); comparing would mean rounding it.");
+    return result(
+      "risk",
+      "not-evaluable",
+      planned,
+      actual,
+      "The plan states risk more precisely than the journal records (3 decimals); comparing would mean rounding it.",
+    );
   }
   if (a === undefined) {
-    return result("risk", "not-evaluable", planned, actual, "The recorded risk has more than 3 decimals.");
+    return result(
+      "risk",
+      "not-evaluable",
+      planned,
+      actual,
+      "The recorded risk has more than 3 decimals.",
+    );
   }
   if (a === p) return result("risk", "matched", planned, actual, "");
   return a > p
-    ? result("risk", "deviated", planned, actual, "Risked more than the plan's risk per trade.", "above-plan")
-    : result("risk", "deviated", planned, actual, "Risked less than the plan's risk per trade.", "below-plan");
+    ? result(
+        "risk",
+        "deviated",
+        planned,
+        actual,
+        "Risked more than the plan's risk per trade.",
+        "above-plan",
+      )
+    : result(
+        "risk",
+        "deviated",
+        planned,
+        actual,
+        "Risked less than the plan's risk per trade.",
+        "below-plan",
+      );
 }
 
 function checkStop(definition: StrategyDefinition, trade: PvaTrade): CheckResult {
   const stop = definition.spec?.risk.stop ?? null;
   const actualText = trade.stopPrice === null ? "not recorded" : `stop ${trade.stopPrice}`;
   if (!definition.spec) {
-    return result("stop", "not-evaluable", "not stated", actualText,
-      "This version predates the structured spec; its stop is free text and cannot be compared.");
+    return result(
+      "stop",
+      "not-evaluable",
+      "not stated",
+      actualText,
+      "This version predates the structured spec; its stop is free text and cannot be compared.",
+    );
   }
   if (stop === null) {
-    return result("stop", "not-evaluable", "not stated", actualText, "The plan does not state a stop rule.");
+    return result(
+      "stop",
+      "not-evaluable",
+      "not stated",
+      actualText,
+      "The plan does not state a stop rule.",
+    );
   }
   const plannedText =
-    stop.kind === "pips" ? `${stop.pips} pips`
-    : stop.kind === "percent" ? `${stop.pct}% of entry`
-    : stop.kind === "atr" ? `${stop.multiple} x ATR(${stop.period})`
-    : `swing (${stop.lookback} bars)`;
+    stop.kind === "pips"
+      ? `${stop.pips} pips`
+      : stop.kind === "percent"
+        ? `${stop.pct}% of entry`
+        : stop.kind === "atr"
+          ? `${stop.multiple} x ATR(${stop.period})`
+          : `swing (${stop.lookback} bars)`;
   if (stop.kind === "atr" || stop.kind === "swing") {
-    return result("stop", "not-evaluable", plannedText, actualText,
-      "An ATR or swing stop depends on market data at entry, which FortaFlow does not have.");
+    return result(
+      "stop",
+      "not-evaluable",
+      plannedText,
+      actualText,
+      "An ATR or swing stop depends on market data at entry, which FortaFlow does not have.",
+    );
   }
   if (trade.stopPrice === null) {
-    return result("stop", "not-evaluable", plannedText, actualText, "No initial stop price was recorded.");
+    return result(
+      "stop",
+      "not-evaluable",
+      plannedText,
+      actualText,
+      "No initial stop price was recorded.",
+    );
   }
   const contract = resolveContract(trade.instrument);
   if (!contract) {
-    return result("stop", "not-evaluable", plannedText, actualText,
-      "This instrument is not in the registry, so its quote precision is unknown.");
+    return result(
+      "stop",
+      "not-evaluable",
+      plannedText,
+      actualText,
+      "This instrument is not in the registry, so its quote precision is unknown.",
+    );
   }
   const precision = contract.pricePrecision;
   const entry = atScale(trade.entryPrice, precision);
   const stopPrice = atScale(trade.stopPrice, precision);
   if (entry === undefined || stopPrice === undefined) {
-    return result("stop", "not-evaluable", plannedText, actualText,
-      `A price is recorded with more than the instrument's ${precision} quote decimals.`);
+    return result(
+      "stop",
+      "not-evaluable",
+      plannedText,
+      actualText,
+      `A price is recorded with more than the instrument's ${precision} quote decimals.`,
+    );
   }
   const actualTicks = trade.direction === "long" ? entry - stopPrice : stopPrice - entry;
   if (actualTicks <= 0n) {
-    return result("stop", "not-evaluable", plannedText, actualText, "The recorded stop is not on the loss side of entry.");
+    return result(
+      "stop",
+      "not-evaluable",
+      plannedText,
+      actualText,
+      "The recorded stop is not on the loss side of entry.",
+    );
   }
 
   let plannedTicks: bigint;
   if (stop.kind === "pips") {
     if (contract.pipSize === null) {
-      return result("stop", "not-evaluable", plannedText, actualText, "This instrument has no pip size, so a pip stop has no price distance.");
+      return result(
+        "stop",
+        "not-evaluable",
+        plannedText,
+        actualText,
+        "This instrument has no pip size, so a pip stop has no price distance.",
+      );
     }
     const pipTicks = atScale(contract.pipSize, precision);
     const pips = toDecimal(stop.pips);
     if (pipTicks === undefined || !pips) {
-      return result("stop", "not-evaluable", plannedText, actualText, "The pip size is finer than the quote precision.");
+      return result(
+        "stop",
+        "not-evaluable",
+        plannedText,
+        actualText,
+        "The pip size is finer than the quote precision.",
+      );
     }
     plannedTicks = divRound(pips.units * pipTicks, 10n ** BigInt(pips.scale));
   } else {
     const pct = toDecimal(stop.pct);
-    if (!pct) return result("stop", "not-evaluable", plannedText, actualText, "The plan's stop percentage is not a number.");
+    if (!pct)
+      return result(
+        "stop",
+        "not-evaluable",
+        plannedText,
+        actualText,
+        "The plan's stop percentage is not a number.",
+      );
     plannedTicks = divRound(entry * pct.units, 100n * 10n ** BigInt(pct.scale));
   }
 
@@ -310,26 +467,64 @@ function checkStop(definition: StrategyDefinition, trade: PvaTrade): CheckResult
   const actual = `${formatUnits(actualTicks, precision)}${pipText(actualTicks)} from entry`;
   if (actualTicks === plannedTicks) return result("stop", "matched", planned, actual, "");
   return actualTicks > plannedTicks
-    ? result("stop", "deviated", planned, actual, "The stop was further from entry than the plan's.", "wider")
-    : result("stop", "deviated", planned, actual, "The stop was closer to entry than the plan's.", "tighter");
+    ? result(
+        "stop",
+        "deviated",
+        planned,
+        actual,
+        "The stop was further from entry than the plan's.",
+        "wider",
+      )
+    : result(
+        "stop",
+        "deviated",
+        planned,
+        actual,
+        "The stop was closer to entry than the plan's.",
+        "tighter",
+      );
 }
 
 function checkDayEnd(definition: StrategyDefinition, trade: PvaTrade): CheckResult {
   if (!definition.spec) {
-    return result("dayEnd", "not-evaluable", "not stated", "-", "This version predates the structured spec.");
+    return result(
+      "dayEnd",
+      "not-evaluable",
+      "not stated",
+      "-",
+      "This version predates the structured spec.",
+    );
   }
   if (!definition.spec.risk.flatAtUtcDayEnd) {
-    return result("dayEnd", "not-applicable", "not required", "-", "The plan does not require closing by the UTC day end.");
+    return result(
+      "dayEnd",
+      "not-applicable",
+      "not required",
+      "-",
+      "The plan does not require closing by the UTC day end.",
+    );
   }
   if (!trade.enteredAt || !trade.exitedAt) {
-    return result("dayEnd", "not-evaluable", "close by 00:00 UTC", "-", "Needs both the entry and the exit time.");
+    return result(
+      "dayEnd",
+      "not-evaluable",
+      "close by 00:00 UTC",
+      "-",
+      "Needs both the entry and the exit time.",
+    );
   }
   const exitDay = new Date(Date.parse(trade.exitedAt)).toISOString().slice(0, 10);
   const enteredDay = new Date(Date.parse(trade.enteredAt)).toISOString().slice(0, 10);
   return enteredDay === exitDay
     ? result("dayEnd", "matched", "close by 00:00 UTC", `closed ${exitDay}`, "")
-    : result("dayEnd", "deviated", "close by 00:00 UTC", `opened ${enteredDay}, closed ${exitDay}`,
-        "Held past the UTC day end.", "other");
+    : result(
+        "dayEnd",
+        "deviated",
+        "close by 00:00 UTC",
+        `opened ${enteredDay}, closed ${exitDay}`,
+        "Held past the UTC day end.",
+        "other",
+      );
 }
 
 /** pva-1 for one attributed trade against the definition of the version it is attributed to. */
@@ -351,9 +546,19 @@ export type CheckTally = Record<CheckStatus, number>;
 
 /** Per-check counts across trades, for the per-version summary. */
 export function tallyChecks(results: ReadonlyArray<PvaResult>): Record<CheckId, CheckTally> {
-  const empty = (): CheckTally => ({ matched: 0, deviated: 0, "not-evaluable": 0, "not-applicable": 0 });
+  const empty = (): CheckTally => ({
+    matched: 0,
+    deviated: 0,
+    "not-evaluable": 0,
+    "not-applicable": 0,
+  });
   const tally: Record<CheckId, CheckTally> = {
-    instrument: empty(), direction: empty(), session: empty(), risk: empty(), stop: empty(), dayEnd: empty(),
+    instrument: empty(),
+    direction: empty(),
+    session: empty(),
+    risk: empty(),
+    stop: empty(),
+    dayEnd: empty(),
   };
   for (const r of results) for (const c of r.checks) tally[c.id][c.status] += 1;
   return tally;

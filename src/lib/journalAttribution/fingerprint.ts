@@ -94,7 +94,9 @@ export function importFingerprint(
  * share a key are identical, so the multiset of (key, occurrence) does not depend on the
  * order of the file.
  */
-export function assignOccurrences(rows: ReadonlyArray<{ rowNumber: number; key: string }>): Map<number, number> {
+export function assignOccurrences(
+  rows: ReadonlyArray<{ rowNumber: number; key: string }>,
+): Map<number, number> {
   const seen = new Map<string, number>();
   const result = new Map<number, number>();
   for (const row of [...rows].sort((a, b) => a.rowNumber - b.rowNumber)) {

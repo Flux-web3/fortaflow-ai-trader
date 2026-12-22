@@ -51,10 +51,14 @@ export function attributionProblem(
   if (!version.id) return "version-not-found";
   if (!enteredAt) return "no-entry-time";
   if (!version.confirmation) return "version-not-confirmed";
-  if (version.definitionMd5 !== undefined && version.confirmation.definitionMd5 !== version.definitionMd5) {
+  if (
+    version.definitionMd5 !== undefined &&
+    version.confirmation.definitionMd5 !== version.definitionMd5
+  ) {
     return "confirmation-definition-mismatch";
   }
-  if (Date.parse(version.confirmation.confirmedAt) > Date.parse(enteredAt)) return "confirmed-after-entry";
+  if (Date.parse(version.confirmation.confirmedAt) > Date.parse(enteredAt))
+    return "confirmed-after-entry";
   return undefined;
 }
 
@@ -65,7 +69,11 @@ const TIME_CODES = new Set<string>(Object.keys(TIME_PROBLEM_TEXT));
  * A trader-facing sentence for a database refusal. The 0027 triggers put a stable code in
  * the error's hint; anything else is shown as the database worded it.
  */
-export function explainWriteError(error: { message?: string; hint?: string | null; code?: string }): string {
+export function explainWriteError(error: {
+  message?: string;
+  hint?: string | null;
+  code?: string;
+}): string {
   const hint = error.hint ?? "";
   if (ATTRIBUTION_CODES.has(hint)) return ATTRIBUTION_PROBLEM_TEXT[hint as AttributionProblem];
   if (TIME_CODES.has(hint)) {
@@ -97,7 +105,8 @@ export const DISPOSITION_TEXT: Record<string, string> = {
 export function explainRowReason(reason: string | null | undefined): string {
   if (!reason) return "";
   if (reason === "duplicate-ticket-in-file") return "The same ticket appears earlier in this file.";
-  if (reason === "mixed-offsets") return "One time in this row carries a UTC offset and the other does not.";
+  if (reason === "mixed-offsets")
+    return "One time in this row carries a UTC offset and the other does not.";
   if (reason === "no-time") return "No open or close time.";
   if (reason === "exit-before-entry") return "The close time is before the open time.";
   if (reason === "import-as-new") return "";

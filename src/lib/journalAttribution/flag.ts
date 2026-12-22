@@ -30,7 +30,9 @@ export const JOURNAL_ATTRIBUTION_DISABLED_MESSAGE =
   "Trade attribution is not available in this build.";
 
 /** `beforeLoad` for any route that exists only with the flag on: a plain "not found". */
-export function journalAttributionRouteGuard(enabled: boolean = JOURNAL_ATTRIBUTION_UI_ENABLED): void {
+export function journalAttributionRouteGuard(
+  enabled: boolean = JOURNAL_ATTRIBUTION_UI_ENABLED,
+): void {
   if (!enabled) throw notFound();
 }
 

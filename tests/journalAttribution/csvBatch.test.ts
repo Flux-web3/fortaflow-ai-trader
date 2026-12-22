@@ -31,25 +31,67 @@ describe("buildBatchRows", () => {
   });
   test("every line is sent; identical trades are both kept for the server to number", () => {
     const { table, mapping } = build();
-    const { rows } = buildBatchRows({ table, mapping, dateOrder: "dmy", timeZoneKind: "iana", timeZone: "Europe/Athens", fileName: "h.csv" });
+    const { rows } = buildBatchRows({
+      table,
+      mapping,
+      dateOrder: "dmy",
+      timeZoneKind: "iana",
+      timeZone: "Europe/Athens",
+      fileName: "h.csv",
+    });
     expect(rows).toHaveLength(5);
     expect(rows.filter((r) => r.entry).length).toBe(3);
-    expect(rows[0]!.entry).toMatchObject({ entered_local: "2024-03-01 10:00:00", exited_local: "2024-03-01 12:00:00", stop_price: 1.098, pnl: 10 });
+    expect(rows[0]!.entry).toMatchObject({
+      entered_local: "2024-03-01 10:00:00",
+      exited_local: "2024-03-01 12:00:00",
+      stop_price: 1.098,
+      pnl: 10,
+    });
     expect(rows[1]!.entry).toBeDefined();
-    expect(rows[2]!.skip).toEqual({ reason: "Not a trade: the balance line in your statement.", benign: true });
-    expect(rows[0]!.cells).toEqual(["1001", "01.03.2024 10:00", "buy", "EURUSD", "0.10", "1.10000", "1.09800", "01.03.2024 12:00", "1.10100", "10.00"]);
+    expect(rows[2]!.skip).toEqual({
+      reason: "Not a trade: the balance line in your statement.",
+      benign: true,
+    });
+    expect(rows[0]!.cells).toEqual([
+      "1001",
+      "01.03.2024 10:00",
+      "buy",
+      "EURUSD",
+      "0.10",
+      "1.10000",
+      "1.09800",
+      "01.03.2024 12:00",
+      "1.10100",
+      "10.00",
+    ]);
   });
   test("a stop on the profit side is not stored; a two-digit year is refused, not guessed", () => {
     const { table, mapping } = build();
-    const { rows, notes } = buildBatchRows({ table, mapping, dateOrder: "dmy", timeZoneKind: "utc", timeZone: "UTC", fileName: "h.csv" });
+    const { rows, notes } = buildBatchRows({
+      table,
+      mapping,
+      dateOrder: "dmy",
+      timeZoneKind: "utc",
+      timeZone: "UTC",
+      fileName: "h.csv",
+    });
     // GBPUSD sell with S/L below entry: wrong side for a short.
     expect(rows[3]!.entry!.stop_price).toBeNull();
-    expect(notes.find((n) => n.rowNumber === rows[3]!.row_number)?.warnings[0]).toContain("not on the loss side");
+    expect(notes.find((n) => n.rowNumber === rows[3]!.row_number)?.warnings[0]).toContain(
+      "not on the loss side",
+    );
     expect(rows[4]!.skip?.reason).toContain("two-digit year");
   });
   test("the session label comes from the open time in the declared zone", () => {
     const { table, mapping } = build();
-    const athens = buildBatchRows({ table, mapping, dateOrder: "dmy", timeZoneKind: "iana", timeZone: "Europe/Athens", fileName: "h.csv" });
+    const athens = buildBatchRows({
+      table,
+      mapping,
+      dateOrder: "dmy",
+      timeZoneKind: "iana",
+      timeZone: "Europe/Athens",
+      fileName: "h.csv",
+    });
     // 10:00 Athens = 08:00 UTC -> London
     expect(athens.rows[0]!.entry!.session).toBe("London");
   });

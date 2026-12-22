@@ -8,6 +8,10 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { journalService } from "@/lib/services";
+import { journalAttributionService } from "@/lib/services/journalAttributionService";
+import { JOURNAL_ATTRIBUTION_UI_ENABLED } from "@/lib/journalAttribution/flag";
+
+const attributionFilters = ["all", "attributed", "not attributed"] as const;
 import { currency, percent, rMultiple, shortDate, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -61,11 +65,26 @@ function JournalPage() {
     queryFn: () => journalService.stats(),
   });
   const [openId, setOpenId] = useState<string | null>(null);
+  // SPR-08, flag on only: which trades carry an exact-version attribution.
+  const [attributionFilter, setAttributionFilter] =
+    useState<(typeof attributionFilters)[number]>("all");
+  const { data: attributionIndex } = useQuery({
+    queryKey: ["journal-attribution-index"],
+    queryFn: () => journalAttributionService.attributionIndex(),
+    enabled: JOURNAL_ATTRIBUTION_UI_ENABLED,
+  });
+  const shown =
+    JOURNAL_ATTRIBUTION_UI_ENABLED && attributionFilter !== "all"
+      ? (data ?? []).filter((entry) => {
+          const attributed = Boolean(attributionIndex?.get(entry.id)?.versionId);
+          return attributionFilter === "attributed" ? attributed : !attributed;
+        })
+      : (data ?? []);
 
   // Grouped in the order the service returns (newest first); a month's figures are the
   // sum of the rows shown under it, so they follow the outcome filter.
   const groups: { month: string; entries: NonNullable<typeof data> }[] = [];
-  for (const entry of data ?? []) {
+  for (const entry of shown) {
     const month = monthOf(entry.date);
     const last = groups[groups.length - 1];
     if (last && last.month === month) last.entries.push(entry);
@@ -129,10 +148,35 @@ function JournalPage() {
           ))}
         </div>
 
+        {JOURNAL_ATTRIBUTION_UI_ENABLED ? (
+          <div
+            className="flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-md border border-outline-variant bg-surface-container-lowest p-0.5"
+            role="group"
+            aria-label="Filter by strategy-version attribution"
+          >
+            {attributionFilters.map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setAttributionFilter(f)}
+                aria-pressed={attributionFilter === f}
+                className={cn(
+                  "shrink-0 rounded-[5px] px-3 py-1 type-meta capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  attributionFilter === f
+                    ? "bg-surface-raised font-semibold text-on-surface shadow-sm"
+                    : "text-on-surface-variant hover:text-on-surface",
+                )}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         {isLoading ? (
           <Skeleton className="h-72 rounded-lg" />
-        ) : !data?.length ? (
-          outcome === "all" ? (
+        ) : !shown.length ? (
+          outcome === "all" && attributionFilter === "all" ? (
             <EmptyState
               icon={<NotebookPen className="h-5 w-5" aria-hidden />}
               title="No trades logged"
@@ -152,9 +196,19 @@ function JournalPage() {
           ) : (
             <EmptyState
               icon={<SearchX className="h-5 w-5" aria-hidden />}
-              title={`No ${outcome} trades`}
+              title={
+                attributionFilter === "all"
+                  ? `No ${outcome} trades`
+                  : `No ${outcome === "all" ? "" : `${outcome} `}trades ${attributionFilter === "attributed" ? "attributed to a version" : "without a version"}`
+              }
               action={
-                <Button variant="outline" onClick={() => setOutcome("all")}>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setOutcome("all");
+                    setAttributionFilter("all");
+                  }}
+                >
                   Show all trades
                 </Button>
               }

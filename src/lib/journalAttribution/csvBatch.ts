@@ -99,8 +99,11 @@ export function buildBatchRows(options: {
   brokerName?: string;
 }): BatchBuild {
   const { table, mapping, dateOrder, fileName } = options;
-  const numeric = (["entryPrice", "exitPrice", "stopPrice", "profit", "commission", "swap", "volume"] as const)
-    .flatMap((field) => table.rows.map((row) => cellAt(row, mapping[field])).filter((v) => v !== ""));
+  const numeric = (
+    ["entryPrice", "exitPrice", "stopPrice", "profit", "commission", "swap", "volume"] as const
+  ).flatMap((field) =>
+    table.rows.map((row) => cellAt(row, mapping[field])).filter((v) => v !== ""),
+  );
   const decimalSeparator = detectDecimalSeparator(numeric);
   const num = (row: (typeof table.rows)[number], field: keyof ColumnMapping) =>
     parseNumber(cellAt(row, mapping[field]), decimalSeparator);
@@ -110,7 +113,8 @@ export function buildBatchRows(options: {
 
   for (const row of table.rows) {
     const base = { row_number: row.line, cells: row.fields.map((cell) => cell ?? "") };
-    const skip = (reason: string, benign = false) => rows.push({ ...base, skip: { reason, benign } });
+    const skip = (reason: string, benign = false) =>
+      rows.push({ ...base, skip: { reason, benign } });
 
     const directionCell = cellAt(row, mapping.direction);
     if (isNonTradeRow(directionCell)) {
@@ -118,10 +122,17 @@ export function buildBatchRows(options: {
       continue;
     }
     const instrument = cellAt(row, mapping.symbol).trim().toUpperCase();
-    if (instrument === "") { skip("No symbol in this row."); continue; }
+    if (instrument === "") {
+      skip("No symbol in this row.");
+      continue;
+    }
     const direction = parseDirection(directionCell);
     if (!direction) {
-      skip(directionCell === "" ? "No direction in this row." : `Could not read "${directionCell}" as a buy or a sell.`);
+      skip(
+        directionCell === ""
+          ? "No direction in this row."
+          : `Could not read "${directionCell}" as a buy or a sell.`,
+      );
       continue;
     }
 
@@ -129,9 +140,18 @@ export function buildBatchRows(options: {
     const closeCell = cellAt(row, mapping.closeTime);
     const open = openCell.trim() === "" ? undefined : parseWallClockCell(openCell, dateOrder);
     const close = closeCell.trim() === "" ? undefined : parseWallClockCell(closeCell, dateOrder);
-    if (open && !open.ok) { skip(`Open time: ${open.reason}.`); continue; }
-    if (close && !close.ok) { skip(`Close time: ${close.reason}.`); continue; }
-    if (!open && !close) { skip("No open or close time in this row."); continue; }
+    if (open && !open.ok) {
+      skip(`Open time: ${open.reason}.`);
+      continue;
+    }
+    if (close && !close.ok) {
+      skip(`Close time: ${close.reason}.`);
+      continue;
+    }
+    if (!open && !close) {
+      skip("No open or close time in this row.");
+      continue;
+    }
 
     const entryPrice = num(row, "entryPrice");
     const exitPrice = num(row, "exitPrice");
@@ -140,7 +160,10 @@ export function buildBatchRows(options: {
       continue;
     }
     const grossProfit = num(row, "profit");
-    if (grossProfit === undefined) { skip("No readable profit in this row."); continue; }
+    if (grossProfit === undefined) {
+      skip("No readable profit in this row.");
+      continue;
+    }
     const pnl = round(grossProfit + (num(row, "commission") ?? 0) + (num(row, "swap") ?? 0), 2);
 
     const warnings: string[] = [];
@@ -156,17 +179,21 @@ export function buildBatchRows(options: {
         );
         stopPrice = null;
       } else {
-        rMultiple = round((direction === "long" ? exitPrice - entryPrice : entryPrice - exitPrice) / risk, 3);
+        rMultiple = round(
+          (direction === "long" ? exitPrice - entryPrice : entryPrice - exitPrice) / risk,
+          3,
+        );
       }
     }
 
     // The session label (the legacy field) comes from the open when there is one.
     const sessionLocal = open?.ok ? open : close!.ok ? close! : undefined;
-    let sessionMs = sessionLocal ? localTextToMs(sessionLocal.local) ?? 0 : 0;
+    let sessionMs = sessionLocal ? (localTextToMs(sessionLocal.local) ?? 0) : 0;
     if (sessionLocal) {
-      const resolved = sessionLocal.offsetSeconds !== null
-        ? resolveLocalTime(sessionLocal.local, "source-offset", null, sessionLocal.offsetSeconds)
-        : resolveLocalTime(sessionLocal.local, options.timeZoneKind, options.timeZone);
+      const resolved =
+        sessionLocal.offsetSeconds !== null
+          ? resolveLocalTime(sessionLocal.local, "source-offset", null, sessionLocal.offsetSeconds)
+          : resolveLocalTime(sessionLocal.local, options.timeZoneKind, options.timeZone);
       if (resolved.ok) sessionMs = Date.parse(resolved.instant);
     }
 
@@ -192,7 +219,9 @@ export function buildBatchRows(options: {
           `Imported from ${fileName}${options.brokerName ? ` (${options.brokerName})` : ""}.`,
           ticketCell === "" ? "" : `Ticket ${ticketCell}.`,
           comment,
-        ].filter((part) => part !== "").join(" "),
+        ]
+          .filter((part) => part !== "")
+          .join(" "),
         ai_review: warnings.length ? `${IMPORT_REVIEW} ${warnings.join(" ")}` : IMPORT_REVIEW,
       },
     });

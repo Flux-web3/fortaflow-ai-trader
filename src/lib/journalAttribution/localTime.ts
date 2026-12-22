@@ -36,8 +36,7 @@ export type TimeProblem =
   | "local-time-malformed";
 
 export type ResolvedTime =
-  | { ok: true; instant: string; offsetSeconds: number }
-  | { ok: false; problem: TimeProblem };
+  { ok: true; instant: string; offsetSeconds: number } | { ok: false; problem: TimeProblem };
 
 const MAX_OFFSET_SECONDS = 14 * 3600;
 const DAY_MS = 86_400_000;
@@ -279,8 +278,7 @@ export function detectColumnDateOrder(values: string[]): ColumnDateOrder {
 }
 
 export type WallClockCell =
-  | { ok: true; local: string; offsetSeconds: number | null }
-  | { ok: false; reason: string };
+  { ok: true; local: string; offsetSeconds: number | null } | { ok: false; reason: string };
 
 const CELL = new RegExp(
   "^(?:(\\d{4})[.\\-/](\\d{1,2})[.\\-/](\\d{1,2})|(\\d{1,2})[.\\-/](\\d{1,2})[.\\-/](\\d{2,4}))" +

@@ -56,7 +56,8 @@ describe("resolveLocalTime: DST gaps and repeats are refused, never resolved sil
       else if (r.problem === "local-time-ambiguous") counts.repeat += 1;
       // A resolved instant always maps back to the same wall clock.
       if (r.ok) {
-        const back = Date.parse(r.instant) + offsetSecondsAt("Europe/London", Date.parse(r.instant)) * 1000;
+        const back =
+          Date.parse(r.instant) + offsetSecondsAt("Europe/London", Date.parse(r.instant)) * 1000;
         expect(back).toBe(t);
       }
     }
@@ -68,7 +69,8 @@ describe("zones and offsets", () => {
   test("only Region/City IANA names; Etc/, abbreviations and POSIX strings are refused", () => {
     expect(isValidZone("Europe/London")).toBe(true);
     expect(isValidZone("America/Argentina/Buenos_Aires")).toBe(true);
-    for (const bad of ["Etc/GMT+3", "EST", "UTC+3", "GMT", "Mars/Base", ""]) expect(isValidZone(bad)).toBe(false);
+    for (const bad of ["Etc/GMT+3", "EST", "UTC+3", "GMT", "Mars/Base", ""])
+      expect(isValidZone(bad)).toBe(false);
     expect(problem("2024-06-01 12:00", "Etc/GMT+3")).toBe("zone-invalid");
   });
   test("fixed offsets keep their sign and stay within ±14:00", () => {
@@ -89,8 +91,14 @@ describe("zones and offsets", () => {
     expect(resolveLocalTime("2024-06-03 12:00", "source-offset", null, null).ok).toBe(false);
   });
   test("out-of-range and malformed wall clocks", () => {
-    expect(resolveLocalTime("1969-12-31 23:00", "utc", "UTC")).toEqual({ ok: false, problem: "time-out-of-range" });
-    expect(resolveLocalTime("2024-02-30 10:00", "utc", "UTC")).toEqual({ ok: false, problem: "local-time-malformed" });
+    expect(resolveLocalTime("1969-12-31 23:00", "utc", "UTC")).toEqual({
+      ok: false,
+      problem: "time-out-of-range",
+    });
+    expect(resolveLocalTime("2024-02-30 10:00", "utc", "UTC")).toEqual({
+      ok: false,
+      problem: "local-time-malformed",
+    });
   });
   test("formatOffset", () => {
     expect(formatOffset(10800)).toBe("+03:00");
@@ -100,26 +108,66 @@ describe("zones and offsets", () => {
 
 describe("CSV cells: nothing assumed", () => {
   test("date order is taken only from proof in the column", () => {
-    expect(detectColumnDateOrder(["2024.03.01 10:00", "2024-03-02 11:00"])).toEqual({ kind: "year-first" });
-    expect(detectColumnDateOrder(["01/02/2024 10:00", "13/02/2024 10:00"])).toEqual({ kind: "proved", order: "dmy", evidence: "13/02/2024 10:00" });
-    expect(detectColumnDateOrder(["02/13/2024 10:00"])).toEqual({ kind: "proved", order: "mdy", evidence: "02/13/2024 10:00" });
-    expect(detectColumnDateOrder(["01/02/2024 10:00", "03/04/2024 10:00"])).toEqual({ kind: "undetermined" });
-    expect(detectColumnDateOrder(["13/02/2024 10:00", "02/13/2024 10:00"]).kind).toBe("contradictory");
+    expect(detectColumnDateOrder(["2024.03.01 10:00", "2024-03-02 11:00"])).toEqual({
+      kind: "year-first",
+    });
+    expect(detectColumnDateOrder(["01/02/2024 10:00", "13/02/2024 10:00"])).toEqual({
+      kind: "proved",
+      order: "dmy",
+      evidence: "13/02/2024 10:00",
+    });
+    expect(detectColumnDateOrder(["02/13/2024 10:00"])).toEqual({
+      kind: "proved",
+      order: "mdy",
+      evidence: "02/13/2024 10:00",
+    });
+    expect(detectColumnDateOrder(["01/02/2024 10:00", "03/04/2024 10:00"])).toEqual({
+      kind: "undetermined",
+    });
+    expect(detectColumnDateOrder(["13/02/2024 10:00", "02/13/2024 10:00"]).kind).toBe(
+      "contradictory",
+    );
   });
   test("declared order is applied strictly", () => {
-    expect(parseWallClockCell("01.03.2024 10:05:07", "dmy")).toEqual({ ok: true, local: "2024-03-01 10:05:07", offsetSeconds: null });
-    expect(parseWallClockCell("01.03.2024 10:05", "mdy")).toEqual({ ok: true, local: "2024-01-03 10:05:00", offsetSeconds: null });
+    expect(parseWallClockCell("01.03.2024 10:05:07", "dmy")).toEqual({
+      ok: true,
+      local: "2024-03-01 10:05:07",
+      offsetSeconds: null,
+    });
+    expect(parseWallClockCell("01.03.2024 10:05", "mdy")).toEqual({
+      ok: true,
+      local: "2024-01-03 10:05:00",
+      offsetSeconds: null,
+    });
     expect(parseWallClockCell("13/02/2024 10:00", "mdy").ok).toBe(false);
     expect(parseWallClockCell("01/02/2024 10:00", "year-first").ok).toBe(false);
   });
   test("two-digit years and date-only cells are refused, not guessed", () => {
-    expect(parseWallClockCell("01.03.24 10:00", "dmy")).toEqual({ ok: false, reason: '"01.03.24 10:00" has a two-digit year' });
-    expect(parseWallClockCell("2024-03-01", "year-first")).toEqual({ ok: false, reason: '"2024-03-01" has no time of day' });
+    expect(parseWallClockCell("01.03.24 10:00", "dmy")).toEqual({
+      ok: false,
+      reason: '"01.03.24 10:00" has a two-digit year',
+    });
+    expect(parseWallClockCell("2024-03-01", "year-first")).toEqual({
+      ok: false,
+      reason: '"2024-03-01" has no time of day',
+    });
   });
   test("an offset written in the cell is kept", () => {
-    expect(parseWallClockCell("2024-03-01T10:00:00Z", "year-first")).toEqual({ ok: true, local: "2024-03-01 10:00:00", offsetSeconds: 0 });
-    expect(parseWallClockCell("2024-03-01 10:00 +02:00", "year-first")).toEqual({ ok: true, local: "2024-03-01 10:00:00", offsetSeconds: 7200 });
-    expect(parseWallClockCell("2024-03-01T10:00:00.123-0530", "year-first")).toEqual({ ok: true, local: "2024-03-01 10:00:00.123", offsetSeconds: -19800 });
+    expect(parseWallClockCell("2024-03-01T10:00:00Z", "year-first")).toEqual({
+      ok: true,
+      local: "2024-03-01 10:00:00",
+      offsetSeconds: 0,
+    });
+    expect(parseWallClockCell("2024-03-01 10:00 +02:00", "year-first")).toEqual({
+      ok: true,
+      local: "2024-03-01 10:00:00",
+      offsetSeconds: 7200,
+    });
+    expect(parseWallClockCell("2024-03-01T10:00:00.123-0530", "year-first")).toEqual({
+      ok: true,
+      local: "2024-03-01 10:00:00.123",
+      offsetSeconds: -19800,
+    });
     expect(parseWallClockCell("2024-03-01 10:00 +15:00", "year-first").ok).toBe(false);
   });
   test("trailing text is not silently dropped", () => {
