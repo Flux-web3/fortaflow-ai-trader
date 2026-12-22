@@ -49,7 +49,13 @@ MAVI (FX/metals), and it adds no data source.
    - Workers claim rows with `FOR UPDATE SKIP LOCKED` and a lease. Each attempt is counted when it is claimed.
    - A finish call for a stale attempt is ignored.
 4. **Owner** is taken from the rule row inside `vie_alert_apply`. The payload cannot set it.
-5. **Rule version** is set by a trigger, never by the client. It starts at 1 and increases whenever an evaluated field changes. An evaluation computed under an older version is refused with `rule_changed`.
+5. **Rule version** is set by a trigger, never by the client. It starts at 1 and increases whenever an evaluated field changes, or when a disabled rule is switched back on. An evaluation computed under an older version is refused with `rule_changed`.
+6. **One evaluator at a time (run lease with fencing).** `vie_alert_run_lease` is a single row, with RLS forced, no policies, and access for service_role only.
+   - A run takes it with `vie_alert_acquire_lease` (120 s). Concurrent callers serialise on the row, so exactly one wins. The run renews the lease before each rule and market, and releases it at the end.
+   - A run that cannot take the lease writes nothing and is logged `refused`.
+   - `vie_alert_apply(p_run_id, …)` and `vie_alert_expire_due(p_run_id)` write only while that run holds a live lease. They take a share lock on the lease row, so a takeover waits for in-flight writes to commit (fencing).
+   - A run that loses its lease gets `lease_lost` and stops at once. It is logged `partial` with `stats.lease_lost`.
+   - A crashed run's lease expires by itself.
 
 ### Lifecycle rules
 
@@ -123,7 +129,9 @@ MAVI (FX/metals), and it adds no data source.
   - **Data-time lifecycle:** expiry and cooldown are decided from each window's own time, so a gap inside a sustained burst stays one episode.
   - **Beyond the horizon:** older missed windows are never scanned. They are counted as `windows_beyond_horizon` in `vie_alert_runs.stats`.
   - **New rules:** a rule never evaluated before is not back-filled.
-  - **Overlapping runs:** two runs racing after a long outage could, at worst, split one episode. The database still guarantees one evaluation per window and one open episode per rule and market.
+  - **Overlapping runs:** prevented by the run lease (mechanism 6). A slow catch-up run and a later run can no longer interleave and split one episode. The later run is refused.
+  - **Rule changes:** recovery continues only the current rule version's history. An edited or re-enabled rule evaluates from the latest window and is never back-filled over a time it had other settings or was switched off.
+  - **Evidence flag:** `recovered` (shown as "Evaluated late") marks every window judged at its deadline instead of at run time. That includes the latest window when the run itself is late.
 - **Per-user caps are exact under concurrency.** The limits are 20 watchlists, 50 instruments per watchlist and 25 rules, enforced by the database with a per-owner (or per-watchlist) advisory lock. Proven with simultaneous PostgREST inserts.
 - **Quiet hours suppress delivery to the inbox; they do not defer it.** The alert stays in history with the reason shown.
 
@@ -135,15 +143,96 @@ MAVI (FX/metals), and it adds no data source.
   - `function_privileges` and `fk_indexes` now cover 0026.
 - **Rollback parity:** `vie_alerts_rollback_parity.sql` at 0024 PASS, compared over the whole public schema. The four existing parity suites also PASS.
 - **Real local stack:** `tests/db/vie-alerts.local.test.ts` (8): 8 concurrent evaluators produce 1 alert; 4 concurrent deliverers deliver once; RLS holds through PostgREST.
-- **Hardening on the real stack:** `tests/db/vie-alerts-hardening.local.test.ts` (6):
+- **Hardening on the real stack:** `tests/db/vie-alerts-hardening.local.test.ts` (12, including the stack-availability check):
   - simultaneous creates store exactly 20 watchlists, 50 instruments and 25 rules;
   - a 4-window scheduler gap inside a burst is recovered into one 6-window episode with one delivery, and re-running is idempotent;
-  - an extend whose episode was closed concurrently is decided again (`opened`), not mislabelled `replayed`.
-- **Recovery and lifecycle units:** `tests/functions/vie-alerts/recovery.test.ts` (18, partly on a labelled in-memory fake store). Each new test was mutation-checked.
+  - an extend whose episode was closed concurrently is decided again (`opened`), not mislabelled `replayed`;
+  - **coordination:**
+    - four simultaneous catch-up runs give one episode;
+    - a slow catch-up run plus a later run that jumps past the horizon: the later run is `refused`, the result is one alert of 25 windows;
+    - a run whose lease was taken over writes nothing more (`partial`, `lease_lost`);
+  - **horizon:** an 18-window gap evaluates 12 windows, counts 6 beyond the horizon, and stores 13 evaluation rows in total;
+  - **timeliness:** a recovered window whose data arrived after its deadline is suppressed and flagged `recovered`;
+  - **rule versions:** a rule switched off and back on evaluates only the latest window, under version 2.
+- **SQL (`vie_alerts.sql`):**
+  - lease: no write without it; one holder; non-holders cannot renew or write; an expired lease is taken over; the previous holder is fenced out; length bounded;
+  - disabling keeps the version; re-enabling bumps it.
+- **Recovery and lifecycle units:** `tests/functions/vie-alerts/recovery.test.ts` (24, partly on a labelled in-memory fake store). Covers the 18/12/6 horizon, deadline inclusion (`<=`) to the millisecond, cooldown equality, the late-latest-window flag, the lease refusal and mid-run loss, and a regression guard where a gap longer than the expiry splits the burst without recovery.
 - **Browser E2E:** `scripts/e2e/vie-alerts.mjs`, 19 steps on desktop Chromium and mobile (Pixel 7 emulation). Synthetic observations and test policy values, labelled as such.
 - **Regression:** the full `bun test tests` suite and the quality gate. CI results are recorded on the PR.
 
 All data used in these tests is synthetic or a labelled fake. None of it is evidence of live or production behaviour.
+
+## Release-readiness audit (on top of be874d6)
+
+### Hosted migration evidence (read-only, 2026-12-22)
+
+The Supabase account linked to this session has exactly two projects and no development branches (`list_branches` is empty for both).
+
+| Project                                                                              | Ledger (`list_migrations`)                                                                    | `vie_*` tables | `vie_alert*` functions | Ledger rows 0025/0026 |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- | -------------- | ---------------------- | --------------------- |
+| `mviixxdgkwjbkqnsozkr` "Flux-web3's Project" (the repo's `.env.example` points here) | 0000–0024; last entry `0024 strategy_builder_spec`                                            | 0              | 0                      | 0                     |
+| `xvlahjereqrwamjhnqhc` "spatium-prod" (a different product's schema)                 | 14 timestamped migrations (`017_…` to `volume_profile_baseline_ranges_039`), none FortaFlow's | 0              | 0                      | 0                     |
+
+**Conclusion:** 0026 has not been applied to either visible project, so correcting it in place is safe for them.
+
+**Caveat:** a database outside this account cannot be seen from here, for example a Lovable-managed Supabase instance. Runbook §1 therefore requires the same two checks before applying 0026 anywhere, and a stop if 0026 is found.
+
+### Were the recovery cases really run in CI? (run 51109302464, unit job)
+
+The job log lists every `recovery.test.ts` case as `(pass)`, including:
+
+- "a gap beyond the horizon is capped and the rest counted";
+- "data that arrived after a recovered window's deadline is not used";
+- "a gap longer than the horizon evaluates only the bounded windows".
+
+**Gaps found:**
+
+- The 18-window / 6-skipped case was only a pure unit test of the plan. The run-level horizon test used 20/8.
+- Late-arriving suppression ran only against the fake store.
+- The "without recovery" regression guard never actually split anything, because its gap was shorter than the expiry.
+
+**This commit adds:**
+
+- the 18/12/6 case at run level and on the real database;
+- late-arriving suppression on the real database;
+- a guard that really shows the split without recovery.
+
+### Boundary audit
+
+| Case                                   | Rule                                                                                        | Test                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Data received exactly at the deadline  | included (`receive <= window end + max lag`); 1 ms later excluded                           | recovery.test (fake), mutation `<` |
+| Expiry equal to the window end         | still extends                                                                               | recovery.test, SQL boundary        |
+| Window end equal to close + cooldown   | opens; 1 ms earlier is `suppressed_cooldown`                                                | recovery.test, mutation `<=`       |
+| Recovery order                         | oldest first, latest last; idempotent re-run (`replayed`)                                   | recovery.test, db test             |
+| Late latest window                     | flagged `recovered`, judged at its deadline (fixed in this commit: it was unflagged before) | recovery.test, mutation            |
+| Rule edited or re-enabled during a gap | no back-fill across versions (fixed in this commit)                                         | db test, SQL, mutation             |
+| Overlapping runs                       | lease and fencing (fixed in this commit)                                                    | db tests, SQL, mutations           |
+
+### Mutation checks for the new critical tests
+
+| Mutation                                            | Caught by                                                                                                                                                                                |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M1: lease always granted, `apply` unfenced (DB)     | slow-run/later-run test (the later run `succeeded`; observed split: one alert expired after 2 windows plus a second open alert of 12); fencing test; four-run test; eight-evaluator test |
+| M2: ignore `lease_lost` from apply                  | mid-run loss test                                                                                                                                                                        |
+| M3: `recovered` only for older windows              | late-latest-window test                                                                                                                                                                  |
+| M4a: deadline `<=` → `<`                            | deadline boundary test                                                                                                                                                                   |
+| M4b: no point-in-time filter                        | late-data tests, fake and real DB                                                                                                                                                        |
+| M5: run without acquiring the lease                 | refused-run test                                                                                                                                                                         |
+| M6: cooldown `<` → `<=`                             | cooldown boundary test                                                                                                                                                                   |
+| M7: recovery history not scoped to the rule version | re-enable db test (6 windows back-filled instead of 1)                                                                                                                                   |
+
+### Requirement reconciliation
+
+| Requirement                                                                                        | Completed (local, tested)                                                                                                                                                                              | Deferred scope (not built, not invented)                                                                                                                   | External blockers                                                                                             |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **FFR-070** evidence, recurrence, watchlists                                                       | Every matrix row above except FFB-098 AC1; in-app only; no order path                                                                                                                                  | Scanner filters (FFB-098 AC1); venue filter on recurrence (FFB-096 AC4, partial)                                                                           | Production policy values (min samples, slot policy, max lag); hosted apply, deploy and schedule need approval |
+| **FFB-094** baseline                                                                               | One canonical 7-day mean baseline, with exclusions and insufficient-sample suppression                                                                                                                 | Research profiles and median/MAD; non-USD conversion (AC6); low-liquidity flag (AC7); elapsed-time normalisation (AC4); same-slot is a policy choice (AC1) | Slot policy decision                                                                                          |
+| **FFB-095** episodes and confluence                                                                | Episodes in data time; per-venue judgement; confluence counts venues; one open episode per rule and market                                                                                             | Configurable alignment tolerance (AC2); a named single-venue versus confirmed state (AC1)                                                                  | —                                                                                                             |
+| **AC-VIE-08** alert integrity                                                                      | Sustained bursts stay one alert (also across scheduler gaps and overlapping runs); cooldown and expiry at the boundaries; bounded idempotent retries; stale suppression; ownership from the rule       | —                                                                                                                                                          | —                                                                                                             |
+| **AC-VIE-10** rights before activation                                                             | Fail-closed entitlement gate; synthetic data only in `local`                                                                                                                                           | —                                                                                                                                                          | **No provider approved for alerts; no ingestion into `vie_observations`**                                     |
+| **NFR-003** reliability and recovery (NAC-003.2 idempotent retries, NAC-003.4 stale never current) | Bounded, point-in-time recovery; one evaluator (lease and fencing); idempotent apply and delivery; stale and late data suppressed and flagged; run log with recovery, horizon, refused and lease stats | Recovery beyond 12 windows (counted, alarmed, not scanned)                                                                                                 | Monitoring and alarms need the hosted deployment                                                              |
 
 ## What remains for staging and production
 

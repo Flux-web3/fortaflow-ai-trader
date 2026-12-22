@@ -184,8 +184,30 @@ export function postgresStore(db: DbClient): AlertStore {
       );
     },
 
-    async expireDue() {
-      return Number(await run(db.rpc("vie_alert_expire_due", {}), "expire"));
+    async acquireLease(runId: string, seconds: number) {
+      return (
+        (await run(
+          db.rpc("vie_alert_acquire_lease", { p_run_id: runId, p_seconds: seconds }),
+          "acquire lease",
+        )) === true
+      );
+    },
+
+    async renewLease(runId: string, seconds: number) {
+      return (
+        (await run(
+          db.rpc("vie_alert_renew_lease", { p_run_id: runId, p_seconds: seconds }),
+          "renew lease",
+        )) === true
+      );
+    },
+
+    async releaseLease(runId: string) {
+      await run(db.rpc("vie_alert_release_lease", { p_run_id: runId }), "release lease");
+    },
+
+    async expireDue(runId: string) {
+      return Number(await run(db.rpc("vie_alert_expire_due", { p_run_id: runId }), "expire"));
     },
 
     async enabledRules(limit: number): Promise<RuleWithMarkets[]> {
@@ -277,7 +299,7 @@ export function postgresStore(db: DbClient): AlertStore {
       return out;
     },
 
-    async priorState(ruleId: string, marketKey: string) {
+    async priorState(ruleId: string, marketKey: string, ruleVersion: number) {
       const open = (await run(
         db
           .from("vie_alert_events")
@@ -308,6 +330,9 @@ export function postgresStore(db: DbClient): AlertStore {
             .select("window_start")
             .eq("rule_id", ruleId)
             .eq("market_key", marketKey)
+            // Only this version's history: an edited or re-enabled rule is not back-filled
+            // over a time it had other settings or was switched off.
+            .eq("rule_version", ruleVersion)
             .order("window_start", { ascending: false })
             .limit(1),
           "read last evaluated window",
@@ -369,6 +394,7 @@ export function postgresStore(db: DbClient): AlertStore {
     },
 
     async apply(
+      runId: string,
       rule: UserRule,
       marketKey: string,
       windowStartMs: number,
@@ -378,6 +404,7 @@ export function postgresStore(db: DbClient): AlertStore {
     ) {
       const d = (await run(
         db.rpc("vie_alert_apply", {
+          p_run_id: runId,
           p_rule_id: rule.id,
           p_rule_version: rule.version,
           p_market_key: marketKey,

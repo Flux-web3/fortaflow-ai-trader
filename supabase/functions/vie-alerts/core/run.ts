@@ -54,7 +54,8 @@ export interface ApplyResult {
     | "nothing_open"
     | "rule_gone"
     | "rule_disabled"
-    | "rule_changed";
+    | "rule_changed"
+    | "lease_lost";
   eventId?: string | null;
 }
 
@@ -67,7 +68,12 @@ export interface AlertStore {
     stats: Record<string, number>,
     errors: string[],
   ): Promise<void>;
-  expireDue(): Promise<number>;
+  /** The single evaluation lease (fencing): only its holder's writes take effect. */
+  acquireLease(runId: string, seconds: number): Promise<boolean>;
+  renewLease(runId: string, seconds: number): Promise<boolean>;
+  releaseLease(runId: string): Promise<void>;
+  /** Wall-clock expiry sweep; -1 when the run no longer holds the lease. */
+  expireDue(runId: string): Promise<number>;
   enabledRules(limit: number): Promise<RuleWithMarkets[]>;
   observations(
     instrumentIds: string[],
@@ -76,10 +82,12 @@ export interface AlertStore {
     toMs: number,
   ): Promise<Observation[]>;
   /** The episode state for a rule x market, and the newest window already evaluated for
-   *  it (undefined/null: never evaluated, so no missed windows are recovered). */
+   *  it under this rule version (undefined/null: never evaluated under it, so no missed
+   *  windows are recovered). */
   priorState(
     ruleId: string,
     marketKey: string,
+    ruleVersion: number,
   ): Promise<
     PriorState & {
       open: (OpenEpisode & { referenceVenue: string | null }) | null;
@@ -93,6 +101,7 @@ export interface AlertStore {
     sinceMs: number,
   ): Promise<PriorEpisode[]>;
   apply(
+    runId: string,
     rule: UserRule,
     marketKey: string,
     windowStartMs: number,
@@ -121,6 +130,17 @@ export interface RunOptions {
   maxPairs?: number;
   /** Most windows evaluated per rule x market in one run, the latest included. */
   recoveryWindows?: number;
+  /** Evaluation lease length; renewed before every rule x market. */
+  leaseSeconds?: number;
+}
+
+/** Long enough for a bounded run; a crashed run's lease frees itself within this. */
+export const LEASE_SECONDS = 120;
+
+class LeaseLost extends Error {
+  constructor() {
+    super("evaluation lease lost: another run holds it; stopped without further writes");
+  }
 }
 
 /**
@@ -280,7 +300,15 @@ export async function runEvaluation(
   const recoveryWindows = opts.recoveryWindows ?? MAX_RECOVERY_WINDOWS;
   const stats: Record<string, number> = {};
   const errors: string[] = [];
+  const leaseSeconds = opts.leaseSeconds ?? LEASE_SECONDS;
   const runId = await store.startRun();
+  // One evaluator at a time: a run that cannot take the lease writes nothing and is logged
+  // as refused (another run is in progress, e.g. a slow run or an overlapping catch-up).
+  if (!(await store.acquireLease(runId, leaseSeconds))) {
+    const refused = { lease_held: 1 };
+    await store.finishRun(runId, "refused", refused, []);
+    return { runId, status: "refused", stats: refused, errors: [] };
+  }
   let status: RunStatus = "succeeded";
   try {
     const rules = await store.enabledRules(opts.maxRules ?? 5000);
@@ -320,8 +348,9 @@ export async function runEvaluation(
           continue;
         }
         pairs += 1;
+        if (!(await store.renewLease(runId, leaseSeconds))) throw new LeaseLost();
         try {
-          let prior = await store.priorState(rule.id, market.key);
+          let prior = await store.priorState(rule.id, market.key, rule.version);
           const plan = windowsToEvaluate(
             latest,
             tfMs,
@@ -335,9 +364,11 @@ export async function runEvaluation(
               break;
             }
             evaluations += 1;
-            const recovered = windowStart < latest;
-            if (recovered) bump(stats, "windows_recovered");
+            if (windowStart < latest) bump(stats, "windows_recovered");
             const asOf = asOfFor(windowStart, tfMs, policy.maxLagMs, nowMs);
+            // Judged at a past instant (a recovered window, or the latest window when the
+            // run itself is past that window's deadline): flagged in the evidence.
+            const recovered = asOf < nowMs;
             const all = observed.get(rule.timeframe) ?? new Map<string, Observation[]>();
             const decision = evaluateMarket(
               market,
@@ -347,7 +378,7 @@ export async function runEvaluation(
               asOf,
               windowStart,
             );
-            if (i > 0) prior = await store.priorState(rule.id, market.key);
+            if (i > 0) prior = await store.priorState(rule.id, market.key, rule.version);
             // At most one re-decision: an extend/invalidate whose episode closed in the
             // meantime is refused by the database without recording the window, and is
             // decided again on the true state (a new episode, cooldown, or nothing).
@@ -379,6 +410,7 @@ export async function runEvaluation(
                 recovered,
               );
               const result = await store.apply(
+                runId,
                 rule,
                 market.key,
                 decision.windowStartMs,
@@ -386,14 +418,16 @@ export async function runEvaluation(
                 lifecycle.action.kind,
                 payload,
               );
+              if (result.status === "lease_lost") throw new LeaseLost();
               label = result.status === "applied" ? lifecycle.outcome : result.status;
               if (result.status !== "episode_closed") break;
               bump(stats, "redecided");
-              prior = await store.priorState(rule.id, market.key);
+              prior = await store.priorState(rule.id, market.key, rule.version);
             }
             bump(stats, `outcome.${label}`);
           }
         } catch (e) {
+          if (e instanceof LeaseLost) throw e;
           status = "partial";
           bump(stats, "errors");
           errors.push(`rule ${rule.id} market ${market.key}: ${describe(e)}`);
@@ -404,10 +438,17 @@ export async function runEvaluation(
     bump(stats, "windows", evaluations);
     // Wall-clock expiry runs AFTER the windows are applied, so an episode the latest (or a
     // recovered) window extends is never closed first and re-raised as a duplicate.
-    bump(stats, "expired", await store.expireDue());
+    const expired = await store.expireDue(runId);
+    if (expired < 0) throw new LeaseLost();
+    bump(stats, "expired", expired);
   } catch (e) {
-    status = "failed";
+    // Losing the lease stops the run with nothing half-applied: every write it made was
+    // fenced and complete; the remaining windows are left for the lease holder.
+    status = e instanceof LeaseLost ? "partial" : "failed";
+    if (e instanceof LeaseLost) bump(stats, "lease_lost");
     errors.push(describe(e));
+  } finally {
+    await store.releaseLease(runId).catch(() => undefined);
   }
   await store.finishRun(runId, status, stats, errors.slice(0, 50));
   return { runId, status, stats, errors };

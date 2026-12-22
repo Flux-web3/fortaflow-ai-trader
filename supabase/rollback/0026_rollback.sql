@@ -17,9 +17,13 @@
 drop function if exists public.vie_alert_purge(integer);
 drop function if exists public.vie_alert_finish_delivery(uuid, integer, text, text, text, integer);
 drop function if exists public.vie_alert_claim_deliveries(integer, integer);
-drop function if exists public.vie_alert_expire_due();
-drop function if exists public.vie_alert_apply(uuid, integer, text, timestamptz, text, text, jsonb);
+drop function if exists public.vie_alert_expire_due(uuid);
+drop function if exists public.vie_alert_apply(uuid, uuid, integer, text, timestamptz, text, text, jsonb);
+drop function if exists public.vie_alert_release_lease(uuid);
+drop function if exists public.vie_alert_renew_lease(uuid, integer);
+drop function if exists public.vie_alert_acquire_lease(uuid, integer);
 
+drop table if exists public.vie_alert_run_lease;
 drop table if exists public.vie_alert_runs;
 drop table if exists public.vie_alert_deliveries;
 drop table if exists public.vie_alert_evaluations;

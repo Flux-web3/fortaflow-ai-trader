@@ -176,8 +176,30 @@ declare
   ev uuid;
   n int;
 begin
+  -- RUN LEASE (fencing). Without the lease nothing is written; one holder at a time; a
+  -- crashed holder's lease expires; renew/release only work for the holder.
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w1, 'opened', 'open', pg_temp.payload('b', b));
+  if res ->> 'status' <> 'lease_lost' or exists (select 1 from public.vie_alert_evaluations where rule_id = r) then
+    raise exception 'VIE FAIL: apply without the lease was %', res;
+  end if;
+  if public.vie_alert_expire_due('cccccccc-0070-4000-8000-0000000000f1') <> -1 then raise exception 'VIE FAIL: expiry sweep ran without the lease'; end if;
+  if not public.vie_alert_acquire_lease('cccccccc-0070-4000-8000-0000000000f2', 60) then
+    raise exception 'VIE FAIL: a free lease was not granted';
+  end if;
+  if public.vie_alert_acquire_lease('cccccccc-0070-4000-8000-0000000000f1', 60) then raise exception 'VIE FAIL: a held lease was granted to another run'; end if;
+  if public.vie_alert_renew_lease('cccccccc-0070-4000-8000-0000000000f1', 60) then raise exception 'VIE FAIL: a non-holder renewed the lease'; end if;
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w1, 'opened', 'open', pg_temp.payload('b', b));
+  if res ->> 'status' <> 'lease_lost' then raise exception 'VIE FAIL: a non-holder wrote: %', res; end if;
+  -- the holder crashes: its lease expires, and the next run takes it over
+  update public.vie_alert_run_lease set expires_at = now() - interval '1 second';
+  if not public.vie_alert_acquire_lease('cccccccc-0070-4000-8000-0000000000f1', 60) then raise exception 'VIE FAIL: an expired lease was not taken over'; end if;
+  if not public.vie_alert_renew_lease('cccccccc-0070-4000-8000-0000000000f1', 60) then raise exception 'VIE FAIL: the holder could not renew'; end if;
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f2', r, 1, 'spot:BTC/USDT', w1, 'opened', 'open', pg_temp.payload('b', b));
+  if res ->> 'status' <> 'lease_lost' then raise exception 'VIE FAIL: the previous holder wrote after takeover: %', res; end if;
+  perform pg_temp.expect_error('lease length bounded', 'select public.vie_alert_acquire_lease(gen_random_uuid(), 5)', 'lease seconds');
+
   -- open, with a hostile user_id in the payload: ownership must come from the rule.
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w1, 'opened', 'open', pg_temp.payload('b', b));
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w1, 'opened', 'open', pg_temp.payload('b', b));
   if res ->> 'status' <> 'applied' then raise exception 'VIE FAIL: open not applied: %', res; end if;
   ev := (res ->> 'event_id')::uuid;
   if (select user_id from public.vie_alert_events where id = ev) <> a then
@@ -188,14 +210,14 @@ begin
   end if;
 
   -- retry of the same window: a replay, nothing new
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w1, 'opened', 'open', pg_temp.payload('b'));
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w1, 'opened', 'open', pg_temp.payload('b'));
   if res ->> 'status' <> 'replayed' then raise exception 'VIE FAIL: same-window retry was %', res; end if;
   if (select count(*) from public.vie_alert_events where rule_id = r) <> 1 then
     raise exception 'VIE FAIL: retry created a second event';
   end if;
 
   -- a different evaluator trying to open another episode while one is open: deduplicated
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2, 'opened', 'open', pg_temp.payload('c'));
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2, 'opened', 'open', pg_temp.payload('c'));
   if res ->> 'status' <> 'deduplicated' then raise exception 'VIE FAIL: second open episode was %', res; end if;
   if (select outcome from public.vie_alert_evaluations where rule_id = r and window_start = w2) <> 'deduplicated' then
     raise exception 'VIE FAIL: dedupe was not recorded on the evaluation';
@@ -203,7 +225,7 @@ begin
   delete from public.vie_alert_evaluations where rule_id = r and window_start = w2;
 
   -- extend: same event, one more window, no new delivery
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2, 'continued', 'extend',
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2, 'continued', 'extend',
            jsonb_build_object('event_id', ev, 'expires_at', now() + interval '40 minutes',
                               'peak_multiple', 6.1, 'last_close', '101.0',
                               'evidence', jsonb_build_object('schema', 'fortaflow.vie-alert-evidence/1')));
@@ -218,7 +240,7 @@ begin
   end if;
 
   -- invalidate on the next clean below-threshold window
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '5 minutes', 'invalidated', 'invalidate',
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2 + interval '5 minutes', 'invalidated', 'invalidate',
            jsonb_build_object('event_id', ev, 'reason', 'fewer than 2 venues'));
   if (select status from public.vie_alert_events where id = ev) <> 'invalidated'
      or (select closed_at from public.vie_alert_events where id = ev) is null then
@@ -232,7 +254,7 @@ begin
 
   -- a late extend of a CLOSED episode is refused WITHOUT recording the window (it is not a
   -- replay: the evaluator decides that window again on the true state)
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '20 minutes', 'continued', 'extend',
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2 + interval '20 minutes', 'continued', 'extend',
            jsonb_build_object('event_id', ev, 'expires_at', now() + interval '60 minutes', 'peak_multiple', 5,
                               'evidence', jsonb_build_object('schema', 'fortaflow.vie-alert-evidence/1')));
   if res ->> 'status' <> 'episode_closed' or res ->> 'event_status' <> 'invalidated' then
@@ -242,12 +264,12 @@ begin
     raise exception 'VIE FAIL: a refused late extend recorded its window';
   end if;
   -- same for a late invalidate
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '20 minutes', 'invalidated', 'invalidate',
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2 + interval '20 minutes', 'invalidated', 'invalidate',
            jsonb_build_object('event_id', ev, 'reason', 'x'));
   if res ->> 'status' <> 'episode_closed' then raise exception 'VIE FAIL: late invalidate was %', res; end if;
 
   -- a new episode may now open (cooldown is the evaluator's decision, tested in TS)
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '10 minutes', 'opened', 'open', pg_temp.payload('d'));
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2 + interval '10 minutes', 'opened', 'open', pg_temp.payload('d'));
   if res ->> 'status' <> 'applied' then raise exception 'VIE FAIL: re-open after close was %', res; end if;
 
   -- dedupe key is global: the same key for another market is refused
@@ -258,17 +280,17 @@ begin
   -- expiry: an open event past expires_at is closed by the sweep
   update public.vie_alert_events set expires_at = now() - interval '1 second', episode_start = episode_start
    where rule_id = r and status = 'open';
-  n := public.vie_alert_expire_due();
+  n := public.vie_alert_expire_due('cccccccc-0070-4000-8000-0000000000f1');
   if n <> 1 or exists (select 1 from public.vie_alert_events where rule_id = r and status = 'open') then
     raise exception 'VIE FAIL: expiry sweep closed % event(s)', n;
   end if;
 
   -- data-time expiry: an episode whose expiry falls before a window's end cannot be
   -- extended by that window; it is expired at its own expires_at, and the window is not recorded
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '30 minutes', 'opened', 'open', pg_temp.payload('e'));
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2 + interval '30 minutes', 'opened', 'open', pg_temp.payload('e'));
   ev := (res ->> 'event_id')::uuid;
   update public.vie_alert_events set expires_at = w2 + interval '39 minutes 59 seconds' where id = ev;
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '35 minutes', 'continued', 'extend',
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2 + interval '35 minutes', 'continued', 'extend',
            jsonb_build_object('event_id', ev, 'expires_at', w2 + interval '70 minutes', 'peak_multiple', 5,
                               'evidence', jsonb_build_object('schema', 'fortaflow.vie-alert-evidence/1')));
   if res ->> 'status' <> 'episode_closed' or res ->> 'event_status' <> 'expired' then
@@ -281,10 +303,10 @@ begin
     raise exception 'VIE FAIL: an extend refused after expiry recorded its window';
   end if;
   -- ...while an expiry exactly at the window's end still lets that window extend it
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '45 minutes', 'opened', 'open', pg_temp.payload('f'));
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2 + interval '45 minutes', 'opened', 'open', pg_temp.payload('f'));
   ev := (res ->> 'event_id')::uuid;
   update public.vie_alert_events set expires_at = w2 + interval '55 minutes' where id = ev;
-  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '50 minutes', 'continued', 'extend',
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', r, 1, 'spot:BTC/USDT', w2 + interval '50 minutes', 'continued', 'extend',
            jsonb_build_object('event_id', ev, 'expires_at', w2 + interval '85 minutes', 'peak_multiple', 5,
                               'evidence', jsonb_build_object('schema', 'fortaflow.vie-alert-evidence/1')));
   if res ->> 'status' <> 'applied' or (select window_count from public.vie_alert_events where id = ev) <> 2 then
@@ -293,7 +315,7 @@ begin
 
   -- unknown action refused
   perform pg_temp.expect_error('unknown action',
-    format('select public.vie_alert_apply(%L, 1, %L, now(), %L, %L, %L)', r, 'spot:BTC/USDT', 'opened', 'place_order', '{}'),
+    format('select public.vie_alert_apply(%L, %L, 1, %L, now(), %L, %L, %L)', 'cccccccc-0070-4000-8000-0000000000f1'::uuid, r, 'spot:BTC/USDT', 'opened', 'place_order', '{}'),
     'unknown action');
 end $$;
 reset role;
@@ -318,7 +340,7 @@ set local role service_role;
 do $$
 declare res jsonb;
 begin
-  res := public.vie_alert_apply('aaaaaaaa-0070-4000-8000-000000000002', 1, 'spot:BTC/USDT',
+  res := public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', 'aaaaaaaa-0070-4000-8000-000000000002', 1, 'spot:BTC/USDT',
            date_trunc('hour', now()) + interval '1 day', 'not_qualified', 'none', '{}');
   if res ->> 'status' <> 'rule_changed' then raise exception 'VIE FAIL: stale-version evaluation was %', res; end if;
 end $$;
@@ -437,9 +459,11 @@ begin
   perform pg_temp.expect_error('authenticated updates a watchlist item',
     'update public.vie_watchlist_items set venue_symbol = ''ETHUSDT''', 'permission denied');
   perform pg_temp.expect_error('authenticated executes vie_alert_apply',
-    'select public.vie_alert_apply(gen_random_uuid(), 1, ''m'', now(), ''opened'', ''none'', ''{}'')', 'permission denied');
+    'select public.vie_alert_apply(gen_random_uuid(), gen_random_uuid(), 1, ''m'', now(), ''opened'', ''none'', ''{}'')', 'permission denied');
   perform pg_temp.expect_error('authenticated claims deliveries',
     'select * from public.vie_alert_claim_deliveries(10, 30)', 'permission denied');
+  perform pg_temp.expect_error('authenticated takes the evaluation lease',
+    'select public.vie_alert_acquire_lease(gen_random_uuid(), 60)', 'permission denied');
   perform pg_temp.expect_error('authenticated purges',
     'select public.vie_alert_purge(1)', 'permission denied');
 end $$;
@@ -490,7 +514,7 @@ set local role service_role;
 do $$
 declare n int;
 begin
-  perform public.vie_alert_apply('aaaaaaaa-0070-4000-8000-000000000002', 2, 'spot:BTC/USDT',
+  perform public.vie_alert_apply('cccccccc-0070-4000-8000-0000000000f1', 'aaaaaaaa-0070-4000-8000-000000000002', 2, 'spot:BTC/USDT',
           date_trunc('hour', now()) + interval '2 days', 'suppressed_stale', 'none', '{}');
   if not exists (select 1 from public.vie_alert_evaluations where event_id is null and outcome = 'suppressed_stale') then
     raise exception 'VIE FAIL: a suppressed evaluation was not recorded';
@@ -507,5 +531,22 @@ begin
 end $$;
 reset role;
 
-\echo 'VIE alerts: RLS, ownership, constraints, idempotency, lifecycle, delivery and retention passed.'
+-- Switching a rule off keeps its version; switching it back on starts a new one, so missed-
+-- window recovery (scoped to the current version) never reaches into the time it was off.
+select pg_temp.as_user(:'alice');
+set local role authenticated;
+do $$
+declare v0 int; v1 int; v2 int;
+begin
+  select version into v0 from public.vie_alert_rules where id = 'aaaaaaaa-0070-4000-8000-000000000002';
+  update public.vie_alert_rules set enabled = false where id = 'aaaaaaaa-0070-4000-8000-000000000002';
+  select version into v1 from public.vie_alert_rules where id = 'aaaaaaaa-0070-4000-8000-000000000002';
+  if v1 <> v0 then raise exception 'VIE FAIL: disabling a rule changed its version (% -> %)', v0, v1; end if;
+  update public.vie_alert_rules set enabled = true where id = 'aaaaaaaa-0070-4000-8000-000000000002';
+  select version into v2 from public.vie_alert_rules where id = 'aaaaaaaa-0070-4000-8000-000000000002';
+  if v2 <> v0 + 1 then raise exception 'VIE FAIL: re-enabling a rule did not start a new version (% -> %)', v0, v2; end if;
+end $$;
+reset role;
+
+\echo 'VIE alerts: RLS, ownership, constraints, idempotency, lifecycle, delivery and retention, run lease and rule re-enable versioning passed.'
 rollback;

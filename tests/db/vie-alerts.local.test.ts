@@ -318,6 +318,7 @@ d("FFR-070 alerts on the real local database", () => {
       .eq("rule_id", ruleId);
     expect(write.error?.message ?? "").toMatch(/permission denied/);
     const rpc = await asA.rpc("vie_alert_apply", {
+      p_run_id: crypto.randomUUID(),
       p_rule_id: ruleId,
       p_rule_version: 1,
       p_market_key: "spot:BTC/USDT",

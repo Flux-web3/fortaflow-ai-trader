@@ -25,11 +25,16 @@ If any of these is missing, stop: there is nothing to activate.
 ## 1. Apply migration 0026 (staging first)
 
 1. Check whether 0025 (PR #34) is present. 0026 does not depend on it. Either order works.
+   - **Confirm 0026 has never been applied to this project.** PR #37 corrected 0026 in place before release. That is only safe while no hosted database holds an earlier version. Check: `select version from supabase_migrations.schema_migrations where version = '0026';` returns no row, and `select to_regclass('public.vie_alert_events');` returns null.
+   - If either check finds 0026, **stop**. The corrections must then ship as a new migration, not by re-applying 0026.
+   - Evidence for the two projects visible on 2026-12-22 is in `docs/vie/ffr-070-alerts.md` §Hosted migration evidence.
 2. Apply the migration: `supabase db push` against **staging**, or run `0026_vie_alerts.sql` in the SQL editor as `postgres`.
 3. Verify:
-   - `select count(*) from pg_tables where schemaname='public' and tablename like 'vie\_%';` returns 8.
+   - `select count(*) from pg_tables where schemaname='public' and tablename like 'vie\_%';` returns 9 (including `vie_alert_run_lease`).
    - The advisors show no new RLS or security warnings.
-   - `select has_function_privilege('authenticated','public.vie_alert_apply(uuid,integer,text,timestamptz,text,text,jsonb)','execute');` returns false.
+   - `select has_function_privilege('authenticated','public.vie_alert_apply(uuid,uuid,integer,text,timestamptz,text,text,jsonb)','execute');` returns false.
+   - `select has_function_privilege('authenticated','public.vie_alert_acquire_lease(uuid,integer)','execute');` returns false.
+   - `select count(*) from public.vie_alert_run_lease;` returns 0 (as `postgres`).
 
 ## 2. Deploy the function (staging)
 
@@ -50,7 +55,9 @@ If any of these is missing, stop: there is nothing to activate.
 2. Invoke once by hand: POST `{"action":"tick"}` with the secret header. Expect:
    - 200;
    - `evaluation.status` is `succeeded`;
-   - a new `vie_alert_runs` row.
+   - a new `vie_alert_runs` row;
+   - `vie_alert_run_lease` holds that run id, with `expires_at` already in the past (released at the end of the run).
+   - Invoke twice at the same moment: one run is `succeeded`, the other `refused` with `stats.lease_held = 1`.
 3. As a **staging test user**:
    - create a watchlist and a rule;
    - confirm the rule's evaluations appear in the evaluation log.
@@ -113,6 +120,8 @@ Alarms to watch for:
 
 - no run in 5 minutes;
 - `status in ('failed','partial')`;
+- `stats->>'lease_lost'` present: a run lost its lease mid-way (it stalled past 120 s). It stopped cleanly, and the next run continues. Repeated: the run is too slow for its lease;
+- `status = 'refused'` on several consecutive runs: another run is holding the lease, so look for a stuck or slow run. A crashed run's lease expires by itself within 120 s;
 - any delivery `failed`;
 - a sudden rise in `suppressed_unlicensed` (an entitlement problem);
 - `stats->>'windows_beyond_horizon'` above 0: runs were missed for longer than the recovery horizon (12 windows), so those windows were not evaluated;
@@ -126,7 +135,17 @@ After an outage, the next run recovers at most 12 missed windows per rule and ma
 - older windows are counted, never scanned;
 - alerts raised from recovered windows that have since closed stay in history and are not pushed to the inbox.
 
-Do not run two evaluators by hand while the schedule is catching up. The database keeps one evaluation per window and one open alert per rule and market, but overlapping catch-up runs can split one episode.
+**One evaluator at a time is enforced by the database.** Every run takes the single row in `vie_alert_run_lease` (120 s, renewed before each rule and market):
+
+- A run that cannot take it writes nothing and is logged as `refused`.
+- `vie_alert_apply` and the expiry sweep write only for the current holder. They hold a share lock on the lease row while they write, so the lease cannot change hands mid-write (fencing).
+- A run that loses its lease stops at its next write, with every earlier write complete.
+
+So a manual run during catch-up is safe: it is refused, or it finds nothing left to do. Without the lease, a slow catch-up run and a later run could split one sustained burst into two alerts. A mutation check with the lease disabled reproduced that split on the local database (`docs/vie/ffr-070-alerts.md` §Release-readiness audit). With the lease, `tests/db/vie-alerts-hardening.local.test.ts` shows the later run refused and one alert.
+
+**Never delete or edit the lease row by hand while a run may be in progress.** If a run is wedged, wait 120 s for its lease to expire.
+
+**Rule changes start fresh.** Editing an evaluated setting, or switching a rule back on, starts a new rule version. Recovery only continues a version's own history, so no windows from before the change, or from while the rule was off, are back-filled.
 
 ## Kill switch and rollback
 
