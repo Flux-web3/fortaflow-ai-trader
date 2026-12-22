@@ -17,7 +17,9 @@ test("no UPDATE or DELETE statement in 0027 lacks a WHERE clause", async () => {
   const code = sql.replace(/--[^\n]*/g, "");
   const offenders: string[] = [];
   // Statements that start with UPDATE/DELETE (not trigger clauses like "before update on").
-  for (const m of code.matchAll(/(?:^|;|\bthen\b|\bloop\b|\bbegin\b)\s*(update|delete\s+from)\s+[^;]*;/gis)) {
+  for (const m of code.matchAll(
+    /(?:^|;|\bthen\b|\bloop\b|\bbegin\b)\s*(update|delete\s+from)\s+[^;]*;/gis,
+  )) {
     const statement = m[0].replace(/^[;\s]*(then|loop|begin)?/i, "").trim();
     if (!/\bwhere\b/i.test(statement)) offenders.push(statement.replace(/\s+/g, " ").slice(0, 120));
   }
