@@ -100,7 +100,17 @@ MAVI (FX/metals), and it adds no data source.
 
 ### Reconciliation with FFB-094–104
 
-- **FFB-094/095 (baseline, episodes).** The deterministic baseline, confluence and episode identity were missing from `src/lib/vie`. They are built here inside the alert evaluator core, which is the only implementation in the repository, so this is not a parallel engine. FFB-094/095 also cover the shared research and event-study use of the baseline. That broader scope is not done.
+- **FFB-094/095 (baseline, episodes).** `src/lib/vie` had no baseline, confluence or episode code. They are built once, in the dependency-free evaluator core (`supabase/functions/vie-alerts/core/baseline.ts`), because Edge Functions cannot import from `src/` while the app can import that module.
+  - **Canonical, not parallel:** `src/lib/vie/baseline.ts` re-exports the same functions for the app and future research. `tests/architecture/vie-baseline-canonical.test.ts` fails if a second implementation appears anywhere in `src/` or `supabase/functions/`, or if the core gains a runtime-specific import.
+  - **FFB-094 gaps (not built, not invented):**
+    - research profiles and the secondary median/MAD feature (AC scope);
+    - non-USD quote conversion and its source/timestamp (AC6; alerts accept USDT-quoted markets only);
+    - the low-liquidity filter or flag (AC7);
+    - elapsed-time normalisation of incomplete windows (AC4: incomplete windows are excluded instead, consistently);
+    - same-slot comparison exists as `same_slot`, but the choice is an unapproved policy decision (AC1).
+  - **FFB-095 gaps:**
+    - the alignment window is fixed at "same window start" (tolerance 0, recorded in the evidence), not configurable (AC2);
+    - single-venue versus confirmed is expressed through the rule's minimum venue count and the "venues qualified" figure, not a separately named state (AC1).
 - **FFB-096 / FFB-098 (alerts).** Delivered as shown in the matrix.
 - **FFB-097 / FFB-099 (classification, listing context).** Not started. Out of scope for FFR-070.
 - **FFB-100–104.** Not started; this build does not depend on them.
@@ -108,8 +118,13 @@ MAVI (FX/metals), and it adds no data source.
 ### Known limitations (stated, not hidden)
 
 - **No ingestion path writes `vie_observations` yet.** It needs an approved, licensed provider (FFB-093 and the rights work). Until then no real alert can occur anywhere, and the UI says so ("not been evaluated yet").
-- **Missed scheduler runs are not back-filled.** Each run evaluates the latest closed window only.
-- **Per-user caps are soft under exact concurrency.** The limits are 20 watchlists, 50 instruments each and 25 rules; two simultaneous inserts can exceed a cap by one.
+- **Missed-window recovery is bounded.** A run evaluates, per rule and market, the windows after the newest one already evaluated, oldest first, up to 12 (the latest included).
+  - **Point in time:** each recovered window is judged at its own deadline (window end plus the freshness limit), using only data received by then.
+  - **Data-time lifecycle:** expiry and cooldown are decided from each window's own time, so a gap inside a sustained burst stays one episode.
+  - **Beyond the horizon:** older missed windows are never scanned. They are counted as `windows_beyond_horizon` in `vie_alert_runs.stats`.
+  - **New rules:** a rule never evaluated before is not back-filled.
+  - **Overlapping runs:** two runs racing after a long outage could, at worst, split one episode. The database still guarantees one evaluation per window and one open episode per rule and market.
+- **Per-user caps are exact under concurrency.** The limits are 20 watchlists, 50 instruments per watchlist and 25 rules, enforced by the database with a per-owner (or per-watchlist) advisory lock. Proven with simultaneous PostgREST inserts.
 - **Quiet hours suppress delivery to the inbox; they do not defer it.** The alert stays in history with the reason shown.
 
 ## Verification run locally (this PR)
@@ -120,6 +135,11 @@ MAVI (FX/metals), and it adds no data source.
   - `function_privileges` and `fk_indexes` now cover 0026.
 - **Rollback parity:** `vie_alerts_rollback_parity.sql` at 0024 PASS, compared over the whole public schema. The four existing parity suites also PASS.
 - **Real local stack:** `tests/db/vie-alerts.local.test.ts` (8): 8 concurrent evaluators produce 1 alert; 4 concurrent deliverers deliver once; RLS holds through PostgREST.
+- **Hardening on the real stack:** `tests/db/vie-alerts-hardening.local.test.ts` (6):
+  - simultaneous creates store exactly 20 watchlists, 50 instruments and 25 rules;
+  - a 4-window scheduler gap inside a burst is recovered into one 6-window episode with one delivery, and re-running is idempotent;
+  - an extend whose episode was closed concurrently is decided again (`opened`), not mislabelled `replayed`.
+- **Recovery and lifecycle units:** `tests/functions/vie-alerts/recovery.test.ts` (18, partly on a labelled in-memory fake store). Each new test was mutation-checked.
 - **Browser E2E:** `scripts/e2e/vie-alerts.mjs`, 19 steps on desktop Chromium and mobile (Pixel 7 emulation). Synthetic observations and test policy values, labelled as such.
 - **Regression:** the full `bun test tests` suite and the quality gate. CI results are recorded on the PR.
 

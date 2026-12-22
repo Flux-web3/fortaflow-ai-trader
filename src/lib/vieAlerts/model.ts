@@ -120,6 +120,10 @@ export interface EvidenceView {
   disclaimer: string | null;
   engineVersion: string | null;
   evaluatedAtMs: number | null;
+  /** The point in time the window was judged at (only data received by then was used). */
+  asOfMs: number | null;
+  /** True when the window was evaluated late by missed-window recovery. */
+  recovered: boolean;
   synthetic: boolean;
 }
 export interface RecurrenceView {
@@ -185,8 +189,14 @@ export interface Evaluation {
   outcome: string;
   eventId: string | null;
   evaluatedAt: string;
+  /** Evaluated late by missed-window recovery, on data received by the window's deadline. */
+  recovered: boolean;
   venues: { venue: string; state: string; multiple: number | null; failedGate: GateView | null }[];
 }
+
+/** Why a window was evaluated late, in plain words (shown wherever `recovered` is true). */
+export const RECOVERED_TEXT =
+  "Evaluated late: a scheduled run was missed, so this window was checked afterwards using only the data that had arrived by its deadline.";
 
 /* ------------------------------------------------------------------ */
 /* Defensive readers                                                   */
@@ -273,6 +283,8 @@ export function parseEvidence(v: unknown): EvidenceView {
     disclaimer: s(get(o, "disclaimer")),
     engineVersion: s(get(obj(get(o, "engine")), "version")),
     evaluatedAtMs: n(get(o, "evaluatedAtMs")),
+    asOfMs: n(get(o, "asOfMs")),
+    recovered: get(o, "recovered") === true,
     synthetic: get(o, "synthetic") === true,
   };
 }

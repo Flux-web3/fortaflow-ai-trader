@@ -9,6 +9,7 @@ import { OutcomePill, QueryError, VieAlertsNav } from "@/components/vieAlerts/sh
 import { vieAlertService } from "@/lib/services/vieAlertService";
 import { dateTime } from "@/lib/format";
 import {
+  RECOVERED_TEXT,
   formatMultiple,
   gateLabel,
   outcomeText,
@@ -76,6 +77,9 @@ function EvaluationLog() {
                     <OutcomePill outcome={x.outcome} />
                   </div>
                   <p className="type-meta text-on-surface-variant">{t.explain}</p>
+                  {x.recovered ? (
+                    <p className="type-meta text-on-surface-variant">{RECOVERED_TEXT}</p>
+                  ) : null}
                   {x.venues.length ? (
                     <ul className="flex flex-wrap gap-x-4 gap-y-1 type-meta">
                       {x.venues.map((v) => (

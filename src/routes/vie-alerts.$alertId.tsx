@@ -299,6 +299,9 @@ function AlertEvidencePage() {
                   value: `${when(ev.baselineWindow?.fromMs)} – ${when(ev.baselineWindow?.toMs)}`,
                 },
                 { label: "Evaluator", value: ev.engineVersion ?? "?" },
+                ...(ev.recovered
+                  ? [{ label: "Evaluated late", value: `as of ${when(ev.asOfMs)}` }]
+                  : []),
               ]}
             />
           </Panel>

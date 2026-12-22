@@ -141,6 +141,7 @@ const toEvaluation = (r: Row): Evaluation => {
     outcome: str(r, "outcome"),
     eventId: (r["event_id"] as string | null) ?? null,
     evaluatedAt: str(r, "evaluated_at"),
+    recovered: detail["recovered"] === true,
     venues: venues.map((v) => ({
       venue: str(v, "venue"),
       state: str(v, "state"),

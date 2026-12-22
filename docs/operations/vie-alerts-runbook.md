@@ -114,7 +114,19 @@ Alarms to watch for:
 - no run in 5 minutes;
 - `status in ('failed','partial')`;
 - any delivery `failed`;
-- a sudden rise in `suppressed_unlicensed` (an entitlement problem).
+- a sudden rise in `suppressed_unlicensed` (an entitlement problem);
+- `stats->>'windows_beyond_horizon'` above 0: runs were missed for longer than the recovery horizon (12 windows), so those windows were not evaluated;
+- `stats->>'windows_recovered'` above 0 on many consecutive runs: the schedule is falling behind.
+
+### Missed runs
+
+After an outage, the next run recovers at most 12 missed windows per rule and market, oldest first:
+
+- each is judged on the data received by its own deadline;
+- older windows are counted, never scanned;
+- alerts raised from recovered windows that have since closed stay in history and are not pushed to the inbox.
+
+Do not run two evaluators by hand while the schedule is catching up. The database keeps one evaluation per window and one open alert per rule and market, but overlapping catch-up runs can split one episode.
 
 ## Kill switch and rollback
 

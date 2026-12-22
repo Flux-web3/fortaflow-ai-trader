@@ -282,17 +282,25 @@ create trigger vie_alert_rules_version before insert or update on public.vie_ale
   for each row execute function public.vie_alert_rule_version();
 
 -- Bounded evaluation cost per user: 20 watchlists, 50 instruments each, 25 rules.
+-- Per-owner limits, enforced at the database boundary and safe under concurrency: a
+-- count-then-insert check alone lets simultaneous inserts all see the same count (seen
+-- locally: 30 parallel creates stored 25 watchlists against a limit of 20). A transaction-
+-- scoped advisory lock keyed by the owner (or watchlist) serialises the check, and the count
+-- runs after the lock, in a fresh snapshot that sees every committed competitor.
 create or replace function public.vie_alert_caps()
 returns trigger language plpgsql set search_path = '' as $$
 declare n integer;
 begin
   if tg_table_name = 'vie_watchlists' then
+    perform pg_catalog.pg_advisory_xact_lock(7001, pg_catalog.hashtext(new.user_id::text));
     select count(*) into n from public.vie_watchlists where user_id = new.user_id;
     if n >= 20 then raise exception 'watchlist limit reached (20)' using errcode = 'P0001'; end if;
   elsif tg_table_name = 'vie_watchlist_items' then
+    perform pg_catalog.pg_advisory_xact_lock(7002, pg_catalog.hashtext(new.watchlist_id::text));
     select count(*) into n from public.vie_watchlist_items where watchlist_id = new.watchlist_id;
     if n >= 50 then raise exception 'watchlist instrument limit reached (50)' using errcode = 'P0001'; end if;
   elsif tg_table_name = 'vie_alert_rules' then
+    perform pg_catalog.pg_advisory_xact_lock(7003, pg_catalog.hashtext(new.user_id::text));
     select count(*) into n from public.vie_alert_rules where user_id = new.user_id;
     if n >= 25 then raise exception 'alert rule limit reached (25)' using errcode = 'P0001'; end if;
   end if;
@@ -365,8 +373,21 @@ grant select, insert, update, delete on public.vie_watchlists, public.vie_watchl
 -- ---------------------------------------------------------------------------
 
 -- Apply one evaluation outcome atomically. Idempotent per (rule, market, window): the
--- evaluation row is inserted first, and a conflict means another evaluator (or an earlier
--- attempt) already applied this window, so nothing else happens.
+-- evaluation row is inserted first for every action except a stale extend/invalidate, and
+-- a conflict means another evaluator (or an earlier attempt) already applied this window,
+-- so nothing else happens.
+--
+-- Lifecycle is judged in DATA time, not wall-clock time, so a window evaluated late (a
+-- recovered window, or a slow run) gets the same answer it would have got on time:
+--   * an open episode is alive for a window when expires_at >= that window's end;
+--   * an invalidation closes the episode at the invalidating window's end.
+-- Wall-clock expiry of episodes nobody extends is vie_alert_expire_due(), run after the
+-- evaluation pass.
+--
+-- An extend/invalidate whose episode is no longer open (it expired, or a concurrent
+-- evaluator closed it) returns 'episode_closed' WITHOUT recording the window, so the
+-- evaluator can decide again on the true state (a new episode, cooldown, or nothing)
+-- instead of the window being mislabelled 'replayed' and lost.
 create or replace function public.vie_alert_apply(
   p_rule_id uuid, p_rule_version integer, p_market_key text, p_window_start timestamptz,
   p_outcome text, p_action text, p_payload jsonb
@@ -376,7 +397,9 @@ declare
   v_rule public.vie_alert_rules;
   v_eval bigint;
   v_event uuid := nullif(p_payload ->> 'event_id', '')::uuid;
-  v_rows integer;
+  v_window_end timestamptz;
+  v_status text;
+  v_last timestamptz;
 begin
   if p_action not in ('open', 'extend', 'invalidate', 'none') then
     raise exception 'unknown action %', p_action using errcode = '22023';
@@ -387,10 +410,24 @@ begin
   if not v_rule.enabled then return jsonb_build_object('status', 'rule_disabled'); end if;
   if v_rule.version <> p_rule_version then return jsonb_build_object('status', 'rule_changed'); end if;
 
-  -- Expiry first, so a stale open episode can neither be extended nor block a new one.
+  v_window_end := p_window_start + case v_rule.timeframe
+    when '1m' then interval '1 minute' when '5m' then interval '5 minutes'
+    when '15m' then interval '15 minutes' else interval '1 hour' end;
+
+  -- Data-time expiry: an open episode that expired before this window ended cannot be
+  -- extended by it, and must not block a new one.
   update public.vie_alert_events
      set status = 'expired', closed_at = expires_at, status_reason = 'no qualifying window before expiry'
-   where rule_id = p_rule_id and market_key = p_market_key and status = 'open' and expires_at <= now();
+   where rule_id = p_rule_id and market_key = p_market_key and status = 'open' and expires_at < v_window_end;
+
+  if p_action in ('extend', 'invalidate') then
+    select status, last_window_start into v_status, v_last
+      from public.vie_alert_events where id = v_event and rule_id = p_rule_id
+      for update;
+    if not found or v_status <> 'open' then
+      return jsonb_build_object('status', 'episode_closed', 'event_status', coalesce(v_status, 'missing'));
+    end if;
+  end if;
 
   insert into public.vie_alert_evaluations (user_id, rule_id, rule_version, market_key, window_start, outcome, detail)
   values (v_rule.user_id, p_rule_id, p_rule_version, p_market_key, p_window_start, p_outcome,
@@ -424,6 +461,12 @@ begin
       on conflict (event_id, channel) do nothing;
 
   elsif p_action = 'extend' then
+    -- The episode is open and locked. A window at or before its last extended window is
+    -- already covered (only possible out of order); record that, change nothing.
+    if v_last >= p_window_start then
+      update public.vie_alert_evaluations set outcome = 'replayed', event_id = v_event where id = v_eval;
+      return jsonb_build_object('status', 'replayed');
+    end if;
     update public.vie_alert_events
        set last_window_start = p_window_start,
            window_count = window_count + 1,
@@ -431,22 +474,13 @@ begin
            peak_multiple = greatest(peak_multiple, (p_payload ->> 'peak_multiple')::numeric),
            last_close = coalesce(p_payload ->> 'last_close', last_close),
            last_evidence = p_payload -> 'evidence'
-     where id = v_event and rule_id = p_rule_id and status = 'open' and last_window_start < p_window_start;
-    get diagnostics v_rows = row_count;
-    if v_rows = 0 then
-      update public.vie_alert_evaluations set outcome = 'replayed' where id = v_eval;
-      return jsonb_build_object('status', 'replayed');
-    end if;
+     where id = v_event;
 
   elsif p_action = 'invalidate' then
     update public.vie_alert_events
-       set status = 'invalidated', closed_at = now(), status_reason = left(coalesce(p_payload ->> 'reason', ''), 500)
-     where id = v_event and rule_id = p_rule_id and status = 'open';
-    get diagnostics v_rows = row_count;
-    if v_rows = 0 then
-      update public.vie_alert_evaluations set outcome = 'not_qualified' where id = v_eval;
-      return jsonb_build_object('status', 'nothing_open');
-    end if;
+       set status = 'invalidated', closed_at = v_window_end,
+           status_reason = left(coalesce(p_payload ->> 'reason', ''), 500)
+     where id = v_event;
   end if;
 
   if v_event is not null then

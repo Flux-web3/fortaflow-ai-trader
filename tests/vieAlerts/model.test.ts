@@ -78,8 +78,12 @@ describe("evidence parsing", () => {
       invalidation: ["a", "b"],
       synthetic: true,
       evaluatedAtMs: 302000,
+      asOfMs: 301500,
+      recovered: true,
       disclaimer: "d",
     });
+    expect(e.recovered).toBe(true);
+    expect(e.asOfMs).toBe(301500);
     expect(e.signalRuleId).toBe("vie.rvol-7d-mean");
     expect(e.userRuleVersion).toBe(3);
     expect(e.venues[0]).toMatchObject({
@@ -97,6 +101,9 @@ describe("evidence parsing", () => {
     });
     expect(e.minSamples).toBeNull();
     expect(e.currentWindow).toBeNull();
+    // Evidence written before recovery existed reads as "not recovered", never as late.
+    expect(e.recovered).toBe(false);
+    expect(e.asOfMs).toBeNull();
     expect(e.venues[0]!.multiple).toBeNull();
     expect(e.venues[0]!.currentTurnover).toBeNull();
     expect(e.venues[0]!.gates).toEqual([]);

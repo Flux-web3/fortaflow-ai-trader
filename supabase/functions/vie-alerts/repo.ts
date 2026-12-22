@@ -301,19 +301,34 @@ export function postgresStore(db: DbClient): AlertStore {
           "read last closed event",
         ),
       );
-      const state: PriorState & { open: (OpenEpisode & { referenceVenue: string | null }) | null } =
-        {
-          open: open
-            ? {
-                id: String(open.id),
-                episodeStartMs: ms(open.episode_start),
-                lastWindowStartMs: ms(open.last_window_start),
-                expiresAtMs: ms(open.expires_at),
-                referenceVenue: str(open.reference_venue),
-              }
-            : null,
-          lastClosedAtMs: closed[0] ? ms(closed[0].closed_at) : null,
-        };
+      const evaluated = rows(
+        await run(
+          db
+            .from("vie_alert_evaluations")
+            .select("window_start")
+            .eq("rule_id", ruleId)
+            .eq("market_key", marketKey)
+            .order("window_start", { ascending: false })
+            .limit(1),
+          "read last evaluated window",
+        ),
+      );
+      const state: PriorState & {
+        open: (OpenEpisode & { referenceVenue: string | null }) | null;
+        lastEvaluatedWindowStartMs: number | null;
+      } = {
+        lastEvaluatedWindowStartMs: evaluated[0] ? ms(evaluated[0].window_start) : null,
+        open: open
+          ? {
+              id: String(open.id),
+              episodeStartMs: ms(open.episode_start),
+              lastWindowStartMs: ms(open.last_window_start),
+              expiresAtMs: ms(open.expires_at),
+              referenceVenue: str(open.reference_venue),
+            }
+          : null,
+        lastClosedAtMs: closed[0] ? ms(closed[0].closed_at) : null,
+      };
       return state;
     },
 

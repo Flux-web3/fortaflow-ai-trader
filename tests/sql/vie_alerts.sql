@@ -225,6 +225,27 @@ begin
     raise exception 'VIE FAIL: invalidation not applied: %', res;
   end if;
 
+  -- data time: an invalidation closes the episode at the invalidating window's end
+  if (select closed_at from public.vie_alert_events where id = ev) <> w2 + interval '10 minutes' then
+    raise exception 'VIE FAIL: invalidation closed_at is not the invalidating window end';
+  end if;
+
+  -- a late extend of a CLOSED episode is refused WITHOUT recording the window (it is not a
+  -- replay: the evaluator decides that window again on the true state)
+  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '20 minutes', 'continued', 'extend',
+           jsonb_build_object('event_id', ev, 'expires_at', now() + interval '60 minutes', 'peak_multiple', 5,
+                              'evidence', jsonb_build_object('schema', 'fortaflow.vie-alert-evidence/1')));
+  if res ->> 'status' <> 'episode_closed' or res ->> 'event_status' <> 'invalidated' then
+    raise exception 'VIE FAIL: late extend of a closed episode was %', res;
+  end if;
+  if exists (select 1 from public.vie_alert_evaluations where rule_id = r and window_start = w2 + interval '20 minutes') then
+    raise exception 'VIE FAIL: a refused late extend recorded its window';
+  end if;
+  -- same for a late invalidate
+  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '20 minutes', 'invalidated', 'invalidate',
+           jsonb_build_object('event_id', ev, 'reason', 'x'));
+  if res ->> 'status' <> 'episode_closed' then raise exception 'VIE FAIL: late invalidate was %', res; end if;
+
   -- a new episode may now open (cooldown is the evaluator's decision, tested in TS)
   res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '10 minutes', 'opened', 'open', pg_temp.payload('d'));
   if res ->> 'status' <> 'applied' then raise exception 'VIE FAIL: re-open after close was %', res; end if;
@@ -240,6 +261,34 @@ begin
   n := public.vie_alert_expire_due();
   if n <> 1 or exists (select 1 from public.vie_alert_events where rule_id = r and status = 'open') then
     raise exception 'VIE FAIL: expiry sweep closed % event(s)', n;
+  end if;
+
+  -- data-time expiry: an episode whose expiry falls before a window's end cannot be
+  -- extended by that window; it is expired at its own expires_at, and the window is not recorded
+  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '30 minutes', 'opened', 'open', pg_temp.payload('e'));
+  ev := (res ->> 'event_id')::uuid;
+  update public.vie_alert_events set expires_at = w2 + interval '39 minutes 59 seconds' where id = ev;
+  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '35 minutes', 'continued', 'extend',
+           jsonb_build_object('event_id', ev, 'expires_at', w2 + interval '70 minutes', 'peak_multiple', 5,
+                              'evidence', jsonb_build_object('schema', 'fortaflow.vie-alert-evidence/1')));
+  if res ->> 'status' <> 'episode_closed' or res ->> 'event_status' <> 'expired' then
+    raise exception 'VIE FAIL: extend after data-time expiry was %', res;
+  end if;
+  if (select closed_at from public.vie_alert_events where id = ev) <> w2 + interval '39 minutes 59 seconds' then
+    raise exception 'VIE FAIL: data-time expiry did not close at expires_at';
+  end if;
+  if exists (select 1 from public.vie_alert_evaluations where rule_id = r and window_start = w2 + interval '35 minutes') then
+    raise exception 'VIE FAIL: an extend refused after expiry recorded its window';
+  end if;
+  -- ...while an expiry exactly at the window's end still lets that window extend it
+  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '45 minutes', 'opened', 'open', pg_temp.payload('f'));
+  ev := (res ->> 'event_id')::uuid;
+  update public.vie_alert_events set expires_at = w2 + interval '55 minutes' where id = ev;
+  res := public.vie_alert_apply(r, 1, 'spot:BTC/USDT', w2 + interval '50 minutes', 'continued', 'extend',
+           jsonb_build_object('event_id', ev, 'expires_at', w2 + interval '85 minutes', 'peak_multiple', 5,
+                              'evidence', jsonb_build_object('schema', 'fortaflow.vie-alert-evidence/1')));
+  if res ->> 'status' <> 'applied' or (select window_count from public.vie_alert_events where id = ev) <> 2 then
+    raise exception 'VIE FAIL: extend at exactly the expiry boundary was %', res;
   end if;
 
   -- unknown action refused

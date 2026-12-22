@@ -83,16 +83,25 @@ export async function dedupeKey(
   return `vie1:${hex(digest)}`;
 }
 
+/**
+ * Lifecycle is decided in DATA time (the evaluated window's end), never the evaluator's
+ * clock, so a late or recovered window gets the answer it would have got on time and two
+ * evaluators always agree. The database (`vie_alert_apply`) applies the same rules:
+ *   - an open episode is alive for a window when `expiresAt >= windowEnd`;
+ *   - a cooldown runs from the previous episode's close (its expiry, or the end of the
+ *     window that invalidated it) and blocks a window that ends before it is over.
+ */
 export async function decideLifecycle(
   decision: MarketDecision,
   rule: UserRule,
   marketKey: string,
   prior: PriorState,
-  nowMs: number,
 ): Promise<LifecycleDecision> {
   const expiresAtMs = decision.windowEndMs + rule.expiryMinutes * 60_000;
-  // An open episode past its expiry is closed by the database before this decision applies.
-  const open = prior.open && prior.open.expiresAtMs > nowMs ? prior.open : null;
+  const asOf = decision.windowEndMs;
+  // An open episode that expired before this window ended is closed by the database
+  // before this decision applies; it can neither be extended nor block a new episode.
+  const open = prior.open && prior.open.expiresAtMs >= asOf ? prior.open : null;
 
   if (decision.outcome === "suppressed") {
     return { outcome: `suppressed_${decision.reason ?? "missing"}`, action: { kind: "none" } };
@@ -120,7 +129,7 @@ export async function decideLifecycle(
     return { outcome: "replayed", action: { kind: "none" } };
   }
   const closedAt = prior.lastClosedAtMs ?? (prior.open ? prior.open.expiresAtMs : null);
-  if (closedAt !== null && nowMs < closedAt + rule.cooldownMinutes * 60_000) {
+  if (closedAt !== null && asOf < closedAt + rule.cooldownMinutes * 60_000) {
     return { outcome: "suppressed_cooldown", action: { kind: "none" } };
   }
   return {
@@ -179,6 +188,10 @@ export interface Evidence {
   invalidation: string[];
   synthetic: boolean;
   evaluatedAtMs: number;
+  /** The point in time the window was judged at: only data received by then was used. */
+  asOfMs: number;
+  /** True when the window was evaluated late by missed-window recovery. */
+  recovered: boolean;
   disclaimer: string;
 }
 
@@ -192,6 +205,8 @@ export function buildEvidence(
   market: Market,
   policy: SignalPolicy,
   nowMs: number,
+  asOfMs: number = nowMs,
+  recovered = false,
 ): Evidence {
   return {
     schema: EVIDENCE_SCHEMA,
@@ -236,6 +251,8 @@ export function buildEvidence(
     ],
     synthetic: decision.synthetic,
     evaluatedAtMs: nowMs,
+    asOfMs,
+    recovered,
     disclaimer: DISCLAIMER,
   };
 }

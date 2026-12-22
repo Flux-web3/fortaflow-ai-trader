@@ -423,7 +423,7 @@ describe("lifecycle: dedupe, sustained bursts, cooldown, expiry, invalidation", 
   });
 
   test("first qualified window opens an episode that expires expiryMinutes after the window", async () => {
-    const l = await decideLifecycle(qualified(), RULE, "spot:BTC/USDT", none, WINDOW + T5 + 1000);
+    const l = await decideLifecycle(qualified(), RULE, "spot:BTC/USDT", none);
     expect(l.outcome).toBe("opened");
     expect(l.action).toMatchObject({ kind: "open", expiresAtMs: WINDOW + T5 + 30 * 60_000 });
   });
@@ -437,13 +437,10 @@ describe("lifecycle: dedupe, sustained bursts, cooldown, expiry, invalidation", 
 
   test("a sustained burst extends the same episode (no new alert)", async () => {
     const next = WINDOW + T5;
-    const l = await decideLifecycle(
-      qualified(next),
-      RULE,
-      "spot:BTC/USDT",
-      { open, lastClosedAtMs: null },
-      next + T5 + 1000,
-    );
+    const l = await decideLifecycle(qualified(next), RULE, "spot:BTC/USDT", {
+      open,
+      lastClosedAtMs: null,
+    });
     expect(l.outcome).toBe("continued");
     expect(l.action).toEqual({
       kind: "extend",
@@ -453,80 +450,61 @@ describe("lifecycle: dedupe, sustained bursts, cooldown, expiry, invalidation", 
   });
 
   test("re-evaluating an already-applied window is a replay", async () => {
-    const l = await decideLifecycle(
-      qualified(),
-      RULE,
-      "spot:BTC/USDT",
-      { open, lastClosedAtMs: null },
-      WINDOW + T5 + 2000,
-    );
+    const l = await decideLifecycle(qualified(), RULE, "spot:BTC/USDT", {
+      open,
+      lastClosedAtMs: null,
+    });
     expect(l.outcome).toBe("replayed");
     expect(l.action.kind).toBe("none");
   });
 
   test("a clean below-threshold window invalidates the open episode", async () => {
     const next = WINDOW + T5;
-    const l = await decideLifecycle(
-      below(next),
-      RULE,
-      "spot:BTC/USDT",
-      { open, lastClosedAtMs: null },
-      next + T5 + 1000,
-    );
+    const l = await decideLifecycle(below(next), RULE, "spot:BTC/USDT", {
+      open,
+      lastClosedAtMs: null,
+    });
     expect(l.outcome).toBe("invalidated");
     expect(l.action).toMatchObject({ kind: "invalidate", eventId: "e1" });
   });
 
   test("a data-suppressed window neither extends nor invalidates", async () => {
     const next = WINDOW + T5;
-    const l = await decideLifecycle(
-      stale(next),
-      RULE,
-      "spot:BTC/USDT",
-      { open, lastClosedAtMs: null },
-      next + T5 + 1000,
-    );
+    const l = await decideLifecycle(stale(next), RULE, "spot:BTC/USDT", {
+      open,
+      lastClosedAtMs: null,
+    });
     expect(l.outcome).toBe("suppressed_stale");
     expect(l.action.kind).toBe("none");
   });
 
   test("cooldown: no new episode until cooldownMinutes after the last one closed", async () => {
     const closedAt = WINDOW - 10 * 60_000;
-    const inCooldown = await decideLifecycle(
-      qualified(),
-      RULE,
-      "spot:BTC/USDT",
-      { open: null, lastClosedAtMs: closedAt },
-      WINDOW + T5 + 1000,
-    );
+    const inCooldown = await decideLifecycle(qualified(), RULE, "spot:BTC/USDT", {
+      open: null,
+      lastClosedAtMs: closedAt,
+    });
     expect(inCooldown.outcome).toBe("suppressed_cooldown");
     const after = WINDOW + 60 * 60_000;
-    const later = await decideLifecycle(
-      qualified(after),
-      RULE,
-      "spot:BTC/USDT",
-      { open: null, lastClosedAtMs: closedAt },
-      after + T5 + 1000,
-    );
+    const later = await decideLifecycle(qualified(after), RULE, "spot:BTC/USDT", {
+      open: null,
+      lastClosedAtMs: closedAt,
+    });
     expect(later.outcome).toBe("opened");
   });
 
   test("an open episode past its expiry counts as closed at expiry (and starts the cooldown)", async () => {
     const expired = { ...open, expiresAtMs: WINDOW - 1000 };
-    const l = await decideLifecycle(
-      qualified(),
-      RULE,
-      "spot:BTC/USDT",
-      { open: expired, lastClosedAtMs: null },
-      WINDOW + T5 + 1000,
-    );
+    const l = await decideLifecycle(qualified(), RULE, "spot:BTC/USDT", {
+      open: expired,
+      lastClosedAtMs: null,
+    });
     expect(l.outcome).toBe("suppressed_cooldown");
     const noCooldown = await decideLifecycle(
       qualified(),
       { ...RULE, cooldownMinutes: 0 },
       "spot:BTC/USDT",
       { open: expired, lastClosedAtMs: null },
-      WINDOW + T5 + 1000,
     );
     expect(noCooldown.outcome).toBe("opened");
   });

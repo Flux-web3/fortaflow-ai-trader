@@ -49,6 +49,7 @@ export interface ApplyResult {
   status:
     | "applied"
     | "replayed"
+    | "episode_closed"
     | "deduplicated"
     | "nothing_open"
     | "rule_gone"
@@ -74,10 +75,17 @@ export interface AlertStore {
     fromMs: number,
     toMs: number,
   ): Promise<Observation[]>;
+  /** The episode state for a rule x market, and the newest window already evaluated for
+   *  it (undefined/null: never evaluated, so no missed windows are recovered). */
   priorState(
     ruleId: string,
     marketKey: string,
-  ): Promise<PriorState & { open: (OpenEpisode & { referenceVenue: string | null }) | null }>;
+  ): Promise<
+    PriorState & {
+      open: (OpenEpisode & { referenceVenue: string | null }) | null;
+      lastEvaluatedWindowStartMs?: number | null;
+    }
+  >;
   priorEpisodes(
     userId: string,
     marketKey: string,
@@ -109,7 +117,67 @@ export interface RunOptions {
   nowMs: number;
   policy: SignalPolicy;
   maxRules?: number;
+  /** Upper bound on window evaluations in one run (each recovered window counts). */
   maxPairs?: number;
+  /** Most windows evaluated per rule x market in one run, the latest included. */
+  recoveryWindows?: number;
+}
+
+/**
+ * Missed-window recovery bound (NFR-003 NAC-003.2/003.4, AC-VIE-08). A run evaluates, per
+ * rule x market, the windows after the newest one already evaluated, oldest first, up to
+ * this many (the latest closed window included). Older missed windows are never scanned:
+ * they are counted as `windows_beyond_horizon` in the run log. A rule never evaluated
+ * before starts at the latest window (no back-fill).
+ */
+export const MAX_RECOVERY_WINDOWS = 12;
+
+export function windowsToEvaluate(
+  latestStartMs: number,
+  timeframeMs: number,
+  lastEvaluatedStartMs: number | null | undefined,
+  limit: number,
+): { windows: number[]; beyondHorizon: number } {
+  if (!Number.isInteger(limit) || limit < 1) throw new Error("recovery limit must be >= 1");
+  if (lastEvaluatedStartMs == null || lastEvaluatedStartMs >= latestStartMs) {
+    return { windows: [latestStartMs], beyondHorizon: 0 };
+  }
+  const missed = Math.floor((latestStartMs - lastEvaluatedStartMs) / timeframeMs);
+  const n = Math.min(Math.max(missed, 1), limit);
+  const windows = Array.from({ length: n }, (_, i) => latestStartMs - (n - 1 - i) * timeframeMs);
+  return { windows, beyondHorizon: Math.max(missed - n, 0) };
+}
+
+/**
+ * Point-in-time view: a window is judged at its own deadline (its end plus the freshness
+ * limit) or now, whichever is earlier, on only the observations received by then. A live
+ * window evaluated on time sees exactly what it always did; a recovered window sees what a
+ * timely run would have seen, never data that arrived later (no look-ahead).
+ */
+export function asOfFor(
+  windowStartMs: number,
+  timeframeMs: number,
+  maxLagMs: number,
+  nowMs: number,
+) {
+  return Math.min(nowMs, windowStartMs + timeframeMs + maxLagMs);
+}
+
+function pointInTime(
+  byInstrument: Map<string, Observation[]>,
+  market: Market,
+  asOfMs: number,
+): Map<string, Observation[]> {
+  const out = new Map<string, Observation[]>();
+  for (const { instrumentId } of market.instruments) {
+    const rows = byInstrument.get(instrumentId);
+    if (rows)
+      out.set(
+        instrumentId,
+        rows.filter((o) => o.receiveTimeMs <= asOfMs),
+      );
+  }
+  return out;
 }
 
 export interface EvaluationReport {
@@ -140,9 +208,13 @@ export function buildPayload(
   nowMs: number,
   recurrence: ReturnType<typeof recurrenceOf> | null,
   referenceVenue: string | null,
+  asOfMs: number = nowMs,
+  recovered = false,
 ): Record<string, unknown> {
-  const evidence = buildEvidence(decision, rule, market, policy, nowMs);
+  const evidence = buildEvidence(decision, rule, market, policy, nowMs, asOfMs, recovered);
   const detail = {
+    asOfMs,
+    recovered,
     outcome: decision.outcome,
     suppression: decision.reason,
     qualifyingVenues: decision.qualifyingVenues,
@@ -204,17 +276,18 @@ export async function runEvaluation(
   opts: RunOptions,
 ): Promise<EvaluationReport> {
   const { nowMs, policy } = opts;
-  const maxPairs = opts.maxPairs ?? 2000;
+  const maxEvaluations = opts.maxPairs ?? 2000;
+  const recoveryWindows = opts.recoveryWindows ?? MAX_RECOVERY_WINDOWS;
   const stats: Record<string, number> = {};
   const errors: string[] = [];
   const runId = await store.startRun();
   let status: RunStatus = "succeeded";
   try {
-    bump(stats, "expired", await store.expireDue());
     const rules = await store.enabledRules(opts.maxRules ?? 5000);
     bump(stats, "rules", rules.length);
 
-    // One observation read per timeframe, covering every instrument any rule needs.
+    // One bounded observation read per timeframe: seven days before the oldest window a
+    // run may recover, through the latest closed window.
     const byTimeframe = new Map<AlertTimeframe, Set<string>>();
     for (const { rule, markets } of rules) {
       const set = byTimeframe.get(rule.timeframe) ?? new Set<string>();
@@ -223,9 +296,11 @@ export async function runEvaluation(
     }
     const observed = new Map<AlertTimeframe, Map<string, Observation[]>>();
     for (const [tf, ids] of byTimeframe) {
-      const window = latestClosedWindowStart(nowMs, TIMEFRAMES[tf]);
+      const tfMs = TIMEFRAMES[tf];
+      const latest = latestClosedWindowStart(nowMs, tfMs);
+      const oldest = latest - (recoveryWindows - 1) * tfMs;
       const list = ids.size
-        ? await store.observations([...ids], tf, window - 7 * DAY_MS, window + TIMEFRAMES[tf])
+        ? await store.observations([...ids], tf, oldest - 7 * DAY_MS, latest + tfMs)
         : [];
       const map = new Map<string, Observation[]>();
       for (const o of list)
@@ -234,55 +309,90 @@ export async function runEvaluation(
       bump(stats, "observations", list.length);
     }
 
+    let evaluations = 0;
     let pairs = 0;
     for (const { rule, markets } of rules) {
+      const tfMs = TIMEFRAMES[rule.timeframe];
+      const latest = latestClosedWindowStart(nowMs, tfMs);
       for (const market of markets) {
-        if (pairs >= maxPairs) {
+        if (evaluations >= maxEvaluations) {
           bump(stats, "deferred");
           continue;
         }
         pairs += 1;
         try {
-          const decision = evaluateMarket(
-            market,
-            observed.get(rule.timeframe) ?? new Map(),
-            rule,
-            policy,
-            nowMs,
+          let prior = await store.priorState(rule.id, market.key);
+          const plan = windowsToEvaluate(
+            latest,
+            tfMs,
+            prior.lastEvaluatedWindowStartMs,
+            recoveryWindows,
           );
-          const prior = await store.priorState(rule.id, market.key);
-          const lifecycle = await decideLifecycle(decision, rule, market.key, prior, nowMs);
-          const recurrence =
-            lifecycle.action.kind === "open"
-              ? recurrenceOf(
-                  decision.windowStartMs,
-                  await store.priorEpisodes(
-                    rule.userId,
-                    market.key,
-                    rule.timeframe,
-                    decision.windowStartMs - 30 * DAY_MS,
-                  ),
-                )
-              : null;
-          const payload = buildPayload(
-            decision,
-            lifecycle,
-            rule,
-            market,
-            policy,
-            nowMs,
-            recurrence,
-            prior.open?.referenceVenue ?? null,
-          );
-          const result = await store.apply(
-            rule,
-            market.key,
-            decision.windowStartMs,
-            lifecycle.outcome,
-            lifecycle.action.kind,
-            payload,
-          );
-          bump(stats, `outcome.${result.status === "applied" ? lifecycle.outcome : result.status}`);
+          if (plan.beyondHorizon) bump(stats, "windows_beyond_horizon", plan.beyondHorizon);
+          for (const [i, windowStart] of plan.windows.entries()) {
+            if (evaluations >= maxEvaluations) {
+              bump(stats, "deferred");
+              break;
+            }
+            evaluations += 1;
+            const recovered = windowStart < latest;
+            if (recovered) bump(stats, "windows_recovered");
+            const asOf = asOfFor(windowStart, tfMs, policy.maxLagMs, nowMs);
+            const all = observed.get(rule.timeframe) ?? new Map<string, Observation[]>();
+            const decision = evaluateMarket(
+              market,
+              asOf < nowMs ? pointInTime(all, market, asOf) : all,
+              rule,
+              policy,
+              asOf,
+              windowStart,
+            );
+            if (i > 0) prior = await store.priorState(rule.id, market.key);
+            // At most one re-decision: an extend/invalidate whose episode closed in the
+            // meantime is refused by the database without recording the window, and is
+            // decided again on the true state (a new episode, cooldown, or nothing).
+            let label = "";
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+              const lifecycle = await decideLifecycle(decision, rule, market.key, prior);
+              const recurrence =
+                lifecycle.action.kind === "open"
+                  ? recurrenceOf(
+                      decision.windowStartMs,
+                      await store.priorEpisodes(
+                        rule.userId,
+                        market.key,
+                        rule.timeframe,
+                        decision.windowStartMs - 30 * DAY_MS,
+                      ),
+                    )
+                  : null;
+              const payload = buildPayload(
+                decision,
+                lifecycle,
+                rule,
+                market,
+                policy,
+                nowMs,
+                recurrence,
+                prior.open?.referenceVenue ?? null,
+                asOf,
+                recovered,
+              );
+              const result = await store.apply(
+                rule,
+                market.key,
+                decision.windowStartMs,
+                lifecycle.outcome,
+                lifecycle.action.kind,
+                payload,
+              );
+              label = result.status === "applied" ? lifecycle.outcome : result.status;
+              if (result.status !== "episode_closed") break;
+              bump(stats, "redecided");
+              prior = await store.priorState(rule.id, market.key);
+            }
+            bump(stats, `outcome.${label}`);
+          }
         } catch (e) {
           status = "partial";
           bump(stats, "errors");
@@ -291,6 +401,10 @@ export async function runEvaluation(
       }
     }
     bump(stats, "pairs", pairs);
+    bump(stats, "windows", evaluations);
+    // Wall-clock expiry runs AFTER the windows are applied, so an episode the latest (or a
+    // recovered) window extends is never closed first and re-raised as a duplicate.
+    bump(stats, "expired", await store.expireDue());
   } catch (e) {
     status = "failed";
     errors.push(describe(e));
