@@ -831,16 +831,21 @@ begin
     raise exception 'each row needs an entry or a skip reason' using errcode = '22023';
   end if;
 
-  -- Identity
+  -- Identity. Every UPDATE carries a WHERE clause, even one over all rows: PostgREST
+  -- connections preload pg-safeupdate (authenticator's session_preload_libraries), which
+  -- refuses an UPDATE without one.
   update pg_temp.jib_rows set
-    key_scheme = case when v_ticket_idx is not null and btrim(coalesce(cells[v_ticket_idx + 1], '')) <> '' then 'ticket' else 'row' end;
+    key_scheme = case when v_ticket_idx is not null and btrim(coalesce(cells[v_ticket_idx + 1], '')) <> '' then 'ticket' else 'row' end
+  where true;
   update pg_temp.jib_rows set source_key = case key_scheme
       when 'ticket' then 'ticket|' || v_account || '|' || lower(btrim(cells[v_ticket_idx + 1]))
-      else 'row|' || v_account || '|' || public.journal_row_source_hash(cells) end;
+      else 'row|' || v_account || '|' || public.journal_row_source_hash(cells) end
+  where true;
   update pg_temp.jib_rows j set occurrence = o.k
   from (select row_number, row_number() over (partition by source_key order by row_number) k from pg_temp.jib_rows) o
   where o.row_number = j.row_number;
-  update pg_temp.jib_rows set fingerprint = public.journal_import_fingerprint(source_key, occurrence, null);
+  update pg_temp.jib_rows set fingerprint = public.journal_import_fingerprint(source_key, occurrence, null)
+  where true;
 
   -- Rows the client could not read, or that are not trades
   update pg_temp.jib_rows set disposition = case when skip_benign then 'not-a-trade' else 'rejected' end,
