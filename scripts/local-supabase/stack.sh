@@ -50,6 +50,9 @@ parity_target() {
     lineage_rollback_parity.sql) echo 0022 ;;
     spec_rollback_parity.sql) echo 0023 ;;
     vie_alerts_rollback_parity.sql) echo 0024 ;;
+    # 0027 depends on neither 0025 nor 0026: proved at main's order (0026) and at
+    # production's (0024). Space-separated targets are each run.
+    journal_attribution_rollback_parity.sql) echo "0026 0024" ;;
     *) echo "" ;;
   esac
 }
@@ -68,6 +71,12 @@ run_suite() {
   local c="$1" n="$2"
   docker exec -e PGOPTIONS="-c storage.allow_delete_query=true" -w /tmp/repo "$c" \
     psql -U postgres -v ON_ERROR_STOP=1 -q -f "tests/sql/$n" >/dev/null 2>/tmp/sql-$$.err
+}
+
+# The first line that says why a suite failed: its own FAIL message when there is one
+# (a suite may print an expected, tested refusal before it), else the first ERROR.
+suite_error() {
+  { grep -m1 'FAIL' /tmp/sql-$$.err || grep -m1 ERROR /tmp/sql-$$.err; } | cut -c1-200
 }
 
 sql_suites() {
@@ -102,7 +111,7 @@ sql_suites() {
       # §3 onwards did not run here. The same failure occurs at 0023 (before 0024).
       echo "SQL $n: KNOWN-ENV-DIFF (§3 not run: local postgres is not a superuser; §1-§2 passed)"
     else
-      echo "SQL $n: FAIL — $(grep -m1 ERROR /tmp/sql-$$.err | cut -c1-200)"; fail=1
+      echo "SQL $n: FAIL — $(suite_error)"; fail=1
     fi
   done
   rm -f /tmp/sql-$$.err
@@ -114,12 +123,14 @@ sql_suites() {
 parity_suites() {
   local fail=0 f n v c
   for f in tests/sql/*_rollback_parity.sql; do
-    n="$(basename "$f")"; v="$(parity_target "$n")"
-    [ -n "$v" ] || { echo "PARITY $n: no target version known"; fail=1; continue; }
-    "$CLI" db reset --local --version "$v" >/dev/null 2>&1 || { echo "PARITY $n: could not reset to $v"; fail=1; continue; }
-    c="$(db_container)"; copy_repo "$c"
-    if run_suite "$c" "$n"; then echo "PARITY $n (at $v): PASS"
-    else echo "PARITY $n (at $v): FAIL — $(grep -m1 ERROR /tmp/sql-$$.err | cut -c1-200)"; fail=1; fi
+    n="$(basename "$f")"
+    [ -n "$(parity_target "$n")" ] || { echo "PARITY $n: no target version known"; fail=1; continue; }
+    for v in $(parity_target "$n"); do
+      "$CLI" db reset --local --version "$v" >/dev/null 2>&1 || { echo "PARITY $n: could not reset to $v"; fail=1; continue; }
+      c="$(db_container)"; copy_repo "$c"
+      if run_suite "$c" "$n"; then echo "PARITY $n (at $v): PASS"
+      else echo "PARITY $n (at $v): FAIL — $(suite_error)"; fail=1; fi
+    done
   done
   rm -f /tmp/sql-$$.err
   "$CLI" db reset --local >/dev/null 2>&1 && node scripts/local-supabase/seed.mjs
