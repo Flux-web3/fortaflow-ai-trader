@@ -2,6 +2,9 @@
 
 Needs migration 0029, the `account-data` function and `VITE_ACCOUNT_DATA_UI_ENABLED=true`.
 
+**Do not deploy the function yet.** It still imports the MetaApi client that production removed. See D3 in
+`spr-09-owner-decisions.md`.
+
 ## What happens
 
 - **Export** runs in the person's browser under their own permissions. Any failed read stops it, so

@@ -4,12 +4,15 @@ Status words are used exactly: Not started, In progress, Blocked, Implemented, T
 Deployed. **Nothing here is merged or deployed. Migrations 0026–0030 are not applied to any
 hosted database. Every SPR-09 switch is off.** The evidence is local and CI only.
 
+**Decisions, the acceptance matrix, the privacy data-flow check and the production check are in
+[`spr-09-owner-decisions.md`](spr-09-owner-decisions.md).** References D1 to D24 below point there.
+
 ## Summary
 
 | Task                               | Build status                       | Every acceptance criterion met? | What stands in the way                                              |
 | ---------------------------------- | ---------------------------------- | ------------------------------- | ------------------------------------------------------------------- |
 | FFB-021 product measurement        | Tested, off                        | No                              | Privacy review                                                      |
-| FFB-022 privacy and AI data        | Tested                             | No                              | Legal and privacy review; retention periods                         |
+| FFB-022 privacy and AI data        | Tested                             | No                              | Notice errors; legal and privacy review; retention periods          |
 | FFB-023 backtest limits            | Tested; the attempt record is off  | No                              | Runtime thresholds need approval                                    |
 | FFB-024 release and recovery       | Tested locally; production Blocked | No                              | Backup, staging, alert owners, risk decisions                       |
 | FFB-046 monitoring                 | Tested in part; alerting Blocked   | No                              | Nobody receives alerts; sign-in and import failures are not counted |
@@ -30,7 +33,7 @@ code alone cannot close. The canonical pages also require evidence from staging,
 | FFB-021 | Activation funnel measurable                        | Met on test data               | `tests/sql/product_events.sql`                                                                                      |
 | FFB-021 | 30% stays a hypothesis                              | Met                            | `docs/product/product-measurement.md`                                                                               |
 | FFB-021 | Privacy review passes                               | **Not met**                    | Owner                                                                                                               |
-| FFB-022 | Notice matches the real data flows                  | Met by code review             | `src/routes/privacy.tsx`, data inventory below; not a legal opinion                                                 |
+| FFB-022 | Notice matches the real data flows                  | **Not met**                    | Corrected from "Met". The new text fixes the AI section but still has errors N1 to N7 (D1, D2)                      |
 | FFB-022 | Unnecessary details not sent to models              | Met                            | `tests/privacy/coach-payload.test.ts`, `tests/functions/strategyInterpret.test.ts`; a chart image is sent as chosen |
 | FFB-022 | Export, deletion and disconnect tested              | Met                            | `tests/db/account-data.local.test.ts`, `tests/actions/disconnect.test.ts`, `tests/sql/account_deletion.sql`         |
 | FFB-022 | Logs redact personal data and secrets               | Met                            | `tests/functions/log.test.ts`                                                                                       |
@@ -59,13 +62,20 @@ code alone cannot close. The canonical pages also require evidence from staging,
 
 ## Release blockers
 
-These stop a production release of SPR-09 as a whole. None can be closed in code.
+These stop a production release of SPR-09 as a whole.
 
-1. Production has no backup that has been taken and restored.
-2. No staging project, so the canonical staging evidence cannot be produced.
-3. No one is named to receive alerts, and no channel exists.
-4. No approved recovery targets or service thresholds.
-5. No legal or privacy review of the notice, the consent model or the retention periods.
+| #   | Blocker                                                                                                    | Closed by                      | Decision |
+| --- | ---------------------------------------------------------------------------------------------------------- | ------------------------------ | -------- |
+| 1   | The privacy notice still has known errors, including Google Fonts, which it denies                         | Owner approval, small change   | D1, D2   |
+| 2   | `main` and this branch hold the MetaApi client that production had removed. Deploying `broker` restores it | Bring in the removal from #35  | D3       |
+| 3   | No working contact for privacy requests, no legal entity                                                   | Owner                          | D4       |
+| 4   | No legal or privacy review; retention periods not approved                                                 | Counsel and owner              | D5, D8   |
+| 5   | No production backup has been taken and restored; no recovery targets                                      | Owner, then operator           | D16      |
+| 6   | No staging project, so the canonical staging evidence cannot be produced                                   | Paid project or written waiver | D17      |
+| 7   | No one is named to receive alerts or run an incident, and no channel exists                                | Owner                          | D18      |
+| 8   | No approved service limits                                                                                 | Owner, after measuring         | D20      |
+| 9   | No screen-reader or user testing; no accessibility standard adopted                                        | Owner, then testers            | D21      |
+| 10  | Critical and high package advisories neither fixed nor formally accepted                                   | Separate change or sign-off    | D22      |
 
 Nothing here has been approved on the owner's behalf.
 
@@ -80,53 +90,42 @@ Until then, do not expose the development server to a network.
 
 ## Owner decisions
 
-The build did not resolve these. Each has a safe default in the code.
+All 24 are in [`spr-09-owner-decisions.md`](spr-09-owner-decisions.md), each with the specification, what
+the code does now, the choices and a recommended default. None has been taken.
 
-1. **Sprint name.** The request says "Strategy Validation Hardening"; the canonical sprint page
-   says "MVP hardening, beta & release gate". The seven item numbers match, so the items were built.
-2. **"No analytics" against measurement.** The published notice promises none, while FFB-021 and
-   FFB-023 require records. Default: off, and the notice changes only in a build that turns one on.
-3. **Funnel order.** The canonical funnel puts "rules confirmed" before "version saved". The
-   product confirms a version that is already saved (0022). The funnel query follows the product.
-4. **Event names.** The canonical taxonomy has no name for rule confirmation or for viewing planned
-   against actual, which AC-017.1 requires. `strategy_rules_confirmed` and
-   `planned_vs_actual_viewed` are marked `canonical = false`.
-5. **North Star.** It counts only runs that can be reproduced from approved, retrievable data. No
-   source has approved rights, so the honest value today is **0**.
-6. **"Queued" runs.** Backtests run in the browser. There is no queue, so that state does not apply.
-7. **Provider-side access.** The app cannot revoke cTrader or exchange access at the provider. It
-   deletes our copy and tells the person to revoke theirs. If the MetaTrader bridge does not
-   confirm deletion, account deletion stops unless the person chooses to go on.
-8. **Revoking consent** stops new records and does not remove earlier ones. Whether it should is a
-   legal decision.
+One point needs no decision: backtests run in the browser, so there is no queue and the "queued" state in
+NAC-003.1 does not apply.
 
 ## Risks
 
-| Risk                                                         | Rating   | State                                                                          |
-| ------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------ |
-| Production has no managed backup                             | Critical | Open. The manual backup in `backup-restore-runbook.md` is the only protection. |
-| No staging: releases are first tried on production           | High     | Open. Local and CI rebuild the production schema (0024) and test against it.   |
-| Nobody is alerted when something breaks                      | High     | Open until an owner and a channel are named.                                   |
-| Uploaded images are not in a database backup                 | High     | Open. The runbook has a separate step.                                         |
-| Known advisories in build and test packages                  | Medium   | Open, and already on `main`. See "Dependency review".                          |
-| No published privacy contact                                 | High     | Open. The notice says so.                                                      |
-| A restore drops the trigger that turns RLS on for new tables | Medium   | Found by the drill; `scripts/ops/after-restore.sql` puts it back.              |
+| Risk                                                               | Rating   | State                                                                          |
+| ------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------ |
+| Production has no managed backup                                   | Critical | Open. The manual backup in `backup-restore-runbook.md` is the only protection. |
+| No staging: releases are first tried on production                 | High     | Open. Local and CI rebuild the production schema (0024) and test against it.   |
+| Nobody is alerted when something breaks                            | High     | Open until an owner and a channel are named.                                   |
+| Uploaded images are not in a database backup                       | High     | Open. The runbook has a separate step.                                         |
+| Known advisories in build and test packages                        | Medium   | Open, and already on `main`. See "Dependency review".                          |
+| Deploying `broker` or `account-data` before D3 brings MetaApi back | Critical | Open. Do not deploy either from `main` or this branch.                         |
+| No published privacy contact                                       | High     | Open. The notice says so.                                                      |
+| A restore drops the trigger that turns RLS on for new tables       | Medium   | Found by the drill; `scripts/ops/after-restore.sql` puts it back.              |
 
 No recovery-time or recovery-point objective is stated anywhere, because none has been approved.
 
 ## Release order (each step needs its own approval)
 
+0. **Before merging:** D1 to D4. Bring the MetaApi removal to `main` and adapt `account-data`.
 1. **Merge.** Vercel then deploys the app. All switches are off, but these change for everyone:
-   the corrected **privacy notice**, run cancellation and limits, truthful failure messages, and
-   the header, link and dialog-focus fixes. Read the notice first and set its date.
-2. **Edge Functions** are not deployed by a merge. Deploy `broker`, `coach`, `chart-vision`,
-   `market-data` and `strategy-interpret` for the new logs and safer error text.
+   the **privacy notice**, run cancellation and limits, truthful failure messages, and
+   the header, link and dialog-focus fixes. Set the notice's date to the day it goes live.
+2. **Edge Functions** are not deployed by a merge. Deploy `coach`, `chart-vision`, `market-data` and
+   `strategy-interpret` for the new logs and safer error text. **Do not deploy `broker` until step 0 is
+   done:** production runs a newer version than `main`. Then check that it still refuses MetaTrader sign-in.
 3. **Backup**, then **migrations** in order, using the stages in `journal-attribution-runbook.md`
    (never `supabase db push`). 0028, 0029 and 0030 do not need 0026 or 0027 (tested on a database at 0024). 0030 needs 0028.
-4. **Deletion:** deploy `account-data`, set its `ALLOWED_ORIGINS`, then set
+4. **Deletion:** after step 0, deploy `account-data`, set its `ALLOWED_ORIGINS`, then set
    `VITE_ACCOUNT_DATA_UI_ENABLED=true` for Production and redeploy.
 5. **Attempt record:** `VITE_BACKTEST_ATTEMPTS_ENABLED=true` and redeploy.
-6. **Measurement:** only after decisions 2, 4 and 8. `VITE_PRODUCT_MEASUREMENT_ENABLED=true`, then
+6. **Measurement:** only after D5, D7, D8, D9, D12, D13 and D14. `VITE_PRODUCT_MEASUREMENT_ENABLED=true`, then
    the database switch in `docs/product/product-measurement.md`.
 
 A switch must never be on where its migration is absent. **To undo:** unset the switch and
