@@ -67,7 +67,7 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
   provider_credentials:
     "Encrypted exchange API keys. Secrets are never sent to a browser; deleting the account deletes them.",
   connector_devices:
-    "Hashed device tokens for a paired computer. Secrets are never sent to a browser; deleting the account deletes them.",
+    "The name, version and dates of each computer you paired, shown on the connection's page, and its hashed token, which is never sent to a browser. Deleting the account deletes them.",
   connector_pairings:
     "Hashed, short-lived pairing codes. Secrets are never sent to a browser; deleting the account deletes them.",
   product_measurement_exclusions:

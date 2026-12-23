@@ -112,6 +112,17 @@ export function deletionPorts(
     },
 
     async deleteAuthUser(userId) {
+      // First, in its own transaction: a computer that is sending right now is then refused
+      // (0031) instead of deadlocking with the cascade, which cancels the deletion after the
+      // files are already gone.
+      must(
+        await db
+          .from("provider_connections")
+          .update({ status: "disconnected" })
+          .eq("user_id", userId)
+          .neq("status", "disconnected"),
+        "close the connections",
+      );
       const { error } = await db.auth.admin.deleteUser(userId);
       if (error) throw new Error(`delete the login: ${error.message}`);
     },

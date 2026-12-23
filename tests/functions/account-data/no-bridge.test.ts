@@ -35,6 +35,8 @@ beforeAll(async () => {
     if (url.pathname.endsWith("/account_deletion_receipts"))
       return method === "POST" ? reply({ id: "r1" }, 201) : new Response(null, { status: 204 });
     if (url.pathname.endsWith("/broker_connections")) return reply(oldConnections);
+    if (method === "PATCH" && url.pathname.endsWith("/provider_connections"))
+      return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/storage/v1/bucket")) return reply([]);
     if (method === "DELETE" && url.pathname.includes("/auth/v1/admin/users/")) return reply({});
     throw new Error(`unexpected request: ${method} ${url}`);
@@ -79,6 +81,12 @@ describe("account-data without the MetaTrader bridge", () => {
     oldConnections = [];
     expect(await remove()).toMatchObject({ status: "completed", remoteUnresolved: 0 });
     expect(deleted()).toHaveLength(1);
+    // Connections close after the files and just before the login, never the other way round.
+    const at = (part: string) => calls.findIndex((call) => call.includes(part));
+    expect(at("PATCH http://project.test/rest/v1/provider_connections")).toBeGreaterThan(
+      at("/storage/v1/bucket"),
+    );
+    expect(at("/auth/v1/admin/users/")).toBeGreaterThan(at("/provider_connections"));
   });
 
   test("an old row stops the deletion before anything is removed", async () => {
@@ -89,6 +97,7 @@ describe("account-data without the MetaTrader bridge", () => {
       remoteUnresolved: 1,
     });
     expect(deleted()).toEqual([]);
+    expect(calls.join()).not.toContain("/provider_connections");
   });
 
   test("the person can go on, and is told one copy was not confirmed", async () => {

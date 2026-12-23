@@ -8,7 +8,6 @@ import {
   type ActionContext,
   disconnectAction,
 } from "../../supabase/functions/integrations/actions/connections.ts";
-import { isIntegrationError } from "../../supabase/functions/integrations/core/errors.ts";
 import { TABLES } from "../../supabase/functions/integrations/repo/tables.ts";
 
 const MINE = "11111111-1111-4111-8111-111111111111";
@@ -65,26 +64,24 @@ describe("disconnecting a provider", () => {
     const mine = repo.rows(TABLES.connections).find((row) => row["id"] === "conn-mine");
     expect(mine?.["status"]).toBe("disconnected");
     expect(jobStatus(repo, "job-mine-queued")).toBe("cancelled");
-    expect(jobStatus(repo, "job-mine-running")).toBe("running");
+    expect(jobStatus(repo, "job-mine-running")).toBe("cancelled");
   });
 
   test("with purge, the connection goes too", async () => {
     const repo = await store();
-    expect(await disconnect(repo, { connectionId: "conn-mine", purge: true })).toEqual({
-      ok: true,
-      warning: null,
-    });
+    const result = await disconnect(repo, { connectionId: "conn-mine", purge: true });
+    expect(result).toMatchObject({ ok: true, outcome: "deleted", historyDeleted: true });
+    expect(result.warning).not.toContain("history has been kept");
     expect(repo.count(TABLES.credentials, { connection_id: "conn-mine" })).toBe(0);
     expect(repo.count(TABLES.connections, { id: "conn-mine" })).toBe(0);
   });
 
-  test("another person's connection cannot be named, and is left whole", async () => {
+  test("another person's connection answers like one that never existed, and is left whole", async () => {
     const repo = await store();
     for (const purge of [false, true]) {
-      const failure = await disconnect(repo, { connectionId: "conn-theirs", purge }).catch(
-        (error: unknown) => error,
+      expect(await disconnect(repo, { connectionId: "conn-theirs", purge })).toEqual(
+        await disconnect(repo, { connectionId: "conn-absent", purge }),
       );
-      expect(isIntegrationError(failure)).toBe(true);
     }
     expect(repo.count(TABLES.credentials, { connection_id: "conn-theirs" })).toBe(1);
     expect(repo.count(TABLES.connections, { id: "conn-theirs", status: "connected" })).toBe(1);
