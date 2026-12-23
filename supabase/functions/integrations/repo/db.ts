@@ -44,7 +44,9 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.1
 
 import { requireEnv } from "../config.ts";
 import type { Capability } from "../core/capabilities.ts";
+import { DISCONNECTED_SQLSTATE, disconnectedError } from "../core/errors.ts";
 import type {
+  DisconnectState,
   Repo,
   RepoHandle,
   Row,
@@ -72,6 +74,9 @@ interface Result<T> {
  * kilobytes while still costing at most three reads per written chunk.
  */
 const READ_KEY_CHUNK = 200;
+
+/** Postgres' "invalid input syntax": an id that is not a uuid names no connection. */
+const MALFORMED_ID = "22P02";
 
 /**
  * The queue columns that may arrive as epoch milliseconds.
@@ -139,6 +144,7 @@ const forWrite = (row: Row): Row => {
  */
 const unwrap = <T>(operation: string, table: string, result: Result<T>): T => {
   if (result.error) {
+    if (result.error.code === DISCONNECTED_SQLSTATE) throw disconnectedError();
     const { code, message, details, hint } = result.error;
     throw new Error(
       `${operation} on ${table} failed${code ? ` [${code}]` : ""}: ${message}` +
@@ -374,7 +380,9 @@ abstract class SupabaseHandle implements RepoHandle {
     }
     if (rows.length === 0) return { inserted: 0, updated: 0 };
 
-    const stamped = rows.map((row) => forWrite({ ...this.guardTenancy("upsert", table, row), ...this.tenancy }));
+    const stamped = rows.map((row) =>
+      forWrite({ ...this.guardTenancy("upsert", table, row), ...this.tenancy }),
+    );
     for (const row of stamped) {
       for (const column of conflict) {
         if (row[column] === undefined || row[column] === null) {
@@ -549,6 +557,32 @@ class DbScopedRepo extends SupabaseHandle implements ScopedRepo {
   /** Forget a cursor, so the next sync for it backfills from the horizon again. */
   async clearCursor(accountId: string, capability: Capability): Promise<void> {
     await this.delete(TABLES.cursors, { account_id: accountId, capability });
+  }
+
+  async disconnectConnection(connectionId: string): Promise<DisconnectState | undefined> {
+    const result = (await this.client.rpc("disconnect_provider_connection", {
+      p_user_id: this.owner,
+      p_connection_id: connectionId,
+    })) as Result<Row>;
+    if (result.error?.code === MALFORMED_ID) return undefined;
+    const row = unwrap("disconnect", TABLES.connections, result);
+    if (row["found"] !== true) return undefined;
+    const devices = (row["devices"] ?? {}) as Row;
+    return {
+      changed: row["changed"] === true,
+      providerId: String(row["provider_id"] ?? ""),
+      disconnectedAt: typeof row["disconnected_at"] === "string" ? row["disconnected_at"] : null,
+      devices: { total: Number(devices["total"]), confirmed: Number(devices["confirmed"]) },
+      remaining: Object.values(row["remaining"] as Row).reduce<number>((n, v) => n + Number(v), 0),
+    };
+  }
+
+  async purgeConnection(connectionId: string): Promise<boolean> {
+    const result = (await this.client.rpc("purge_provider_connection", {
+      p_user_id: this.owner,
+      p_connection_id: connectionId,
+    })) as Result<boolean>;
+    return unwrap("purge", TABLES.connections, result) === true;
   }
 }
 

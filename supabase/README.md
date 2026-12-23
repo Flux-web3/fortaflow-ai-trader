@@ -899,6 +899,10 @@ the dash — `E_SRV_NOT_FOUND` almost always means a typo there.
 
 ### What disconnecting removes
 
+This is the `broker` function (cTrader, and MetaTrader through MetaApi). MetaTrader 5 through
+the connector, and the exchanges, behave differently:
+`docs/operations/connection-disconnect-runbook.md`.
+
 - Every `broker_trades` row for that account — by cascade, not by application code.
 - The `broker_credentials` row, if it is a cTrader connection.
 - The MetaApi account itself, so the broker password does not live on at a third
@@ -1096,7 +1100,9 @@ keep working unchanged.
 
 Eleven tables, in dependency order. Every one of them carries `user_id` referencing
 `auth.users (id) on delete cascade`, and `on delete cascade` runs the whole way down,
-so disconnecting is one `DELETE` of the `provider_connections` row.
+so deleting a connection with its history is one `DELETE` of the `provider_connections` row.
+Disconnecting **without** deleting the history is `disconnect_provider_connection()` (migration
+`0031`): see `docs/operations/connection-disconnect-runbook.md`.
 
 - **`provider_connections`** — one credential grant: `provider_id` (the descriptor
   id, text rather than an enum so a new provider is a code deploy), `label`,
@@ -1402,8 +1408,7 @@ section used to describe. `run-jobs` **is** registered — `ROUTES` in
 `supabase/functions/integrations/index.ts` carries all eleven actions and the function
 is deployed — but `identify()` runs before every handler and requires a bearer token
 that `auth.getUser()` resolves to a **real user**. A service-role key does not satisfy
-it: a service-role JWT carries no user, so `data.user` is null and the call returns
-401. A `net.http_post` cron holding the service-role key therefore gets an
+it: a service-role JWT carries no user, so `data.user` is null and the call returns 401. A `net.http_post` cron holding the service-role key therefore gets an
 authentication failure rather than a tick, and no amount of scheduling will fix that.
 
 The mismatch is worth stating plainly because the fix is a design decision, not a
@@ -1417,17 +1422,17 @@ open.
 
 ### Checking it works
 
-| What to run                                                                       | What you should see                                                                                                             |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `bunx supabase db push` from the project directory                                | Every statement applied, and a second run reporting nothing left to do. `0008` is idempotent.                                   |
-| `curl` a `provider_executions?select=id&limit=1` with the anon key                | `[]` — the table resolved and RLS matched no rows for an anonymous caller. `PGRST205` means the migration is not applied.       |
-| The same probe against `provider_credentials`, signed in as a real user           | `[]`, always, for every caller. Anything else means a policy has been added and the credential store is exposed.                |
-| `select tablename, policyname from pg_policies where tablename like 'provider_%'` | Ten rows, all named `read own rows`, and **no row for `provider_credentials`**.                                                 |
-| `select relname, relrowsecurity from pg_class where relname like 'provider_%'`    | `relrowsecurity` true for all eleven.                                                                                           |
-| `POST` the function with `{"action":"providers"}` and a valid bearer token        | A descriptor per provider, each with a `configured` flag reflecting whether its `serverSecrets` are set on this deployment.     |
-| `POST` `{"action":"run-jobs"}`                                                    | `{ ran, remaining, failed }` when called with a signed-in user's token. With a service-role key instead: 401 — `identify()` requires a token resolving to a real user.  |
-| `POST` `{"action":"run-jobs"}` twice at the same instant                          | Two responses, and each job `ran` at most once across the pair. A doubled `ran` count means the lease is not holding.           |
-| `select status, count(*) from provider_sync_jobs group by status`                 | No row stuck in `running` with `locked_until` in the past for longer than a lease. One that is means no tick is reclaiming.     |
+| What to run                                                                       | What you should see                                                                                                                                                    |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bunx supabase db push` from the project directory                                | Every statement applied, and a second run reporting nothing left to do. `0008` is idempotent.                                                                          |
+| `curl` a `provider_executions?select=id&limit=1` with the anon key                | `[]` — the table resolved and RLS matched no rows for an anonymous caller. `PGRST205` means the migration is not applied.                                              |
+| The same probe against `provider_credentials`, signed in as a real user           | `[]`, always, for every caller. Anything else means a policy has been added and the credential store is exposed.                                                       |
+| `select tablename, policyname from pg_policies where tablename like 'provider_%'` | Ten rows, all named `read own rows`, and **no row for `provider_credentials`**.                                                                                        |
+| `select relname, relrowsecurity from pg_class where relname like 'provider_%'`    | `relrowsecurity` true for all eleven.                                                                                                                                  |
+| `POST` the function with `{"action":"providers"}` and a valid bearer token        | A descriptor per provider, each with a `configured` flag reflecting whether its `serverSecrets` are set on this deployment.                                            |
+| `POST` `{"action":"run-jobs"}`                                                    | `{ ran, remaining, failed }` when called with a signed-in user's token. With a service-role key instead: 401 — `identify()` requires a token resolving to a real user. |
+| `POST` `{"action":"run-jobs"}` twice at the same instant                          | Two responses, and each job `ran` at most once across the pair. A doubled `ran` count means the lease is not holding.                                                  |
+| `select status, count(*) from provider_sync_jobs group by status`                 | No row stuck in `running` with `locked_until` in the past for longer than a lease. One that is means no tick is reclaiming.                                            |
 
 If a freshly applied column or table still reports `PGRST204` or `PGRST205`, suspect
 PostgREST's schema cache before suspecting the migration — the same trap documented for

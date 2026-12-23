@@ -46,6 +46,8 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
+      - name: MetaTrader connector tests (Python, no terminal)
+        run: cd connector && python3 -m unittest discover -s tests -t .
       - name: Unit, integration and VIE tests (DB suite skips here; it runs in the supabase job)
         run: bun test tests
       - run: bun run typecheck
@@ -130,6 +132,10 @@ jobs:
           for engine in chromium firefox webkit; do
             node scripts/e2e/stored-run-report.mjs "e2e-stored-out/$engine" "$IDS" "$engine"
           done
+      - name: MetaTrader 5 disconnect (real functions and connector; Chromium, Firefox, WebKit)
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          node scripts/e2e/mt5-disconnect.mjs e2e-mt5-out chromium,firefox,webkit
       - name: SPR-08 flag off against a database WITHOUT migration 0027 (production's state)
         run: |
           # Rebuild the local database at 0026, run the production-default build (flag unset)
@@ -165,6 +171,7 @@ jobs:
             e2e-journal-off-out
             e2e-xb-out
             e2e-stored-out
+            e2e-mt5-out
             e2e-mock-out
             vite*.log
           retention-days: 14

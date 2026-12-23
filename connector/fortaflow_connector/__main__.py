@@ -1,6 +1,6 @@
-"""``python -m fortaflow_connector`` -- the two commands a trader ever runs.
+"""``python -m fortaflow_connector`` -- the three commands a trader ever runs.
 
-``pair`` once, ``run`` thereafter. The commands and flags here are the ones
+``pair`` once, ``run`` thereafter, ``unpair`` to leave. The commands and flags here are the ones
 ``connector/README.md`` documents; they are a published interface to somebody
 following printed instructions in a Command Prompt, so renaming one is a
 breaking change even though nothing imports it.
@@ -26,7 +26,12 @@ from . import __version__
 from .adapters import SUPPORTED_PLATFORMS
 from .client import ConnectorClient, ConnectorError, DeviceRevoked, PairingFailed
 from .config import DeviceRegistration, load_settings, state_path
-from .pairing import PairingStoreError, load_registration, save_registration
+from .pairing import (
+    PairingStoreError,
+    delete_registration,
+    load_registration,
+    save_registration,
+)
 from .service import ConnectorService
 
 LOGGER = logging.getLogger("fortaflow_connector")
@@ -88,6 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Do one heartbeat and one sync, then exit. Useful for checking pairing.",
     )
+
+    sub.add_parser("unpair", help="Remove this computer's pairing and tell FortaFlow.")
     return parser
 
 
@@ -102,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     client = ConnectorClient(settings.api_url, connector_version=__version__)
     if args.command == "pair":
         return _pair(args, settings, client)
+    if args.command == "unpair":
+        return _unpair(client)
     return _run(args, settings, client)
 
 
@@ -149,6 +158,56 @@ def _pair(args, settings, client: ConnectorClient) -> int:
         f"Saved to {saved}\n\n"
         "Now start syncing with:\n"
         "  python -m fortaflow_connector run"
+    )
+    return EXIT_OK
+
+
+def _unpair(client: ConnectorClient) -> int:
+    """Delete the local token first, then report it.
+
+    In that order so FortaFlow is never told a pairing is gone while the file is still
+    there. The token survives in memory for the one call that needs it.
+    """
+    retire = (
+        "Open the connection's page in FortaFlow and click Retire next to this "
+        "computer, unless you have already disconnected it there."
+    )
+    unreadable = False
+    registration = None
+    try:
+        registration = load_registration()
+    except PairingStoreError:
+        unreadable = True
+    try:
+        deleted = delete_registration()
+    except PairingStoreError as exc:
+        print(f"This computer is still paired: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    if not deleted:
+        print("This computer is not paired, so there is nothing to remove.")
+        return EXIT_OK
+    if unreadable or registration is None:
+        print(
+            "Removed the pairing from this computer. The file was damaged, so FortaFlow "
+            f"could not be told.\n{retire}",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    try:
+        client.unpair(registration.device_token)
+    except DeviceRevoked:
+        # FortaFlow has no record of this pairing any more. Nothing is left on either side.
+        pass
+    except ConnectorError as exc:
+        print(
+            "Removed the pairing from this computer, but FortaFlow could not be told: "
+            f"{exc}\n{retire}",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    print(
+        "This computer is no longer paired, and FortaFlow accepts nothing more from it.\n"
+        "If the connector is still running in another window, close that window."
     )
     return EXIT_OK
 

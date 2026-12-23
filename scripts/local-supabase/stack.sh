@@ -61,6 +61,8 @@ parity_target() {
     # 0027 depends on neither 0025 nor 0026: proved at main's order (0026) and at
     # production's (0024). Space-separated targets are each run.
     journal_attribution_rollback_parity.sql) echo "0026 0024" ;;
+    # 0031 depends on none of 0025-0030: proved at main's order (0027) and production's (0024).
+    connection_disconnect_rollback_parity.sql) echo "0027 0024" ;;
     *) echo "" ;;
   esac
 }

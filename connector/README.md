@@ -95,12 +95,14 @@ If you want your account to keep syncing while your home PC is switched off, a V
 
 - **The log keeps saying "terminal offline".** MetaTrader 5 is closed, or it is open but not logged in. Open MT5 and log in. The connector picks up again on its own.
 - **"python is not recognised as an internal or external command".** Python was installed without being added to PATH. Reinstall Python and tick "Add Python to PATH".
-- **The connector stops with a message about the device being revoked.** This machine was retired in the FortaFlow web app. Open the connection's page, click **Pair another machine** for a fresh code, and pair again with `--force`.
+- **The connector stops with a message about the device being revoked.** This machine was retired, or the whole connection was disconnected, in the FortaFlow web app. If that was on purpose, run `python -m fortaflow_connector unpair` and you are done. If the connection was disconnected, it cannot be paired again: connect MetaTrader 5 as a new connection. If only this machine was retired, open the connection's page, click **Pair another machine** for a fresh code, and pair again with `--force`.
 - **An error about the wrong account.** This computer was paired while a different MT5 account number was logged in. Either log back in to the account you paired, or pair this computer again with a new code and `--force`.
 
 ## Uninstall or disconnect
 
-1. In the FortaFlow web app, open **Accounts**, click the MetaTrader 5 connection, and under "Paired machines" click **Retire** next to this computer. Confirm when it asks. Everything the machine has already sent stays on your account; it just stops sending anything new.
-2. Delete the file `%LOCALAPPDATA%\FortaFlow\connector\device.json`.
+1. Close the connector window.
+2. Run `python -m fortaflow_connector unpair`. This deletes the device token from this computer and tells FortaFlow to refuse it from then on. Everything the machine has already sent stays on your account. If FortaFlow cannot be reached, the command says so. In that case open the MetaTrader 5 connection in the web app and click **Retire** next to this computer.
 3. Remove the program with `pip uninstall fortaflow-connector`.
 4. Delete the Startup shortcut or the Task Scheduler task, if you created one.
+
+You can also start in the web app. **Retire** stops one computer. **Disconnect** stops every computer paired to that account and ends the connection for good. FortaFlow refuses the connector from that moment, but it has no way to close a program on your computer or delete a file there. The connector closes itself the next time it tries to send, and `unpair` removes the leftover token. The connection's page shows which of these FortaFlow has seen happen.

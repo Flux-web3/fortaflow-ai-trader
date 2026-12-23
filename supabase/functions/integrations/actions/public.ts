@@ -210,6 +210,8 @@ export interface PublicConnection {
   createdAt: string;
   lastVerifiedAt: string | null;
   lastSyncedAt: string | null;
+  /** When FortaFlow stopped accepting data for it. Null while it is connected. */
+  disconnectedAt: string | null;
   lastError: string;
   accounts: PublicAccount[];
   pulled: PulledCounts | null;
@@ -247,6 +249,7 @@ export function toPublicConnection(row: Row, accounts: PublicAccount[]): PublicC
     createdAt: text(row["created_at"]) ?? "",
     lastVerifiedAt: text(row["last_verified_at"]),
     lastSyncedAt: null,
+    disconnectedAt: text(row["disconnected_at"]),
     lastError: text(row["last_error"]) ?? "",
     accounts,
     pulled: null,
