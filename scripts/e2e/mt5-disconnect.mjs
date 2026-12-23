@@ -34,7 +34,7 @@ if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(SB) || !SERVICE || !ANON) {
   process.exit(2);
 }
 const ROOT = join(import.meta.dirname, "../..");
-const [APP_PORT, GATE_PORT, CONNECTOR_PORT, INTEGRATIONS_PORT] = [4323, 4330, 4331, 4332];
+const [APP_PORT, GATE_PORT, CONNECTOR_PORT, INTEGRATIONS_PORT] = [4333, 4330, 4331, 4332];
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const GATE = `http://127.0.0.1:${GATE_PORT}`;
 
