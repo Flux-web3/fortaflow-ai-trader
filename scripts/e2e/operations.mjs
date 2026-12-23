@@ -341,9 +341,11 @@ if (!ON) {
     record(
       "C2 the notice describes this build, and names all three AI uses",
       /There is no analytics, no telemetry/.test(text) &&
-        /not yet a self-service/.test(text) &&
-        /read a chart/.test(text) &&
-        /interpret a strategy/.test(text),
+        /not yet a way to delete your whole account/.test(text) &&
+        /There is no export button/.test(text) &&
+        /The AI coach\./.test(text) &&
+        /Reading a chart\./.test(text) &&
+        /Reading a strategy description\./.test(text),
     );
   });
 } else {
