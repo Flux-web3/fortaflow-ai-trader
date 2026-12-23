@@ -7,12 +7,19 @@
  */
 import { beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { buildExport } from "../../src/lib/account/buildExport.ts";
 import { exportSource } from "../../src/lib/account/exportSource.ts";
 import { EXPORT_TABLES, NOT_EXPORTED } from "../../src/lib/account/exportRegistry.ts";
-import { deletionPorts } from "../../supabase/functions/account-data/adapter.ts";
-import { deleteAccount } from "../../supabase/functions/account-data/core.ts";
+import { deleteAccount, type DeletionPorts } from "../../supabase/functions/account-data/core.ts";
+
+// Loaded by path: check:edge types it against the real client; this config has only a stub.
+const { deletionPorts } = (await import(
+  join(import.meta.dir, "../../supabase/functions/account-data/adapter.ts")
+)) as {
+  deletionPorts: (db: SupabaseClient, remove: (id: string) => Promise<void>) => DeletionPorts;
+};
 
 const URL_ = process.env["LOCAL_SUPABASE_URL"] ?? "";
 const ANON = process.env["LOCAL_SUPABASE_ANON_KEY"] ?? "";

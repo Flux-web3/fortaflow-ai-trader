@@ -24,6 +24,7 @@ test("local Supabase is configured when required", () => {
 const USER = "aaaaaaaa-0000-4000-8000-00000000000a";
 const STRATEGY = "aaaaaaaa-5555-4000-8000-00000000000a";
 const VERSION = "aaaaaaaa-6666-4000-8000-00000000000a";
+const FLAGS = join(import.meta.dir, "../../src/lib/operations/flags.ts");
 const HOUR = 3_600_000;
 const START = Date.UTC(2025, 2, 3);
 
@@ -53,13 +54,15 @@ function bars(): number[][] {
 (configured ? describe : describe.skip)("backtestService.run against the real API", () => {
   let db: SupabaseClient;
   let run: Run;
+  let flags: object = {};
   let prices: () => Promise<{ data: unknown; error: unknown }>;
   /** Return true to deliver the request but lose its answer. */
   let loseAnswer: (method: string, path: string) => boolean = () => false;
   let day = 0;
 
   beforeAll(async () => {
-    process.env["VITE_BACKTEST_ATTEMPTS_ENABLED"] = "true";
+    flags = { ...((await import(FLAGS)) as object) };
+    mock.module("@/lib/operations/flags", () => ({ ...flags, BACKTEST_ATTEMPTS_ENABLED: true }));
     db = createClient(URL_, ANON, {
       auth: { persistSession: false, autoRefreshToken: false },
       global: {
@@ -121,7 +124,7 @@ function bars(): number[][] {
     });
   });
   afterAll(() => {
-    delete process.env["VITE_BACKTEST_ATTEMPTS_ENABLED"];
+    if (configured) mock.module("@/lib/operations/flags", () => flags);
   });
 
   const config = (over = {}) => ({

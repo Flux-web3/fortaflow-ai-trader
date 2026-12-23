@@ -43,11 +43,6 @@ declare module "npm:@supabase/supabase-js@2.112.3" {
     from(table: string): any;
     // deno-lint-ignore no-explicit-any
     rpc(name: string, args?: Record<string, unknown>): any;
-    // Used by account-data/adapter.ts, whose tests run it against the real local stack.
-    // deno-lint-ignore no-explicit-any
-    storage: any;
-    // deno-lint-ignore no-explicit-any
-    auth: any;
   }
 
   export function createClient(

@@ -28,7 +28,6 @@ describe("flags", () => {
     expect(parseFlag(" true ")).toBe(true);
   });
   test("this build, with none set, has all three off", () => {
-    if (process.env["VITE_BACKTEST_ATTEMPTS_ENABLED"]) return;
     expect([
       ACCOUNT_DATA_UI_ENABLED,
       BACKTEST_ATTEMPTS_ENABLED,
