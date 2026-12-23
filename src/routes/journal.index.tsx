@@ -102,8 +102,10 @@ function JournalPage() {
       action={
         <div className="flex gap-2">
           <Button asChild size="sm" variant="outline">
-            <Link to="/journal/import">
-              <Upload className="h-4 w-4" /> Import
+            {/* Icon-only on a phone, where both labels would leave no room for the title. */}
+            <Link to="/journal/import" aria-label="Import">
+              <Upload className="h-4 w-4" />
+              <span className="hidden sm:inline">Import</span>
             </Link>
           </Button>
           <Button asChild size="sm">

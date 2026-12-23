@@ -35,6 +35,7 @@ import {
 import { type ProviderId, resolveSymbol } from "./symbols.ts";
 import * as binance from "./binance.ts";
 import * as yahoo from "./yahoo.ts";
+import { requestLog } from "../_shared/log.ts";
 
 interface CandlesResponse {
   candles: Candle[];
@@ -203,15 +204,20 @@ Deno.serve(async (request) => {
   // function there is nothing user-scoped to authorise past that: candles are
   // public market data, identical for every caller, and reading them reveals
   // nothing about the trader who asked.
+  const log = requestLog("market-data");
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    return await handle(body);
+    const response = await handle(body);
+    log.done("ok");
+    return response;
   } catch (error) {
     const known = error instanceof MarketDataError;
     const message = known
       ? error.message
-      : `Something went wrong loading price history: ${(error as Error).message}`;
+      : "Something went wrong loading price history. Try again shortly.";
     const retryable = known && error.retryable;
+    if (known) log.done(retryable ? "retryable" : "refused", { reason: "known" });
+    else log.unexpected(error);
     // 202 for retryable, matching the broker function, so the client can tell
     // "try again shortly" from "this will never work". The flag is repeated in the
     // body because supabase-js hands the caller a parsed body and not a status —
