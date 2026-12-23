@@ -1631,6 +1631,23 @@ export interface PublicConnectorDevice {
  */
 export interface PublicConnectorView {
   devices: PublicConnectorDevice[];
+  /** Computers whose access was withdrawn. Absent from a deployment older than this field. */
+  retired?: PublicRetiredDevice[];
+}
+
+/**
+ * A computer that can no longer send, and what is known about it since. Null means exactly
+ * "not known to have happened": never render it as "has not stopped" or as "has stopped".
+ */
+export interface PublicRetiredDevice {
+  id: string;
+  connectionId: string;
+  label: string | null;
+  revokedAt: string;
+  /** It called after losing access and was refused, which makes the connector stop itself. */
+  refusedAt: string | null;
+  /** It reported deleting its own pairing. */
+  unpairedAt: string | null;
 }
 
 /**
@@ -1661,6 +1678,8 @@ export interface PublicConnection {
   /** When `verify` last succeeded. Null on a connection that has never verified. */
   lastVerifiedAt: string | null;
   lastSyncedAt: string | null;
+  /** When FortaFlow stopped accepting data for it. Absent from an older deployment. */
+  disconnectedAt?: string | null;
   lastError: string;
   accounts: PublicAccount[];
   /** What the last completed sync stored. Null before the first sync finishes. */

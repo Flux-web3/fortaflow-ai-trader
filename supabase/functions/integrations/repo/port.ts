@@ -48,6 +48,18 @@ export interface UpsertResult {
   updated: number;
 }
 
+/** What `disconnect_provider_connection` (migration 0031) read back after disconnecting. */
+export interface DisconnectState {
+  /** False when the connection was already disconnected. */
+  changed: boolean;
+  providerId: string;
+  disconnectedAt: string | null;
+  /** Computers ever paired, and how many are known to have been told to stop or unpaired. */
+  devices: { total: number; confirmed: number };
+  /** Credentials, live devices, unused codes and open jobs still stored. Zero, or it failed. */
+  remaining: number;
+}
+
 /**
  * The operations available on either handle.
  *
@@ -126,6 +138,16 @@ export interface ScopedRepo extends RepoHandle {
 
   /** Forget a cursor, so the next sync for it backfills from the horizon again. */
   clearCursor(accountId: string, capability: Capability): Promise<void>;
+
+  /**
+   * Disconnect one of this trader's connections, in one transaction, and report what is
+   * stored afterwards. Repeatable. Undefined when the id is not this trader's or does not
+   * exist: the two are the same answer.
+   */
+  disconnectConnection(connectionId: string): Promise<DisconnectState | undefined>;
+
+  /** Delete an already disconnected connection and everything synced through it. */
+  purgeConnection(connectionId: string): Promise<boolean>;
 }
 
 /**

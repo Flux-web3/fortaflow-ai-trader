@@ -14,6 +14,12 @@
  * anywhere below that a request body could supply.
  */
 
+import {
+  DISCONNECTED_SQLSTATE,
+  disconnectedError,
+  IntegrationError,
+} from "../integrations/core/errors.ts";
+
 import type { Db } from "./shared.ts";
 
 export type Row = Record<string, unknown>;
@@ -32,6 +38,7 @@ interface Result<T> {
  */
 function unwrap<T>(operation: string, table: string, result: Result<T>): T {
   if (result.error) {
+    if (result.error.code === DISCONNECTED_SQLSTATE) throw disconnectedError();
     const { code, message, details, hint } = result.error;
     throw new Error(
       `${operation} on ${table} failed${code ? ` [${code}]` : ""}: ${message}` +
@@ -145,6 +152,65 @@ export async function updateDevice(db: Db, device: Device, patch: Row): Promise<
     .from("connector_devices")
     .update(patch)
     .eq("id", device.id)
+    .eq("user_id", device.userId)
+    .is("revoked_at", null)
+    .select("id");
+  const rows = unwrap("update", "connector_devices", (await query) as Result<Row[]>) ?? [];
+  if (rows.length === 0) throw revokedError();
+}
+
+export function revokedError(): IntegrationError {
+  return new IntegrationError(
+    "auth",
+    "This device was removed from your FortaFlow account. Pair it again if you still want it to send data.",
+    { retryable: false },
+  );
+}
+
+/**
+ * Refuse if this device was revoked since it was authenticated.
+ *
+ * An ingest is several writes. The database stops all of them after a disconnect (migration
+ * 0031); this is for a computer that was retired while its connection stays connected, which
+ * the database cannot tell from any other writer. At most the write already sent completes.
+ */
+export async function assertStillPaired(db: Db, device: Device): Promise<void> {
+  const query = db.from("connector_devices").select("revoked_at").eq("id", device.id).limit(1);
+  const rows = unwrap("select", "connector_devices", (await query) as Result<Row[]>) ?? [];
+  if (rows[0] === undefined || rows[0]["revoked_at"] !== null) throw revokedError();
+}
+
+/**
+ * Record that a revoked device called and was refused: the evidence the connections page needs
+ * before it can say the connector has been told to stop. The filter makes this a no-op for a
+ * device that is not revoked, and the first time stands.
+ *
+ * Never throws. The caller is about to answer 401, and turning that into a 500 because this
+ * note could not be written would make the connector retry instead of stopping.
+ */
+export async function noteRefused(db: Db, device: Device): Promise<void> {
+  try {
+    await db
+      .from("connector_devices")
+      .update({ refused_at: new Date().toISOString() })
+      .eq("id", device.id)
+      .not("revoked_at", "is", null)
+      .is("refused_at", null);
+  } catch {
+    // Left unrecorded: the page keeps saying "not confirmed yet", which stays true.
+  }
+}
+
+/**
+ * The computer says it has deleted its pairing. Revokes the device if it was still live. The
+ * database keeps the first revocation and the first report, so this can be repeated.
+ */
+export async function recordUnpaired(db: Db, device: Device): Promise<void> {
+  const now = new Date().toISOString();
+  const query = db
+    .from("connector_devices")
+    .update({ revoked_at: now, unpaired_at: now, updated_at: now })
+    .eq("id", device.id)
     .eq("user_id", device.userId);
-  unwrap("update", "connector_devices", (await query) as Result<null>);
+  unwrap("unpair", "connector_devices", (await query) as Result<null>);
 }

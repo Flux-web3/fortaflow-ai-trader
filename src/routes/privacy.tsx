@@ -110,12 +110,12 @@ function PrivacyPage() {
           </span>{" "}
           For a MetaTrader, cTrader or exchange connection: the platform, a label you choose, the
           account number or login, the server name, whether it is a live or demo account, an account
-          identifier issued by the bridging provider, connection status and any last error, and the
-          balance, equity, leverage and currency read back from that account. Where a connection
-          syncs your trade history, we store those trades — symbol, direction, volume, prices, open
-          and close times, profit, commission, swap, net result, any comment on the trade, and the
-          original payload the provider returned. Section 5 covers the credentials for these
-          connections separately, because they are handled differently.
+          identifier, connection status and any last error, and the balance, equity, leverage and
+          currency read back from that account. Where a connection syncs your trade history, we
+          store those trades — symbol, direction, volume, prices, open and close times, profit,
+          commission, swap, net result, any comment on the trade, and the original payload the
+          provider returned. Section 5 covers the credentials for these connections separately,
+          because they are handled differently.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Two functional cookies.</span> One
@@ -209,8 +209,10 @@ function PrivacyPage() {
             <span className="font-semibold text-on-surface">
               MetaTrader passwords are not stored.
             </span>{" "}
-            The investor password you enter is forwarded to the bridging provider at the moment you
-            connect and is never written to our database.
+            For MetaTrader 5 you install the FortaFlow Connector on your own computer, and we never
+            ask for your MetaTrader password. For MetaTrader 4, the investor password you enter is
+            forwarded to the bridging provider at the moment you connect and is never written to our
+            database.
           </li>
           <li>
             <span className="font-semibold text-on-surface">Exchange API keys are encrypted.</span>{" "}
@@ -305,9 +307,15 @@ function PrivacyPage() {
         <p>You can delete the following yourself, from within the app:</p>
         <LegalList>
           <li>
-            A connected broker or exchange account. Disconnecting deletes the connection, its stored
-            credentials and every trade imported through it, and the app tells you so before you
-            confirm.
+            A cTrader connection. Disconnecting deletes the connection, its stored tokens and every
+            trade imported through it.
+          </li>
+          <li>
+            An exchange or MetaTrader 5 connection. Disconnecting deletes the stored key, or
+            withdraws the access of every paired computer, and stops anything new being stored. The
+            imported history is kept unless you choose to delete that too. Journal entries are kept
+            either way. We keep the name of each computer you paired, and when its access ended,
+            until you delete the history.
           </li>
         </LegalList>
         <p>

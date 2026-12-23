@@ -40,6 +40,7 @@ import { IntegrationError } from "../integrations/core/errors.ts";
 import type { Db } from "./shared.ts";
 import { asObject, asRows, asString, asText } from "./shared.ts";
 import type { Device, Row } from "./repo.ts";
+import { assertStillPaired } from "./repo.ts";
 import {
   deleteMissingPositions,
   insertJob,
@@ -152,29 +153,16 @@ export async function ingestAction(
     );
   }
 
+  const store = async (table: string, rows: Row[], key: readonly string[]): Promise<number> => {
+    if (rows.length === 0) return 0;
+    await assertStillPaired(db, device);
+    return await upsertRows(db, device, table, withAccount(rows), key.join(","));
+  };
   const accepted = {
     account: acceptedAccount,
-    positions: await upsertRows(
-      db,
-      device,
-      "provider_positions",
-      withAccount(positions),
-      POSITION_KEY.join(","),
-    ),
-    orders: await upsertRows(
-      db,
-      device,
-      "provider_orders",
-      withAccount(orders),
-      CHILD_KEY.join(","),
-    ),
-    deals: await upsertRows(
-      db,
-      device,
-      "provider_executions",
-      withAccount(deals),
-      CHILD_KEY.join(","),
-    ),
+    positions: await store("provider_positions", positions, POSITION_KEY),
+    orders: await store("provider_orders", orders, CHILD_KEY),
+    deals: await store("provider_executions", deals, CHILD_KEY),
   };
 
   /* ---------------- positions the terminal no longer reports ---------------- */
@@ -208,12 +196,14 @@ export async function ingestAction(
     const open = asRows(body["positions"])
       .map((row) => asText(row["ticket"]) ?? asText(row["externalId"]))
       .filter((ticket): ticket is string => ticket !== null);
+    await assertStillPaired(db, device);
     await deleteMissingPositions(db, device, accountId, open);
   }
 
   /* ---------------- the job row the existing UI reads ---------------- */
 
   const done = accepted.positions + accepted.orders + accepted.deals;
+  await assertStillPaired(db, device);
   const existing = await jobForRun(db, device, runId);
   if (existing === null) {
     await insertJob(db, device, {
