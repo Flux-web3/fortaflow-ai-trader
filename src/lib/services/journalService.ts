@@ -17,7 +17,12 @@ import type { ProviderJournalCandidate } from "@/lib/analysis/providerJournal";
  */
 
 function fail(action: string, error: PostgrestError): never {
-  throw new Error(`Could not ${action}: ${error.message}`);
+  // The database's code and hint ride along unchanged: migration 0027's triggers put a
+  // stable reason code in the hint, which the attribution UI turns into a sentence.
+  throw Object.assign(new Error(`Could not ${action}: ${error.message}`), {
+    code: error.code,
+    hint: error.hint,
+  });
 }
 
 const round = (value: number, digits = 2) => Number(value.toFixed(digits));
@@ -112,7 +117,12 @@ export const journalService = {
     return toJournalEntry(data as unknown as JournalEntryRow);
   },
 
-  async create(draft: JournalEntryDraft): Promise<JournalEntry> {
+  /**
+   * `extra` adds columns to the insert, and only the SPR-08 attribution service passes it
+   * (migration 0027 columns, behind VITE_JOURNAL_ATTRIBUTION_UI_ENABLED). Without it the
+   * insert is exactly the pre-0027 one.
+   */
+  async create(draft: JournalEntryDraft, extra?: Record<string, unknown>): Promise<JournalEntry> {
     const userId = await requireUserId();
     // The review compares this trade against the rest of the journal, so the
     // history has to be read before the write — afterwards this entry would be
@@ -131,7 +141,7 @@ export const journalService = {
 
     const { data, error } = await getSupabase()
       .from("journal_entries")
-      .insert(toJournalEntryInsert(full, userId))
+      .insert({ ...toJournalEntryInsert(full, userId), ...(extra ?? {}) })
       .select(JOURNAL_ENTRY_COLUMNS)
       .single();
 

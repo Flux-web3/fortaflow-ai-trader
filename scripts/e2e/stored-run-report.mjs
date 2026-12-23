@@ -12,6 +12,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { formHydrated } from "./hydrated.mjs";
 
 const require = createRequire(import.meta.url);
 const pw = require("playwright");
@@ -52,6 +53,7 @@ const check = async (label, fn) => {
 
 await check("sign in", async () => {
   await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
+  await formHydrated(page, "#email");
   await page.locator("#email").fill("trader.a@fortaflow.example.test");
   await page.locator("#password").fill("local-only-trader-a-1");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();

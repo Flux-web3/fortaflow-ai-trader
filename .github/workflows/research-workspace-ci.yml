@@ -105,12 +105,19 @@ jobs:
           env -u VITE_VIE_ALERTS_UI_ENABLED \
           VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
             nohup npx vite dev --host 127.0.0.1 --port 4320 > vite-vie-off.log 2>&1 &
+          # SPR-08: the journal attribution UI is off unless VITE_JOURNAL_ATTRIBUTION_UI_ENABLED=true.
+          # This server turns it on (the local stack has migration 0027); the two above leave it unset.
+          VITE_JOURNAL_ATTRIBUTION_UI_ENABLED=true \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4321 > vite-journal-on.log 2>&1 &
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4319/login && break; sleep 2; done
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4320/login && break; sleep 2; done
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4321/login && break; sleep 2; done
           node scripts/e2e/research-workspace.mjs e2e-out
           node scripts/e2e/strategy-builder.mjs e2e-sb1-out
           node scripts/e2e/vie-alerts.mjs e2e-vie-out
           node scripts/e2e/vie-alerts-disabled.mjs e2e-vie-off-out
+          node scripts/e2e/journal-attribution.mjs e2e-journal-on-out
       - name: Firefox and WebKit smoke (Strategy Builder, real auth)
         run: |
           npx playwright install --with-deps firefox webkit
@@ -123,6 +130,20 @@ jobs:
           for engine in chromium firefox webkit; do
             node scripts/e2e/stored-run-report.mjs "e2e-stored-out/$engine" "$IDS" "$engine"
           done
+      - name: SPR-08 flag off against a database WITHOUT migration 0027 (production's state)
+        run: |
+          # Rebuild the local database at 0026, run the production-default build (flag unset)
+          # and watch every request; then put the database back at the latest migration.
+          scripts/local-supabase/stack.sh reset-at 0026
+          eval "$(scripts/local-supabase/stack.sh env)"
+          env -u VITE_JOURNAL_ATTRIBUTION_UI_ENABLED \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4322 > vite-journal-off.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4322/login && break; sleep 2; done
+          status=0
+          node scripts/e2e/journal-attribution-disabled.mjs e2e-journal-off-out || status=$?
+          scripts/local-supabase/stack.sh reset
+          exit $status
       - name: Mocked UI regression (labelled mocked; no Supabase)
         if: always()
         run: |
@@ -140,9 +161,12 @@ jobs:
             e2e-sb1-out
             e2e-vie-out
             e2e-vie-off-out
+            e2e-journal-on-out
+            e2e-journal-off-out
             e2e-xb-out
             e2e-stored-out
             e2e-mock-out
+            vite*.log
           retention-days: 14
       - name: Stop local Supabase
         if: always()

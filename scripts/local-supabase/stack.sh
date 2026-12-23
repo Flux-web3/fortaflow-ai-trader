@@ -4,6 +4,7 @@
 #   scripts/local-supabase/stack.sh start     # start (Postgres, GoTrue, PostgREST, Kong), migrate, seed
 #   scripts/local-supabase/stack.sh reset     # drop + re-apply every migration, then re-seed
 #   scripts/local-supabase/stack.sh seed      # (re)seed users A and B
+#   scripts/local-supabase/stack.sh reset-at V  # rebuild at migration V (e.g. 0026), then seed
 #   scripts/local-supabase/stack.sh test      # Auth/RLS test (real stack) + the repo SQL suites
 #   scripts/local-supabase/stack.sh env       # print LOCAL_SUPABASE_* exports (contains local keys)
 #   scripts/local-supabase/stack.sh stop      # stop and discard the stack (no backup)
@@ -39,6 +40,13 @@ load_env() {
 
 db_container() { docker ps --format '{{.Names}}' | grep '^supabase_db_' | head -1; }
 
+# Seeds only once PostgREST serves the migrated schema (see api-schema.mjs: a reset can
+# leave it with a cache from part-way through the migrations).
+seed_users() {
+  node scripts/local-supabase/api-schema.mjs "$(db_container)"
+  node scripts/local-supabase/seed.mjs
+}
+
 # Rollback-parity suites prove a rollback restores the catalog to its pre-migration state,
 # so each needs a database AT the migration before its own. At the latest migration they
 # are reported as NOT RUN (never as a pass); `stack.sh parity` rebuilds the database at
@@ -50,6 +58,9 @@ parity_target() {
     lineage_rollback_parity.sql) echo 0022 ;;
     spec_rollback_parity.sql) echo 0023 ;;
     vie_alerts_rollback_parity.sql) echo 0024 ;;
+    # 0027 depends on neither 0025 nor 0026: proved at main's order (0026) and at
+    # production's (0024). Space-separated targets are each run.
+    journal_attribution_rollback_parity.sql) echo "0026 0024" ;;
     *) echo "" ;;
   esac
 }
@@ -68,6 +79,12 @@ run_suite() {
   local c="$1" n="$2"
   docker exec -e PGOPTIONS="-c storage.allow_delete_query=true" -w /tmp/repo "$c" \
     psql -U postgres -v ON_ERROR_STOP=1 -q -f "tests/sql/$n" >/dev/null 2>/tmp/sql-$$.err
+}
+
+# The first line that says why a suite failed: its own FAIL message when there is one
+# (a suite may print an expected, tested refusal before it), else the first ERROR.
+suite_error() {
+  { grep -m1 'FAIL' /tmp/sql-$$.err || grep -m1 ERROR /tmp/sql-$$.err; } | cut -c1-200
 }
 
 sql_suites() {
@@ -102,7 +119,7 @@ sql_suites() {
       # §3 onwards did not run here. The same failure occurs at 0023 (before 0024).
       echo "SQL $n: KNOWN-ENV-DIFF (§3 not run: local postgres is not a superuser; §1-§2 passed)"
     else
-      echo "SQL $n: FAIL — $(grep -m1 ERROR /tmp/sql-$$.err | cut -c1-200)"; fail=1
+      echo "SQL $n: FAIL — $(suite_error)"; fail=1
     fi
   done
   rm -f /tmp/sql-$$.err
@@ -114,27 +131,35 @@ sql_suites() {
 parity_suites() {
   local fail=0 f n v c
   for f in tests/sql/*_rollback_parity.sql; do
-    n="$(basename "$f")"; v="$(parity_target "$n")"
-    [ -n "$v" ] || { echo "PARITY $n: no target version known"; fail=1; continue; }
-    "$CLI" db reset --local --version "$v" >/dev/null 2>&1 || { echo "PARITY $n: could not reset to $v"; fail=1; continue; }
-    c="$(db_container)"; copy_repo "$c"
-    if run_suite "$c" "$n"; then echo "PARITY $n (at $v): PASS"
-    else echo "PARITY $n (at $v): FAIL — $(grep -m1 ERROR /tmp/sql-$$.err | cut -c1-200)"; fail=1; fi
+    n="$(basename "$f")"
+    [ -n "$(parity_target "$n")" ] || { echo "PARITY $n: no target version known"; fail=1; continue; }
+    for v in $(parity_target "$n"); do
+      "$CLI" db reset --local --version "$v" >/dev/null 2>&1 || { echo "PARITY $n: could not reset to $v"; fail=1; continue; }
+      c="$(db_container)"; copy_repo "$c"
+      if run_suite "$c" "$n"; then echo "PARITY $n (at $v): PASS"
+      else echo "PARITY $n (at $v): FAIL — $(suite_error)"; fail=1; fi
+    done
   done
   rm -f /tmp/sql-$$.err
-  "$CLI" db reset --local >/dev/null 2>&1 && node scripts/local-supabase/seed.mjs
+  "$CLI" db reset --local >/dev/null 2>&1 && seed_users
   return $fail
 }
 
 case "${1:-}" in
   start)
     "$CLI" start -x "$EXCLUDE"
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
   reset)
     "$CLI" db reset --local
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
   seed)
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
+  reset-at)
+    # Rebuild the local database at an EARLIER migration and seed it, e.g. 0026 for the
+    # SPR-08 flag-off E2E (a database without 0027, as production is). Local only.
+    [ -n "${2:-}" ] || { echo "usage: stack.sh reset-at <migration version>"; exit 1; }
+    "$CLI" db reset --local --version "$2"
+    seed_users ;;
   test)
     load_env
     node scripts/local-supabase/seed.mjs --check
