@@ -121,6 +121,12 @@ insert into public.journal_entries (id, user_id, strategy_id, traded_at, instrum
 values ('a0270000-0000-4000-8000-0000000003b1', :'bob', 'a0270000-0000-4000-8000-0000000001b1', now(), 'EURUSD',
   'long', 1.1, 1.2, 'win', 'London', '2024-02-01 10:00', 'utc', 'UTC', 'a0270000-0000-4000-8000-0000000002b1');
 
+-- Bob creates, corrects and deletes an entry: 3 events remain under its id (used in D8).
+insert into public.journal_entries (id, user_id, traded_at, instrument, direction, entry_price, exit_price, outcome, session)
+values ('a0270000-0000-4000-8000-0000000003b2', :'bob', now(), 'EURUSD', 'long', 1.1, 1.2, 'win', 'London');
+update public.journal_entries set notes = 'x' where id = 'a0270000-0000-4000-8000-0000000003b2';
+delete from public.journal_entries where id = 'a0270000-0000-4000-8000-0000000003b2';
+
 -- Probe for the canonical row hash, shared with tests/journalAttribution/fingerprint.test.ts.
 select pg_temp.expect_true('E0 row hash and fingerprint match the vectors shared with fingerprint.test.ts',
   public.journal_row_source_hash(array['1001', ' EURUSD ', E'buy\r', '']) = '4a7947835841d7330d5124f3a6a694da35e3b7a4499c619a5f3f96b4e9c90323'
@@ -334,6 +340,88 @@ select pg_temp.expect_true('B14 an unattributed event records why',
   (select reason from public.journal_entry_events
    where entry_id = 'a0270000-0000-4000-8000-000000000313' and event_type = 'unattributed') = 'strategy-deleted');
 
+-- B10. Another user's id and an id that does not exist are indistinguishable ------------
+-- VB (…2b1) is Bob's confirmed version; …9999 does not exist. The whole answer is compared:
+-- the full JSON of the RPC, or sqlstate + message + detail + hint of a refusal.
+create function pg_temp.refusal(stmt text) returns jsonb language plpgsql as $$
+declare v_detail text; v_hint text;
+begin
+  execute stmt;
+  return jsonb_build_object('state', 'succeeded');
+exception when others then
+  get stacked diagnostics v_detail = pg_exception_detail, v_hint = pg_exception_hint;
+  return jsonb_build_object('state', sqlstate, 'message', sqlerrm, 'detail', v_detail, 'hint', v_hint);
+end; $$;
+-- One import naming p_version, run in a subtransaction that is always undone. The ids the
+-- database generates are removed; everything else is returned.
+create function pg_temp.probe_import(p_strategy text, p_version text, p_entered text, p_commit boolean)
+returns jsonb language plpgsql as $$
+declare v jsonb;
+begin
+  begin
+    v := public.import_journal_batch(jsonb_build_object('file_sha256', repeat('b', 64), 'file_name', 'p.csv',
+      'byte_size', 10, 'account_label', 'Probe', 'mapping', '{}'::jsonb, 'date_order', 'year-first',
+      'time_zone_kind', 'utc', 'time_zone', 'UTC', 'strategy_id', p_strategy, 'strategy_version_id', p_version),
+      jsonb_build_array(
+        pg_temp.r(2, array['p1'], 'EURUSD', 'long', 1.1, 1.2, 1, p_entered, '2024-02-10 15:00'),
+        pg_temp.r(3, array['p2'], 'EURUSD', 'long', 1.1, 1.2, 2, '2024-01-01 09:00', '2024-02-10 15:00')),
+      p_commit);
+    raise exception using errcode = 'PT002';
+  exception when sqlstate 'PT002' then null;
+  end;
+  return (v - 'batch_id') || jsonb_build_object('rows',
+    (select jsonb_agg(x - 'entry_id' order by (x ->> 'row_number')::int) from jsonb_array_elements(v -> 'rows') x));
+end; $$;
+\set own_strategy 'a0270000-0000-4000-8000-000000000101'
+\set bob_strategy 'a0270000-0000-4000-8000-0000000001b1'
+\set bob_version  'a0270000-0000-4000-8000-0000000002b1'
+\set no_such      'a0270000-0000-4000-8000-000000009999'
+
+select pg_temp.expect_true('B10 import preview: identical answer, attribution version-not-found',
+  a = b and a ->> 'status' = 'preview'
+  and (select bool_and(x ->> 'attribution' = 'version-not-found') from jsonb_array_elements(a -> 'rows') x), a::text)
+from (select pg_temp.probe_import(:'own_strategy', :'bob_version', '2024-02-10 12:00', false) a,
+             pg_temp.probe_import(:'own_strategy', :'no_such', '2024-02-10 12:00', false) b) t;
+select pg_temp.expect_true('B10 import preview without an entry time: identical answer',
+  a = b and a -> 'rows' -> 0 ->> 'attribution' = 'version-not-found', a::text)
+from (select pg_temp.probe_import(:'own_strategy', :'bob_version', null, false) a,
+             pg_temp.probe_import(:'own_strategy', :'no_such', null, false) b) t;
+select pg_temp.expect_true('B10 import commit: identical answer, imported unattributed',
+  a = b and a ->> 'status' = 'committed'
+  and (select bool_and(x ->> 'attribution' = 'version-not-found' and x ->> 'disposition' = 'imported')
+       from jsonb_array_elements(a -> 'rows') x), a::text)
+from (select pg_temp.probe_import(:'own_strategy', :'bob_version', '2024-02-10 12:00', true) a,
+             pg_temp.probe_import(:'own_strategy', :'no_such', '2024-02-10 12:00', true) b) t;
+select pg_temp.expect_true('B10 control: the same probe with the user''s own version is attributed',
+  pg_temp.probe_import(:'own_strategy', 'a0270000-0000-4000-8000-000000000201', '2024-02-10 12:00', false)
+    -> 'rows' -> 0 ->> 'attribution' = 'attributed');
+select pg_temp.expect_true('B10 import naming another user''s strategy: identical refusal',
+  a = b and a ->> 'state' = '42501', a::text)
+from (select pg_temp.refusal(format('select pg_temp.probe_import(%L, %L, %L, true)', :'bob_strategy', :'bob_version', '2024-02-10 12:00')) a,
+             pg_temp.refusal(format('select pg_temp.probe_import(%L, %L, %L, true)', :'no_such', :'no_such', '2024-02-10 12:00')) b) t;
+create function pg_temp.probe_insert(p_strategy text, p_version text) returns jsonb language sql as $$
+  select pg_temp.refusal(format('insert into public.journal_entries (user_id, strategy_id, strategy_version_id, traded_at,
+    instrument, direction, entry_price, exit_price, outcome, session, entered_local, time_zone_kind, time_zone)
+    values (%L, %L, %L, now(), ''EURUSD'', ''long'', 1.1, 1.2, ''win'', ''London'', ''2024-02-10 12:00'', ''utc'', ''UTC'')',
+    'a0270000-0000-4000-8000-00000000000a', p_strategy, p_version));
+$$;
+create function pg_temp.probe_update(p_version text) returns jsonb language sql as $$
+  select pg_temp.refusal(format('update public.journal_entries set strategy_version_id = %L where id = %L',
+    p_version, 'a0270000-0000-4000-8000-000000000311'));
+$$;
+select pg_temp.expect_true('B10 direct insert: identical refusal', a = b and a ->> 'hint' = 'version-not-found', a::text)
+from (select pg_temp.probe_insert(:'own_strategy', :'bob_version') a, pg_temp.probe_insert(:'own_strategy', :'no_such') b) t;
+select pg_temp.expect_true('B10 direct update: identical refusal', a = b and a ->> 'hint' = 'version-not-found', a::text)
+from (select pg_temp.probe_update(:'bob_version') a, pg_temp.probe_update(:'no_such') b) t;
+-- The refusal quotes the id the caller sent, so that one value is masked before comparing.
+select pg_temp.expect_true('B10 direct insert under another user''s strategy: identical refusal',
+  replace(a::text, :'bob_strategy', '?') = replace(b::text, :'no_such', '?') and a ->> 'state' = '23503', a::text)
+from (select pg_temp.probe_insert(:'bob_strategy', null) a, pg_temp.probe_insert(:'no_such', null) b) t;
+select pg_temp.expect_true('B10 calling the check directly, for oneself or posing as the owner, tells nothing',
+  (select bool_and(public.journal_attribution_problem(u, v, s, '2024-02-10 12:00+00') = 'version-not-found')
+   from unnest(array[:'alice', :'bob']::uuid[]) u, unnest(array[:'bob_version', :'no_such']::uuid[]) v,
+        unnest(array[:'own_strategy', :'bob_strategy', null]::uuid[]) s));
+
 -- C. Provenance ----------------------------------------------------------------
 select pg_temp.expect_error('C1 source cannot change', '55000', $s$
   update public.journal_entries set source = 'import' where id = 'a0270000-0000-4000-8000-000000000302'
@@ -385,6 +473,13 @@ select pg_temp.expect_true('D6 its history is retained, ending in a deleted even
    from public.journal_entry_events where entry_id = 'a0270000-0000-4000-8000-000000000302'));
 select pg_temp.expect_true('D7 another user''s events are invisible',
   (select count(*) = 0 from public.journal_entry_events where user_id = 'a0270000-0000-4000-8000-00000000000b'));
+-- Bob's entry …3b2 was deleted before this section, leaving 3 events (seeded above).
+select pg_temp.expect_ok('D8 Alice may use an entry id Bob once used and deleted', $s$
+  insert into public.journal_entries (id, user_id, traded_at, instrument, direction, entry_price, exit_price, outcome, session)
+  values ('a0270000-0000-4000-8000-0000000003b2', 'a0270000-0000-4000-8000-00000000000a', now(), 'EURUSD', 'long', 1.1, 1.2, 'win', 'London')
+$s$);
+select pg_temp.expect_true('D8 her event numbering starts at 1: Bob''s history is not disclosed',
+  (select array_agg(seq) = array[1] from public.journal_entry_events where entry_id = 'a0270000-0000-4000-8000-0000000003b2'));
 
 -- E. Imports ----------------------------------------------------------------------
 -- Row scheme (no ticket column). Rows 2 and 3 are byte-identical: two real trades.
@@ -607,11 +702,12 @@ reset role;
 select set_config('request.jwt.claim.sub', :'bob', true);
 select set_config('request.jwt.claims', json_build_object('sub', :'bob', 'role', 'authenticated')::text, true);
 set local role authenticated;
+-- Bob's own events: 1 for his trade 3b1, 3 for the entry he created, corrected and deleted (3b2).
 select pg_temp.expect_true('F1 Bob sees none of Alice''s events, batches or import rows',
   (select count(*) = 0 from public.journal_entry_events where user_id = 'a0270000-0000-4000-8000-00000000000a')
   and (select count(*) = 0 from public.journal_import_batches)
   and (select count(*) = 0 from public.journal_import_rows)
-  and (select count(*) = 1 from public.journal_entry_events));
+  and (select count(*) = 4 from public.journal_entry_events));
 select pg_temp.expect_true('F1 Bob''s identical file is not "already imported" by Alice''s rows',
   (select public.import_journal_batch('{"file_sha256": "1111111111111111111111111111111111111111111111111111111111111111", "file_name": "jan.csv", "byte_size": 100, "account_label": "Demo 1", "mapping": {}, "date_order": "year-first", "time_zone_kind": "iana", "time_zone": "Europe/Athens"}'::jsonb,
      jsonb_build_array(pg_temp.r(2, array['2024-02-01 10:00', 'EURUSD', 'buy', '1.1', '1.2', '100'], 'EURUSD', 'long', 1.1, 1.2, 100, '2024-02-01 10:00')),
@@ -718,14 +814,19 @@ select pg_temp.expect_true('H4 all 8 triggers present and enabled',
      'journal_import_batches_append_only', 'journal_import_rows_append_only', 'journal_entry_events_no_truncate',
      'journal_import_batches_no_truncate', 'journal_import_rows_no_truncate')));
 
+select pg_temp.expect_true('H5 no 0027 table uses a sequence (a shared counter shows other accounts'' activity)',
+  (select count(*) = 0 from pg_attribute a where a.attnum > 0 and not a.attisdropped
+     and a.attrelid in ('public.journal_entry_events'::regclass, 'public.journal_import_batches'::regclass, 'public.journal_import_rows'::regclass)
+     and (a.attidentity <> '' or pg_get_serial_sequence(a.attrelid::regclass::text, a.attname) is not null)));
+
 \pset footer off
 \echo 'Failed checks (empty means none):'
 select label, detail from results where not ok order by seq;
 
 select ('ATTRIBUTION FAIL: ' || count(*) filter (where not ok) || ' of ' || count(*) || ' checks failed')::uuid
 from results having count(*) filter (where not ok) > 0;
-select ('ATTRIBUTION FAIL: only ' || count(*) || ' checks recorded, expected 100')::uuid
-from results having count(*) <> 100;
+select ('ATTRIBUTION FAIL: only ' || count(*) || ' checks recorded, expected 112')::uuid
+from results having count(*) <> 112;
 
 \echo 'Journal attribution tests passed.'
 rollback;

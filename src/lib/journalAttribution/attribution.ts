@@ -13,7 +13,6 @@ import { TIME_PROBLEM_TEXT } from "./localTime";
 
 export type AttributionProblem =
   | "version-not-found"
-  | "version-other-user"
   | "no-strategy"
   | "version-other-strategy"
   | "no-entry-time"
@@ -23,7 +22,6 @@ export type AttributionProblem =
 
 export const ATTRIBUTION_PROBLEM_TEXT: Record<AttributionProblem, string> = {
   "version-not-found": "That strategy version was not found.",
-  "version-other-user": "That strategy version is not yours.",
   "no-strategy": "Choose the strategy first: a version is attributed together with its strategy.",
   "version-other-strategy": "That version belongs to a different strategy.",
   "no-entry-time": "The trade needs an entry time before it can be attributed to a version.",

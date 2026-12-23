@@ -84,14 +84,26 @@ A trade may name one `strategy_version_id`. On every insert and update the guard
 checks `journal_attribution_problem`, and two composite foreign keys enforce ownership and
 strategy:
 
-| Rule                                           | Enforced by                                                   | Refusal code                               |
-| ---------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| version exists and belongs to the trade's user | FK `(strategy_version_id, user_id)` + check                   | `version-not-found` / `version-other-user` |
-| version belongs to the trade's strategy        | FK `(strategy_version_id, strategy_id)` + check               | `no-strategy` / `version-other-strategy`   |
-| the trade has an entry time                    | check                                                         | `no-entry-time`                            |
-| the version was confirmed                      | check (0022 confirmation)                                     | `version-not-confirmed`                    |
-| the confirmation binds the stored definition   | `definition_md5` equality                                     | `confirmation-definition-mismatch`         |
-| confirmed **at or before** the entry instant   | `confirmed_at <= entered_at` (server `now()` at confirmation) | `confirmed-after-entry`                    |
+| Rule                                           | Enforced by                                                   | Refusal code                             |
+| ---------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------- |
+| version exists and belongs to the trade's user | FK `(strategy_version_id, user_id)` + check                   | `version-not-found`                      |
+| version belongs to the trade's strategy        | FK `(strategy_version_id, strategy_id)` + check               | `no-strategy` / `version-other-strategy` |
+| the trade has an entry time                    | check                                                         | `no-entry-time`                          |
+| the version was confirmed                      | check (0022 confirmation)                                     | `version-not-confirmed`                  |
+| the confirmation binds the stored definition   | `definition_md5` equality                                     | `confirmation-definition-mismatch`       |
+| confirmed **at or before** the entry instant   | `confirmed_at <= entered_at` (server `now()` at confirmation) | `confirmed-after-entry`                  |
+
+**Another user's id is never confirmed.** A version that belongs to someone else and a
+version that does not exist get the same answer, `version-not-found`, from the import RPC
+(preview and commit), an insert, an update and the check function; an unknown strategy
+likewise. The import RPC runs as the owner, so RLS does not hide other users' rows from it:
+its ownership condition does. It writes the actual cause to the database log only
+(`import_journal_batch: attribution refused: user=… version=… cause=owned-by-another-user`
+or `cause=no-such-version`). Tests: `journal_attribution.sql` B10, D8 and H5, and
+`tests/db/journal-attribution.local.test.ts`, which compares whole HTTP answers.
+
+Event ids are random and `seq` counts one user's events for one entry. A shared counter, or
+counting across users, would show one account traces of another's activity.
 
 Deleting the strategy or the version clears the attribution (`on delete set null` on the
 version column only), and the event log records `unattributed` with the reason. A trade
@@ -290,6 +302,9 @@ Proof:
 - **The journal list itself shows at most 1000 trades** (the newest), because the existing
   `journalService.list` reads one API response. The attribution index and the per-version
   summary read every trade (`readAll.ts`), so their labels and counts are complete.
+- **A taken trade id is refused as taken** (`23505`), whoever owns it. Clients may choose
+  `journal_entries.id`, and a primary key is unique across accounts (since 0001). Learning
+  anything needs a guess at a random UUID, and the answer says only that it is in use.
 - **Import records keep the file's raw cells** (`journal_import_rows`) until the account is
   deleted, like the event log, even after the imported trade is deleted.
 - **A direct API caller** that writes `entered_local` with an offset in the text has that

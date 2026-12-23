@@ -198,7 +198,9 @@ create table public.journal_import_rows (
 -- 3. The event log
 -- ---------------------------------------------------------------------------
 create table public.journal_entry_events (
-  id           bigint generated always as identity primary key,
+  -- Random, not a counter: owners read this column, and a shared sequence would show them
+  -- how many events every other account writes. seq orders one entry's events.
+  id           uuid primary key default gen_random_uuid(),
   user_id      uuid not null references auth.users (id) on delete cascade,
   -- No foreign key: events outlive the entry (§4).
   entry_id     uuid not null,
@@ -213,7 +215,7 @@ create table public.journal_entry_events (
   snapshot     jsonb,
   changes      jsonb,
   occurred_at  timestamptz not null default now(),
-  unique (entry_id, seq),
+  unique (user_id, entry_id, seq),
   check ((event_type in ('created', 'deleted')) = (snapshot is not null)),
   check ((event_type in ('created', 'deleted')) = (changes is null))
 );
@@ -378,8 +380,11 @@ $$;
 -- 6. Attribution validity (§2)
 -- ---------------------------------------------------------------------------
 -- NULL when version p_version may be attributed to a trade of p_user under strategy
--- p_strategy entered at p_entered_at; otherwise a stable reason code. SECURITY INVOKER:
--- under an API role RLS hides other users' versions, which then read as not found.
+-- p_strategy entered at p_entered_at; otherwise a stable reason code.
+-- Another user's version and a version that does not exist are the SAME answer
+-- ('version-not-found'), whoever asks: SECURITY INVOKER lets RLS hide it from an API role,
+-- and the user_id condition hides it from callers RLS does not bind (import_journal_batch
+-- runs as the owner). It is the first check, so no later code can tell the two apart.
 create or replace function public.journal_attribution_problem(
   p_user uuid, p_version uuid, p_strategy uuid, p_entered_at timestamptz
 )
@@ -393,10 +398,9 @@ declare
   v_conf record;
 begin
   if p_version is null then return null; end if;
-  select v.id, v.user_id, v.strategy_id, v.definition_md5 into v_version
-  from public.strategy_versions v where v.id = p_version;
+  select v.strategy_id, v.definition_md5 into v_version
+  from public.strategy_versions v where v.id = p_version and v.user_id = p_user;
   if not found then return 'version-not-found'; end if;
-  if v_version.user_id <> p_user then return 'version-other-user'; end if;
   if p_strategy is null then return 'no-strategy'; end if;
   if v_version.strategy_id <> p_strategy then return 'version-other-strategy'; end if;
   if p_entered_at is null then return 'no-entry-time'; end if;
@@ -575,8 +579,10 @@ begin
     end if;
   end if;
 
+  -- Per user: this function bypasses RLS, and events outlive their entry. Counting another
+  -- account's events for a reused entry id would disclose that the entry had existed.
   select coalesce(max(e.seq), 0) + 1 into v_seq
-  from public.journal_entry_events e where e.entry_id = v_row.id;
+  from public.journal_entry_events e where e.user_id = v_row.user_id and e.entry_id = v_row.id;
 
   insert into public.journal_entry_events
     (user_id, entry_id, seq, event_type, actor, actor_role, reason, batch_id, snapshot, changes)
@@ -952,10 +958,22 @@ begin
   update pg_temp.jib_rows set disposition = 'imported' where disposition is null;
 
   -- Attribution: refused rows import unattributed and say why (fail closed).
+  -- Ownership is looked up once, not once per row, so its cost does not grow with the file.
+  -- The caller gets 'version-not-found' whether the version is another user's or does not
+  -- exist. Which one it was goes to the server log only (LOG is never sent to a client at
+  -- the API's client_min_messages, and PostgREST does not relay messages).
   if v_version is not null then
-    update pg_temp.jib_rows set attribution = coalesce(
-      public.journal_attribution_problem(v_uid, v_version, v_strategy, entered_at), 'attributed')
-    where disposition in ('imported', 'possible-duplicate-imported');
+    if exists (select 1 from public.strategy_versions v where v.id = v_version and v.user_id = v_uid) then
+      update pg_temp.jib_rows set attribution = coalesce(
+        public.journal_attribution_problem(v_uid, v_version, v_strategy, entered_at), 'attributed')
+      where disposition in ('imported', 'possible-duplicate-imported');
+    else
+      update pg_temp.jib_rows set attribution = 'version-not-found'
+      where disposition in ('imported', 'possible-duplicate-imported');
+      raise log 'import_journal_batch: attribution refused: user=% version=% cause=%', v_uid, v_version,
+        case when exists (select 1 from public.strategy_versions v where v.id = v_version)
+          then 'owned-by-another-user' else 'no-such-version' end;
+    end if;
   end if;
 
   if not p_commit or v_needs then

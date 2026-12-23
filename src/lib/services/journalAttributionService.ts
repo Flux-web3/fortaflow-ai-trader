@@ -131,7 +131,7 @@ export interface TradeCorrection extends Partial<Omit<TradeTiming, "enteredLocal
 }
 
 export interface JournalEvent {
-  id: number;
+  id: string;
   seq: number;
   eventType: "created" | "corrected" | "attributed" | "unattributed" | "reattributed" | "deleted";
   actorRole: string;
@@ -323,7 +323,7 @@ const service = {
     if (error) fail("load the trade's history", error);
     return (
       (data ?? []) as Array<{
-        id: number;
+        id: string;
         seq: number;
         event_type: JournalEvent["eventType"];
         actor_role: string;
