@@ -87,7 +87,7 @@ function PrivacyPage() {
           between versions, the description you typed to create it, and when you confirmed a
           version&rsquo;s rules. Unfinished drafts you save are stored too. If you import a Pine
           script, it is read in your browser: we store a fingerprint of it and the conversion
-          report, not the script.
+          report, which can name parts of it, but not the script itself.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Backtests and simulated results.</span>{" "}
