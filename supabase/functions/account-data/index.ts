@@ -10,7 +10,6 @@
  * CORS: exact-origin allowlist from ALLOWED_ORIGINS, never "*".
  */
 import { createClient } from "npm:@supabase/supabase-js@2.112.3";
-import { deleteAccount as deleteBridgeAccount } from "../broker/metaapi.ts";
 import { requestLog } from "../_shared/log.ts";
 import { corsFor } from "../strategy-interpret/shared.ts";
 import { deletionPorts } from "./adapter.ts";
@@ -56,10 +55,9 @@ Deno.serve(async (request) => {
     }
 
     const result = await deleteAccount(
-      deletionPorts(db, async (externalId) => {
-        const problem = await deleteBridgeAccount(externalId);
-        if (problem) throw new Error("the bridge did not confirm");
-      }),
+      // The MetaTrader bridge was removed (F-3), so an old copy there can no longer be
+      // deleted from here. Say so and let the person decide, rather than claim it is gone.
+      deletionPorts(db, () => Promise.reject(new Error("no bridge client"))),
       caller.user.id,
       { proceedWithoutRemote: body["proceedWithoutRemote"] === true },
     );

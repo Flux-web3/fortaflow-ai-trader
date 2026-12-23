@@ -67,7 +67,7 @@ export function ExportPanel({ service }: { service: Service }) {
 /** What each unfinished ending means, and that trying again is safe. */
 const NOT_DELETED: Record<NonNullable<DeletionOutcome["reason"]>, string> = {
   remote_cleanup_failed:
-    "Nothing was deleted. The service that connects your MetaTrader account did not confirm that it removed its copy of your login.",
+    "Nothing was deleted. The service that used to connect your MetaTrader account may still hold a copy of your login, and we can no longer remove it from here.",
   storage_failed:
     "Your account was not deleted, because some uploaded images could not be. Try again.",
   auth_delete_failed:

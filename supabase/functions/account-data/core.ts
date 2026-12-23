@@ -2,9 +2,10 @@
  * Account deletion, in the only order that can be proved (FFB-048).
  *
  *   1. Take the footprint: what is held now.
- *   2. Third parties holding the trader's credentials (the legacy MetaTrader bridge) are told
- *      to delete their copy WHILE we still know its id. If that fails, stop: nothing has been
- *      deleted, and the trader decides whether to go on.
+ *   2. Third parties holding the trader's credentials must confirm their copy is deleted
+ *      WHILE we still know its id. If one cannot, stop: nothing has been deleted, and the
+ *      trader decides whether to go on. Only an old MetaTrader row can reach this, and its
+ *      bridge is gone (F-3), so it always stops here.
  *   3. Files. Storage rows have no key to the user, so nothing cascades to them.
  *   4. The auth user; every table cascades from it.
  *   5. Files again: a request already in flight could have uploaded one in between.
