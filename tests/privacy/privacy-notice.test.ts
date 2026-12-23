@@ -62,6 +62,9 @@ describe("privacy notice", () => {
     for (const name of ["Supabase", "Vercel", "Continue with Google"])
       expect(notice).toContain(name);
     expect(read("src/lib/services/authService.ts")).toContain('OAuthProvider = "google"');
+    // Supabase Auth keeps Google's `picture` and `sub` with the account.
+    expect(notice).toContain("a link to its profile photo");
+    expect(notice).not.toMatch(/do not store a profile photo/i);
   });
 
   test("counts the cookies the app sets", () => {

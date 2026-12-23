@@ -68,11 +68,12 @@ function PrivacyPage() {
         <p>
           <span className="font-semibold text-on-surface">Account and sign-in data.</span> Your
           email address, and a password if you signed up with one. If you signed in with Google, we
-          receive your email address and the name on that Google account; we do not receive or store
-          your Google password, and we do not store a profile photo. A display name and a two-letter
-          set of initials are derived from that name, or from the part of your email before the @ if
-          there is no name. We also record whether you have finished onboarding, and when your
-          account was created and last updated.
+          receive and store your email address, the name on that Google account, its Google account
+          number and a link to its profile photo. We do not use the photo, and we never receive your
+          Google password. A display name and a two-letter set of initials are derived from that
+          name, or from the part of your email before the @ if there is no name. We also record
+          whether you have finished onboarding, when your account was created and last updated, and
+          the IP address and browser of each sign-in session.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Your workspace preferences.</span> The
@@ -199,8 +200,8 @@ function PrivacyPage() {
         <p>
           <span className="font-semibold text-on-surface">Google</span> is an optional sign-in
           provider. It is only involved if you choose "Continue with Google", in which case Google
-          tells us your email address and account name and learns that you signed in to FortaFlow.
-          Signing up with an email and password does not involve Google at all.
+          sends us the account details listed in section 2 and learns that you signed in to
+          FortaFlow. Signing up with an email and password does not involve Google at all.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Anthropic</span> processes AI requests —
