@@ -11,9 +11,9 @@
  *
  * Not an action, not a "please do X", not any field a connector could interpret as an
  * instruction. `pair` returns a token and the account identity the trader already
- * configured. `heartbeat` and `unpair` return the constant `{ ok: true }`. `ingest` returns counts
- * of what was stored. That is the complete vocabulary this server can speak to a
- * connector.
+ * configured. `heartbeat` and `unpair` return the constant `{ ok: true }`. `ingest`
+ * returns counts of what was stored. That is the complete vocabulary this server can
+ * speak to a connector.
  *
  * The consequence is the point: a FortaFlow server that has been COMPLETELY
  * COMPROMISED — database, secrets, this source — still cannot make a connector place a
