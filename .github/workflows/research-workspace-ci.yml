@@ -123,6 +123,11 @@ jobs:
           npx playwright install --with-deps firefox webkit
           eval "$(scripts/local-supabase/stack.sh env)"
           node scripts/e2e/cross-browser-smoke.mjs e2e-xb-out firefox,webkit
+      - name: No page contacts another host; bundled fonts load (Chromium, Firefox, WebKit)
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          E2E_APP_URL=http://127.0.0.1:4320 \
+            node scripts/e2e/external-requests.mjs e2e-external-out chromium,firefox,webkit
       - name: Stored-run report, comparison and stress (SPR-06/07; Chromium, Firefox, WebKit)
         run: |
           eval "$(scripts/local-supabase/stack.sh env)"
@@ -164,6 +169,7 @@ jobs:
             e2e-journal-on-out
             e2e-journal-off-out
             e2e-xb-out
+            e2e-external-out
             e2e-stored-out
             e2e-mock-out
             vite*.log
