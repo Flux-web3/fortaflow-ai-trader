@@ -41,8 +41,6 @@ describe("privacy notice", () => {
       [/(^|\.)kraken\.com$/, "Kraken"],
       [/(^|\.)okx\.com$/, "OKX"],
       [/(^|\.)(ctrader|ctraderapi|spotware)\.com$/, "Spotware"],
-      // MetaApi is retired (F-3): nothing reaches it, and it is not a company we use.
-      [/(^|\.)agiliumtrade\.ai$/, "MetaTrader"],
     ];
     const hosts = new Set<string>();
     for (const { text } of code(["supabase/functions"])) {

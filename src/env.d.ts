@@ -33,6 +33,13 @@ interface ImportMetaEnv {
    * src/lib/journalAttribution/flag.ts.
    */
   readonly VITE_JOURNAL_ATTRIBUTION_UI_ENABLED?: string;
+  /**
+   * Optional, fail-closed (SPR-09, src/lib/operations/flags.ts). Exactly "true" turns each on;
+   * set one only where its migration is applied: 0029 + the account-data function, 0028, 0030.
+   */
+  readonly VITE_ACCOUNT_DATA_UI_ENABLED?: string;
+  readonly VITE_BACKTEST_ATTEMPTS_ENABLED?: string;
+  readonly VITE_PRODUCT_MEASUREMENT_ENABLED?: string;
 }
 
 interface ImportMeta {

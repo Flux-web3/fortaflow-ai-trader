@@ -1,4 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
+import {
+  ACCOUNT_DATA_UI_ENABLED,
+  BACKTEST_ATTEMPTS_ENABLED,
+  PRODUCT_MEASUREMENT_ENABLED,
+} from "@/lib/operations/flags";
 import { LegalLayout, LegalList, Section } from "@/components/legal/LegalLayout";
 
 /**
@@ -10,12 +15,14 @@ import { LegalLayout, LegalList, Section } from "@/components/legal/LegalLayout"
  * because a reader could not otherwise discover them. `tests/privacy/privacy-notice.test.ts`
  * ties the parts that can be checked to the code: change the code, change this page.
  *
+ * It describes the build it ships in: passages about account deletion, export, run records
+ * and product measurement follow the switches in src/lib/operations/flags.ts. Turning one on
+ * changes this text, so the owner's legal review comes first (docs/operations).
+ *
  * Where a real policy would want a fact this repository does not contain — a legal
- * entity, a postal address, a retention window in days, a hosting region — the gap is
- * marked in brackets instead of filled with a plausible-sounding number. Two things
- * are stated plainly because they are true and a reader deserves to know: there is no
- * analytics or tracking of any kind, and there is not yet a way to delete an account or
- * a contact address to ask at. Publishing this text is the owner's and counsel's decision.
+ * entity, a postal address, a retention window in days — the gap is marked in brackets
+ * instead of filled with a plausible-sounding answer. Publishing this text is the owner's
+ * and counsel's decision.
  */
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -24,7 +31,7 @@ export const Route = createFileRoute("/privacy")({
       {
         name: "description",
         content:
-          "What data FortaFlow collects, why, who processes it, and what you can delete. No analytics, no tracking, no advertising — your strategy content is private to your account.",
+          "What data FortaFlow collects, why, who processes it, and what you can delete. No advertising and no third-party tracking — your strategy content is private to your account.",
       },
       { property: "og:title", content: "Privacy Policy — FortaFlow" },
     ],
@@ -43,9 +50,9 @@ function PrivacyPage() {
         <p>The short version, all of which is expanded below:</p>
         <LegalList>
           <li>
-            There is no analytics, no telemetry, no advertising and no third-party tracking in
-            FortaFlow. Most products of this kind ship with at least one of those; this one
-            genuinely has none.
+            {PRODUCT_MEASUREMENT_ENABLED || BACKTEST_ATTEMPTS_ENABLED
+              ? "There is no advertising and no third-party tracking in FortaFlow. The operating records we keep ourselves are described in section 3."
+              : "There is no analytics, no telemetry, no advertising and no third-party tracking in FortaFlow. Most products of this kind ship with at least one of those; this one genuinely has none."}
           </li>
           <li>
             Your strategies, backtests and journal entries are private to your account and are not
@@ -58,8 +65,9 @@ function PrivacyPage() {
             each one.
           </li>
           <li>
-            You cannot yet delete your whole account or export your data in the app, and we have not
-            yet published an address to ask at. Sections 8 and 9 explain that.
+            {ACCOUNT_DATA_UI_ENABLED
+              ? "You can download your data and delete your account yourself, in Settings."
+              : "You cannot yet delete your whole account or export your data in the app, and we have not yet published an address to ask at. Sections 8 and 9 explain that."}
           </li>
         </LegalList>
       </Section>
@@ -145,17 +153,35 @@ function PrivacyPage() {
           </span>{" "}
           Like any website, requests to FortaFlow and to the infrastructure it runs on carry an IP
           address and browser user-agent, and are handled in server and platform logs by our hosting
-          and database providers. We do not build profiles from this, and we do not have a product
-          analytics pipeline that any of it flows into.
+          and database providers. Our server functions also log whether a request succeeded, how
+          long it took and a random request number, without your content. We do not build profiles
+          from any of this.
         </p>
       </Section>
 
       <Section heading="3. What we do not collect">
         <p>
-          We do not run analytics, product telemetry, session recording, heatmaps, error-tracking
-          SDKs, advertising pixels or any third-party tracker. We do not buy data about you, and we
-          do not sell, rent or share your data with advertisers or data brokers.
+          We do not run {PRODUCT_MEASUREMENT_ENABLED ? "" : "analytics, product telemetry, "}
+          session recording, heatmaps, error-tracking SDKs, advertising pixels or any third-party
+          tracker. We do not buy data about you, and we do not sell, rent or share your data with
+          advertisers or data brokers.
         </p>
+        {BACKTEST_ATTEMPTS_ENABLED ? (
+          <p>
+            We do record each backtest attempt you start: its timeframe, how far it got, how many
+            bars it loaded, how long it took and, if it failed, a fixed word for why. This is how we
+            see that runs are failing. It does not include your rules, the instrument or the result.
+          </p>
+        ) : null}
+        {PRODUCT_MEASUREMENT_ENABLED ? (
+          <p>
+            If you allow it in Settings, we also record that you completed a step, such as
+            confirming rules or opening a result, and when. It is off until you turn it on, stays in
+            our own database, and never includes your rules, instruments, prices, results or notes.
+            Turning it off stops new records; it does not remove earlier ones, which go when their
+            retention period ends or you delete your account.
+          </p>
+        ) : null}
         <p>
           We do not ask for your date of birth, phone number, address, government identification or
           payment card details, and none of those exist anywhere in the application.
@@ -373,13 +399,24 @@ function PrivacyPage() {
           That is currently the whole list. There is no delete control yet for individual backtests,
           journal entries or alerts.
         </p>
-        <p>
-          <span className="font-semibold text-on-surface">
-            There is not yet a way to delete your whole account in the app.
-          </span>{" "}
-          A deletion request needs a contact address, and we have not published one yet:{" "}
-          <span className="font-semibold text-on-surface">[contact email to be added]</span>.
-        </p>
+        {ACCOUNT_DATA_UI_ENABLED ? (
+          <p>
+            <span className="font-semibold text-on-surface">You can delete your account</span> in
+            Settings. That removes everything listed in section 2 that belongs to it, including
+            uploaded images and stored credentials, and then checks that nothing is left. We keep a
+            record that a deletion took place, holding a one-way code instead of your name or email,
+            so that a restored backup can have the same deletion applied again. Data kept in another
+            browser stays there until you clear it.
+          </p>
+        ) : (
+          <p>
+            <span className="font-semibold text-on-surface">
+              There is not yet a way to delete your whole account in the app.
+            </span>{" "}
+            A deletion request needs a contact address, and we have not published one yet:{" "}
+            <span className="font-semibold text-on-surface">[contact email to be added]</span>.
+          </p>
+        )}
         <p>
           <span className="font-semibold text-on-surface">
             [Specific retention windows to be published.]
@@ -392,9 +429,10 @@ function PrivacyPage() {
 
       <Section heading="9. Your data is yours to take out">
         <p>
-          There is no export button in the app yet. A request for a copy of your data, or to correct
-          or delete it, needs the contact address in section 12, which is not published yet. You can
-          edit your own strategies, journal entries and preferences in the app.
+          {ACCOUNT_DATA_UI_ENABLED
+            ? "You can download a copy of the data held against your account in Settings, as JSON and CSV files with any uploaded images."
+            : "There is no export button in the app yet. A request for a copy of your data, or to correct or delete it, needs the contact address in section 12, which is not published yet."}{" "}
+          You can edit your own strategies, journal entries and preferences in the app.
         </p>
         <p>
           Depending on where you live you may have additional statutory rights over your personal
@@ -418,10 +456,10 @@ function PrivacyPage() {
 
       <Section heading="11. Changes to this policy">
         <p>
-          This policy will be updated as the product changes — particularly when account deletion
-          and export are available, when the missing details above are filled in, and if a new
-          third-party service is ever added. The version on this page is always the current one, and
-          the date at the top of it tells you when it last changed.
+          This policy will be updated as the product changes — particularly when the missing details
+          above are filled in, and if a new third-party service is ever added. The version on this
+          page is always the current one, and the date at the top of it tells you when it last
+          changed.
         </p>
         <p>
           The app does not yet notify you when this policy changes, so check that date if it matters

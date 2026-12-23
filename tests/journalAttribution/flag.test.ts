@@ -172,6 +172,10 @@ describe("disabled by default (the build with the variable unset)", () => {
       "lib/supabase/rows.ts",
       "lib/supabase/providerRows.ts",
       "routeTree.gen.ts",
+      // SPR-09 account export: reads every table a person has, skips the ones a database
+      // lacks, and is reachable only behind its own switch (next test).
+      "lib/account/exportRegistry.ts",
+      "lib/account/exportSource.ts",
     ]);
     const tables = [
       "journal_import_batches",
@@ -186,6 +190,21 @@ describe("disabled by default (the build with the variable unset)", () => {
       if (tables.some((t) => text.includes(t))) offenders.push(file);
     }
     expect(offenders).toEqual([]);
+  });
+
+  test("the account export is reachable only through the service that checks its own switch", async () => {
+    const importers: string[] = [];
+    for await (const file of new Bun.Glob("**/*.{ts,tsx}").scan(join(ROOT, "src"))) {
+      const text = await Bun.file(join(ROOT, "src", file)).text();
+      if (/from "[^"]*(account\/)?(exportSource|exportRegistry)"/.test(text)) importers.push(file);
+    }
+    expect(importers.sort()).toEqual([
+      "lib/account/buildExport.ts",
+      "lib/account/exportSource.ts",
+      "lib/services/accountDataService.ts",
+    ]);
+    const service = await Bun.file(join(ROOT, "src/lib/services/accountDataService.ts")).text();
+    expect(service).toMatch(/async exportAll\(\)[^{]*\{[^}]*\}> \{\s*assertEnabled\(\);/);
   });
 
   test("every file that uses the attribution service or components is gated by the flag", async () => {
