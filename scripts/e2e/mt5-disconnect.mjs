@@ -154,12 +154,15 @@ async function signIn(browser, user) {
     deviceScaleFactor: 2,
   });
   const page = await context.newPage();
-  await page.goto(`${APP}/login`);
+  await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
   await formHydrated(page, "#email");
   await page.fill("#email", user.email);
   await page.fill("#password", user.password);
   await page.click('button[type="submit"]');
-  await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 30_000 });
+  await page.waitForURL((url) => url.pathname.startsWith("/dashboard"), { timeout: 30_000 });
+  // The signed-in app has rendered, so the sign-in navigation is over. Firefox and WebKit
+  // abort a goto that starts while it is still going on.
+  await page.getByRole("button", { name: "Account menu" }).waitFor({ timeout: 30_000 });
   return { context, page };
 }
 
