@@ -1,8 +1,8 @@
 # Runbook: SPR-08 journal attribution (migration 0027 and the UI flag)
 
 **Nothing in this runbook has been done on any hosted environment.** Each stage needs its
-own explicit owner approval before anyone runs it. Do the stages in order, staging before
-production.
+own explicit owner approval before anyone runs it. Do the stages in order. **Applying 0027
+to production needs a separate approval from merging the PR.**
 
 The methodology and limits are in `docs/journal/attribution.md`.
 
@@ -37,53 +37,197 @@ The flag is **build-time** and **public**, the same as `VITE_VIE_ALERTS_UI_ENABL
 - the value is visible in the bundle;
 - it is not an access control: RLS, the 0027 triggers and the import RPC are.
 
-## Release order (each step separately approved)
+## There is no staging environment
+
+FortaFlow has **one** hosted Supabase project, production (`mviixxdgkwjbkqnsozkr`). The
+former staging project is not listed in the account and its address no longer resolves.
+
+- 0027 has **not** been tested on any hosted database. The evidence is local and CI only.
+- **Vercel Preview has no working database.** Its variables still name the former staging
+  project, so sign-in and data do not work there. Do not point Preview at production: every
+  branch build would then read and write real customer data.
+- If a staging project is ever restored or created, check it for 0027 first.
+
+## Release order (each step needs its own approval)
 
 1. Merge the PR (flag off everywhere). Verify production behaves as before.
-2. Apply 0027 to **staging** (stage 1 below) and verify (stage 2).
-3. Set `VITE_JOURNAL_ATTRIBUTION_UI_ENABLED=true` for **Preview only** and redeploy. Verify
-   on staging (stage 3).
-4. Apply 0027 to **production** (stages 1–2 again).
-5. Set the flag for **Production only** and redeploy. Verify (stage 3).
+2. **Production migration.** Stages 1 to 4 below, in one sitting.
+3. Set the flag for **Production only** and redeploy (stage 5).
+
+**Approving the merge does not approve step 2, and approving step 2 does not approve step 3.**
 
 **Never enable the flag in an environment whose database does not have 0027.** The pages
 would query columns and tables that do not exist. A green CI run, a merged PR or a working
 local stack does not meet this condition; only the released environment does.
 
-## Stage 1: apply migration 0027
+## Production state before the migration
 
-**Preconditions.** Check all of these on the target database:
+Read-only check of production on **2026-12-23, 06:21 UTC**:
 
-- **0027 has never been applied there.**
-  - `select version from supabase_migrations.schema_migrations where version = '0027';`
-    returns no row.
-  - `select to_regclass('public.journal_entry_events');` returns null.
-  - If either finds 0027, **stop**. A correction must then ship as a new migration.
-- **0026 and 0025 do not matter.** 0027 depends on neither:
-  - 0026 (VIE alerts) and 0025 (MT gateway, PR #34, unmerged) touch only their own
-    `vie_*` / `mt_gateway_*` tables.
-  - Proved locally: 0027 applied to a database rebuilt at **0024** (no 0025, no 0026) in one
-    transaction, then `tests/sql/journal_attribution.sql` passed all 100 checks there. The
-    rollback parity suite also runs at 0024.
-  - The hosted FortaFlow project's ledger, read on 2026-12-22, ends at **0024**: neither 0026
-    nor 0027 is applied. Applying 0027 there before 0026 leaves a gap in numbering, which
-    `supabase db push` handles with `--include-all` when 0026 follows later. Record the
-    order actually used.
-- **Existing journal rows** need nothing. 0027 adds nullable columns only, and existing rows
-  are left untouched: no backfill, no reinterpretation of `traded_at`.
+- the ledger holds 0000 to **0024**, and nothing later;
+- 0027 is absent: no ledger entry (by version, name or content) and no 0027 table, function,
+  column, constraint, index or trigger;
+- 0026 (VIE alerts) is absent too, although it is merged. Merging does not apply migrations.
 
-**Apply.** Run `supabase db push` against the target, or run
-`supabase/migrations/0027_journal_attribution.sql` as `postgres` in one transaction.
+This is a check of production, not a staging test. It goes stale: stage 2 repeats it.
 
-## Stage 2: verify the database
+## Do not use `supabase db push` for this migration
 
-Run as `postgres`:
+Production is at 0024 and the repository also holds 0026. A dry run against a local database
+at 0024 lists **both** `0026_vie_alerts.sql` and `0027_journal_attribution.sql`, so a push
+would also release the VIE alerts schema, which needs its own approval. Stage 3 applies 0027
+alone.
+
+0027 depends on neither 0025 nor 0026:
+
+- 0026 and 0025 (MT gateway, PR #34, unmerged) touch only their own `vie_*` /
+  `mt_gateway_*` tables.
+- Proved locally: 0027 applied to a database rebuilt at **0024** (no 0025, no 0026) in one
+  transaction, then `tests/sql/journal_attribution.sql` passed all 112 checks there. The
+  rollback parity suite also runs at 0024.
+- Applying 0027 first leaves a gap in the ledger. When 0026 is released later,
+  `supabase db push` needs `--include-all`.
+
+## Stage 1: verified backup
+
+The project is on the Supabase **free plan, which has no managed backups**. Without this
+stage there is nothing to restore from. **Stop if the backup or its restore check fails.**
+
+The files contain customer data and password hashes: keep them outside the repository on an
+encrypted disk, and never upload or commit them. Storage files (journal images) are not
+included; 0027 does not touch them.
+
+Run stages 1 to 4 from the root of a clean checkout of the merged `main`. Take the
+connection string from the dashboard (**Connect**, direct or **session** pooler on port
+5432, not the transaction pooler on 6543). Type it at the prompt; never put it in a file,
+chat or ticket.
+
+```bash
+read -rs PROD_DB_URL      # must contain mviixxdgkwjbkqnsozkr; percent-encode the password
+case "$PROD_DB_URL" in *mviixxdgkwjbkqnsozkr*) echo ok ;; *) echo "WRONG PROJECT: stop" ;; esac
+umask 077; B=~/fortaflow-backups/pre-0027-$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$B"
+
+bunx supabase db dump --db-url "$PROD_DB_URL" --role-only -f "$B/roles.sql"
+bunx supabase db dump --db-url "$PROD_DB_URL" -f "$B/schema.sql"
+bunx supabase db dump --db-url "$PROD_DB_URL" --data-only --use-copy -f "$B/data.sql"
+bunx supabase db dump --db-url "$PROD_DB_URL" --schema supabase_migrations -f "$B/history_schema.sql"
+bunx supabase db dump --db-url "$PROD_DB_URL" --schema supabase_migrations --data-only --use-copy -f "$B/history_data.sql"
+ls -l "$B"                # five files, none empty
+```
+
+**Prove that it restores.** Use a new, empty local stack in its own folder, with the
+repository's own stack stopped (they share ports):
+
+```bash
+CLI="$PWD/node_modules/.bin/supabase"; REPO="$PWD"
+mkdir -p ~/fortaflow-restore-check && cd ~/fortaflow-restore-check && "$CLI" init
+"$CLI" start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta
+LOCAL=127.0.0.1:54322/postgres
+psql "postgresql://supabase_admin:postgres@$LOCAL" -X -q --single-transaction -v ON_ERROR_STOP=1 \
+  -f "$B/roles.sql" -f "$B/schema.sql" -f "$B/history_schema.sql" \
+  -c "set session_replication_role = replica" -f "$B/data.sql" -f "$B/history_data.sql"
+echo "restore exit $?"    # must be 0
+cd "$REPO"
+```
+
+`supabase_admin` is the local admin role; `postgres` may not restore `roles.sql` or the
+storage tables. Then run this on production and on the copy. The numbers must match, except
+for rows written since the dump:
 
 ```sql
+select (select count(*) from auth.users) as users,
+       (select count(*) from public.journal_entries) as trades,
+       (select count(*) from public.strategies) as strategies,
+       (select count(*) from public.strategy_versions) as versions,
+       (select count(*) from supabase_migrations.schema_migrations) as migrations;
+```
+
+**Rehearse on the copy.** Run stages 2 to 4 against
+`postgresql://postgres:postgres@127.0.0.1:54322/postgres` before production. It is the
+closest substitute for staging: production's real schema and rows, but not its hosted
+platform. Delete the copy afterwards (`"$CLI" stop --no-backup` in its folder).
+
+## Stage 2: preflight
+
+Run immediately before stage 3. **Any other answer: stop.**
+
+```sql
+select
+  (select max(version) from supabase_migrations.schema_migrations) as latest,            -- 0024
+  (select count(*) from supabase_migrations.schema_migrations
+    where version = '0027' or name ilike '%journal_attribution%'
+       or array_to_string(statements, ' ') ilike '%journal_entry_events%') as ledger_0027, -- 0
+  (select count(*) from pg_class where relname like 'journal\_%' and relkind in ('r','p','v','m')
+    and relname not in ('journal_entries', 'journal_entry_images')) as tables_0027,        -- 0
+  (select count(*) from pg_proc
+    where proname like 'journal\_%' or proname like 'import\_journal%') as functions_0027, -- 0
+  (select count(*) from pg_attribute where attrelid = 'public.journal_entries'::regclass
+    and not attisdropped and attname in ('strategy_version_id', 'entered_at',
+      'import_batch_id', 'import_row_fingerprint')) as columns_0027;                       -- 0
+```
+
+- If 0027 is found, stop. A correction must ship as a new migration.
+- If `latest` is later than 0024, find out what was released and repeat the rehearsal.
+- `git status` is clean, and `git diff 69fc84346b649d7222e22c2d2f25484f8e92d277 -- supabase/migrations/0027_journal_attribution.sql`
+  prints nothing: the file is the one that was reviewed and tested.
+- The flag is not set in Vercel Production.
+- The backup is from today and its restore check passed. Keep the row counts from stage 1.
+
+**Risks to accept before going on:**
+
+- 0027 adds nullable columns, checks and foreign keys, so it briefly takes an exclusive lock
+  on `journal_entries`. The 5-second `lock_timeout` makes it give up instead of queueing app
+  requests behind it. Choose a quiet time.
+- Existing rows are left untouched: no backfill, no reinterpretation of `traded_at`.
+- **From then on every journal write is logged as an event, even with the flag off.** After
+  the first write, a rollback destroys data (see below).
+
+## Stage 3: apply 0027 (production, separate approval required)
+
+The migration and its ledger entry are one transaction: both happen, or neither does.
+
+```bash
+psql "$PROD_DB_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction \
+  -c "set local lock_timeout = '5s'" \
+  -f supabase/migrations/0027_journal_attribution.sql \
+  -c "insert into supabase_migrations.schema_migrations (version, name) values ('0027', 'journal_attribution')"
+echo "exit $?"            # must be 0
+psql "$PROD_DB_URL" -X -q -c "notify pgrst, 'reload schema'"
+```
+
+- `canceling statement due to lock timeout`: nothing changed. Try again at a quieter time.
+- Any other error: nothing changed. Stop and investigate; do not edit the file and retry.
+- Connection lost: run the stage 2 query to see whether it committed before doing anything.
+
+## Stage 4: verify the database
+
+Run as `postgres`, immediately after stage 3:
+
+```sql
+-- the ledger entry
+select version, name from supabase_migrations.schema_migrations where version = '0027';
+-- 0027 | journal_attribution
+
 -- the three tables exist, with RLS on
 select relname, relrowsecurity from pg_class
 where relname in ('journal_import_batches','journal_import_rows','journal_entry_events');
 -- 3 rows, all true
+
+-- the corrected version: random event ids, numbering per user
+select format_type(atttypid, atttypmod) from pg_attribute
+where attrelid = 'public.journal_entry_events'::regclass and attname = 'id';            -- uuid
+select pg_get_constraintdef(oid) from pg_constraint
+where conrelid = 'public.journal_entry_events'::regclass and contype = 'u';
+-- UNIQUE (user_id, entry_id, seq)
+
+-- the corrected functions
+select proname, md5(replace(prosrc, chr(13), '')) from pg_proc
+where pronamespace = 'public'::regnamespace
+  and proname in ('import_journal_batch', 'journal_attribution_problem', 'journal_entries_log')
+order by proname;
+-- import_journal_batch        | 27f7a2885d45dfa53340c0d89714aa5e
+-- journal_attribution_problem | 10a50d9660721ceb838f19b8028037c4
+-- journal_entries_log         | f03ecba6ab9aaabc1c8551c45e537a56
 
 -- the API roles can read their own rows only, and write nothing directly
 select has_table_privilege('authenticated','public.journal_entry_events','insert');   -- false
@@ -98,24 +242,32 @@ select count(*) from public.journal_entries
 where strategy_version_id is not null or entered_local is not null or import_batch_id is not null;  -- 0
 ```
 
-Also check that the advisors show no new security warnings.
+Then:
+
+- repeat the stage 1 row counts: only `migrations` changes, by 1, apart from new user rows;
+- check that the advisors show no new security warnings;
+- with the flag still off, sign in with a test account, then log, edit and delete one trade.
+
+If a check fails, keep the flag off and follow "Kill switch and rollback".
 
 The repository's evidence for the same checks:
 
-- `tests/sql/journal_attribution.sql` (100 checks: times, attribution, provenance, events,
+- `tests/sql/journal_attribution.sql` (112 checks: times, attribution, provenance, events,
   imports, isolation, append-only, account deletion, catalog);
-- `tests/sql/journal_attribution_rollback_parity.sql` (rollback at 0026 and at 0024).
+- `tests/sql/journal_attribution_rollback_parity.sql` (rollback at 0026 and at 0024);
+- a local rehearsal of the database steps in stages 1 to 4 and both rollback paths, at 0024 on
+  2026-12-23, with sample data only. The advisor and sign-in checks were not part of it.
 
 **PostgREST and pg-safeupdate.** Hosted PostgREST connections preload `safeupdate`. Every
 UPDATE in 0027 has a WHERE clause; `tests/journalAttribution/migrationSafeUpdate.test.ts`
 guards this. The flag-on E2E exercises the import through the real API.
 
-## Stage 3: enable the UI in one environment
+## Stage 5: enable the UI in production (separate approval required)
 
-1. Confirm stages 1–2 for that environment and record the evidence.
-2. As a separate approved change, set `VITE_JOURNAL_ATTRIBUTION_UI_ENABLED=true` for **that
-   Vercel environment only** (never "All environments"). Only the exact value `true` works.
-3. Redeploy that environment.
+1. Confirm stages 1 to 4 and record the evidence.
+2. Set `VITE_JOURNAL_ATTRIBUTION_UI_ENABLED=true` for **Vercel Production only** (never "All
+   environments", and not Preview, which has no database). Only the exact value `true` works.
+3. Redeploy production.
 4. Verify with a test account:
    - log a trade with entry time and zone;
    - a DST-gap time is refused;
@@ -135,17 +287,31 @@ guards this. The flag-on E2E exercises the import through the real API.
 
 ## Kill switch and rollback
 
-0. **Hide the UI.** Remove the variable from that Vercel environment and redeploy. Data stays;
+Use the first step that solves the problem.
+
+0. **Hide the UI.** Remove the variable from Vercel Production and redeploy. Data stays;
    the app returns to the legacy journal and importer, which work with 0027 present (proved
    by the existing suites, which run at the latest migration).
-1. **Remove the feature from the database.** This destroys attribution, trade times, import
-   records and the event log.
-   - It needs a separate owner decision, and an export first if the data must be kept.
-   - Run `supabase/rollback/0027_rollback.sql` in one transaction.
-   - The rollback **refuses** (55000) while any event, batch or 0027 column value exists,
-     unless the session sets `fortaflow.rollback_discard_journal_attribution = 'on'`.
+1. **Fix forward.** Once 0027 is on production, correct it with a new migration. Never edit
+   0027 or its ledger entry.
+2. **Remove 0027 from the database.** This destroys attribution, trade times, import records
+   and the event log. It needs a separate owner decision and a **fresh** backup (stage 1).
+   Hide the UI first: a build with the flag on against a database without 0027 sends failing
+   requests.
+
+   ```bash
+   psql "$PROD_DB_URL" -X -q -v ON_ERROR_STOP=1 --single-transaction -f supabase/rollback/0027_rollback.sql
+   ```
+
+   - It **refuses** (55000) while any event, batch or 0027 column value exists. That is the
+     case after the first journal write, even with the flag off.
+   - Only if the owner has approved losing that data, add
+     `-c "set local fortaflow.rollback_discard_journal_attribution = 'on'"` before `-f`.
+   - Trades and their pre-0027 columns are kept. It also removes the `0027` ledger row.
    - Its parity with the pre-0027 schema is proved at 0026 and at 0024 by
      `tests/sql/journal_attribution_rollback_parity.sql`.
-   - It also removes the `0027` row from `supabase_migrations.schema_migrations`.
-2. Hide the UI (step 0) **before** step 1, never after: a build with the flag on against a
-   database without 0027 sends failing requests.
+   - Afterwards the stage 2 query must again give 0024 and zeros.
+
+3. **Restore the backup: last resort**, for damage the steps above cannot repair. It loses
+   everything written since the backup, and restoring over the live project has not been
+   rehearsed. Plan it separately; do not improvise it.

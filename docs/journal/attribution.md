@@ -1,7 +1,8 @@
 # SPR-08: journal attribution, trade times, CSV identity and planned versus actual
 
 Status: **Implemented and tested locally** on branch `claude/spr-08-journal-attribution`.
-Not merged, not deployed. Migration 0027 has **not** been applied to any hosted database.
+Not merged, not deployed. Migration 0027 has **not** been applied to production, the only hosted
+FortaFlow database (read-only check on 2026-12-23: the ledger ends at 0024). There is no staging.
 The UI is behind `VITE_JOURNAL_ATTRIBUTION_UI_ENABLED`, which is off unless set to exactly
 `true`. Release steps are in `docs/operations/journal-attribution-runbook.md`.
 
