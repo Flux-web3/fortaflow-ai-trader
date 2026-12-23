@@ -214,6 +214,7 @@ const dedupe = (rows: readonly Row[], conflict: readonly string[]): Row[] => {
  * meant for one account would take the whole table.
  */
 // deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const applyWhere = <T extends { eq: any; is: any }>(builder: T, where: Where, table: string): T => {
   let scoped = builder;
   for (const [column, value] of Object.entries(where)) {
@@ -434,6 +435,7 @@ abstract class SupabaseHandle implements RepoHandle {
     const found = new Set<string>();
     for (const batch of chunk(rows, READ_KEY_CHUNK)) {
       // deno-lint-ignore no-explicit-any
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let query: any = applyWhere(
         this.client.from(table).select(conflict.join(",")),
         this.tenancy,

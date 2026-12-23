@@ -25,7 +25,7 @@ export interface Held {
 }
 export interface Reply {
   status: number;
-  // deno-lint-ignore no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: any;
 }
 export interface TestUser {
