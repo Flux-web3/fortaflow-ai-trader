@@ -92,7 +92,7 @@ const RUN = randomUUID().slice(0, 8);
 const PNL = ((Number.parseInt(RUN, 16) % 9000) / 100 + 10).toFixed(2);
 const SEED = Number.parseInt(RUN, 16);
 const PNL_MANUAL = (SEED % 900) + 100;
-const MS = `${String((SEED >> 6) % 60).padStart(2, "0")}:${String(SEED % 60).padStart(2, "0")}`;
+const MS = `${String(Math.floor(SEED / 64) % 60).padStart(2, "0")}:${String(SEED % 60).padStart(2, "0")}`;
 const CSV = [
   "Ticket,Open Time,Type,Symbol,Volume,Open Price,Close Time,Close Price,Profit",
   `${RUN}-1,2025.02.03 10:${MS},buy,EURUSD,0.10,1.10000,2025.02.03 12:${MS},1.10100,${PNL}`,
@@ -181,7 +181,14 @@ try {
     ).then((r) => r.json());
     const href =
       saved.length === 1 && saved[0].strategy_id === A.strategyId ? `/journal/${saved[0].id}` : "";
-    record("A2 saved and listed", Boolean(href), String(href));
+    const listed = href
+      ? await page
+          .locator(`button[aria-controls="journal-entry-${saved[0].id}"]`)
+          .waitFor({ timeout: 20_000 })
+          .then(() => true)
+          .catch(() => false)
+      : false;
+    record("A2 saved and listed", listed, `${href} listed=${listed}`);
     const list = await page.getByRole("group", { name: /attribution/i }).count();
     record("A3 the journal list has no attribution filter", list === 0, `groups=${list}`);
     const entries = await fetch(

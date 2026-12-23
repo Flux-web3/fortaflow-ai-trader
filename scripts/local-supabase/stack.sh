@@ -40,6 +40,13 @@ load_env() {
 
 db_container() { docker ps --format '{{.Names}}' | grep '^supabase_db_' | head -1; }
 
+# Seeds only once PostgREST serves the migrated schema (see api-schema.mjs: a reset can
+# leave it with a cache from part-way through the migrations).
+seed_users() {
+  node scripts/local-supabase/api-schema.mjs "$(db_container)"
+  node scripts/local-supabase/seed.mjs
+}
+
 # Rollback-parity suites prove a rollback restores the catalog to its pre-migration state,
 # so each needs a database AT the migration before its own. At the latest migration they
 # are reported as NOT RUN (never as a pass); `stack.sh parity` rebuilds the database at
@@ -134,25 +141,25 @@ parity_suites() {
     done
   done
   rm -f /tmp/sql-$$.err
-  "$CLI" db reset --local >/dev/null 2>&1 && node scripts/local-supabase/seed.mjs
+  "$CLI" db reset --local >/dev/null 2>&1 && seed_users
   return $fail
 }
 
 case "${1:-}" in
   start)
     "$CLI" start -x "$EXCLUDE"
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
   reset)
     "$CLI" db reset --local
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
   seed)
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
   reset-at)
     # Rebuild the local database at an EARLIER migration and seed it, e.g. 0026 for the
     # SPR-08 flag-off E2E (a database without 0027, as production is). Local only.
     [ -n "${2:-}" ] || { echo "usage: stack.sh reset-at <migration version>"; exit 1; }
     "$CLI" db reset --local --version "$2"
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
   test)
     load_env
     node scripts/local-supabase/seed.mjs --check
