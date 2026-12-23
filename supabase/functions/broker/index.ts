@@ -2,10 +2,9 @@
  * The broker Edge Function — one endpoint, several actions.
  *
  * WHY THIS IS SERVER-SIDE AT ALL
- * Three things here must never reach a browser: the MetaApi token (it can read and
- * trade every account under this app's MetaApi subscription), the cTrader client
- * secret, and the trader's own broker password. A browser calling MetaApi directly
- * would have to hold the first, and any secret shipped in JavaScript is public.
+ * The cTrader client secret and the trader's OAuth tokens must never reach a browser,
+ * and any secret shipped in JavaScript is public. (Until 19 Dec 2026 this function also
+ * held a MetaApi token for MetaTrader; that path was removed — see METATRADER_CLOSED.)
  *
  * WHY ONE FUNCTION AND NOT SIX
  * Every action needs the same three things: the caller's identity, the connection
@@ -33,7 +32,6 @@ import {
   syncWindow,
 } from "./shared.ts";
 import * as ctrader from "./ctrader.ts";
-import * as metaapi from "./metaapi.ts";
 
 type Platform = "mt4" | "mt5" | "ctrader";
 
@@ -200,95 +198,18 @@ async function ctraderAccessToken(db: SupabaseClient, connection: ConnectionRow)
 /* Actions                                                            */
 /* ------------------------------------------------------------------ */
 
-async function connectMt(
-  db: SupabaseClient,
-  userId: string,
-  body: Record<string, unknown>,
-): Promise<Response> {
-  const platform = str(body["platform"]);
-  const login = str(body["login"]);
-  const password = typeof body["password"] === "string" ? body["password"] : "";
-  const server = str(body["server"]);
-  const label = str(body["label"]);
-  const isLive = body["isLive"] !== false;
-
-  if (platform !== "mt4" && platform !== "mt5") {
-    throw new BrokerError("Choose MetaTrader 4 or MetaTrader 5.");
-  }
-  if (!login || !password || !server) {
-    throw new BrokerError("Account number, password and server are all needed.");
-  }
-
-  // Checked before provisioning so a reconnect of an account already registered
-  // reuses it rather than paying for a duplicate.
-  const existing = await metaapi.findAccount(login, server);
-  const accountId =
-    existing ??
-    (await metaapi.provisionAccount({
-      platform,
-      login,
-      password,
-      server,
-      name: label || `${platform.toUpperCase()} ${login}`,
-    }));
-
-  const { data: connection, error } = await db
-    .from("broker_connections")
-    .upsert(
-      {
-        user_id: userId,
-        platform,
-        label: label || `${platform.toUpperCase()} ${login}`,
-        account_login: login,
-        server,
-        is_live: isLive,
-        external_account_id: accountId,
-        status: "pending",
-        last_error: "",
-      },
-      { onConflict: "user_id,platform,account_login" },
-    )
-    .select("*")
-    .single();
-
-  if (error || !connection) {
-    throw new BrokerError(`Could not save the connection: ${error?.message ?? "unknown error"}`);
-  }
-
-  // Try to pull straight away. A reconnect of an account MetaApi still has running
-  // succeeds here; a brand new one almost never does, because the terminal behind it takes
-  // a minute or two to reach the broker for the first time. Both are normal, and
-  // `ensureReady` inside the sync is what tells either of them apart from an account that
-  // is genuinely broken — it also starts a stopped account on the way past, which is why
-  // there is no longer an eager deploy above it.
-  try {
-    return json(await syncConnection(db, connection as ConnectionRow));
-  } catch (cause) {
-    const id = (connection as ConnectionRow).id;
-    const retryable = cause instanceof BrokerError && cause.retryable;
-    const message = cause instanceof Error ? cause.message : "The account is still starting up.";
-
-    // The branch is the point, and it is the same rule as the sync handler's. A retryable
-    // failure is not an error — it means "ask again shortly" — so it must not write
-    // `last_error`, which the connection card draws as the reason an account needs
-    // attention. Recording MetaApi's "not connected to broker yet" there is how a
-    // connection under a minute from working came to be presented as broken.
-    await db
-      .from("broker_connections")
-      .update(
-        retryable
-          ? { status: "pending", last_error: "" }
-          : { status: "error", last_error: message },
-      )
-      .eq("id", id);
-
-    return json({
-      connectionId: id,
-      pending: retryable,
-      message: retryable ? `Account connected. ${message}` : message,
-    });
-  }
-}
+/**
+ * MetaTrader through MetaApi was closed on 19 December 2026 (finding F-3, owner-approved).
+ *
+ * The old `connect-mt` action sent the trader's login, password and server to MetaApi, which
+ * then held the password under an account-wide, trade-capable vendor token, and nothing here
+ * enforced the investor (read-only) password. FortaFlow's MetaTrader path is now its own
+ * managed gateway (FFB-134); until that ships, MetaTrader history comes in by CSV import.
+ * There is deliberately no MetaApi client left in this function.
+ */
+const METATRADER_CLOSED =
+  "MetaTrader can no longer be connected this way. Import your MetaTrader history as a CSV " +
+  "while FortaFlow's own read-only MetaTrader connection is being finished.";
 
 async function connectCtrader(
   db: SupabaseClient,
@@ -360,15 +281,8 @@ async function syncConnection(db: SupabaseClient, connection: ConnectionRow) {
     throw new BrokerError("This connection was never finished. Disconnect it and try again.");
   }
 
-  // Checked before the row claims to be syncing, because 'syncing' is a promise that data
-  // is on its way. MetaApi hands back an account id long before the terminal behind it has
-  // reached the broker, and reading it that early is the whole of the failure `ensureReady`
-  // exists to stop. It also returns the region the account is really running in — which is
-  // why nothing below can build a client-API URL without having called it.
-  const region =
-    connection.platform === "ctrader"
-      ? ""
-      : await metaapi.ensureReady(connection.external_account_id);
+  // Checked before the row claims to be syncing: only cTrader is synced here now.
+  if (connection.platform !== "ctrader") throw new BrokerError(METATRADER_CLOSED);
 
   await db.from("broker_connections").update({ status: "syncing" }).eq("id", connection.id);
 
@@ -388,8 +302,7 @@ async function syncConnection(db: SupabaseClient, connection: ConnectionRow) {
     snapshot = result.snapshot;
     trades = result.trades;
   } else {
-    snapshot = await metaapi.accountInformation(connection.external_account_id, region);
-    trades = await metaapi.pullHistory(connection.external_account_id, from, to, region);
+    throw new BrokerError(METATRADER_CLOSED);
   }
 
   await writeTrades(db, connection, trades);
@@ -399,30 +312,15 @@ async function syncConnection(db: SupabaseClient, connection: ConnectionRow) {
 }
 
 async function disconnect(db: SupabaseClient, connection: ConnectionRow): Promise<Response> {
-  // MetaApi is holding the trader's broker password, so removing our row is only
-  // half of a disconnect. Done first, because if it fails we want to say so — but
-  // not to refuse, which would leave the trader unable to disconnect at all.
-  let warning: string | null = null;
-  if (connection.platform !== "ctrader" && connection.external_account_id) {
-    try {
-      warning = await metaapi.deleteAccount(connection.external_account_id);
-    } catch (error) {
-      warning = error instanceof Error ? error.message : "Could not reach MetaApi.";
-    }
-  }
-
+  // No third-party call: MetaApi was removed (F-3), and cTrader tokens live only in
+  // broker_credentials, which the cascade below deletes.
   // One statement. broker_trades.connection_id and broker_credentials.connection_id
   // are both ON DELETE CASCADE, so the pulled history and any stored tokens go with
   // it — see migration 0006. Nothing is left behind for this account.
   const { error } = await db.from("broker_connections").delete().eq("id", connection.id);
   if (error) throw new BrokerError(`Could not disconnect: ${error.message}`);
 
-  return json({
-    ok: true,
-    warning: warning
-      ? `Disconnected and deleted the stored history. One thing did not complete: ${warning}`
-      : null,
-  });
+  return json({ ok: true, warning: null });
 }
 
 /* ------------------------------------------------------------------ */
@@ -456,12 +354,13 @@ Deno.serve(async (request) => {
     /** Which platforms this deployment actually has secrets for. */
     if (action === "providers") {
       return json({
-        mt: hasEnv("METAAPI_TOKEN"),
+        // Always false: MetaTrader through MetaApi is closed (see METATRADER_CLOSED).
+        mt: false,
         ctrader: hasEnv("CTRADER_CLIENT_ID") && hasEnv("CTRADER_CLIENT_SECRET"),
       });
     }
 
-    if (action === "connect-mt") return await connectMt(db, userId, body);
+    if (action === "connect-mt") return json({ error: METATRADER_CLOSED }, 410);
 
     if (action === "ctrader-url") {
       const redirectUri = str(body["redirectUri"]);
@@ -487,6 +386,8 @@ Deno.serve(async (request) => {
       const connection = data as ConnectionRow;
 
       if (action === "disconnect") return await disconnect(db, connection);
+      // Refused before the row is marked syncing, so a closed path never rewrites status.
+      if (connection.platform !== "ctrader") return json({ error: METATRADER_CLOSED }, 410);
 
       try {
         return json(await syncConnection(db, connection));
@@ -496,7 +397,7 @@ Deno.serve(async (request) => {
         // Never left as 'syncing': a status nothing will ever clear reads as a
         // hung account and hides the reason it stopped.
         //
-        // Retryable does not write `last_error`, for the reason spelled out in connectMt:
+        // Retryable does not write `last_error`:
         // that column is the connection card's "needs attention" text, and a provider
         // saying "come back in a minute" is not that. Leaving it empty is also what keeps
         // the row in 'pending', which is the signal the client polls on.
