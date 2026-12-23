@@ -33,7 +33,7 @@ Repeating a disconnect is a success and changes nothing.
 ## Release order
 
 The exact commands, the two acceptance gates (a real Windows computer, and the hosted functions) and
-the order across pull requests #39 to #44 are in [`release-runbook.md`](release-runbook.md). In short:
+the order across pull requests #39 to #44 are in [`release-runbook.md`](release-runbook.md). In short, for #44 by itself:
 
 1. **Back up, and restore that backup**, as in `release-runbook.md`. No verified backup exists yet.
 2. **Audit.** Run `scripts/ops/connection-audit.sql`. It is one read-only select that returns

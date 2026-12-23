@@ -320,8 +320,9 @@ server functions, or an AI feature is added without updating the notice.
 
 - **N7.** The contact, the legal entity, the retention periods and the email delivery company (D4, D8). They are shown as missing.
   Set the date on the day the notice is published.
-- **N8, new.** Disconnecting MetaTrader 5 does not stop a paired connector. The server accepts its data until the computer is
-  retired. The notice and dialog say so. Recommended: a separate server change that retires paired computers on Disconnect.
+- **N8.** In production, disconnecting MetaTrader 5 does not stop a paired connector. Fixed in #44, which this branch contains:
+  the server refuses the computer from that moment. The notice and dialog here describe the fixed behaviour, so they must not be
+  published before migration 0031 and the two functions are live.
 
 ## 6. Acceptance matrix
 
@@ -370,16 +371,16 @@ canonical pages also ask for a recorded review, and for hosted evidence where re
 
 ### D. Awaiting owner or legal approval
 
-| Task    | Criterion                                      | Decision                                                                                  |
-| ------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| FFB-021 | Privacy review passes                          | D5, D7, D8, D9                                                                            |
-| FFB-022 | Privacy notice matches actual data flows       | D1, D4. **Not met:** corrected and tested, but not reviewed or live, and N7 is open       |
-| FFB-022 | Legal and privacy review recorded              | D5, D6                                                                                    |
-| FFB-023 | Runtime thresholds set from measured baselines | D20                                                                                       |
-| FFB-024 | Critical risks are dispositioned               | D3 (#40 unmerged), D16, D22, D23                                                          |
-| FFB-024 | Approved RPO, RTO and service thresholds       | D16, D20                                                                                  |
-| FFB-048 | Disconnect revokes credentials and tokens      | D11. Our copy of keys and tokens is deleted and tested. **Not met for MetaTrader 5** (N8) |
-| FFB-048 | Deletion follows documented retention rules    | D8, D10                                                                                   |
+| Task    | Criterion                                      | Decision                                                                                                    |
+| ------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| FFB-021 | Privacy review passes                          | D5, D7, D8, D9                                                                                              |
+| FFB-022 | Privacy notice matches actual data flows       | D1, D4. **Not met:** corrected and tested, but not reviewed or live, and N7 is open                         |
+| FFB-022 | Legal and privacy review recorded              | D5, D6                                                                                                      |
+| FFB-023 | Runtime thresholds set from measured baselines | D20                                                                                                         |
+| FFB-024 | Critical risks are dispositioned               | D3 (#40 unmerged), D16, D22, D23                                                                            |
+| FFB-024 | Approved RPO, RTO and service thresholds       | D16, D20                                                                                                    |
+| FFB-048 | Disconnect revokes credentials and tokens      | D11. Our copy of keys and tokens is deleted and tested. MetaTrader 5 is fixed in this branch, not live (N8) |
+| FFB-048 | Deletion follows documented retention rules    | D8, D10                                                                                                     |
 
 ## 7. Production check, 2026-12-23
 

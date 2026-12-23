@@ -7,17 +7,36 @@ owner approval; approving one does not approve the next.
 
 Checked on 2026-12-23 against these exact heads. If a head has moved, repeat the checks.
 
-| PR  | Head                                       | What it is                                                                          |
-| --- | ------------------------------------------ | ----------------------------------------------------------------------------------- |
-| #40 | `a21ee3ec911a427b3be9fd66e50a8299d75f9b76` | MetaApi removed from `broker` and the app                                           |
-| #41 | `57c84813fd85857e37dc873a7a7e067a2c8c448f` | Fonts from our own domain                                                           |
-| #42 | `b655195616457ea20de44aa7cdaaa34163136deb` | Corrected privacy notice (stacked on #41)                                           |
-| #39 | `185e00ae026401028ec76660f563bfcb5016a26e` | SPR-09: limits, export, deletion, monitoring; 0028 to 0030                          |
-| #43 | `213b4318097bc59a0ce9663a0495da181a3777a3` | #39 combined with #40, #41 and #42 (merges into #39)                                |
-| #44 | this pull request                          | MetaTrader 5 disconnect; 0031; tested as `69651bdbbac8b527c4e04ea755dc6524e87fe8b5` |
+| PR  | Head                                       | What it is                                                                                    |
+| --- | ------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| #40 | `a21ee3ec911a427b3be9fd66e50a8299d75f9b76` | MetaApi removed from `broker` and the app                                                     |
+| #41 | `57c84813fd85857e37dc873a7a7e067a2c8c448f` | Fonts from our own domain                                                                     |
+| #42 | `b655195616457ea20de44aa7cdaaa34163136deb` | Corrected privacy notice (stacked on #41)                                                     |
+| #39 | `185e00ae026401028ec76660f563bfcb5016a26e` | SPR-09: limits, export, deletion, monitoring; 0028 to 0030                                    |
+| #43 | `213b4318097bc59a0ce9663a0495da181a3777a3` | #39 combined with #40, #41 and #42 (merges into #39)                                          |
+| #44 | `c6229a8eb8d59fca7f193f55991606444289e431` | MetaTrader 5 disconnect; 0031. Its code is that of `69651bdbbac8b527c4e04ea755dc6524e87fe8b5` |
 
 Production on that date: app at `c33cd09`, database at 0024 (0000 to 0024), `connector` v5 and
 `integrations` v7 byte-identical to `main`, `broker` v10 byte-identical to #40.
+
+## Two ways to release
+
+The branch `claude/release-integration-39-44` holds all six, reconciled, with the fix that only the
+combination needs. It contains the exact heads above.
+
+- **All at once**, through that branch's pull request: one merge to review and undo, and exactly what
+  CI tested. The privacy notice, #39 and #44 then go live together, so **every** condition below
+  applies before that one merge, including the decision on the notice.
+- **In stages**, through #40 to #44: #40, #41 and #44 need not wait for the decision on the notice.
+  Each later pull request then has to be reconciled again (see "Combining the branches").
+
+| Pull request       | If the integration branch is merged with a merge commit                              |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| #39, #40, #41, #44 | Superseded. GitHub marks them merged, because `main` then contains their heads       |
+| #42, #43           | Superseded, but they target other branches, so they stay open and are closed by hand |
+
+If any of the six is merged first, or gains a commit, merge it into the integration branch and run
+everything again.
 
 ## Release matrix
 
@@ -150,6 +169,18 @@ is pointed at `main`.
 Steps 3 to 6 belong in one sitting. Stopping after 3, 4 or 5 is safe: the old app works with the
 new database and functions. Stopping with new functions and no 0031 is not.
 
+### The same sequence for one merge
+
+1. Decisions on the privacy notice are recorded, and its date is set. CI is green on that head.
+2. Steps 3 to 5 above, from the integration branch's head. Its `connector` and `integrations` are
+   the same source as #44's.
+3. Merge the integration pull request, with a merge commit. This replaces steps 1, 2, 6, 7 and 8.
+   Every switch is still off. Smoke test, disconnect the test connection, audit.
+4. Steps 9 to 11.
+
+To undo the merge, promote the previous Vercel deployment. The database and functions can stay: the
+old app works with them.
+
 ### Step 3: applying 0031
 
 As in `journal-attribution-runbook.md` stage 3: one transaction with its ledger row, never
@@ -181,8 +212,8 @@ the functions: a bare `functions deploy` would also deploy `broker` and the othe
 
 ## What was tested
 
-Locally, on 2026-12-23, from the exact heads at the top. Neither tree is on GitHub, so **CI has not
-run on them**, and Firefox and WebKit have only run on each pull request by itself.
+Locally, on 2026-12-23, from the exact heads at the top. "All six" is the integration branch, whose
+pull request also shows its CI result in all three browser engines. The other tree is not on GitHub.
 
 | Check                                  | After step 6: `main` + #40 + #41 + #44                    | All six                                                                          |
 | -------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -210,6 +241,8 @@ order, except for the CSV-import trigger described above.
 
 ## Combining the branches
 
+The integration branch already contains all of this. It is listed for the staged route.
+
 Git reports a conflict in these files. "Combined" means the tree tested for this runbook.
 
 | When         | File                                                                 | Resolution                                                                                                                                   |
@@ -230,7 +263,7 @@ Git reports a conflict in these files. "Combined" means the tree tested for this
 | `tests/actions/disconnect.test.ts`                                             | Expect the new answer: running jobs are cancelled too, and another person's connection answers like one that does not exist                                                                                                                            |
 | `tests/components/disconnectDialog.test.tsx`                                   | Remove: `disconnect.test.tsx` makes the same three checks against the new dialog                                                                                                                                                                       |
 | `src/lib/account/exportRegistry.ts`                                            | The export says it leaves out hashed tokens. It also leaves out the paired computers' names and dates, and should say so                                                                                                                               |
-| `release-readiness.md`, `account-data-runbook.md`, `spr-09-owner-decisions.md` | They say a disconnect does not stop MetaTrader 5. Correct that once #44 is live, not before                                                                                                                                                            |
+| `release-readiness.md`, `account-data-runbook.md`, `spr-09-owner-decisions.md` | They say a disconnect does not stop MetaTrader 5. Take the integration branch's text                                                                                                                                                                   |
 
 ## External clean-up still open
 
