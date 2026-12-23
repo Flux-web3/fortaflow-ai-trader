@@ -547,14 +547,13 @@ export const integrationService = {
   },
 
   /**
-   * Removes the connection, the credential and everything pulled through it.
+   * Deletes the stored credential and marks the connection disconnected. The history
+   * already synced is kept unless `purge` is set.
    *
-   * @param purge also removes the derived rows this connection contributed to
-   *   elsewhere in the app. Off by default: the trader's own journal is theirs, and
-   *   a disconnect should not quietly delete work they typed.
-   * @returns warning set when the provider-side cleanup did not complete — an OAuth
-   *   grant that could not be revoked, a hosted MetaTrader account that could not be
-   *   deleted. Local data is gone either way, and the UI has to say both halves.
+   * @param purge also deletes the connection, its accounts and every row synced through
+   *   it. Journal entries are kept either way.
+   * @returns warning set when there is something the trader should still know, such as
+   *   that the imported history was kept.
    */
   disconnect(connectionId: string, purge = false): Promise<{ ok: true; warning: string | null }> {
     return call<{ ok: true; warning: string | null }>({
