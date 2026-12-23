@@ -17,7 +17,7 @@ Companion: `docs/operations/staging-first-migrations.md` covers database promoti
 
 - **Never copy a production secret to staging.**
   - Staging gets its own values, or none. A missing value degrades a feature; a copied production value lets staging act on real accounts.
-  - `METAAPI_TOKEN` in particular is an account-wide MetaApi token **with trading permission**.
+  - Never set `METAAPI_TOKEN`. Nothing reads it since the MetaApi removal, and it can trade.
 - Never print, log, commit or paste secret values. Set them from your own terminal so the value never passes through chat, a ticket or a CI log.
 - Never put a service-role key in a `VITE_*` variable: those are compiled into the browser bundle.
 - Before every command, check the project ref is `zmcuxkxtlnxqyigsxhdk`.
@@ -51,8 +51,6 @@ Every secret is read **per request**, not at module load (see the comment on `re
 | `INTEGRATIONS_ALLOWED_ORIGINS`                                                   | integrations (CORS)                                    | **Required for browser use**         | Exact comma-separated origins. If **empty, no CORS headers are sent and every browser call from the Preview fails.** List the stable Preview alias or aliases. A per-deployment hash URL changes on every deploy. |
 | `RUN_JOBS_SECRET`                                                                | integrations (scheduler path)                          | Optional                             | If absent, scheduler calls are refused (safe). The browser poll still advances jobs.                                                                                                                              |
 | `INTEGRATIONS_TIMEOUT_MS`, `INTEGRATIONS_MAX_ATTEMPTS`, `INTEGRATIONS_BUDGET_MS` | integrations                                           | Optional                             | Code defaults (15000 / 3 / 50000)                                                                                                                                                                                 |
-| `METAAPI_TOKEN`                                                                  | broker (MT4/MT5); integrations' metatrader provider    | Conditional                          | **Leave unset** unless a separate MetaApi account holds only demo accounts. If unset, the broker capability check reports MetaTrader unavailable.                                                                 |
-| `METAAPI_REGION`                                                                 | broker                                                 | Optional                             | Defaults to `new-york`                                                                                                                                                                                            |
 | `CTRADER_CLIENT_ID`, `CTRADER_CLIENT_SECRET`                                     | broker (cTrader)                                       | Conditional                          | Leave unset unless a staging cTrader app exists. If unset, the capability check reports cTrader unavailable.                                                                                                      |
 
 ## 4. Deploy (owner, Supabase CLI, from the repository root)
