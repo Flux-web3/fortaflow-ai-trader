@@ -10,11 +10,11 @@ function and grant by definition.
 
 ## Back up
 
-1. Dump the database with the project's own connection string, entered at the prompt and never
-   saved: `pg_dump -Fc -f fortaflow-YYYYMMDD.dump`.
+1. Run `scripts/ops/backup-gate/backup-gate.sh --production`. It dumps, restores locally, checks and
+   encrypts. What it covers and leaves out is in its `README.md`.
 2. Copy the `journal-images` bucket separately. **A database dump holds only its index, not the
    images.**
-3. Encrypt both, store them off the machine, and note the date, the migration and the row counts.
+3. Encrypt the images too, store both off the machine, and note the date, the migration and the row counts.
 
 A backup holds everyone's data. Limit who can open it, and delete it when it is no longer needed.
 
@@ -25,7 +25,9 @@ A backup holds everyone's data. Limit who can open it, and delete it when it is 
 2. **Export `account_deletion_receipts` from the current database.** They are lost otherwise, and
    people who deleted their account would come back.
 3. Dump the damaged database too. It may be needed.
-4. Restore into a **new, empty** database, never over the damaged one: `pg_restore -d <new>`.
+4. Restore into a **new, empty** database, never over the damaged one: `pg_restore -d <new>`. In a new
+   Supabase project first clear the default grants on `public`, as the script does; otherwise functions
+   are open to more people than before.
 5. Read every error. Only the `ensure_rls` event trigger is expected to fail.
 6. Run `scripts/ops/after-restore.sql` as `postgres`. It puts that trigger back.
 7. Run `scripts/ops/state-fingerprint.sql` on both, if the old one can still be read, and compare.

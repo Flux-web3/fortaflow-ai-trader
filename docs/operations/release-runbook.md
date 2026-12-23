@@ -40,40 +40,97 @@ everything again.
 
 ## Release matrix
 
-| Change         | On its own?               | Must ship with                                      | Why                                                                                                                          |
-| -------------- | ------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| #40            | **Yes**                   | nothing                                             | The deployed `broker` already is this code. Until it is merged, deploying `broker` from `main` would bring MetaApi back.     |
-| #41            | **Yes**                   | nothing                                             | App only. No migration or function.                                                                                          |
-| 0031           | Yes, as a step on the way | `connector` and `integrations` from #44 soon after  | The old functions keep working and the database already refuses late writes, but some refusals read as a generic error.      |
-| #44 functions  | **No**                    | 0031 **first**                                      | Without 0031 every disconnect fails. It changes nothing, but nobody can disconnect.                                          |
-| #44 app        | **No**                    | 0031 and both functions **first**                   | Its privacy text says a disconnect withdraws every computer's access. That is false until 0031 is applied.                   |
-| #42            | After #41                 | The owner's and counsel's decision on the notice    | Publishes the notice. If #44 is live, its MetaTrader 5 sentence must be #44's (see "Combining").                             |
-| #39            | **No**                    | #43                                                 | Alone, its deletion function contains the MetaApi client and its notice is out of date.                                      |
-| 0028, 0029     | Yes, in either order      | Their switches stay off until they are applied      | Independent of 0026, 0027 and 0031.                                                                                          |
-| 0030           | After 0028                | **After 0027, if 0027 is ever going to be applied** | 0030 adds its CSV-import trigger only if 0027's table exists. Applied the other way round, imports are silently not counted. |
-| `account-data` | **No**                    | 0029, #43, 0031, #44 and the deletion fix below     | Without the fix, deleting an account while its computer is sending can delete the files but not the login.                   |
-| 0026, 0027     | Not part of this release  | Their own runbooks                                  | Both features are off. 0025 belongs to #34 and is not on `main`.                                                             |
+| Change         | On its own?               | Must ship with                                                                   | Why                                                                                                                          |
+| -------------- | ------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| #40            | **Yes**                   | nothing                                                                          | The deployed `broker` already is this code. Until it is merged, deploying `broker` from `main` would bring MetaApi back.     |
+| #41            | **Yes**                   | nothing                                                                          | App only. No migration or function.                                                                                          |
+| 0031           | Yes, as a step on the way | `connector` and `integrations` from #44 soon after                               | The old functions keep working and the database already refuses late writes, but some refusals read as a generic error.      |
+| #44 functions  | **No**                    | 0031 **first**                                                                   | Without 0031 every disconnect fails. It changes nothing, but nobody can disconnect.                                          |
+| #44 app        | **No**                    | 0031 and both functions **first**                                                | Its privacy text says a disconnect withdraws every computer's access. That is false until 0031 is applied.                   |
+| #42            | After #41                 | The owner's and counsel's decision on the notice                                 | Publishes the notice. If #44 is live, its MetaTrader 5 sentence must be #44's (see "Combining").                             |
+| #39            | **No**                    | #43                                                                              | Alone, its deletion function contains the MetaApi client and its notice is out of date.                                      |
+| 0028, 0029     | Yes, in either order      | Their switches stay off until they are applied                                   | Independent of 0026, 0027 and 0031.                                                                                          |
+| 0030           | After 0028                | **After 0027, if 0027 is ever going to be applied**                              | 0030 adds its CSV-import trigger only if 0027's table exists. Applied the other way round, imports are silently not counted. |
+| `account-data` | **No**                    | 0029, #43, 0031, #44, the deletion fix below and a decision on `backup_20261213` | Without the fix, deleting an account while its computer is sending can delete the files but not the login.                   |
+| 0026, 0027     | Not part of this release  | Their own runbooks                                                               | Both features are off. 0025 belongs to #34 and is not on `main`.                                                             |
 
 ## Before anything: a backup that has been restored
 
-**The project is on the free plan: there is no managed backup, and none has been taken by hand.**
-Production changes stop here until all of these are true and written in the record below.
+**No production backup exists. This gate is blocked, and every production change waits for it.** The
+project is on the free plan, so there is no managed backup either. The gate passes only when the
+record below has a complete row.
 
-1. The database is dumped with `journal-attribution-runbook.md`, stage 1 (five files).
-2. The dump is restored into an empty local stack with the commands there, and exits 0.
-3. The row counts and the migration count match production. Then put back the one object this dump
-   leaves out, the trigger that turns on row-level security for new tables (SQL below).
-4. Step 3 of the sequence is rehearsed on that copy, and the audit shows no problem rows.
-5. The `journal-images` files are copied separately. **A database dump does not contain them.**
-6. The copies are encrypted, off the operator's machine, and a named person can open them.
-7. The dump is less than 24 hours old when 0031 is applied. Otherwise start again.
+1. Run `scripts/ops/backup-gate/backup-gate.sh --production` on a trusted computer (its `README.md` says
+   how). It only reads production, and keeps nothing unless every check passes:
+   - the source is project `mviixxdgkwjbkqnsozkr`, over a verified connection, at 0024, with no
+     uploaded files;
+   - the archive restores into an empty database with the same content, definitions and permissions;
+   - it restores into a separate local Supabase stack with production's permissions and none wider, and
+     sign-up, trades, images and separation between people work there;
+   - 0031 applies to that copy, and the audit shows no problem row before or after;
+   - the encrypted file opens again to the same content.
+2. If there are uploaded files by then, copy them separately first. **The backup does not contain them.**
+3. Copy the encrypted file off that computer, keep the passphrase elsewhere, and name the person who
+   can open it.
+4. Fill in the record from `evidence.txt`. The backup must be less than 24 hours old when 0031 is
+   applied. Otherwise start again.
 
-| Backup taken (UTC) | By  | Restored (UTC) | Counts match | Images copied | 0031 rehearsed on it | Approved by |
-| ------------------ | --- | -------------- | ------------ | ------------- | -------------------- | ----------- |
-| _none yet_         |     |                |              |               |                      |             |
+| Backup taken (UTC) | By  | Source and migration | File SHA-256 | Restored, all checks pass | Uploaded files copied | Where it is, who can open it | Approved by |
+| ------------------ | --- | -------------------- | ------------ | ------------------------- | --------------------- | ---------------------------- | ----------- |
+| _none_             |     |                      |              |                           |                       |                              |             |
 
-After **any** restore, run this as `postgres`. Existing tables keep their protection without it, but a
-table created later would have none:
+**Not in the backup:** uploaded files, Auth and email settings, Edge Functions, their secrets, API keys,
+Vercel settings and role passwords. The script's `README.md` says what to do about each.
+
+### Attempts on production
+
+**2026-12-23, 22:35 UTC: blocked. Nothing was backed up.** The cloud environment used for this work
+cannot reach the database, has no database password and has no safe place to keep a copy. What was
+read, without changing anything: Postgres 17.6, migration 0024 (25 recorded), 5 accounts, 4 strategies,
+4 strategy versions, 0 uploaded files, row-level security on all 30 public tables, and `ensure_rls`,
+`on_auth_user_created` and the four Storage policies present. Tables, policies and triggers match the
+repository at 0024; functions differ only in comments and spacing.
+
+### Rehearsal, on local test data only
+
+**2026-12-23: passed.** This shows that the script works. It is not a backup, and says nothing about
+whether production's data restores.
+
+- Complete runs from the repository and from a separate folder passed all 25 checks: 72 tables by
+  content, and 1,075 definitions and permissions.
+- The production path was run against a local stand-in for the pooler, never against Supabase. No
+  password or passphrase reached a command line, a file, the output or the Supabase CLI.
+- Refused, with no file kept: a server without Supabase's certificate, a certificate for another
+  name, a wrong password, 8 damaged sources and 12 sabotaged restores, among them wider default grants
+  and a lost column permission.
+- Interrupted at 12 points, up to three times in a row and by closing the terminal: nothing was left.
+
+`tests/operations/backupGate.test.ts` repeats the connection and cleanup refusals in CI. CI does not run
+the backup itself.
+
+**The method this page used before was not enough.** The five-file dump in
+`journal-attribution-runbook.md` restores with exit 0 but without `on_auth_user_created` (a new person
+gets no profile), the four Storage policies and `ensure_rls`. A new Supabase project also opens
+functions to more people than production does, unless its default grants are cleared first.
+
+### Open decision: `backup_20261213`
+
+**Unresolved, and it blocks step 11 (account deletion).** Production has a schema that no migration made.
+By its names and counts it is a copy from 13 December: 5 profiles, 4 strategies, 4 strategy versions and
+19 migration records, with two empty backtest tables. Only the database owner can read it; the API
+cannot.
+
+- `account-data` deletes from `public` only. Somebody who deletes their account would stay in this copy.
+- No retention period covers it, and the privacy notice does not mention it.
+- The backup includes it, so the same people are in the backup too.
+
+The owner decides whether it is still needed, until when, and who removes it. Until then nobody
+changes it, and account deletion is not offered.
+
+### After any other restore
+
+The script puts `ensure_rls` back itself. After a restore done another way, run this as `postgres`.
+Without it, existing tables stay protected but new ones would not be:
 
 ```sql
 do $$ begin
@@ -85,13 +142,8 @@ do $$ begin
 end $$;
 ```
 
-**Rehearsed on local test data only, 2026-12-23:** the five dumps, the restore into an empty stack
-(exit 0, equal counts, 25 migrations) and 0031 on the copy. The audit flagged one live computer on a
-disconnected connection, planted for the test, before 0031 and nothing after. The dump had no
-`ensure_rls` trigger. This says nothing about production's data.
-
-The app keeps running during the dump, so rows written in between are missing from it. No
-recovery time or data-loss limit has been approved.
+The backup is one instant; anything written later is not in it. No recovery time or data-loss limit has
+been approved.
 
 ## Acceptance gates
 
@@ -153,19 +205,19 @@ old app is still live: wait and redeploy, and do not go on.
 `broker` among them. Do not delete a branch that another pull request is based on until that one
 is pointed at `main`.
 
-| Step | Action                                                                         | Check before going on                                              | Undo                                                        |
-| ---- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ----------------------------------------------------------- |
-| 1    | Merge #40, then #41                                                            | Smoke test. Do **not** deploy `broker`: it is already this code    | Promote the previous Vercel deployment                      |
-| 2    | Merge `main` into #44, resolve `metatrader.md` (below), CI green               | The exact head to release is written down                          | None needed                                                 |
-| 3    | Backup section above complete. Apply 0031                                      | Audit before and after: every `problem` row 0                      | `supabase/rollback/0031_rollback.sql`                       |
-| 4    | Deploy `connector`, then `integrations`, from that head                        | Gate B                                                             | Deploy both again from `c33cd09`, **before** undoing step 3 |
-| 5    | Gate A                                                                         | Every row passes                                                   | As steps 4 and 3                                            |
-| 6    | Merge #44                                                                      | Smoke test; disconnect the test connection in the app; audit again | Promote the previous Vercel deployment                      |
-| 7    | Decisions on the notice. Point #42 at `main`, combine (below), CI green, merge | The notice shows the right date and the MetaTrader 5 text          | Promote the previous Vercel deployment                      |
-| 8    | Combine `main` into #43 (below), CI green. Merge #43 into #39, then #39        | Smoke test. Every SPR-09 switch is still off                       | Promote the previous Vercel deployment                      |
-| 9    | Deploy `coach`, `chart-vision`, `market-data`, `strategy-interpret`, `broker`  | `broker` still answers 410 to a MetaTrader sign-in                 | Deploy the previous commit                                  |
-| 10   | New backup. Apply 0027 if approved, then 0028, 0029, 0030                      | Each one's own checks                                              | Newest first; see below                                     |
-| 11   | Deploy `account-data`, set `ALLOWED_ORIGINS`, turn its switch on               | Delete a test account that has a paired computer                   | Switch off and redeploy                                     |
+| Step | Action                                                                                                   | Check before going on                                              | Undo                                                        |
+| ---- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- |
+| 1    | Merge #40, then #41                                                                                      | Smoke test. Do **not** deploy `broker`: it is already this code    | Promote the previous Vercel deployment                      |
+| 2    | Merge `main` into #44, resolve `metatrader.md` (below), CI green                                         | The exact head to release is written down                          | None needed                                                 |
+| 3    | Backup section above complete. Apply 0031                                                                | Audit before and after: every `problem` row 0                      | `supabase/rollback/0031_rollback.sql`                       |
+| 4    | Deploy `connector`, then `integrations`, from that head                                                  | Gate B                                                             | Deploy both again from `c33cd09`, **before** undoing step 3 |
+| 5    | Gate A                                                                                                   | Every row passes                                                   | As steps 4 and 3                                            |
+| 6    | Merge #44                                                                                                | Smoke test; disconnect the test connection in the app; audit again | Promote the previous Vercel deployment                      |
+| 7    | Decisions on the notice. Point #42 at `main`, combine (below), CI green, merge                           | The notice shows the right date and the MetaTrader 5 text          | Promote the previous Vercel deployment                      |
+| 8    | Combine `main` into #43 (below), CI green. Merge #43 into #39, then #39                                  | Smoke test. Every SPR-09 switch is still off                       | Promote the previous Vercel deployment                      |
+| 9    | Deploy `coach`, `chart-vision`, `market-data`, `strategy-interpret`, `broker`                            | `broker` still answers 410 to a MetaTrader sign-in                 | Deploy the previous commit                                  |
+| 10   | New backup. Apply 0027 if approved, then 0028, 0029, 0030                                                | Each one's own checks                                              | Newest first; see below                                     |
+| 11   | Decide `backup_20261213` first (above). Deploy `account-data`, set `ALLOWED_ORIGINS`, turn its switch on | Delete a test account that has a paired computer                   | Switch off and redeploy                                     |
 
 Steps 3 to 6 belong in one sitting. Stopping after 3, 4 or 5 is safe: the old app works with the
 new database and functions. Stopping with new functions and no 0031 is not.

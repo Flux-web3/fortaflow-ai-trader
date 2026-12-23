@@ -68,18 +68,19 @@ code alone cannot close. The canonical pages also require evidence from staging,
 
 These stop a production release of SPR-09 as a whole.
 
-| #   | Blocker                                                                                                   | Closed by                      | Decision |
-| --- | --------------------------------------------------------------------------------------------------------- | ------------------------------ | -------- |
-| 1   | The live privacy notice is wrong, including about Google Fonts. The correction is not merged or reviewed  | #41 and #42, then counsel      | D1, D2   |
-| 2   | `main` still holds the MetaApi client that production removed. Deploying `broker` from `main` restores it | #40                            | D3       |
-| 3   | No working contact for privacy requests, no legal entity                                                  | Owner                          | D4       |
-| 4   | No legal or privacy review; retention periods not approved                                                | Counsel and owner              | D5, D8   |
-| 5   | No production backup has been taken and restored; no recovery targets                                     | Owner, then operator           | D16      |
-| 6   | No staging project, so the canonical staging evidence cannot be produced                                  | Paid project or written waiver | D17      |
-| 7   | No one is named to receive alerts or run an incident, and no channel exists                               | Owner                          | D18      |
-| 8   | No approved service limits                                                                                | Owner, after measuring         | D20      |
-| 9   | No screen-reader or user testing; no accessibility standard adopted                                       | Owner, then testers            | D21      |
-| 10  | Critical and high package advisories neither fixed nor formally accepted                                  | Separate change or sign-off    | D22      |
+| #   | Blocker                                                                                                                                 | Closed by                                 | Decision |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------- |
+| 1   | The live privacy notice is wrong, including about Google Fonts. The correction is not merged or reviewed                                | #41 and #42, then counsel                 | D1, D2   |
+| 2   | `main` still holds the MetaApi client that production removed. Deploying `broker` from `main` restores it                               | #40                                       | D3       |
+| 3   | No working contact for privacy requests, no legal entity                                                                                | Owner                                     | D4       |
+| 4   | No legal or privacy review; retention periods not approved                                                                              | Counsel and owner                         | D5, D8   |
+| 5   | No production backup exists: the one attempt was blocked (`release-runbook.md`). No recovery targets                                    | Owner, then operator                      | D16      |
+| 6   | No staging project, so the canonical staging evidence cannot be produced                                                                | Paid project or written waiver            | D17      |
+| 7   | No one is named to receive alerts or run an incident, and no channel exists                                                             | Owner                                     | D18      |
+| 8   | No approved service limits                                                                                                              | Owner, after measuring                    | D20      |
+| 9   | No screen-reader or user testing; no accessibility standard adopted                                                                     | Owner, then testers                       | D21      |
+| 10  | Critical and high package advisories neither fixed nor formally accepted                                                                | Separate change or sign-off               | D22      |
+| 11  | Production schema `backup_20261213` holds a copy of 5 people's data that account deletion does not reach and no retention period covers | Owner decides, before deletion is offered | None yet |
 
 Nothing here has been approved on the owner's behalf.
 
@@ -104,7 +105,7 @@ NAC-003.1 does not apply.
 
 | Risk                                                                       | Rating   | State                                                                                                          |
 | -------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------- |
-| Production has no managed backup                                           | Critical | Open. The manual backup in `backup-restore-runbook.md` is the only protection.                                 |
+| Production has no managed backup                                           | Critical | Open. No manual backup exists either. `scripts/ops/backup-gate/` is ready but has only run on test data.       |
 | No staging: releases are first tried on production                         | High     | Open. Local and CI rebuild the production schema (0024) and test against it.                                   |
 | Nobody is alerted when something breaks                                    | High     | Open until an owner and a channel are named.                                                                   |
 | Uploaded images are not in a database backup                               | High     | Open. The runbook has a separate step.                                                                         |
@@ -121,7 +122,7 @@ No recovery-time or recovery-point objective is stated anywhere, because none ha
 The order, commands, gates and undo steps for everything in this branch are in
 [`release-runbook.md`](release-runbook.md), which replaces the list that was here. For SPR-09's own switches, after its step 10:
 
-1. **Deletion:** deploy `account-data`, set its `ALLOWED_ORIGINS`, then set `VITE_ACCOUNT_DATA_UI_ENABLED=true` for Production
+1. **Deletion:** decide what happens to `backup_20261213` (`release-runbook.md`), deploy `account-data`, set its `ALLOWED_ORIGINS`, then set `VITE_ACCOUNT_DATA_UI_ENABLED=true` for Production
    and redeploy.
 2. **Attempt record:** `VITE_BACKTEST_ATTEMPTS_ENABLED=true` and redeploy.
 3. **Measurement:** only after D5, D7, D8, D9, D12, D13 and D14. `VITE_PRODUCT_MEASUREMENT_ENABLED=true`, then the database
