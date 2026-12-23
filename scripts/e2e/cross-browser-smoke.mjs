@@ -11,6 +11,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { formHydrated } from "./hydrated.mjs";
 
 const require = createRequire(import.meta.url);
 const pw = require("playwright");
@@ -56,8 +57,30 @@ for (const name of ENGINES) {
       console.log(`FAIL  [${name}] ${label} — ${String(e?.message ?? e).split("\n")[0]}`);
     }
   };
+  // The server-rendered form is on screen before the app hydrates (see hydrated.mjs).
+  // Hold back the sign-in screen's module so that gap is wide in every engine.
+  await check("sign in when the app hydrates late", async () => {
+    const late = await browser.newContext();
+    try {
+      const p = await late.newPage();
+      await p.route(/AuthScreen/, async (route) => {
+        await new Promise((done) => setTimeout(done, 3_000));
+        await route.continue().catch(() => {});
+      });
+      await p.goto(`${APP}/login`, { waitUntil: "commit" });
+      await p.locator("#email").waitFor();
+      await formHydrated(p, "#email");
+      await p.locator("#email").fill(A.email);
+      await p.locator("#password").fill(A.password);
+      await p.getByRole("button", { name: "Sign in", exact: true }).click();
+      await p.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
+    } finally {
+      await late.close();
+    }
+  });
   await check("sign in through the app's form", async () => {
     await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
+    await formHydrated(page, "#email");
     await page.locator("#email").fill(A.email);
     await page.locator("#password").fill(A.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();

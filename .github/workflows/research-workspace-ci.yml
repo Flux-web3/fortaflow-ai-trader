@@ -166,6 +166,7 @@ jobs:
             e2e-xb-out
             e2e-stored-out
             e2e-mock-out
+            vite*.log
           retention-days: 14
       - name: Stop local Supabase
         if: always()
