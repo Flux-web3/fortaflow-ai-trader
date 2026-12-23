@@ -95,7 +95,8 @@ recovery time or data-loss limit has been approved.
 
 ## Acceptance gates
 
-CI cannot close these. **Both are open.** They are hard stops: #44 is not merged before both pass.
+CI cannot close these. **Both are open.** They are hard stops: neither
+#44 nor the integration branch is merged before both pass.
 
 ### Gate A: a real Windows computer with MetaTrader 5
 
@@ -103,7 +104,7 @@ Everything so far used a stand-in for the MetaTrader terminal on Linux. Use a **
 a FortaFlow account made for the test, never a customer's.
 
 It needs a FortaFlow server with 0031. There is no staging project, so run it against production
-between steps 5 and 6 of the sequence, or earlier against a local stack that the Windows computer
+as step 5 of the sequence, or earlier against a local stack that the Windows computer
 can reach (`python -m fortaflow_connector --api-url <address> ...`).
 
 | #   | Do                                                    | Pass                                                                                            |
