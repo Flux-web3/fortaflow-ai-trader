@@ -1,0 +1,139 @@
+/** FFB-047/048/021: the export, deletion and measurement controls in Settings. */
+import { describe, expect, mock, test } from "bun:test";
+import { withDom } from "./dom";
+import type { DeletionOutcome } from "../../src/lib/services/accountDataService.ts";
+import type { MeasurementStatus } from "../../src/lib/services/productMeasurementService.ts";
+
+const { render, screen, fireEvent, eventually } = await withDom();
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const { DeleteAccountPanel, ExportPanel } =
+  await import("../../src/components/settings/AccountDataPanel.tsx");
+const { MeasurementPanel } = await import("../../src/components/settings/MeasurementPanel.tsx");
+
+const show = (node: React.ReactNode) =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      {node}
+    </QueryClientProvider>,
+  );
+const never = async () => {
+  throw new Error("not expected");
+};
+
+describe("deletion", () => {
+  const open = (answers: (DeletionOutcome | Error)[]) => {
+    const deleteAccount = mock(async (_: unknown) => {
+      const next = answers.shift()!;
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    const onDeleted = mock(() => {});
+    show(
+      <DeleteAccountPanel
+        service={{ deleteAccount, exportAll: never }}
+        email="Me@Example.test"
+        onDeleted={onDeleted}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    return { deleteAccount, onDeleted };
+  };
+  const confirm = () =>
+    screen.getByRole("button", { name: "Delete permanently" }) as HTMLButtonElement;
+  const type = (value: string) =>
+    fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value } });
+
+  test("needs the account's own address, then reports completion once", async () => {
+    const w = open([{ status: "completed", receiptId: "r1", remoteUnresolved: 0 }]);
+    expect(confirm().disabled).toBe(true);
+    type("other@example.test");
+    expect(confirm().disabled).toBe(true);
+    type(" me@example.test ");
+    fireEvent.click(confirm());
+    await eventually(() => expect(w.onDeleted).toHaveBeenCalledTimes(1));
+    expect(w.deleteAccount.mock.calls[0]?.[0]).toEqual({
+      confirmEmail: " me@example.test ",
+      proceedWithoutRemote: false,
+    });
+  });
+
+  test("a blocked third-party copy explains itself and lets the person decide", async () => {
+    const w = open([
+      { status: "blocked", reason: "remote_cleanup_failed", receiptId: "r2", remoteUnresolved: 1 },
+      { status: "completed", receiptId: "r3", remoteUnresolved: 1 },
+    ]);
+    type("me@example.test");
+    fireEvent.click(confirm());
+    await eventually(() =>
+      expect(screen.getByRole("alert").textContent).toMatch(/Nothing was deleted.*r2/),
+    );
+    expect(w.onDeleted).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(confirm());
+    await eventually(() => expect(w.onDeleted).toHaveBeenCalledTimes(1));
+    expect(w.deleteAccount.mock.calls[1]?.[0]).toMatchObject({ proceedWithoutRemote: true });
+  });
+
+  test("an unreachable server is shown, never taken for success", async () => {
+    const w = open([new Error("we do not know whether your account was deleted")]);
+    type("me@example.test");
+    fireEvent.click(confirm());
+    await eventually(() => expect(screen.getByRole("alert").textContent).toMatch(/do not know/));
+    expect(w.onDeleted).not.toHaveBeenCalled();
+  });
+});
+
+test("a failed export says no file was made", async () => {
+  show(
+    <ExportPanel
+      service={{
+        deleteAccount: never,
+        exportAll: async () => {
+          throw new Error("Could not read your alerts.");
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Download my data" }));
+  await eventually(() =>
+    expect(screen.getByRole("alert").textContent).toMatch(/alerts\. No file was made/),
+  );
+});
+
+describe("measurement choice", () => {
+  test("offers nothing while the owner's switch is off", async () => {
+    show(
+      <MeasurementPanel
+        service={{
+          choose: never,
+          status: async () => ({ enabled: false, noticeVersion: null, consent: null }),
+        }}
+      />,
+    );
+    await eventually(() => screen.getByText(/switched off for everyone/));
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  test("starts off, and shows what the server says after a choice", async () => {
+    let consent: MeasurementStatus["consent"] = null;
+    const choose = mock(async (state: "granted" | "revoked") => {
+      consent = state;
+    });
+    show(
+      <MeasurementPanel
+        service={{ choose, status: async () => ({ enabled: true, noticeVersion: "n1", consent }) }}
+      />,
+    );
+    await eventually(() => screen.getByText(/Off: nothing is recorded/));
+    fireEvent.click(screen.getByRole("button", { name: "Allow recording" }));
+    await eventually(() => screen.getByText(/On: you allowed this/));
+    fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    await eventually(() => screen.getByText(/Off: nothing is recorded/));
+    expect(choose.mock.calls).toEqual([
+      ["granted", "n1"],
+      ["revoked", "n1"],
+    ]);
+  });
+});

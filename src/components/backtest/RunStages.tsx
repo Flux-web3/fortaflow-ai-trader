@@ -11,13 +11,9 @@ import { cn } from "@/lib/utils";
  * removed a session dot for. A checklist can only claim what it can attest to, which
  * is which awaited step the route is currently inside.
  *
- * WHY THE STAGES ARE COARSE
- * `backtestService.run` is one opaque await from here. The route splits off the price
- * fetch so that step is genuinely observable (see backtests.new.tsx), and everything
- * after it — replay, metrics, the three inserts — lands in one stage, because the
- * boundaries between them are not visible from the UI. Naming them separately would
- * mean guessing when each began. The durable fix is an `onStage` callback in
- * backtestService.run; until that exists, four honest words beat a fake bar.
+ * WHERE THE STAGES COME FROM
+ * `backtestService.run` reports each one as it begins (prices, replay, save). The replay is
+ * one synchronous loop, so nothing finer inside it can be observed.
  *
  * WHY THE LIST IS HIDDEN FROM SCREEN READERS
  * A live region containing every step re-reads all of them each time one changes,

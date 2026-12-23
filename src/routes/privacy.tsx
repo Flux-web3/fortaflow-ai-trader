@@ -1,4 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
+import {
+  ACCOUNT_DATA_UI_ENABLED,
+  BACKTEST_ATTEMPTS_ENABLED,
+  PRODUCT_MEASUREMENT_ENABLED,
+} from "@/lib/operations/flags";
 import { LegalLayout, LegalList, Section } from "@/components/legal/LegalLayout";
 
 /**
@@ -10,12 +15,13 @@ import { LegalLayout, LegalList, Section } from "@/components/legal/LegalLayout"
  * infrastructure (the AI provider, and the broker/exchange bridges) are named
  * because they are the parts a reader could not otherwise discover.
  *
+ * It describes the build it ships in: passages about account deletion, export, run records
+ * and product measurement follow the switches in src/lib/operations/flags.ts. Turning one on
+ * changes this text, so the owner's legal review comes first (docs/operations).
+ *
  * Where a real policy would want a fact this repository does not contain — a legal
  * entity, a postal address, a retention window in days, a hosting region — the gap is
- * marked in brackets instead of filled with a plausible-sounding number. Two things
- * are stated plainly because they are true and a reader deserves to know: there is no
- * analytics or tracking of any kind, and there is not yet a self-service
- * account-deletion button.
+ * marked in brackets instead of filled with a plausible-sounding number.
  */
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -24,7 +30,7 @@ export const Route = createFileRoute("/privacy")({
       {
         name: "description",
         content:
-          "What data FortaFlow collects, why, who processes it, and how to delete it. No analytics, no tracking, no advertising — your strategy content is private to your account.",
+          "What data FortaFlow collects, why, who processes it, and how to delete it. No advertising and no third-party tracking — your strategy content is private to your account.",
       },
       { property: "og:title", content: "Privacy Policy — FortaFlow" },
     ],
@@ -34,7 +40,7 @@ export const Route = createFileRoute("/privacy")({
 
 function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" lastUpdated="24 August 2026">
+    <LegalLayout title="Privacy Policy" lastUpdated="23 December 2026">
       <Section heading="1. Scope, and the short version">
         <p>
           This policy covers the FortaFlow web application. It describes what the application
@@ -43,9 +49,9 @@ function PrivacyPage() {
         <p>The short version, all of which is expanded below:</p>
         <LegalList>
           <li>
-            There is no analytics, no telemetry, no advertising and no third-party tracking in
-            FortaFlow. Most products of this kind ship with at least one of those; this one
-            genuinely has none.
+            {PRODUCT_MEASUREMENT_ENABLED || BACKTEST_ATTEMPTS_ENABLED
+              ? "There is no advertising and no third-party tracking in FortaFlow. The operating records we keep ourselves are described in section 3."
+              : "There is no analytics, no telemetry, no advertising and no third-party tracking in FortaFlow. Most products of this kind ship with at least one of those; this one genuinely has none."}
           </li>
           <li>
             Your strategies, backtests and journal entries are private to your account and are not
@@ -53,11 +59,13 @@ function PrivacyPage() {
           </li>
           <li>
             Two things do leave our infrastructure, both because you asked for a feature that
-            requires it: AI questions go to our AI provider, and connecting a broker or exchange
-            account involves that broker or exchange.
+            requires it: what you give an AI feature goes to our AI provider, and connecting a
+            broker or exchange account involves that broker or exchange.
           </li>
           <li>
-            There is not yet a self-service delete-my-account button. Section 8 explains that.
+            {ACCOUNT_DATA_UI_ENABLED
+              ? "You can download your data and delete your account yourself, in Settings."
+              : "There is not yet a self-service delete-my-account button. Section 8 explains that."}
           </li>
         </LegalList>
       </Section>
@@ -82,7 +90,8 @@ function PrivacyPage() {
           Strategy names and descriptions, the market, instruments, timeframe and sessions a
           strategy applies to, its entry conditions, exit conditions, actions, risk rules, tags and
           status — plus the version history of all of it, including your own summary of what changed
-          between versions.
+          between versions. It also includes unfinished drafts, the text of any Pine script or
+          strategy document you import, and when you confirmed a version&rsquo;s rules.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Backtests and simulated results.</span>{" "}
@@ -97,7 +106,14 @@ function PrivacyPage() {
           when, entry and exit prices, position size, risk percentage, R-multiple, profit or loss,
           outcome, session, which of your own rules you followed, an adherence score, and any
           free-text notes and market-conditions comments you write. Adherence scores and rule
-          violations derived from an entry are stored alongside it.
+          violations derived from an entry are stored alongside it. Images you attach to an entry
+          are kept in private file storage that only your account can read.
+        </p>
+        <p>
+          <span className="font-semibold text-on-surface">Price files you import.</span> Files you
+          load under Personal data, and the results of testing on them, stay in the browser you
+          used. They are not uploaded to us, and anyone who can use that browser profile can read
+          them.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Alerts you configure.</span> The alert
@@ -130,17 +146,35 @@ function PrivacyPage() {
           </span>{" "}
           Like any website, requests to FortaFlow and to the infrastructure it runs on carry an IP
           address and browser user-agent, and are handled in server and platform logs by our hosting
-          and database providers. We do not build profiles from this, and we do not have a product
-          analytics pipeline that any of it flows into.
+          and database providers. Our server functions also log whether a request succeeded, how
+          long it took and a random request number, without your content. We do not build profiles
+          from any of this.
         </p>
       </Section>
 
       <Section heading="3. What we do not collect">
         <p>
-          We do not run analytics, product telemetry, session recording, heatmaps, error-tracking
-          SDKs, advertising pixels or any third-party tracker. We do not buy data about you, and we
-          do not sell, rent or share your data with advertisers or data brokers.
+          We do not run {PRODUCT_MEASUREMENT_ENABLED ? "" : "analytics, product telemetry, "}
+          session recording, heatmaps, error-tracking SDKs, advertising pixels or any third-party
+          tracker. We do not buy data about you, and we do not sell, rent or share your data with
+          advertisers or data brokers.
         </p>
+        {BACKTEST_ATTEMPTS_ENABLED ? (
+          <p>
+            We do record each backtest attempt you start: its timeframe, how far it got, how many
+            bars it loaded, how long it took and, if it failed, a fixed word for why. This is how we
+            see that runs are failing. It does not include your rules, the instrument or the result.
+          </p>
+        ) : null}
+        {PRODUCT_MEASUREMENT_ENABLED ? (
+          <p>
+            If you allow it in Settings, we also record that you completed a step, such as
+            confirming rules or opening a result, and when. It is off until you turn it on, stays in
+            our own database, and never includes your rules, instruments, prices, results or notes.
+            Turning it off stops new records; it does not remove earlier ones, which go when their
+            retention period ends or you delete your account.
+          </p>
+        ) : null}
         <p>
           We do not ask for your date of birth, phone number, address, government identification or
           payment card details, and none of those exist anywhere in the application.
@@ -243,10 +277,10 @@ function PrivacyPage() {
 
       <Section heading="6. AI features, and what they send">
         <p>
-          FortaFlow's AI coach is powered by{" "}
-          <span className="font-semibold text-on-surface">Anthropic</span>'s Claude models. This is
-          the only place where content you have written is sent to a third party, so it is worth
-          being precise about what goes with it.
+          FortaFlow's AI features are powered by{" "}
+          <span className="font-semibold text-on-surface">Anthropic</span>'s Claude models. There
+          are three, and they are the only places where content you have written is sent to a third
+          party, so it is worth being precise about what goes with each.
         </p>
         <p>When you ask the coach a question, we send Anthropic:</p>
         <LegalList>
@@ -254,13 +288,23 @@ function PrivacyPage() {
           <li>
             A summary of your workspace assembled to answer it: your strategy names and versions,
             the market, instruments, timeframe and sessions they cover, your entry, exit and risk
-            rules, and performance figures aggregated from your backtests and journal.
+            rules, and performance figures aggregated from your backtests and journal, including net
+            profit or loss and, if you set a starting balance, your account equity.
           </li>
         </LegalList>
         <p>
           In other words, your strategy rules and your trading performance figures do reach
-          Anthropic when you use this feature. Your free-text journal notes are not part of what is
+          Anthropic when you use the coach. Your free-text journal notes are not part of what is
           sent.
+        </p>
+        <p>
+          When you ask FortaFlow to read a chart, we send the image and any note you typed with it.
+          Crop out account numbers, names and anything else you do not want to send.
+        </p>
+        <p>
+          When you ask FortaFlow to interpret a strategy you described, we send that description,
+          your answers to its questions and any observations read from a chart. If you leave the AI
+          out, the description is read by our own code and is not sent.
         </p>
         <p>
           Nothing is sent unless you use an AI feature. The plain-language summary attached to a
@@ -307,27 +351,41 @@ function PrivacyPage() {
           <li>
             A connected broker or exchange account. Disconnecting deletes the connection, its stored
             credentials and every trade imported through it, and the app tells you so before you
-            confirm.
+            confirm. We cannot switch off access at a cTrader broker or an exchange: revoke the
+            authorisation or delete the API key there too.
+          </li>
+          <li>
+            A strategy, which also deletes its versions, backtests and their simulated trades; an
+            unfinished strategy draft; and an image attached to a journal entry.
           </li>
         </LegalList>
         <p>
           That is currently the whole list, and we would rather be straight about it than imply
-          otherwise. Strategies can be set to an archived status but not yet deleted, and there is
-          no delete control yet for individual backtests, journal entries or alerts. Both of those
-          are on the roadmap, and this section will change when they ship. Until then a deletion
-          request to the address below is handled by hand.
+          otherwise. There is no delete control yet for individual backtests or journal entries.
         </p>
-        <p>
-          <span className="font-semibold text-on-surface">
-            There is not yet a self-service "delete my account" button.
-          </span>{" "}
-          Until there is, ask us at{" "}
-          <span className="font-semibold text-on-surface">[contact email to be added]</span> and we
-          will delete the account. Deleting the account removes everything listed in section 2 that
-          belongs to it: the database is set up so that removing your account cascades through every
-          table that references it, rather than leaving orphaned rows behind. Building the button is
-          on the roadmap, and this section will change when it ships.
-        </p>
+        {ACCOUNT_DATA_UI_ENABLED ? (
+          <p>
+            <span className="font-semibold text-on-surface">You can delete your account</span> in
+            Settings. That removes everything listed in section 2 that belongs to it, including
+            uploaded images and stored credentials, and then checks that nothing is left. We keep a
+            record that a deletion took place, holding a one-way code instead of your name or email,
+            so that a restored backup can have the same deletion applied again. Data kept in another
+            browser stays there until you clear it.
+          </p>
+        ) : (
+          <>
+            <p>
+              <span className="font-semibold text-on-surface">
+                There is not yet a self-service "delete my account" button.
+              </span>{" "}
+              Until there is, ask us at{" "}
+              <span className="font-semibold text-on-surface">[contact email to be added]</span> and
+              we will delete the account and everything listed in section 2 that belongs to it.
+              Uploaded images are deleted as a separate step, because removing the account alone
+              does not remove them.
+            </p>
+          </>
+        )}
         <p>
           <span className="font-semibold text-on-surface">
             [Specific retention windows to be published.]
@@ -340,9 +398,9 @@ function PrivacyPage() {
 
       <Section heading="9. Your data is yours to take out">
         <p>
-          You can ask us for a copy of the data held against your account, or for it to be corrected
-          or deleted, using the contact address below. There is no automated export button yet; a
-          request is handled by a person, which is slower but works today.
+          {ACCOUNT_DATA_UI_ENABLED
+            ? "You can download a copy of the data held against your account in Settings, as JSON and CSV files with your uploaded images. You can also ask us for a copy, or for a correction or deletion, using the contact address below."
+            : "You can ask us for a copy of the data held against your account, or for it to be corrected or deleted, using the contact address below. There is no automated export button yet; a request is handled by a person, which is slower but works today."}
         </p>
         <p>
           Depending on where you live you may have additional statutory rights over your personal
@@ -366,10 +424,10 @@ function PrivacyPage() {
 
       <Section heading="11. Changes to this policy">
         <p>
-          This policy will be updated as the product changes — particularly when the
-          account-deletion button ships, when the sub-processor and retention detail above is filled
-          in, and if a new third-party service is ever added. The version on this page is always the
-          current one, and the date at the top of it tells you when it last changed.
+          This policy will be updated as the product changes — particularly when the sub-processor
+          and retention detail above is filled in, and if a new third-party service is ever added.
+          The version on this page is always the current one, and the date at the top of it tells
+          you when it last changed.
         </p>
         <p>
           For a change that materially affects how your data is handled, we will make a reasonable

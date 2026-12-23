@@ -34,6 +34,7 @@ import {
 } from "./shared.ts";
 import * as ctrader from "./ctrader.ts";
 import * as metaapi from "./metaapi.ts";
+import { requestLog } from "../_shared/log.ts";
 
 type Platform = "mt4" | "mt5" | "ctrader";
 
@@ -440,6 +441,7 @@ Deno.serve(async (request) => {
     return json({ error: "Expected a JSON body." }, 400);
   }
   const action = str(body["action"]);
+  const log = requestLog("broker");
 
   try {
     const db = admin();
@@ -520,7 +522,7 @@ Deno.serve(async (request) => {
         error.retryable ? 202 : 400,
       );
     }
-    console.error("broker function failed", error);
+    log.unexpected(error);
     return json({ error: "Something went wrong on our side. Try again shortly." }, 500);
   }
 });

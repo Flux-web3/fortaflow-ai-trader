@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/report";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePresentationEvent } from "@/hooks/use-presentation-event";
 import { stressScenarioService } from "@/lib/services/stressScenarioService";
 import { SCENARIOS, type ScenarioMetrics, type ScenarioOutcome } from "@/lib/stress/scenarios";
 import { count, percent, rMultiple } from "@/lib/format";
@@ -217,6 +218,10 @@ function StressPage() {
     queryFn: () => stressScenarioService.run(backtestId),
     retry: false,
   });
+  usePresentationEvent(
+    "stress_scenario_completed",
+    data?.state === "ready" ? backtestId : undefined,
+  );
 
   const header = (title: string, meta?: ReactNode) => (
     <PageHeader

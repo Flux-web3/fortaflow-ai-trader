@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { usePresentationEvent } from "@/hooks/use-presentation-event";
 import { useState } from "react";
 import {
   ArrowDownRight,
@@ -152,6 +153,8 @@ function BacktestDetail() {
     queryKey: ["backtest", backtestId],
     queryFn: () => backtestService.get(backtestId),
   });
+
+  usePresentationEvent("backtest_result_viewed", data?.status === "complete" ? data.id : undefined);
 
   // Declared before the early returns so the hook order is the same on every render —
   // a loading page and a loaded page must call the same hooks in the same sequence.

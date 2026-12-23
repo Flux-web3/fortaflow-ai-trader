@@ -1,0 +1,465 @@
+#!/usr/bin/env node
+/**
+ * REAL-AUTH browser E2E for SPR-09, in two modes:
+ *
+ *   on   VITE_ACCOUNT_DATA_UI_ENABLED, VITE_BACKTEST_ATTEMPTS_ENABLED and
+ *        VITE_PRODUCT_MEASUREMENT_ENABLED = true, database at the latest migration, and the
+ *        real account-data function served by serve-account-data.ts on :4399.
+ *   off  the production default (all unset) against a database rebuilt at 0024, which is
+ *        production's migration. The app must never ask for anything SPR-09 adds.
+ *
+ * Both walk the main screens at 375, 768 (dark theme) and 1440 px (no sideways scrolling, axe finds no
+ * serious or critical problem) and drive a backtest by keyboard: cancel it, then run it.
+ * Only the price provider is replaced, with synthetic bars. Automated checks do not
+ * establish WCAG conformance; docs/operations/release-readiness.md lists what is manual.
+ *
+ *   node scripts/e2e/operations.mjs <outDir> on|off
+ */
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { formHydrated } from "./hydrated.mjs";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const AXE = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
+
+const OUT = process.argv[2] ?? "e2e-operations-out";
+const ON = process.argv[3] === "on";
+mkdirSync(OUT, { recursive: true });
+const APP = process.env.E2E_APP_URL ?? `http://127.0.0.1:${ON ? 4323 : 4324}`;
+const FN = process.env.E2E_ACCOUNT_DATA_URL ?? "http://127.0.0.1:4399";
+const SB = process.env.LOCAL_SUPABASE_URL ?? "";
+const SERVICE = process.env.LOCAL_SUPABASE_SERVICE_ROLE_KEY ?? "";
+if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(SB) || !SERVICE) {
+  console.error("LOCAL_SUPABASE_URL (loopback) and LOCAL_SUPABASE_SERVICE_ROLE_KEY are required");
+  process.exit(2);
+}
+const A = {
+  id: "aaaaaaaa-0000-4000-8000-00000000000a",
+  email: "trader.a@fortaflow.example.test",
+  password: "local-only-trader-a-1",
+  strategyId: "aaaaaaaa-5555-4000-8000-00000000000a",
+  versionId: "aaaaaaaa-6666-4000-8000-00000000000a",
+};
+const NEW_NAMES =
+  /backtest_attempt|account_deletion|account-data|account_footprint|product_event|product_measurement|presentation_event|ops_health|ops_threshold/;
+
+const results = [];
+const record = (name, pass, detail = "") => {
+  results.push({ name, pass, detail });
+  console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+};
+const admin = (path, init = {}) =>
+  fetch(`${SB}${path}`, {
+    ...init,
+    headers: {
+      apikey: SERVICE,
+      authorization: `Bearer ${SERVICE}`,
+      "content-type": "application/json",
+      ...init.headers,
+    },
+  });
+const rows = async (path) => {
+  const res = await admin(`/rest/v1/${path}`);
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+};
+
+const HOUR = 3_600_000;
+function bars(from, to) {
+  const out = [];
+  let price = 1.124;
+  let s = 11;
+  const rand = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let t = Date.parse(from); t < Date.parse(to); t += HOUR) {
+    if ([0, 6].includes(new Date(t).getUTCDay())) continue;
+    const open = price;
+    price *= 1 + (rand() - 0.5) * 0.003 + 0.00004 * Math.sin(t / (HOUR * 30));
+    out.push([t, open, Math.max(open, price) * 1.0006, Math.min(open, price) * 0.9994, price, 0]);
+  }
+  return out;
+}
+
+const browser = await chromium.launch();
+const named = [];
+const failed = [];
+let restRequests = 0;
+/** "answer" returns bars; "hang" never answers. */
+let provider = "answer";
+
+async function session(who, viewport = { width: 1440, height: 1000 }) {
+  const context = await browser.newContext({
+    viewport,
+    acceptDownloads: true,
+    reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  page.on("request", (req) => {
+    if (!req.url().startsWith(SB)) return;
+    restRequests += 1;
+    if (NEW_NAMES.test(`${decodeURIComponent(req.url())} ${req.postData() ?? ""}`))
+      named.push(`${req.method()} ${req.url().slice(0, 140)}`);
+  });
+  page.on("response", (res) => {
+    if (res.url().startsWith(`${SB}/rest/`) && res.status() >= 400)
+      failed.push(`${res.status()} ${res.url().slice(0, 140)}`);
+  });
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "*",
+    "access-control-allow-methods": "*",
+  };
+  await context.route(`${SB}/functions/v1/market-data`, async (route) => {
+    if (route.request().method() === "OPTIONS")
+      return route.fulfill({ status: 200, headers: cors });
+    if (provider === "hang") return undefined;
+    const { from, to } = route.request().postDataJSON();
+    return route.fulfill({
+      status: 200,
+      headers: cors,
+      json: {
+        candles: bars(from, to),
+        provider: "yahoo",
+        providerSymbol: "E2E",
+        sourceLabel: "Synthetic (E2E)",
+        clampedFrom: null,
+      },
+    });
+  });
+  // The gateway's part: forward to the function, which applies its own CORS and auth.
+  await context.route(`${SB}/functions/v1/account-data`, async (route) => {
+    const request = route.request();
+    const answer = await fetch(FN, {
+      method: request.method(),
+      headers: {
+        origin: APP,
+        authorization: request.headers()["authorization"] ?? "",
+        "content-type": "application/json",
+      },
+      ...(request.method() === "POST" ? { body: request.postData() } : {}),
+    });
+    await route.fulfill({
+      status: answer.status,
+      headers: Object.fromEntries(answer.headers),
+      body: await answer.text(),
+    });
+  });
+  await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
+  await formHydrated(page, "#email");
+  await page.locator("#email").fill(who.email);
+  await page.locator("#password").fill(who.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((url) => url.pathname.startsWith("/dashboard"), { timeout: 30_000 });
+  return { context, page };
+}
+
+async function step(name, page, fn) {
+  try {
+    await fn();
+  } catch (e) {
+    record(`${name}: completed`, false, String(e).slice(0, 500));
+    await page
+      ?.screenshot({ path: join(OUT, `failed-${name.replace(/\W+/g, "-")}.png`), fullPage: true })
+      .catch(() => {});
+  }
+}
+
+async function audit(page, label) {
+  const sideways = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  await page.evaluate(AXE);
+  const found = await page.evaluate(async () => {
+    const { violations } = await globalThis.axe.run(document, {
+      runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
+    });
+    return violations
+      .filter((v) => v.impact === "critical" || v.impact === "serious")
+      .map(
+        (v) =>
+          `${v.id}: ${v.nodes
+            .slice(0, 3)
+            .map((n) => `${n.target.join(" ")} (${n.any[0]?.message ?? ""})`)
+            .join("; ")}`,
+      );
+  });
+  return [...(sideways > 0 ? [`scrolls sideways by ${sideways}px`] : []), ...found].map(
+    (problem) => `${label}: ${problem}`,
+  );
+}
+
+// ------------------------------------------------------------------ arrange
+{
+  const present = (await admin("/rest/v1/backtest_attempts?select=id&limit=1")).status;
+  record(
+    `precondition: the database ${ON ? "has" : "does NOT have"} the SPR-09 migrations`,
+    ON ? present === 200 : present === 404,
+    `HTTP ${present}`,
+  );
+}
+
+const { page, context } = await session(A);
+
+let runId = "";
+await step("A. backtest by keyboard", page, async () => {
+  // Confirm the seeded version as its owner, through the same RPC the review screen uses.
+  const confirmed = await page.evaluate(
+    async ({ sb, version }) => {
+      const key = Object.keys(localStorage).find((k) => k.endsWith("-auth-token"));
+      const token = JSON.parse(localStorage.getItem(key)).access_token;
+      const headers = {
+        apikey: token,
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      };
+      const got = await fetch(
+        `${sb}/rest/v1/strategy_versions?id=eq.${version}&select=definition`,
+        { headers },
+      );
+      const [{ definition }] = await got.json();
+      const res = await fetch(`${sb}/rest/v1/rpc/confirm_strategy_version`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          p_version_id: version,
+          p_reviewed_definition: definition,
+          p_dispositions: [],
+        }),
+      });
+      return res.status;
+    },
+    { sb: SB, version: A.versionId },
+  );
+  record("A0 the seeded version is confirmed", confirmed === 200, `HTTP ${confirmed}`);
+
+  const before = (await rows(`backtests?user_id=eq.${A.id}&select=id`)).length;
+  provider = "hang";
+  await page.goto(`${APP}/backtests/new?strategyId=${A.strategyId}`, { waitUntil: "networkidle" });
+  await page.locator("#periodStart").fill("2025-03-03");
+  await page.locator("#periodEnd").fill("2025-05-02");
+  const submit = page.locator('form button[type="submit"]').first();
+  await submit.focus();
+  await page.keyboard.press("Enter");
+  const cancel = page.getByRole("button", { name: "Cancel this run" });
+  await cancel.waitFor({ timeout: 20_000 });
+  record(
+    "A1 progress is announced while prices load",
+    (await page.locator('[role="status"], [aria-live]').count()) > 0,
+  );
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("Run cancelled", { exact: true }).waitFor({ timeout: 10_000 });
+  const after = (await rows(`backtests?user_id=eq.${A.id}&select=id`)).length;
+  record("A2 cancelling stores nothing and says so", after === before, `runs ${before}→${after}`);
+  await page.screenshot({ path: join(OUT, "cancelled.png"), fullPage: true });
+
+  provider = "answer";
+  await page.locator("#periodEnd").fill("2025-05-05");
+  await submit.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => /^\/backtests\/[0-9a-f-]{36}$/.test(u.pathname), {
+    timeout: 30_000,
+  });
+  runId = new URL(page.url()).pathname.split("/").pop();
+  const [run] = await rows(`backtests?id=eq.${runId}&select=status,backtest_trades(id)`);
+  record(
+    "A3 the run is stored complete, with its trades",
+    run?.status === "complete" && run.backtest_trades.length > 0,
+    `${run?.status}, ${run?.backtest_trades.length} trades`,
+  );
+  if (ON) {
+    await page.waitForTimeout(500);
+    const attempts = await rows(
+      `backtest_attempts?user_id=eq.${A.id}&select=state,reason_code,backtest_id&order=accepted_at.desc&limit=2`,
+    );
+    record(
+      "A4 both attempts are on record: cancelled, then succeeded",
+      attempts[0]?.state === "succeeded" &&
+        attempts[0].backtest_id === runId &&
+        attempts[1]?.reason_code === "cancelled_by_user",
+      JSON.stringify(attempts.map((a) => [a.state, a.reason_code])),
+    );
+  }
+});
+
+await step("B. golden path at three widths", page, async () => {
+  const paths = [
+    "/dashboard",
+    "/strategies",
+    `/strategies/${A.strategyId}`,
+    "/strategies/new",
+    "/backtests",
+    "/backtests/new",
+    ...(runId ? [`/backtests/${runId}`, `/backtests/${runId}/stress-test`] : []),
+    "/journal",
+    "/journal/new",
+    "/alerts",
+    "/accounts",
+    "/data",
+    "/settings",
+    "/privacy",
+  ];
+  const problems = [];
+  const state = await context.storageState();
+  await Promise.all(
+    [375, 768, 1440].map(async (width) => {
+      const ctx = await browser.newContext({
+        viewport: { width, height: 900 },
+        storageState: state,
+        reducedMotion: "reduce",
+        colorScheme: width === 768 ? "dark" : "light",
+      });
+      const p = await ctx.newPage();
+      for (const path of paths) {
+        await p.goto(`${APP}${path}`, { waitUntil: "networkidle" });
+        await p.locator("h1").first().waitFor({ timeout: 20_000 });
+        problems.push(...(await audit(p, `${width}px ${path.replace(/[0-9a-f-]{36}/, ":id")}`)));
+      }
+      await ctx.close();
+    }),
+  );
+  writeFileSync(join(OUT, "accessibility.json"), JSON.stringify(problems, null, 2));
+  record(
+    `B1 ${paths.length} screens × 3 widths: no sideways scrolling, no serious or critical axe finding`,
+    problems.length === 0,
+    problems.join(" | ").slice(0, 3000),
+  );
+});
+
+if (!ON) {
+  await step("C. settings and privacy as shipped", page, async () => {
+    await page.goto(`${APP}/settings`, { waitUntil: "networkidle" });
+    const shown = await page
+      .getByText(/Delete my account|Download my data|Product measurement/)
+      .count();
+    record("C1 settings offers no export, deletion or measurement", shown === 0, `found=${shown}`);
+    await page.goto(`${APP}/privacy`, { waitUntil: "networkidle" });
+    const text = (await page.locator("body").textContent()) ?? "";
+    record(
+      "C2 the notice describes this build, and names all three AI uses",
+      /There is no analytics, no telemetry/.test(text) &&
+        /not yet a self-service/.test(text) &&
+        /read a chart/.test(text) &&
+        /interpret a strategy/.test(text),
+    );
+  });
+} else {
+  const email = `spr09-e2e-${randomUUID()}@fortaflow.example.test`;
+  const person = { email, password: randomUUID() };
+  const made = await (
+    await admin("/auth/v1/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ ...person, email_confirm: true }),
+    })
+  ).json();
+  await admin(`/rest/v1/profiles?id=eq.${made.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ onboarded: true }),
+  });
+  await admin(`/storage/v1/object/journal-images/${made.id}/${randomUUID()}.png`, {
+    method: "POST",
+    headers: { "content-type": "image/png" },
+    body: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+  });
+  const own = await session(person);
+  await step("D. export", own.page, async () => {
+    await own.page.goto(`${APP}/settings`, { waitUntil: "networkidle" });
+    const waiting = own.page.waitForEvent("download", { timeout: 30_000 });
+    await own.page.getByRole("button", { name: "Download my data" }).click();
+    const file = join(OUT, "export.zip");
+    await (await waiting).saveAs(file);
+    const names = execFileSync(
+      "python3",
+      [
+        "-I",
+        "-c",
+        "import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print('\\n'.join(z.namelist()))",
+        file,
+      ],
+      { encoding: "utf8" },
+    );
+    record(
+      "D1 the file opens and holds the manifest, the records and the image",
+      /manifest\.json/.test(names) &&
+        /data\/strategies\.json/.test(names) &&
+        /files\/.+\.png/.test(names),
+      `${names.trim().split("\n").length} entries`,
+    );
+    record(
+      "D2 measurement is off for everyone until the owner approves it",
+      await own.page
+        .getByText(/switched off for everyone/)
+        .isVisible()
+        .catch(() => false),
+    );
+  });
+  await step("E. delete by keyboard", own.page, async () => {
+    const p = own.page;
+    const opener = p.getByRole("button", { name: "Delete my account" });
+    await opener.focus();
+    await p.keyboard.press("Enter");
+    await p.getByRole("dialog").waitFor();
+    const problems = await audit(p, "delete dialog");
+    record("E1 the dialog has no serious axe finding", problems.length === 0, problems.join(" | "));
+    let inside = true;
+    for (let i = 0; i < 6; i += 1) {
+      await p.keyboard.press("Tab");
+      inside &&= await p.evaluate(() =>
+        Boolean(document.activeElement?.closest('[role="dialog"]')),
+      );
+    }
+    await p.keyboard.press("Escape");
+    await p.getByRole("dialog").waitFor({ state: "hidden" });
+    const back = await opener.evaluate((el) => el === document.activeElement);
+    record(
+      "E2 focus stays in the dialog and returns to its button on Escape",
+      inside && back,
+      `inside=${inside} returned=${back}`,
+    );
+    await p.keyboard.press("Enter");
+    await p.locator("#confirm-email").fill(email);
+    await p.screenshot({ path: join(OUT, "delete-dialog.png") });
+    await p.keyboard.press("Enter");
+    await p.getByText(/Your account and its data were deleted/).waitFor({ timeout: 30_000 });
+    const left = await (
+      await admin("/rest/v1/rpc/account_footprint", {
+        method: "POST",
+        body: JSON.stringify({ p_user: made.id }),
+      })
+    ).json();
+    record(
+      "E3 no row, file, session or login is left",
+      Object.keys(left).length === 0,
+      JSON.stringify(left),
+    );
+    const kept = await p.evaluate(() =>
+      Object.keys(localStorage).filter((k) => k.includes("auth-token")),
+    );
+    record("E4 this browser is signed out", kept.length === 0, kept.join(","));
+    const again = await fetch(`${SB}/auth/v1/token?grant_type=password`, {
+      method: "POST",
+      headers: { apikey: SERVICE, "content-type": "application/json" },
+      body: JSON.stringify(person),
+    });
+    record("E5 the deleted login no longer works", again.status === 400, `HTTP ${again.status}`);
+    const others = await rows(`strategies?user_id=eq.${A.id}&select=id`);
+    record("E6 another person's data is untouched", others.length > 0, `rows=${others.length}`);
+  });
+}
+
+await browser.close();
+record("Z0 the journey made requests", restRequests > 20, `requests=${restRequests}`);
+if (!ON)
+  record(
+    "Z1 zero requests name anything SPR-09 adds",
+    named.length === 0,
+    named.join(" | ").slice(0, 800),
+  );
+record("Z2 zero failed database requests", failed.length === 0, failed.join(" | ").slice(0, 800));
+writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 2));
+const bad = results.filter((r) => !r.pass).length;
+console.log(`${results.length - bad}/${results.length} passed`);
+process.exit(bad ? 1 : 0);
