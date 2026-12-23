@@ -32,7 +32,10 @@ Repeating a disconnect is a success and changes nothing.
 
 ## Release order
 
-1. **Back up** as in `journal-attribution-runbook.md` stage 1.
+The exact commands, the two acceptance gates (a real Windows computer, and the hosted functions) and
+the order across pull requests #39 to #44 are in [`release-runbook.md`](release-runbook.md). In short:
+
+1. **Back up, and restore that backup**, as in `release-runbook.md`. No verified backup exists yet.
 2. **Audit.** Run `scripts/ops/connection-audit.sql`. It is one read-only select that returns
    counts. Note the `problem` rows. The migration repairs the first four; stop and
    investigate if any "owner differs" row is not 0.
@@ -40,7 +43,8 @@ Repeating a disconnect is a success and changes nothing.
    it before 0025-0030 leaves a gap in the ledger: later `supabase db push` runs need
    `--include-all`.
 4. **Deploy `connector`, then `integrations`**, from the approved head
-   commit of the pull request.
+   commit of the pull request, with the CLI. `connector` must keep `verify_jwt = false`. Then
+   pass both gates before going on.
 5. **Merge the pull request.** The Vercel project builds every push to `main` as production,
    so this is what ships the new screens.
 6. **Audit again.** Every `problem` row must be 0.

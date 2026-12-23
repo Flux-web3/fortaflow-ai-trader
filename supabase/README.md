@@ -899,8 +899,8 @@ the dash — `E_SRV_NOT_FOUND` almost always means a typo there.
 
 ### What disconnecting removes
 
-This is the `broker` function (cTrader, and MetaTrader through MetaApi). MetaTrader 5 through
-the connector, and the exchanges, behave differently:
+This is the `broker` function, which serves cTrader. MetaTrader 5 through the connector, and the
+exchanges, behave differently:
 `docs/operations/connection-disconnect-runbook.md`.
 
 - Every `broker_trades` row for that account — by cascade, not by application code.
