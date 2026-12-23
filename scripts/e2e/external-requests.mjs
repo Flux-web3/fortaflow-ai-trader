@@ -78,9 +78,16 @@ for (const engine of ENGINES) {
     console.log(`${detail === null ? "PASS " : "FAIL "} [${engine}] ${label} ${detail ?? ""}`);
   };
 
+  /**
+   * Wait for the page to finish loading its scripts. Late requests are recorded too, and
+   * leaving earlier makes Firefox abort the next navigation and WebKit report the cancelled
+   * import as a page error.
+   */
+  const settled = () => page.waitForLoadState("networkidle");
   const visit = async (path) => {
     await page.goto(APP + path, { waitUntil: "load" });
     await page.locator("h1").first().waitFor({ timeout: 30_000 });
+    await settled();
     const seen = await page.evaluate(async () => {
       await document.fonts.ready;
       const faces = [...document.fonts];
@@ -103,12 +110,14 @@ for (const engine of ENGINES) {
   if (!PUBLIC_ONLY) {
     await check("sign in", async () => {
       await page.goto(`${APP}/login`, { waitUntil: "load" });
+      await settled();
       await formHydrated(page, "#email");
       await page.locator("#email").fill(A.email);
       await page.locator("#password").fill(A.password);
       await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
       await page.getByRole("button", { name: "Account menu" }).waitFor({ timeout: 30_000 });
+      await settled();
     });
     for (const path of SIGNED_IN)
       await check(`${path} renders with our own fonts`, () => visit(path));
