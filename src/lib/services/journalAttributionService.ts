@@ -2,6 +2,7 @@ import type { PostgrestError } from "@supabase/supabase-js";
 import { getSupabase } from "@/lib/supabase/client";
 import { journalService } from "@/lib/services/journalService";
 import { assertJournalAttributionUiEnabled } from "@/lib/journalAttribution/flag";
+import { readAllRows } from "@/lib/journalAttribution/readAll";
 import type { BatchRowPayload } from "@/lib/journalAttribution/csvBatch";
 import type {
   CsvDateOrder,
@@ -103,7 +104,7 @@ export interface TradeTiming {
   strategyVersionId: string | null;
 }
 
-function timingColumns(timing: Partial<TradeTiming>): Record<string, unknown> {
+function timingColumns(timing: TradeCorrection): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (timing.enteredLocal !== undefined) out["entered_local"] = timing.enteredLocal;
   if (timing.exitedLocal !== undefined) out["exited_local"] = timing.exitedLocal;
@@ -116,7 +117,9 @@ function timingColumns(timing: Partial<TradeTiming>): Record<string, unknown> {
 }
 
 /** A correction from the trade page. Only the keys present are written. */
-export interface TradeCorrection extends Partial<TradeTiming> {
+export interface TradeCorrection extends Partial<Omit<TradeTiming, "enteredLocal">> {
+  /** Null only for an import that never had an open time. */
+  enteredLocal?: string | null;
   instrument?: string;
   direction?: Direction;
   entry?: number;
@@ -245,16 +248,22 @@ const service = {
   async attributionIndex(): Promise<
     Map<string, { versionId: string | null; enteredAt: string | null }>
   > {
-    const { data, error } = await getSupabase()
-      .from("journal_entries")
-      .select("id, strategy_version_id, entered_at");
-    if (error) fail("load attribution", error);
+    const rows = await readAllRows(async (afterId) => {
+      let request = getSupabase()
+        .from("journal_entries")
+        .select("id, strategy_version_id, entered_at")
+        .order("id", { ascending: true });
+      if (afterId) request = request.gt("id", afterId);
+      const { data, error } = await request;
+      if (error) fail("load attribution", error);
+      return (data ?? []) as Array<{
+        id: string;
+        strategy_version_id: string | null;
+        entered_at: string | null;
+      }>;
+    });
     const out = new Map<string, { versionId: string | null; enteredAt: string | null }>();
-    for (const row of (data ?? []) as Array<{
-      id: string;
-      strategy_version_id: string | null;
-      entered_at: string | null;
-    }>) {
+    for (const row of rows) {
       out.set(row.id, { versionId: row.strategy_version_id, enteredAt: row.entered_at });
     }
     return out;
@@ -262,18 +271,20 @@ const service = {
 
   /** Every trade attributed to one of this strategy's versions. */
   async attributedTrades(strategyId: string): Promise<AttributedTrade[]> {
-    const { data, error } = await getSupabase()
-      .from("journal_entries")
-      .select(
-        "id, instrument, direction, entry_price, stop_price, actual_risk_pct, entered_at, exited_at, " +
-          "strategy_version_id, source, traded_at",
-      )
-      .eq("strategy_id", strategyId)
-      .not("strategy_version_id", "is", null)
-      .order("traded_at", { ascending: false });
-    if (error) fail("load the attributed trades", error);
-    return (
-      (data ?? []) as unknown as Array<{
+    const rows = await readAllRows(async (afterId) => {
+      let request = getSupabase()
+        .from("journal_entries")
+        .select(
+          "id, instrument, direction, entry_price, stop_price, actual_risk_pct, entered_at, exited_at, " +
+            "strategy_version_id, source, traded_at",
+        )
+        .eq("strategy_id", strategyId)
+        .not("strategy_version_id", "is", null)
+        .order("id", { ascending: true });
+      if (afterId) request = request.gt("id", afterId);
+      const { data, error } = await request;
+      if (error) fail("load the attributed trades", error);
+      return (data ?? []) as unknown as Array<{
         id: string;
         instrument: string;
         direction: Direction;
@@ -285,8 +296,9 @@ const service = {
         strategy_version_id: string | null;
         source: JournalEntry["source"];
         traded_at: string;
-      }>
-    ).map((row) => ({
+      }>;
+    });
+    return rows.map((row) => ({
       id: row.id,
       instrument: row.instrument,
       direction: row.direction,

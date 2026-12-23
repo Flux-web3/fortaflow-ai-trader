@@ -68,13 +68,18 @@ function JournalPage() {
   // SPR-08, flag on only: which trades carry an exact-version attribution.
   const [attributionFilter, setAttributionFilter] =
     useState<(typeof attributionFilters)[number]>("all");
-  const { data: attributionIndex } = useQuery({
+  const { data: attributionIndex, isError: attributionFailed } = useQuery({
     queryKey: ["journal-attribution-index"],
     queryFn: () => journalAttributionService.attributionIndex(),
     enabled: JOURNAL_ATTRIBUTION_UI_ENABLED,
   });
-  const shown =
-    JOURNAL_ATTRIBUTION_UI_ENABLED && attributionFilter !== "all"
+  // Until the index is loaded nobody knows which trades are attributed, so the filter shows
+  // nothing rather than calling every trade "not attributed".
+  const attributionUnknown =
+    JOURNAL_ATTRIBUTION_UI_ENABLED && attributionFilter !== "all" && !attributionIndex;
+  const shown = attributionUnknown
+    ? []
+    : JOURNAL_ATTRIBUTION_UI_ENABLED && attributionFilter !== "all"
       ? (data ?? []).filter((entry) => {
           const attributed = Boolean(attributionIndex?.get(entry.id)?.versionId);
           return attributionFilter === "attributed" ? attributed : !attributed;
@@ -173,8 +178,18 @@ function JournalPage() {
           </div>
         ) : null}
 
-        {isLoading ? (
+        {isLoading || (attributionUnknown && !attributionFailed) ? (
           <Skeleton className="h-72 rounded-lg" />
+        ) : attributionUnknown ? (
+          <EmptyState
+            icon={<SearchX className="h-5 w-5" aria-hidden />}
+            title="Attribution could not be loaded"
+            action={
+              <Button variant="outline" onClick={() => setAttributionFilter("all")}>
+                Show all trades
+              </Button>
+            }
+          />
         ) : !shown.length ? (
           outcome === "all" && attributionFilter === "all" ? (
             <EmptyState

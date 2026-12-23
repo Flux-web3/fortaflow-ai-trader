@@ -16,16 +16,18 @@ import type {
 } from "@/lib/services/journalAttributionService";
 import { explainWriteError } from "@/lib/journalAttribution/attribution";
 import {
+  TIME_PROBLEM_TEXT,
   describeZone,
   formatOffset,
   type DeclaredZoneKind,
 } from "@/lib/journalAttribution/localTime";
+import { timeCorrection } from "@/lib/journalAttribution/timeCorrection";
 import { plannedVsActual } from "@/lib/journalAttribution/plannedVsActual";
 import { invalidateAfterJournalChange } from "@/lib/queryInvalidation";
 import type { JournalEntry } from "@/lib/types";
 import { PlannedVsActualPanel } from "./PlannedVsActualPanel";
 import { TradeTimeFields } from "./TradeTimeFields";
-import { resolveDeclared, type ZoneDeclaration } from "./timeInput";
+import type { ZoneDeclaration } from "./timeInput";
 import { VersionPicker } from "./VersionPicker";
 
 const utcText = (instant: string | null) =>
@@ -125,23 +127,19 @@ function CorrectionForm({
   const sourceOffset = attribution.timeZoneKind === "source-offset";
 
   async function save() {
-    const patch: TradeCorrection = {};
-    const timeChanged =
-      entered !== (attribution.enteredLocal ?? "") ||
-      exited !== (attribution.exitedLocal ?? "") ||
-      (!sourceOffset &&
-        (zone.kind !== attribution.timeZoneKind || zone.zone !== (attribution.timeZone ?? "")));
-    if (timeChanged) {
-      const resolved = resolveDeclared(entered, zone);
-      if (!resolved || !resolved.ok) {
-        toast.error("Enter a valid entry time in a valid time zone.");
-        return;
-      }
-      patch.enteredLocal = entered;
-      patch.exitedLocal = exited === "" ? null : exited;
-      patch.timeZoneKind = zone.kind;
-      patch.timeZone = zone.kind === "utc" ? "UTC" : zone.zone;
+    const times = timeCorrection(attribution, { entered, exited, zone });
+    if (!times.ok) {
+      const which = times.field === "entry" ? "The entry time" : "The exit time";
+      toast.error(
+        `${which} ${times.problem === "missing" ? "is missing." : TIME_PROBLEM_TEXT[times.problem]}`,
+      );
+      return;
     }
+    if ([entryPrice, exitPrice, pnl].some((v) => v.trim() === "" || !Number.isFinite(Number(v)))) {
+      toast.error("Entry price, exit price and P&L cannot be blank.");
+      return;
+    }
+    const patch: TradeCorrection = { ...times.patch };
     const riskValue = risk.trim() === "" ? null : Number(risk);
     if (riskValue !== attribution.actualRiskPct) patch.actualRiskPct = riskValue;
     const stopValue = stop.trim() === "" ? null : Number(stop);
@@ -300,6 +298,13 @@ export function TradeAttributionSection({ entry }: { entry: JournalEntry }) {
 
   const attribution = attributionQuery.data;
   if (attributionQuery.isLoading) return <Skeleton className="h-48 rounded-lg" />;
+  if (attributionQuery.isError) {
+    return (
+      <p className="type-value text-destructive" role="alert">
+        This trade's attribution could not be loaded. Reload to try again.
+      </p>
+    );
+  }
   if (!attribution) return null;
 
   const versions = strategyQuery.data?.versions ?? [];
@@ -454,6 +459,10 @@ export function TradeAttributionSection({ entry }: { entry: JournalEntry }) {
         >
           {eventsQuery.isLoading ? (
             <Skeleton className="h-20 rounded-lg" />
+          ) : eventsQuery.isError ? (
+            <p className="type-value text-destructive" role="alert">
+              This trade's history could not be loaded. Reload to try again.
+            </p>
           ) : (
             <EventHistory events={eventsQuery.data ?? []} />
           )}

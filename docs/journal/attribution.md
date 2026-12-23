@@ -283,6 +283,18 @@ Proof:
 - **Browser and database tzdata can differ**; the database is authoritative.
 - **With the flag off, the legacy importer still reads offset-less times as UTC**, as it always
   has (owner decision: legacy path unchanged).
+- **A correction does not recalculate the R multiple.** `r_multiple` is typed by the trader
+  (manual trades) or calculated from the file's stop (imports). Correcting a price or stop
+  leaves it as it was, and the form does not offer it. Planned versus actual does not use it;
+  the journal's average R does.
+- **The journal list itself shows at most 1000 trades** (the newest), because the existing
+  `journalService.list` reads one API response. The attribution index and the per-version
+  summary read every trade (`readAll.ts`), so their labels and counts are complete.
+- **Import records keep the file's raw cells** (`journal_import_rows`) until the account is
+  deleted, like the event log, even after the imported trade is deleted.
+- **A direct API caller** that writes `entered_local` with an offset in the text has that
+  offset dropped by Postgres (`timestamp` has no zone); the declared zone is what counts. The
+  app never sends one.
 - **Found during this work, in existing code:** a strategy with no entry rules cannot be
   logged against in the existing manual form. Its adherence score divides by zero and the
   insert is refused (`adherence_score` not null). This happens with the flag on or off, and

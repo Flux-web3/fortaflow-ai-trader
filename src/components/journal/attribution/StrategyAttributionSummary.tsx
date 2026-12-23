@@ -20,7 +20,7 @@ const CHECK_ORDER: CheckId[] = ["instrument", "direction", "session", "risk", "s
  * quoted, because a handful of trades says little and the denominators differ per check.
  */
 export function StrategyAttributionSummary({ strategy }: { strategy: Strategy }) {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ["strategy-attribution", strategy.id],
     queryFn: () => journalAttributionService.attributedTrades(strategy.id),
   });
@@ -62,6 +62,10 @@ export function StrategyAttributionSummary({ strategy }: { strategy: Strategy })
     >
       {isLoading ? (
         <Skeleton className="h-32 rounded-lg" />
+      ) : isError ? (
+        <p className="type-value text-destructive" role="alert">
+          The attributed trades could not be loaded, so no counts are shown. Reload to try again.
+        </p>
       ) : rows.length === 0 ? (
         <p className="type-value text-on-surface-variant" data-testid="attribution-summary-empty">
           No journalled trade is attributed to a version of this strategy yet. Attribute a trade

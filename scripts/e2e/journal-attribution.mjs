@@ -592,6 +592,128 @@ try {
     );
     await page.screenshot({ path: join(OUT, "strategy-summary.png"), fullPage: true });
   });
+
+  const minimal = { "content-type": "application/json", prefer: "return=representation" };
+  const trade = (over) => ({
+    user_id: A.id,
+    strategy_id: STRATEGY_ID,
+    strategy_name: STRATEGY_NAME,
+    instrument: "EURUSD",
+    direction: "long",
+    entry_price: 1.1,
+    exit_price: 1.101,
+    position_size: 0.1,
+    pnl: 10,
+    outcome: "win",
+    session: "London",
+    ...over,
+  });
+  const insert = async (rows) => {
+    const r = await rest(`/rest/v1/journal_entries?select=id`, {
+      method: "POST",
+      headers: minimal,
+      body: JSON.stringify(rows),
+    });
+    if (r.status !== 201) throw new Error(`fixture: ${r.status} ${JSON.stringify(r.body)}`);
+    return r.body.map((row) => row.id);
+  };
+  const stored = async (id) =>
+    (await rest(`/rest/v1/journal_entries?id=eq.${id}&select=*`)).body[0];
+  async function correctTrade(id, fill) {
+    await page.goto(`${APP}/journal/${id}`, { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "Correct details" }).click();
+    await fill();
+    await page.getByRole("button", { name: "Save correction" }).click();
+    await page.getByTestId("correction-form").waitFor({ state: "detached", timeout: 15_000 });
+  }
+
+  await step("G. corrections on trades without a declared zone", async () => {
+    const [untimed] = await insert([trade({ traded_at: "2024-06-03T09:30:00Z" })]);
+    await correctTrade(untimed, () => page.locator("#c-notes").fill(`note ${RUN}`));
+    const a = await stored(untimed);
+    record(
+      "G1 a trade with no recorded time can be corrected without inventing one",
+      a.notes === `note ${RUN}` && a.entered_at === null && a.time_zone_kind === null,
+      `notes=${a.notes} entered_at=${a.entered_at}`,
+    );
+    const [own] = await insert([
+      trade({
+        entered_local: "2024-06-03T09:30:00",
+        time_zone_kind: "source-offset",
+        entered_offset_seconds: 10800,
+      }),
+    ]);
+    await correctTrade(own, () => page.locator("#c-entered").fill("2024-06-03 09:45:00"));
+    const b = await stored(own);
+    record(
+      "G2 a time that carried its own offset is corrected and keeps that offset",
+      Date.parse(b.entered_at) === Date.parse("2024-06-03T06:45:00Z") &&
+        b.time_zone_kind === "source-offset" &&
+        b.entered_offset_seconds === 10800,
+      `entered_at=${b.entered_at} offset=${b.entered_offset_seconds}`,
+    );
+    await rest(`/rest/v1/journal_entries?id=in.(${untimed},${own})`, { method: "DELETE" });
+  });
+
+  await step("H. more trades than one API response holds", async () => {
+    // PostgREST answers at most 1000 rows and does not say it cut any.
+    const day = `${NEXT_YEAR}-07-01`;
+    const at = (i) => `${day}T${pad(Math.floor(i / 60) % 24)}:${pad(i % 60)}:00`;
+    const ids = await insert(
+      Array.from({ length: 1000 }, (_, i) =>
+        trade({
+          strategy_version_id: VERSION_ID,
+          entered_local: at(i),
+          time_zone_kind: "utc",
+          time_zone: "UTC",
+        }),
+      ),
+    );
+    const count = async (query) => {
+      const r = await fetch(`${SB}/rest/v1/journal_entries?${query}&select=id`, {
+        method: "HEAD",
+        headers: { apikey: SERVICE, authorization: `Bearer ${SERVICE}`, prefer: "count=exact" },
+      });
+      return Number(r.headers.get("content-range")?.split("/")[1]);
+    };
+    const attributed = await count(`strategy_version_id=eq.${VERSION_ID}`);
+    await page.goto(`${APP}/strategies/${STRATEGY_ID}`, { waitUntil: "networkidle" });
+    await page.getByRole("tab", { name: /^Versions/ }).click();
+    const cell = page
+      .locator('[data-testid="attribution-summary"] tr[data-version="1.0"] td')
+      .nth(1);
+    await cell.waitFor({ timeout: 20_000 });
+    const shown = Number(await cell.textContent());
+    record(
+      "H1 the per-version summary counts every attributed trade past 1000",
+      shown === attributed && attributed > 1000,
+      `shown=${shown} db=${attributed}`,
+    );
+
+    await page.goto(`${APP}/journal`, { waitUntil: "networkidle" });
+    const listedUnder = async (filter) => {
+      await page.getByRole("button", { name: filter, exact: true }).click();
+      await page.waitForTimeout(1_000);
+      return page
+        .locator('button[aria-controls^="journal-entry-"]')
+        .evaluateAll((rows) =>
+          rows.map((r) => r.getAttribute("aria-controls").replace("journal-entry-", "")),
+        );
+    };
+    const bulk = new Set(ids);
+    const right = (await listedUnder("attributed")).filter((id) => bulk.has(id)).length;
+    const wrong = (await listedUnder("not attributed")).filter((id) => bulk.has(id)).length;
+    record(
+      "H2 the attribution filter labels trades past 1000 correctly",
+      right > 900 && wrong === 0,
+      `attributed=${right} mislabelled=${wrong}`,
+    );
+    const gone = await rest(
+      `/rest/v1/journal_entries?strategy_id=eq.${STRATEGY_ID}&traded_at=gte.${day}T00:00:00Z&traded_at=lt.${NEXT_YEAR}-07-02T00:00:00Z`,
+      { method: "DELETE" },
+    );
+    if (gone.status >= 300) throw new Error(`cleanup: HTTP ${gone.status}`);
+  });
 } catch (e) {
   record("journey A completed", false, String(e));
 } finally {
