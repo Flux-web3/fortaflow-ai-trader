@@ -7,6 +7,7 @@
  * inferred from the source. tests/security/no-metaapi.test.ts guards the source.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { join } from "node:path";
 
 const PROJECT = "http://broker-test.invalid";
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -141,7 +142,8 @@ beforeAll(async () => {
       },
     },
   });
-  await import("../../../supabase/functions/broker/index.ts");
+  // By path, so the test type-check does not pull in Deno code; check:edge covers that file.
+  await import(join(import.meta.dir, "../../../supabase/functions/broker/index.ts"));
 });
 
 afterAll(() => {
