@@ -5,6 +5,7 @@
 --   B. Deleting the auth user cascades every row but NOT files; the footprint says so.
 --   C. Receipts hold no identity, cannot claim completion with residue, and find the same
 --      account again after a restore. Only service_role can use any of it.
+--   D. Disconnecting one broker account removes its stored tokens, and only its own.
 -- ===========================================================================
 begin;
 create function pg_temp.act_as(p_user uuid, p_role text default 'authenticated') returns void language plpgsql as $$
@@ -62,6 +63,15 @@ select pg_temp.expect('C3 nothing due while the account is gone', not exists (se
 insert into auth.users (id, email) values ('a0280000-0000-4000-8000-00000000000a', 'spr09-a@example.test');
 select pg_temp.expect('C4 a restored account is found again, and only it',
   (select array_agg(user_id) = array['a0280000-0000-4000-8000-00000000000a'::uuid] from public.accounts_due_for_redeletion()));
+
+insert into public.broker_connections (id, user_id, platform, account_login) values
+  ('a0280000-0000-4000-8000-0000000002b1', 'a0280000-0000-4000-8000-00000000000b', 'ctrader', '1'),
+  ('a0280000-0000-4000-8000-0000000002b2', 'a0280000-0000-4000-8000-00000000000b', 'ctrader', '2');
+insert into public.broker_credentials (connection_id, user_id, secret)
+  select id, user_id, '{"accessToken": "t"}' from public.broker_connections where user_id = 'a0280000-0000-4000-8000-00000000000b';
+delete from public.broker_connections where id = 'a0280000-0000-4000-8000-0000000002b1';
+select pg_temp.expect('D1 the disconnected account''s tokens are gone and the other''s remain',
+  (select array_agg(connection_id) = array['a0280000-0000-4000-8000-0000000002b2'::uuid] from public.broker_credentials where user_id = 'a0280000-0000-4000-8000-00000000000b'));
 
 set local role authenticated;
 select pg_temp.act_as('a0280000-0000-4000-8000-00000000000b');

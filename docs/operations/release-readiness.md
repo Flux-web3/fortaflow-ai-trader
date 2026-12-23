@@ -4,21 +4,83 @@ Status words are used exactly: Not started, In progress, Blocked, Implemented, T
 Deployed. **Nothing here is merged or deployed. Migrations 0026–0030 are not applied to any
 hosted database. Every SPR-09 switch is off.** The evidence is local and CI only.
 
-## Acceptance map
+## Summary
 
-| Item                         | Built and tested here                                                                                                                 | Status                | What the owner still has to do                                                                                          |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| FFB-021 product measurement  | Event list, consent, funnel, North Star and return-use queries (0030). `docs/product/product-measurement.md`.                         | Tested, switched off  | Approve the event names, the consent model, retention and the privacy review. The 30% target stays a hypothesis.        |
-| FFB-022 privacy              | Notice corrected to match the real data flows. Logs carry fixed fields only. Data inventory below.                                    | Tested                | Legal review of the notice; the contact address, legal entity, regions and retention periods it still marks as missing. |
-| FFB-023 backtest reliability | Bar limit, deadline, cancel, safe retry, named failures (`src/lib/backtest/runControl.ts`), attempt record (0028), measured baseline. | Tested                | Approve thresholds. None is invented: `ops_thresholds` is empty.                                                        |
-| FFB-024 release and recovery | Restore drill, rollbacks tested at each earlier state, smoke journeys, runbooks, risk list below.                                     | Partly Blocked        | No staging project exists, and the free plan has no managed backup. Both need a decision.                               |
-| FFB-046 monitoring           | `ops_health_snapshot()`, one structured log line per request, runbooks.                                                               | Tested, not scheduled | Name an owner and a channel. Nothing sends an alert today.                                                              |
-| FFB-047 usability            | 15 screens at 3 widths, light and dark, no serious or critical axe finding; keyboard journeys.                                        | Tested in part        | Choose the accessibility standard; screen-reader and user testing. No conformance is claimed.                           |
-| FFB-048 export and deletion  | Complete export; deletion proved on rows, files, sessions and tokens; receipts (0029).                                                | Tested, switched off  | Approve retention of receipts and the wording in Settings.                                                              |
+| Task                               | Build status                       | Every acceptance criterion met? | What stands in the way                                              |
+| ---------------------------------- | ---------------------------------- | ------------------------------- | ------------------------------------------------------------------- |
+| FFB-021 product measurement        | Tested, off                        | No                              | Privacy review                                                      |
+| FFB-022 privacy and AI data        | Tested                             | No                              | Legal and privacy review; retention periods                         |
+| FFB-023 backtest limits            | Tested; the attempt record is off  | No                              | Runtime thresholds need approval                                    |
+| FFB-024 release and recovery       | Tested locally; production Blocked | No                              | Backup, staging, alert owners, risk decisions                       |
+| FFB-046 monitoring                 | Tested in part; alerting Blocked   | No                              | Nobody receives alerts; sign-in and import failures are not counted |
+| FFB-047 responsive, accessible use | Tested in part                     | No                              | Screen-reader and user testing                                      |
+| FFB-048 export and deletion        | Tested, off                        | No                              | Approval of the retention rules; provider-side revocation           |
 
-## Decisions and conflicts to resolve
+**No task is complete against its specification**, because each has at least one criterion that
+code alone cannot close. The canonical pages also require evidence from staging, which does not exist.
 
-These were not resolved by the build. Each has a safe default in the code.
+## Completed work, by criterion
+
+"Met" means proved by an automated test on the local stack or in CI. It does not mean live.
+
+| Task    | Criterion                                           | Result                         | Evidence                                                                                                            |
+| ------- | --------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| FFB-021 | Event definitions and denominators documented       | Met                            | `docs/product/product-measurement.md`, `tests/sql/product_events.sql`                                               |
+| FFB-021 | North Star counts only reproducible evaluations     | Met                            | `tests/sql/product_events.sql`                                                                                      |
+| FFB-021 | Activation funnel measurable                        | Met on test data               | `tests/sql/product_events.sql`                                                                                      |
+| FFB-021 | 30% stays a hypothesis                              | Met                            | `docs/product/product-measurement.md`                                                                               |
+| FFB-021 | Privacy review passes                               | **Not met**                    | Owner                                                                                                               |
+| FFB-022 | Notice matches the real data flows                  | Met by code review             | `src/routes/privacy.tsx`, data inventory below; not a legal opinion                                                 |
+| FFB-022 | Unnecessary details not sent to models              | Met                            | `tests/privacy/coach-payload.test.ts`, `tests/functions/strategyInterpret.test.ts`; a chart image is sent as chosen |
+| FFB-022 | Export, deletion and disconnect tested              | Met                            | `tests/db/account-data.local.test.ts`, `tests/actions/disconnect.test.ts`, `tests/sql/account_deletion.sql`         |
+| FFB-022 | Logs redact personal data and secrets               | Met                            | `tests/functions/log.test.ts`                                                                                       |
+| FFB-022 | Legal and privacy review recorded                   | **Not met**                    | Owner                                                                                                               |
+| FFB-023 | Slow and failing runs have explicit states          | Met                            | `tests/db/backtest-run.local.test.ts`, `scripts/e2e/operations.mjs`                                                 |
+| FFB-023 | Requests are bounded; retries are safe              | Met                            | `tests/backtest/runControl.test.ts`, `tests/db/backtest-run.local.test.ts`                                          |
+| FFB-023 | Provider and engine failures measurable             | Met only when 0028 is on       | `tests/sql/backtest_attempts_ops.sql`                                                                               |
+| FFB-023 | Thresholds set from measured baselines              | **Not met**                    | Baseline measured below; the owner has to approve limits                                                            |
+| FFB-024 | Restore drill succeeds                              | Met locally, never on hosted   | `scripts/ops/restore-drill.sh`                                                                                      |
+| FFB-024 | Rollback and migration plan tested                  | Met locally                    | `tests/sql/spr09_rollback_parity.sql`, from 0027, 0026 and 0024                                                     |
+| FFB-024 | Critical alerts have owners and runbooks            | **Not met**: runbooks only     | `monitoring-runbook.md`; no owner                                                                                   |
+| FFB-024 | Smoke tests: auth, versions, runs, journal, tenancy | Met locally                    | `strategy-builder`, `cross-browser-smoke`, `operations` and `journal-attribution` in `scripts/e2e`                  |
+| FFB-024 | Critical risks dispositioned                        | **Not met**                    | Listed below; each needs the owner's decision                                                                       |
+| FFB-024 | Dependency and advisory review (NAC-002.5)          | Reviewed; upgrades not started | "Dependency review" below                                                                                           |
+| FFB-046 | Logs and metrics have actionable states             | Met in part                    | `ops_health_snapshot()`. Sign-in failures and browser file-import failures are **not** counted                      |
+| FFB-046 | Stale sources and backlogs trigger alerts           | **Not met**                    | They are detected, but nothing runs the check or sends an alert                                                     |
+| FFB-046 | Idempotent retries, redaction, linked runbooks      | Met                            | `tests/sql/backtest_attempts_ops.sql`, `tests/functions/log.test.ts`                                                |
+| FFB-047 | Golden path at three widths, no critical overflow   | Met                            | `scripts/e2e/operations.mjs`: 375, 768 and 1440 px                                                                  |
+| FFB-047 | Keyboard use                                        | Met for run, export and delete | `scripts/e2e/operations.mjs`                                                                                        |
+| FFB-047 | Screen-reader use                                   | **Not tested**                 | Automated axe checks are not a substitute                                                                           |
+| FFB-047 | Actionable errors; caveats stay visible             | Met for the journeys tested    | `operations.mjs`, `research-workspace.mjs`, `stored-run-report.mjs`                                                 |
+| FFB-048 | Export complete and usable                          | Met                            | `tests/account/export.test.ts`, `tests/db/account-data.local.test.ts`                                               |
+| FFB-048 | Disconnect revokes credentials                      | Met for our copy only          | The app cannot revoke access at a cTrader broker or an exchange                                                     |
+| FFB-048 | Deletion follows documented retention rules         | Built; rules not approved      | Receipts are kept indefinitely until the owner decides                                                              |
+| FFB-048 | No orphaned file or token; evidence recorded        | Met                            | `tests/db/account-data.local.test.ts`, receipts in 0029                                                             |
+
+## Release blockers
+
+These stop a production release of SPR-09 as a whole. None can be closed in code.
+
+1. Production has no backup that has been taken and restored.
+2. No staging project, so the canonical staging evidence cannot be produced.
+3. No one is named to receive alerts, and no channel exists.
+4. No approved recovery targets or service thresholds.
+5. No legal or privacy review of the notice, the consent model or the retention periods.
+
+Nothing here has been approved on the owner's behalf.
+
+## Dependency review
+
+`bun audit` on 2026-12-23: 28 distinct advisories, **the same 28 as on `main`**. SPR-09 adds none
+(its one new package, `axe-core`, is used only by tests). Two are rated critical: `vite` (its
+development server, if exposed to a network) and `cross-spawn` (on Windows). A search of the
+built app found none of the affected packages in it: they are build, lint and test tools. The
+deployed site itself was not examined. Upgrading them is a separate change: they build the whole app, so it needs its own test run.
+Until then, do not expose the development server to a network.
+
+## Owner decisions
+
+The build did not resolve these. Each has a safe default in the code.
 
 1. **Sprint name.** The request says "Strategy Validation Hardening"; the canonical sprint page
    says "MVP hardening, beta & release gate". The seven item numbers match, so the items were built.
@@ -46,6 +108,7 @@ These were not resolved by the build. Each has a safe default in the code.
 | No staging: releases are first tried on production           | High     | Open. Local and CI rebuild the production schema (0024) and test against it.   |
 | Nobody is alerted when something breaks                      | High     | Open until an owner and a channel are named.                                   |
 | Uploaded images are not in a database backup                 | High     | Open. The runbook has a separate step.                                         |
+| Known advisories in build and test packages                  | Medium   | Open, and already on `main`. See "Dependency review".                          |
 | No published privacy contact                                 | High     | Open. The notice says so.                                                      |
 | A restore drops the trigger that turns RLS on for new tables | Medium   | Found by the drill; `scripts/ops/after-restore.sql` puts it back.              |
 
