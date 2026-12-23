@@ -67,8 +67,8 @@ function BacktestList() {
             </Button>
           ) : null}
           <Button asChild size="sm">
-            <Link to="/backtests/new">
-              <Plus className="h-4 w-4" /> Run backtest
+            <Link to="/backtests/new" aria-label="Run backtest">
+              <Plus className="h-4 w-4" /> Run <span className="hidden sm:inline">backtest</span>
             </Link>
           </Button>
         </div>

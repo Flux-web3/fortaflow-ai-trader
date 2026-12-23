@@ -32,17 +32,17 @@ key does not raise an error: it silently doubles a trader's trade history.** The
 keys must match `CONFLICT_KEYS` in `tables.ts` character for character, and the two are
 changed together or not at all.
 
-| Table | Conflict key | Enforced by |
-|---|---|---|
-| `provider_accounts` | `user_id, connection_id, external_id` | `unique` |
-| `provider_credentials` | `connection_id` | primary key |
-| `provider_instruments` | `user_id, account_id, provider_symbol` | `unique` |
-| `provider_orders` | `user_id, account_id, external_id` | `unique` |
-| `provider_executions` | `user_id, account_id, external_id` | `unique` |
-| `provider_positions` | `user_id, account_id, provider_symbol, side` | `unique` |
-| `provider_balances` | `user_id, account_id, asset` | `unique` |
-| `provider_transactions` | `user_id, account_id, kind, external_id` | `unique` |
-| `provider_sync_cursors` | `user_id, account_id, capability` | `unique` |
+| Table                   | Conflict key                                 | Enforced by |
+| ----------------------- | -------------------------------------------- | ----------- |
+| `provider_accounts`     | `user_id, connection_id, external_id`        | `unique`    |
+| `provider_credentials`  | `connection_id`                              | primary key |
+| `provider_instruments`  | `user_id, account_id, provider_symbol`       | `unique`    |
+| `provider_orders`       | `user_id, account_id, external_id`           | `unique`    |
+| `provider_executions`   | `user_id, account_id, external_id`           | `unique`    |
+| `provider_positions`    | `user_id, account_id, provider_symbol, side` | `unique`    |
+| `provider_balances`     | `user_id, account_id, asset`                 | `unique`    |
+| `provider_transactions` | `user_id, account_id, kind, external_id`     | `unique`    |
+| `provider_sync_cursors` | `user_id, account_id, capability`            | `unique`    |
 
 `provider_connections` and `provider_sync_jobs` have no conflict key and none in
 `CONFLICT_KEYS`: both are inserted with an id we generate. A trader may legitimately
@@ -51,12 +51,12 @@ to deduplicate in the schema.
 
 ### The three that look redundant
 
-**`kind` in the transactions key.** Providers draw their ledger ids from *per-endpoint*
+**`kind` in the transactions key.** Providers draw their ledger ids from _per-endpoint_
 sequences, so a deposit and a funding payment can genuinely both be id `12345`. Without
 `kind`, one silently replaces the other, the ledger is short one movement, and the
 balance stops reconciling with no clue as to why.
 
-**`side` in the positions key.** A hedge-mode futures account holds a long *and* a short
+**`side` in the positions key.** A hedge-mode futures account holds a long _and_ a short
 on the same market at once. Keyed on the symbol alone, the second overwrites the first
 and the trader's screen shows one leg of a hedge as their whole exposure — not merely
 incomplete but the opposite of the truth for the missing leg.
@@ -64,7 +64,7 @@ incomplete but the opposite of the truth for the missing leg.
 **`user_id` leading every key, even where `account_id` alone is unique.** The
 service-role key inside the Edge Function bypasses RLS, so `user_id` in the key means a
 row can only ever collide with a row belonging to the same trader. A bug that confused
-two accounts then *inserts a duplicate* rather than overwriting someone else's history.
+two accounts then _inserts a duplicate_ rather than overwriting someone else's history.
 
 ## Enumerated types
 
@@ -74,23 +74,23 @@ and there is no translation table to drift. `'partiallyFilled'` is not
 `'partially_filled'`; Postgres enum labels are case-sensitive and an unlisted label is
 an error, not a coercion.
 
-| Type | Labels | `core/types.ts` |
-|---|---|---|
-| `provider_connection_status` | `pending` `connected` `syncing` `error` `disconnected` | `ConnectionStatus` |
-| `provider_environment` | `live` `demo` `sandbox` | `Environment` |
-| `provider_account_segment` | `spot` `margin` `futures` `options` `funding` `portfolio` `trading` | `AccountSegment` |
-| `provider_instrument_kind` | `spot` `perp` `future` `option` `forex` `metal` `index` `cfd` `crypto` | `InstrumentKind` |
-| `provider_side` | `buy` `sell` | `Side` |
-| `provider_position_side` | `long` `short` | `PositionSide` |
-| `provider_order_type` | `market` `limit` `stop` `stopLimit` `takeProfit` `takeProfitLimit` `trailingStop` `other` | `OrderType` |
-| `provider_order_status` | `pending` `open` `partiallyFilled` `filled` `cancelled` `rejected` `expired` `unknown` | `OrderStatus` |
-| `provider_time_in_force` | `GTC` `IOC` `FOK` `GTD` `GTX` `unknown` | `TimeInForce` |
-| `provider_liquidity` | `maker` `taker` `unknown` | `Liquidity` |
-| `provider_margin_mode` | `cross` `isolated` `unknown` | `MarginMode` |
-| `provider_transaction_kind` | `deposit` `withdrawal` `funding` `fee` `interest` `realisedPnl` `rebate` `transfer` `adjustment` | `TransactionKind` |
-| `provider_transaction_status` | `pending` `completed` `failed` `cancelled` `unknown` | `TransactionStatus` |
-| `provider_sync_mode` | `initial` `incremental` `reconcile` | `SyncMode` |
-| `provider_job_status` | `queued` `running` `succeeded` `failed` `cancelled` | `JobStatus` |
+| Type                          | Labels                                                                                           | `core/types.ts`     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------ | ------------------- |
+| `provider_connection_status`  | `pending` `connected` `syncing` `error` `disconnected`                                           | `ConnectionStatus`  |
+| `provider_environment`        | `live` `demo` `sandbox`                                                                          | `Environment`       |
+| `provider_account_segment`    | `spot` `margin` `futures` `options` `funding` `portfolio` `trading`                              | `AccountSegment`    |
+| `provider_instrument_kind`    | `spot` `perp` `future` `option` `forex` `metal` `index` `cfd` `crypto`                           | `InstrumentKind`    |
+| `provider_side`               | `buy` `sell`                                                                                     | `Side`              |
+| `provider_position_side`      | `long` `short`                                                                                   | `PositionSide`      |
+| `provider_order_type`         | `market` `limit` `stop` `stopLimit` `takeProfit` `takeProfitLimit` `trailingStop` `other`        | `OrderType`         |
+| `provider_order_status`       | `pending` `open` `partiallyFilled` `filled` `cancelled` `rejected` `expired` `unknown`           | `OrderStatus`       |
+| `provider_time_in_force`      | `GTC` `IOC` `FOK` `GTD` `GTX` `unknown`                                                          | `TimeInForce`       |
+| `provider_liquidity`          | `maker` `taker` `unknown`                                                                        | `Liquidity`         |
+| `provider_margin_mode`        | `cross` `isolated` `unknown`                                                                     | `MarginMode`        |
+| `provider_transaction_kind`   | `deposit` `withdrawal` `funding` `fee` `interest` `realisedPnl` `rebate` `transfer` `adjustment` | `TransactionKind`   |
+| `provider_transaction_status` | `pending` `completed` `failed` `cancelled` `unknown`                                             | `TransactionStatus` |
+| `provider_sync_mode`          | `initial` `incremental` `reconcile`                                                              | `SyncMode`          |
+| `provider_job_status`         | `queued` `running` `succeeded` `failed` `cancelled`                                              | `JobStatus`         |
 
 **`provider_job_status` is frozen** the same way the conflict keys are — and by the same
 file. It is exactly `JOB_STATUSES` in `repo/tables.ts`, in the same order, because
@@ -128,7 +128,7 @@ one-line change into a migration that has to be split.
 
 Columns marked **key** form the conflict key. `id`, `created_at` and `updated_at` are
 on all eleven tables and are not repeated below: `id uuid primary key default
-gen_random_uuid()` (except `provider_credentials`, whose primary key *is*
+gen_random_uuid()` (except `provider_credentials`, whose primary key _is_
 `connection_id`), and both timestamps `timestamptz not null default now()`.
 
 `user_id uuid not null references auth.users (id) on delete cascade` is on all eleven
@@ -139,15 +139,15 @@ provider row they own with no application code involved.
 
 One credential grant: one API key, or one OAuth authorisation. The row a trader creates.
 
-| Column | Type | Notes |
-|---|---|---|
-| `provider_id` | `text not null` | Descriptor id from `core/registry.ts` — `binance`, `bybit`, `metaapi`. **Text, not an enum**: a seventh provider should be a code deploy, and needing a migration to add one is exactly the coupling the descriptor design removes. |
-| `label` | `text not null default ''` | What the trader calls it. |
-| `status` | `provider_connection_status` | default `pending`. |
-| `environment` | `provider_environment` | default `live`. |
-| `external_id` | `text` | The provider's own id for the grant. OAuth mostly; null for API keys. |
-| `last_verified_at` | `timestamptz` | Last successful `verify()`. Null on one that never has. |
-| `last_error` | `text not null default ''` | Empty string, never null, so the UI cannot distinguish "no error" from "error not recorded" — the choice 0006 made. |
+| Column             | Type                         | Notes                                                                                                                                                                                                                               |
+| ------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider_id`      | `text not null`              | Descriptor id from `core/registry.ts` — `binance`, `bybit`, `metaapi`. **Text, not an enum**: a seventh provider should be a code deploy, and needing a migration to add one is exactly the coupling the descriptor design removes. |
+| `label`            | `text not null default ''`   | What the trader calls it.                                                                                                                                                                                                           |
+| `status`           | `provider_connection_status` | default `pending`.                                                                                                                                                                                                                  |
+| `environment`      | `provider_environment`       | default `live`.                                                                                                                                                                                                                     |
+| `external_id`      | `text`                       | The provider's own id for the grant. OAuth mostly; null for API keys.                                                                                                                                                               |
+| `last_verified_at` | `timestamptz`                | Last successful `verify()`. Null on one that never has.                                                                                                                                                                             |
+| `last_error`       | `text not null default ''`   | Empty string, never null, so the UI cannot distinguish "no error" from "error not recorded" — the choice 0006 made.                                                                                                                 |
 
 No conflict key: a trader may legitimately hold two keys for one exchange, and the id is
 ours.
@@ -156,13 +156,13 @@ ours.
 
 The sealed secret. **The only table in 0008 with RLS enabled and no policy at all.**
 
-| Column | Type | Notes |
-|---|---|---|
-| `connection_id` | `uuid primary key` | **key.** References `provider_connections(id) on delete cascade` — revoking the connection destroys the secret in the same statement. One secret per connection, enforced by the primary key rather than a separate unique index. |
-| `ciphertext` | `text not null` | Base64 of ciphertext‖tag, exactly as `crypto.subtle.encrypt` returns it. |
-| `iv` | `text not null` | Base64 of the twelve random bytes used for this seal and only this seal. |
-| `key_version` | `text not null check (~ '^[0-9a-f]{12}$')` | `fingerprint()`'s output: low 48 bits of a domain-separated SHA-256, lower-case hex. |
-| `expires_at` | `timestamptz` | OAuth access-token expiry. Null for API keys. |
+| Column          | Type                                       | Notes                                                                                                                                                                                                                             |
+| --------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connection_id` | `uuid primary key`                         | **key.** References `provider_connections(id) on delete cascade` — revoking the connection destroys the secret in the same statement. One secret per connection, enforced by the primary key rather than a separate unique index. |
+| `ciphertext`    | `text not null`                            | Base64 of ciphertext‖tag, exactly as `crypto.subtle.encrypt` returns it.                                                                                                                                                          |
+| `iv`            | `text not null`                            | Base64 of the twelve random bytes used for this seal and only this seal.                                                                                                                                                          |
+| `key_version`   | `text not null check (~ '^[0-9a-f]{12}$')` | `fingerprint()`'s output: low 48 bits of a domain-separated SHA-256, lower-case hex.                                                                                                                                              |
+| `expires_at`    | `timestamptz`                              | OAuth access-token expiry. Null for API keys.                                                                                                                                                                                     |
 
 `key_version` has **no default**, deliberately, and the check is why. `''` is not a
 version. A row inserted without one falls into `crypto.ts`'s unknown-version path, which
@@ -182,23 +182,23 @@ adding a provider that needs a fourth secret field is not a migration.
 
 A tradable account inside a connection, **plus its latest snapshot as columns**.
 
-| Column | Type | Notes |
-|---|---|---|
-| `connection_id` | `uuid not null` | **key.** → `provider_connections(id)`, cascade. |
-| `external_id` | `text not null` | **key.** The provider's account id: a Binance sub-account, an MT5 login. |
-| `label`, `provider_name` | `text not null default ''` | Trader's name for it, provider's name for it. |
-| `segment` | `provider_account_segment` | default `trading`. |
-| `currency` | `text` | Denomination of `balance` / `equity`. |
-| `settle_asset` | `text` | Settlement asset where it differs from `currency`. |
-| `environment` | `provider_environment` | default `live`. |
-| `login`, `server` | `text` | MT4/MT5 only; null for exchanges. |
-| `capabilities` | `text[]` | Which `Capability` values this account actually supports. |
-| `balance`, `equity`, `margin_used`, `margin_free`, `unrealised_pnl` | `numeric(38,18)` | The snapshot. |
-| `leverage` | `numeric(18,4)` | Account leverage, e.g. `500.0000`. |
-| `observed_at` | `timestamptz` | When the provider reported that snapshot. |
-| `last_synced_at` | `timestamptz` | When a sync last completed for this account. |
-| `last_error` | `text not null default ''` | |
-| `raw`, `snapshot_raw` | `jsonb not null default '{}'` | Provider payloads, kept apart so refreshing a snapshot does not overwrite the account description. |
+| Column                                                              | Type                          | Notes                                                                                              |
+| ------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `connection_id`                                                     | `uuid not null`               | **key.** → `provider_connections(id)`, cascade.                                                    |
+| `external_id`                                                       | `text not null`               | **key.** The provider's account id: a Binance sub-account, an MT5 login.                           |
+| `label`, `provider_name`                                            | `text not null default ''`    | Trader's name for it, provider's name for it.                                                      |
+| `segment`                                                           | `provider_account_segment`    | default `trading`.                                                                                 |
+| `currency`                                                          | `text`                        | Denomination of `balance` / `equity`.                                                              |
+| `settle_asset`                                                      | `text`                        | Settlement asset where it differs from `currency`.                                                 |
+| `environment`                                                       | `provider_environment`        | default `live`.                                                                                    |
+| `login`, `server`                                                   | `text`                        | MT4/MT5 only; null for exchanges.                                                                  |
+| `capabilities`                                                      | `text[]`                      | Which `Capability` values this account actually supports.                                          |
+| `balance`, `equity`, `margin_used`, `margin_free`, `unrealised_pnl` | `numeric(38,18)`              | The snapshot.                                                                                      |
+| `leverage`                                                          | `numeric(18,4)`               | Account leverage, e.g. `500.0000`.                                                                 |
+| `observed_at`                                                       | `timestamptz`                 | When the provider reported that snapshot.                                                          |
+| `last_synced_at`                                                    | `timestamptz`                 | When a sync last completed for this account.                                                       |
+| `last_error`                                                        | `text not null default ''`    |                                                                                                    |
+| `raw`, `snapshot_raw`                                               | `jsonb not null default '{}'` | Provider payloads, kept apart so refreshing a snapshot does not overwrite the account description. |
 
 **Why the snapshot is columns and not a `provider_account_snapshots` table.** Every
 screen that shows an account shows its equity, so a separate table makes the commonest
@@ -212,19 +212,19 @@ retention policy — a different feature, not this one deferred.
 The markets one account can trade. Written by the reference-data sync, read by the
 mappers to turn a provider symbol into a normalised one.
 
-| Column | Type | Notes |
-|---|---|---|
-| `account_id` | `uuid not null` | **key.** → `provider_accounts(id)`, cascade. |
-| `provider_symbol` | `text not null` | **key.** The provider's spelling: `BTCUSDT`, `BTC-USD`, `XBTUSD`, `EURUSD.pro`. |
-| `symbol` | `text not null default ''` | Ours: `SymbolRef.normalised`. |
-| `base`, `quote` | `text not null default ''` | |
-| `kind` | `provider_instrument_kind` | default `spot`. |
-| `settle` | `text` | Settlement asset for a derivative. |
-| `expiry` | `timestamptz` | Dated futures and options; null for spot and perps. |
-| `contract_size`, `min_quantity` | `numeric(38,18)` | |
-| `price_precision`, `quantity_precision` | `integer` | Decimal places, as the provider states them. |
-| `active` | `boolean not null default true` | Delisted markets stay, flagged false — a trade in a delisted market still has to render. |
-| `raw` | `jsonb not null default '{}'` | |
+| Column                                  | Type                            | Notes                                                                                    |
+| --------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------- |
+| `account_id`                            | `uuid not null`                 | **key.** → `provider_accounts(id)`, cascade.                                             |
+| `provider_symbol`                       | `text not null`                 | **key.** The provider's spelling: `BTCUSDT`, `BTC-USD`, `XBTUSD`, `EURUSD.pro`.          |
+| `symbol`                                | `text not null default ''`      | Ours: `SymbolRef.normalised`.                                                            |
+| `base`, `quote`                         | `text not null default ''`      |                                                                                          |
+| `kind`                                  | `provider_instrument_kind`      | default `spot`.                                                                          |
+| `settle`                                | `text`                          | Settlement asset for a derivative.                                                       |
+| `expiry`                                | `timestamptz`                   | Dated futures and options; null for spot and perps.                                      |
+| `contract_size`, `min_quantity`         | `numeric(38,18)`                |                                                                                          |
+| `price_precision`, `quantity_precision` | `integer`                       | Decimal places, as the provider states them.                                             |
+| `active`                                | `boolean not null default true` | Delisted markets stay, flagged false — a trade in a delisted market still has to render. |
+| `raw`                                   | `jsonb not null default '{}'`   |                                                                                          |
 
 Keyed on `provider_symbol`, not `symbol`: the provider's spelling is the only one
 guaranteed unique per account. Two provider symbols can normalise to the same
@@ -235,68 +235,68 @@ collapse them into one row.
 
 Intent. What the trader asked for, filled or not.
 
-| Column | Type | Notes |
-|---|---|---|
-| `account_id` | `uuid not null` | **key.** |
-| `external_id` | `text not null` | **key.** The provider's order id. |
-| `client_order_id` | `text` | The trader's own id where one was sent. Not the key — it is optional, provider-scoped and frequently reused. |
-| `provider_symbol`, `symbol` | `text not null default ''` | |
-| `instrument_kind` | `provider_instrument_kind` | default `spot`. |
-| `side` | `provider_side not null` | |
-| `"type"` | `provider_order_type` | default `other`. **Double-quoted in the DDL** — `type` is a reserved word — so the column name stays exactly `type` for the mappers and the port. |
-| `status` | `provider_order_status` | default `unknown`. |
-| `quantity`, `filled_quantity` | `numeric(38,18) not null default 0` | |
-| `price`, `average_price`, `stop_price` | `numeric(38,18)` | Nullable: a market order has no limit price, and `0` would read as free. |
-| `time_in_force` | `provider_time_in_force` | default `unknown`. |
-| `reduce_only`, `post_only` | `boolean` | Nullable three-state: null means the provider did not say, which is not the same as false. |
-| `position_side` | `provider_position_side` | Hedge-mode accounts only. |
-| `placed_at` | `timestamptz not null default now()` | |
-| `provider_updated_at` | `timestamptz` | See the timestamps note below. |
-| `raw` | `jsonb not null default '{}'` | |
+| Column                                 | Type                                 | Notes                                                                                                                                             |
+| -------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account_id`                           | `uuid not null`                      | **key.**                                                                                                                                          |
+| `external_id`                          | `text not null`                      | **key.** The provider's order id.                                                                                                                 |
+| `client_order_id`                      | `text`                               | The trader's own id where one was sent. Not the key — it is optional, provider-scoped and frequently reused.                                      |
+| `provider_symbol`, `symbol`            | `text not null default ''`           |                                                                                                                                                   |
+| `instrument_kind`                      | `provider_instrument_kind`           | default `spot`.                                                                                                                                   |
+| `side`                                 | `provider_side not null`             |                                                                                                                                                   |
+| `"type"`                               | `provider_order_type`                | default `other`. **Double-quoted in the DDL** — `type` is a reserved word — so the column name stays exactly `type` for the mappers and the port. |
+| `status`                               | `provider_order_status`              | default `unknown`.                                                                                                                                |
+| `quantity`, `filled_quantity`          | `numeric(38,18) not null default 0`  |                                                                                                                                                   |
+| `price`, `average_price`, `stop_price` | `numeric(38,18)`                     | Nullable: a market order has no limit price, and `0` would read as free.                                                                          |
+| `time_in_force`                        | `provider_time_in_force`             | default `unknown`.                                                                                                                                |
+| `reduce_only`, `post_only`             | `boolean`                            | Nullable three-state: null means the provider did not say, which is not the same as false.                                                        |
+| `position_side`                        | `provider_position_side`             | Hedge-mode accounts only.                                                                                                                         |
+| `placed_at`                            | `timestamptz not null default now()` |                                                                                                                                                   |
+| `provider_updated_at`                  | `timestamptz`                        | See the timestamps note below.                                                                                                                    |
+| `raw`                                  | `jsonb not null default '{}'`        |                                                                                                                                                   |
 
 ### provider_executions
 
 Fills. The table a trader would notice being wrong, and the reason the conflict keys are
 frozen.
 
-| Column | Type | Notes |
-|---|---|---|
-| `account_id` | `uuid not null` | **key.** |
-| `external_id` | `text not null` | **key.** The provider's trade/fill id — *not* the order id. One order produces many fills. |
-| `order_external_id` | `text` | The parent order's provider id, as text, not a foreign key: fills routinely arrive before the order row, and a real FK would reject them. |
-| `position_external_id` | `text` | Where the provider reports one (MT5 tickets, OKX position ids). |
-| `provider_symbol`, `symbol` | `text not null default ''` | |
-| `instrument_kind` | `provider_instrument_kind` | default `spot`. |
-| `side` | `provider_side not null` | |
-| `quantity`, `price` | `numeric(38,18) not null default 0` | |
-| `quote_quantity` | `numeric(38,18)` | Where the provider gives the quote-side amount rather than making us multiply. |
-| `fee` | `numeric(38,18) not null default 0` | |
-| `fee_currency` | `text not null default ''` | Separate column because the fee is often charged in a third asset (BNB, a rebate token) and folding it into the quote currency silently misstates cost. |
-| `liquidity` | `provider_liquidity` | default `unknown`. |
-| `realised_pnl` | `numeric(38,18)` | Nullable — only closing fills have one, and `0` is a real value for a scratch. |
-| `executed_at` | `timestamptz not null default now()` | |
-| `raw` | `jsonb not null default '{}'` | |
+| Column                      | Type                                 | Notes                                                                                                                                                   |
+| --------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account_id`                | `uuid not null`                      | **key.**                                                                                                                                                |
+| `external_id`               | `text not null`                      | **key.** The provider's trade/fill id — _not_ the order id. One order produces many fills.                                                              |
+| `order_external_id`         | `text`                               | The parent order's provider id, as text, not a foreign key: fills routinely arrive before the order row, and a real FK would reject them.               |
+| `position_external_id`      | `text`                               | Where the provider reports one (MT5 tickets, OKX position ids).                                                                                         |
+| `provider_symbol`, `symbol` | `text not null default ''`           |                                                                                                                                                         |
+| `instrument_kind`           | `provider_instrument_kind`           | default `spot`.                                                                                                                                         |
+| `side`                      | `provider_side not null`             |                                                                                                                                                         |
+| `quantity`, `price`         | `numeric(38,18) not null default 0`  |                                                                                                                                                         |
+| `quote_quantity`            | `numeric(38,18)`                     | Where the provider gives the quote-side amount rather than making us multiply.                                                                          |
+| `fee`                       | `numeric(38,18) not null default 0`  |                                                                                                                                                         |
+| `fee_currency`              | `text not null default ''`           | Separate column because the fee is often charged in a third asset (BNB, a rebate token) and folding it into the quote currency silently misstates cost. |
+| `liquidity`                 | `provider_liquidity`                 | default `unknown`.                                                                                                                                      |
+| `realised_pnl`              | `numeric(38,18)`                     | Nullable — only closing fills have one, and `0` is a real value for a scratch.                                                                          |
+| `executed_at`               | `timestamptz not null default now()` |                                                                                                                                                         |
+| `raw`                       | `jsonb not null default '{}'`        |                                                                                                                                                         |
 
 ### provider_positions
 
 Current exposure. Present tense: this table is the state of the account now, not a
 history of what it has been.
 
-| Column | Type | Notes |
-|---|---|---|
-| `account_id` | `uuid not null` | **key.** |
-| `provider_symbol` | `text not null` | **key.** |
-| `side` | `provider_position_side not null` | **key.** `long` \| `short`. |
-| `external_id` | `text` | Nullable, and *not* in the key — most exchanges do not give a position an id, and the ones that do recycle it. |
-| `symbol` | `text not null default ''` | |
-| `instrument_kind` | `provider_instrument_kind` | default `perp` here, not `spot`: spot has no positions. |
-| `quantity` | `numeric(38,18) not null default 0` | Always positive; direction lives in `side`. |
-| `entry_price`, `mark_price`, `liquidation_price` | `numeric(38,18)` | |
-| `unrealised_pnl`, `realised_pnl`, `margin` | `numeric(38,18)` | |
-| `leverage` | `numeric(18,4)` | |
-| `margin_mode` | `provider_margin_mode` | default `unknown`. |
-| `opened_at`, `provider_updated_at` | `timestamptz` | |
-| `raw` | `jsonb not null default '{}'` | |
+| Column                                           | Type                                | Notes                                                                                                          |
+| ------------------------------------------------ | ----------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `account_id`                                     | `uuid not null`                     | **key.**                                                                                                       |
+| `provider_symbol`                                | `text not null`                     | **key.**                                                                                                       |
+| `side`                                           | `provider_position_side not null`   | **key.** `long` \| `short`.                                                                                    |
+| `external_id`                                    | `text`                              | Nullable, and _not_ in the key — most exchanges do not give a position an id, and the ones that do recycle it. |
+| `symbol`                                         | `text not null default ''`          |                                                                                                                |
+| `instrument_kind`                                | `provider_instrument_kind`          | default `perp` here, not `spot`: spot has no positions.                                                        |
+| `quantity`                                       | `numeric(38,18) not null default 0` | Always positive; direction lives in `side`.                                                                    |
+| `entry_price`, `mark_price`, `liquidation_price` | `numeric(38,18)`                    |                                                                                                                |
+| `unrealised_pnl`, `realised_pnl`, `margin`       | `numeric(38,18)`                    |                                                                                                                |
+| `leverage`                                       | `numeric(18,4)`                     |                                                                                                                |
+| `margin_mode`                                    | `provider_margin_mode`              | default `unknown`.                                                                                             |
+| `opened_at`, `provider_updated_at`               | `timestamptz`                       |                                                                                                                |
+| `raw`                                            | `jsonb not null default '{}'`       |                                                                                                                |
 
 A closed position is **deleted**, not flagged — that is what "present tense" means, and
 it is why `sync/reconcile.ts` has to diff a full snapshot against the table rather than
@@ -306,35 +306,35 @@ upsert blindly.
 
 One asset's balance in one account.
 
-| Column | Type | Notes |
-|---|---|---|
-| `account_id` | `uuid not null` | **key.** |
-| `asset` | `text not null` | **key.** `USDT`, `BTC`, `EUR`. |
+| Column                    | Type                                | Notes                                                                                                                                                                                                        |
+| ------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `account_id`              | `uuid not null`                     | **key.**                                                                                                                                                                                                     |
+| `asset`                   | `text not null`                     | **key.** `USDT`, `BTC`, `EUR`.                                                                                                                                                                               |
 | `free`, `locked`, `total` | `numeric(38,18) not null default 0` | `total` is stored, not computed: providers report a total that does not always equal free + locked (staked, in transfer, negative-equity edge cases), and silently correcting them hides a real discrepancy. |
-| `raw` | `jsonb not null default '{}'` | |
+| `raw`                     | `jsonb not null default '{}'`       |                                                                                                                                                                                                              |
 
 ### provider_transactions
 
 Everything that moved money and was not a fill. The `Transaction` union from
 `core/types.ts`, flattened into one table.
 
-| Column | Type | Notes |
-|---|---|---|
-| `account_id` | `uuid not null` | **key.** |
-| `kind` | `provider_transaction_kind not null` | **key.** No default — the discriminant of the union is never a guess. |
-| `external_id` | `text not null` | **key.** |
-| `amount` | `numeric(38,18) not null default 0` | Signed. Negative is money out. |
-| `asset` | `text not null default ''` | |
-| `occurred_at` | `timestamptz not null default now()` | |
-| `status` | `provider_transaction_status` | default `unknown`. |
-| `description` | `text not null default ''` | |
-| `network`, `tx_id` | `text` | Deposits and withdrawals: chain and on-chain hash. |
-| `fee`, `fee_currency` | `numeric(38,18)`, `text` | Nullable — most ledger entries have no fee of their own. |
-| `provider_symbol`, `symbol` | `text` | Funding, interest and realised-PnL entries belong to a market; a deposit does not. |
-| `funding_rate` | `numeric(38,18)` | `funding` only. |
-| `position_external_id` | `text` | `realisedPnl` and `funding`. |
-| `from_account`, `to_account` | `text` | `transfer` only. |
-| `raw` | `jsonb not null default '{}'` | |
+| Column                       | Type                                 | Notes                                                                              |
+| ---------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `account_id`                 | `uuid not null`                      | **key.**                                                                           |
+| `kind`                       | `provider_transaction_kind not null` | **key.** No default — the discriminant of the union is never a guess.              |
+| `external_id`                | `text not null`                      | **key.**                                                                           |
+| `amount`                     | `numeric(38,18) not null default 0`  | Signed. Negative is money out.                                                     |
+| `asset`                      | `text not null default ''`           |                                                                                    |
+| `occurred_at`                | `timestamptz not null default now()` |                                                                                    |
+| `status`                     | `provider_transaction_status`        | default `unknown`.                                                                 |
+| `description`                | `text not null default ''`           |                                                                                    |
+| `network`, `tx_id`           | `text`                               | Deposits and withdrawals: chain and on-chain hash.                                 |
+| `fee`, `fee_currency`        | `numeric(38,18)`, `text`             | Nullable — most ledger entries have no fee of their own.                           |
+| `provider_symbol`, `symbol`  | `text`                               | Funding, interest and realised-PnL entries belong to a market; a deposit does not. |
+| `funding_rate`               | `numeric(38,18)`                     | `funding` only.                                                                    |
+| `position_external_id`       | `text`                               | `realisedPnl` and `funding`.                                                       |
+| `from_account`, `to_account` | `text`                               | `transfer` only.                                                                   |
+| `raw`                        | `jsonb not null default '{}'`        |                                                                                    |
 
 **One table, not nine.** The variant-specific columns are nullable and only meaningful
 for their own `kind`. The alternative — a table per variant — makes the query every
@@ -343,23 +343,33 @@ a table every time a provider invents a movement type. The cost is that the data
 cannot enforce "`funding_rate` is set iff `kind = 'funding'`"; `core/types.ts` and the
 mappers do, and a wrong null here degrades a display rather than corrupting a balance.
 
+### Disconnected connections
+
+`status = 'disconnected'` is final and is enforced by triggers (migration 0031), not only by
+the functions. Reaching it deletes the credential, revokes devices, expires codes and cancels
+open jobs in the same transaction, and sets `disconnected_at`. After that, inserts and updates
+under the connection are refused with SQLSTATE `ZD001`; a row whose `user_id` is not the
+connection's owner is refused with `42501`. Deleting the connection still cascades.
+`disconnect_provider_connection()` and `purge_provider_connection()` are executable by
+`service_role` only.
+
 ### provider_sync_jobs
 
-The queue. Claimed by lease, never by `select` then `update`.
+The queue. Claimed by lease, never by `select` then `update`. `cancelled` is final.
 
-| Column | Type | Notes |
-|---|---|---|
-| `connection_id` | `uuid not null` | → `provider_connections(id)`, cascade. |
-| `account_id` | `uuid` | **Nullable**: a discovery job runs before any account exists. |
-| `mode` | `provider_sync_mode` | default `incremental`. |
-| `scope` | `text[] not null default '{}'` | Which capabilities this job covers. Empty means all of them. |
-| `status` | `provider_job_status` | default `queued`. **`failed` is the dead-letter state — there is deliberately no `'dead'` value.** A job that has given up is `failed` with `attempts` at the cap; `willRetry` in `sync/jobs.ts` is what distinguishes it from one that will try again. Do not add a sixth status on the reasonable-looking assumption that a dead-letter queue needs its own. |
-| `attempts` | `integer not null default 0` | Incremented **by the claim itself**, so a worker that dies mid-run has still spent an attempt and cannot loop forever. |
-| `locked_until` | `timestamptz` | Lease expiry. Null when not held. |
-| `started_at`, `finished_at` | `timestamptz` | |
-| `last_error` | `text not null default ''` | |
-| `window_from`, `window_to` | `timestamptz` | The range this job is to fetch. |
-| `payload` | `jsonb not null default '{}'` | |
+| Column                      | Type                           | Notes                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connection_id`             | `uuid not null`                | → `provider_connections(id)`, cascade.                                                                                                                                                                                                                                                                                                                         |
+| `account_id`                | `uuid`                         | **Nullable**: a discovery job runs before any account exists.                                                                                                                                                                                                                                                                                                  |
+| `mode`                      | `provider_sync_mode`           | default `incremental`.                                                                                                                                                                                                                                                                                                                                         |
+| `scope`                     | `text[] not null default '{}'` | Which capabilities this job covers. Empty means all of them.                                                                                                                                                                                                                                                                                                   |
+| `status`                    | `provider_job_status`          | default `queued`. **`failed` is the dead-letter state — there is deliberately no `'dead'` value.** A job that has given up is `failed` with `attempts` at the cap; `willRetry` in `sync/jobs.ts` is what distinguishes it from one that will try again. Do not add a sixth status on the reasonable-looking assumption that a dead-letter queue needs its own. |
+| `attempts`                  | `integer not null default 0`   | Incremented **by the claim itself**, so a worker that dies mid-run has still spent an attempt and cannot loop forever.                                                                                                                                                                                                                                         |
+| `locked_until`              | `timestamptz`                  | Lease expiry. Null when not held.                                                                                                                                                                                                                                                                                                                              |
+| `started_at`, `finished_at` | `timestamptz`                  |                                                                                                                                                                                                                                                                                                                                                                |
+| `last_error`                | `text not null default ''`     |                                                                                                                                                                                                                                                                                                                                                                |
+| `window_from`, `window_to`  | `timestamptz`                  | The range this job is to fetch.                                                                                                                                                                                                                                                                                                                                |
+| `payload`                   | `jsonb not null default '{}'`  |                                                                                                                                                                                                                                                                                                                                                                |
 
 No conflict key, and none in `CONFLICT_KEYS`: two queued syncs for one account is not a
 bug for the schema to deduplicate.
@@ -368,11 +378,11 @@ bug for the schema to deduplicate.
 
 Where the last durable write reached, per account per capability.
 
-| Column | Type | Notes |
-|---|---|---|
-| `account_id` | `uuid not null` | **key.** |
-| `capability` | `text not null` | **key.** A `Capability` value. Text, not an enum, for the same reason `provider_id` is: `core/capabilities.ts` is code. |
-| `"cursor"` | `text not null default ''` | **Double-quoted in the DDL** — reserved word — so the column is exactly `cursor`, matching the port and the in-memory double. Opaque text: a page token for one provider, an epoch-ms string for another. Nothing but the adapter that wrote it may interpret it. |
+| Column       | Type                       | Notes                                                                                                                                                                                                                                                             |
+| ------------ | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account_id` | `uuid not null`            | **key.**                                                                                                                                                                                                                                                          |
+| `capability` | `text not null`            | **key.** A `Capability` value. Text, not an enum, for the same reason `provider_id` is: `core/capabilities.ts` is code.                                                                                                                                           |
+| `"cursor"`   | `text not null default ''` | **Double-quoted in the DDL** — reserved word — so the column is exactly `cursor`, matching the port and the in-memory double. Opaque text: a page token for one provider, an epoch-ms string for another. Nothing but the adapter that wrote it may interpret it. |
 
 `''` rather than null for "no cursor", so `ScopedRepo.cursor()` never has to distinguish
 an absent row from a present empty one. `db.ts` maps `''` back to `undefined` at the port
@@ -406,11 +416,11 @@ must parse deliberately; `Number(row.quantity)` is lossy at the top of the range
 
 ### Three kinds of timestamp
 
-| Column | Owner | Meaning |
-|---|---|---|
-| `created_at` | database default | When *we* first wrote the row. |
-| `updated_at` | trigger | When *we* last wrote the row. |
-| `provider_updated_at` | mapper | When the *provider* says the thing last changed. |
+| Column                | Owner            | Meaning                                          |
+| --------------------- | ---------------- | ------------------------------------------------ |
+| `created_at`          | database default | When _we_ first wrote the row.                   |
+| `updated_at`          | trigger          | When _we_ last wrote the row.                    |
+| `provider_updated_at` | mapper           | When the _provider_ says the thing last changed. |
 
 `updated_at` is maintained by a **`before update`** trigger calling
 `public.touch_updated_at()` — the function `0001` created, reused rather than duplicated —
@@ -438,10 +448,10 @@ Not null with a default so `raw->>'x'` never has to be null-guarded, and `'{}'` 
 RLS is enabled on **all eleven tables**. This is a hard requirement, not a default: the
 `anon` key is in the browser, so a table without RLS is a public table.
 
-| Tables | Policy |
-|---|---|
+| Tables                        | Policy                                                             |
+| ----------------------------- | ------------------------------------------------------------------ |
 | the ten non-credential tables | `"read own rows" for select using ((select auth.uid()) = user_id)` |
-| `provider_credentials` | **RLS enabled, no policy at all** |
+| `provider_credentials`        | **RLS enabled, no policy at all**                                  |
 
 There is **no write policy anywhere in 0008.** Ten identical select policies and one
 table with none.
@@ -490,7 +500,7 @@ braces, so a mistaken `alter table ... disable row level security` still does no
 
 The nine unique constraints already create their own indexes, and a query filtering on a
 key prefix (`user_id`, or `user_id, account_id`) uses them. The 21 indexes in `§13` are
-the ones that are *not* implied:
+the ones that are _not_ implied:
 
 **Every foreign key.** `provider_accounts(connection_id)`, and `(account_id)` on
 instruments, orders, executions, positions, balances, transactions, cursors, plus
@@ -552,7 +562,7 @@ The claim is one statement: a `for update skip locked` CTE selecting ids, feedin
 **Runnable means one of three things:** `queued` or `failed` with no live lease, or
 `running` with an **expired** lease — the last is how a worker killed mid-job is
 recovered, and why the lease exists at all. `succeeded` and `cancelled` are terminal.
-`failed` is *not* — it is the retry state and, once `attempts` reaches the cap, the
+`failed` is _not_ — it is the retry state and, once `attempts` reaches the cap, the
 dead-letter state as well.
 `p_max_attempts`, when given, excludes jobs that have already burned their retries.
 
@@ -600,8 +610,8 @@ the URI and gateways cap its length.
 
 **In-batch duplicates.** A provider page routinely echoes the boundary record of the
 previous page, and Postgres answers a repeated conflict target inside one `on conflict do
-update` with error **21000**, *"ON CONFLICT DO UPDATE command cannot affect row a second
-time"* — which would fail an entire 500-row chunk over one duplicate. `db.ts` deduplicates
+update` with error **21000**, _"ON CONFLICT DO UPDATE command cannot affect row a second
+time"_ — which would fail an entire 500-row chunk over one duplicate. `db.ts` deduplicates
 by conflict key before writing, last occurrence winning, matching the double's behaviour.
 Writes are then chunked at `WRITE_CHUNK` (500) from `tables.ts`.
 
@@ -655,7 +665,7 @@ What was checked in the SQL, statically, by reading it and by script:
   12 `drop policy if exists` before 10 `create policy` (two extra sweeps deliberately
   remove policies an earlier draft could have left on `provider_credentials` and
   `provider_connections`). All 15 enums use the `do $$ begin create type ...; exception
-  when duplicate_object then null; end $$;` form — `create type ... if not exists` is not
+when duplicate_object then null; end $$;` form — `create type ... if not exists` is not
   valid Postgres. `alter table ... enable row level security` is a no-op when already on.
 - **Balanced syntax** — parentheses net to zero across the file with comments stripped;
   36 `$$` tokens, even, accounted for as 16 `do` blocks and 2 function bodies; no trailing
@@ -676,5 +686,5 @@ the nine unique constraints against `CONFLICT_KEYS` character for character.
    is readable with the key that ships in the browser bundle.
 4. **Never add a policy to `provider_credentials`.**
 5. Keep the DDL re-runnable: `if not exists`, `drop policy if exists` before `create
-   policy`, `create or replace` for functions, the `duplicate_object` handler for types.
+policy`, `create or replace` for functions, the `duplicate_object` handler for types.
    Somebody will paste it twice.

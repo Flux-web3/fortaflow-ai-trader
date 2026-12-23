@@ -87,11 +87,18 @@ alone.
   rollback parity suite also runs at 0024.
 - Applying 0027 first leaves a gap in the ledger. When 0026 is released later,
   `supabase db push` needs `--include-all`.
+- **Apply 0027 before 0030 (SPR-09).** 0030 adds its CSV-import trigger only if 0027's
+  `journal_import_batches` already exists; the other way round, imports are silently not counted.
 
 ## Stage 1: verified backup
 
 The project is on the Supabase **free plan, which has no managed backups**. Without this
 stage there is nothing to restore from. **Stop if the backup or its restore check fails.**
+
+> **Do not rely on the five files below.** They restore with exit 0 but leave out the sign-up trigger
+> on `auth.users`, the four Storage policies and `ensure_rls` (found 2026-12-23). Use
+> `scripts/ops/backup-gate/` and the backup section of `release-runbook.md`. That script expects 0024
+> and rehearses 0031, so it must be updated before it is used at a later migration.
 
 The files contain customer data and password hashes: keep them outside the repository on an
 encrypted disk, and never upload or commit them. Storage files (journal images) are not

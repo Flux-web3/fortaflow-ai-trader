@@ -392,3 +392,29 @@ export async function removeVerifiedLegacyCopies(opts: {
   }
   return { removed, kept };
 }
+
+/** Account deletion: remove every v1 copy and stored run of this owner, verified or not. */
+export async function removeLegacyOwnerData(
+  factory: IDBFactory,
+  ownerUserId: string,
+  storage: Pick<Storage, "removeItem"> = globalThis.localStorage,
+  name = LEGACY_DB_NAME,
+): Promise<void> {
+  storage.removeItem(`${LEGACY_RUNS_PREFIX}${ownerUserId}`);
+  const db = await openLegacy(factory, name);
+  if (!db) return;
+  try {
+    const store = db.transaction("series", "readwrite").objectStore("series");
+    const finished = new Promise<void>((resolve, reject) => {
+      store.transaction.oncomplete = () => resolve();
+      store.transaction.onerror = () => reject(store.transaction.error);
+    });
+    const rows = (await request(store.getAll())) as Partial<LocalSeriesRecord>[];
+    for (const row of rows) {
+      if (row?.ownerUserId === ownerUserId && row.id) store.delete(row.id);
+    }
+    await finished;
+  } finally {
+    db.close();
+  }
+}

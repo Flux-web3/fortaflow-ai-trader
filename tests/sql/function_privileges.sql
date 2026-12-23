@@ -108,7 +108,32 @@ insert into expected_privileges values
   ('service_role'  , 'public.vie_alert_rule_version()', false),
   ('anon'          , 'public.vie_alert_caps()', false),
   ('authenticated' , 'public.vie_alert_caps()', false),
-  ('service_role'  , 'public.vie_alert_caps()', false);
+  ('service_role'  , 'public.vie_alert_caps()', false),
+  -- 0031: disconnect; trigger functions callable by nobody.
+  ('anon', 'public.disconnect_provider_connection(uuid, uuid)', false),
+  ('authenticated', 'public.disconnect_provider_connection(uuid, uuid)', false),
+  ('service_role', 'public.disconnect_provider_connection(uuid, uuid)', true),
+  ('anon', 'public.purge_provider_connection(uuid, uuid)', false),
+  ('authenticated', 'public.purge_provider_connection(uuid, uuid)', false),
+  ('service_role', 'public.purge_provider_connection(uuid, uuid)', true),
+  ('anon', 'public.provider_connection_retire(uuid)', false),
+  ('authenticated', 'public.provider_connection_retire(uuid)', false),
+  ('service_role', 'public.provider_connection_retire(uuid)', true),
+  ('anon', 'public.provider_connection_fence()', false),
+  ('authenticated', 'public.provider_connection_fence()', false),
+  ('service_role', 'public.provider_connection_fence()', false),
+  ('anon', 'public.provider_connection_transition()', false),
+  ('authenticated', 'public.provider_connection_transition()', false),
+  ('service_role', 'public.provider_connection_transition()', false),
+  ('anon', 'public.provider_connection_after_disconnect()', false),
+  ('authenticated', 'public.provider_connection_after_disconnect()', false),
+  ('service_role', 'public.provider_connection_after_disconnect()', false),
+  ('anon', 'public.connector_device_revocation_is_final()', false),
+  ('authenticated', 'public.connector_device_revocation_is_final()', false),
+  ('service_role', 'public.connector_device_revocation_is_final()', false),
+  ('anon', 'public.provider_sync_job_cancel_is_final()', false),
+  ('authenticated', 'public.provider_sync_job_cancel_is_final()', false),
+  ('service_role', 'public.provider_sync_job_cancel_is_final()', false);
 
 -- Each signature must resolve. to_regprocedure returns null rather than raising,
 -- so a renamed or re-typed function is reported by name instead of as a cast error.

@@ -47,10 +47,7 @@ import { isIntegrationError } from "../../supabase/functions/integrations/core/e
 import { TABLES } from "../../supabase/functions/integrations/repo/tables.ts";
 import type { Repo, Row, ScopedRepo } from "../../supabase/functions/integrations/repo/port.ts";
 import type { RuntimeContext } from "../../supabase/functions/integrations/runtime.ts";
-import {
-  loadAccount,
-  loadConnection,
-} from "../../supabase/functions/integrations/runtime.ts";
+import { loadAccount, loadConnection } from "../../supabase/functions/integrations/runtime.ts";
 import {
   readConnections,
   readPulled,
@@ -322,9 +319,9 @@ describe("a cross-tenant write is refused", () => {
       await expect(alice.insert(table, { id: "planted", user_id: BOB })).rejects.toThrow(
         /not this handle's owner/,
       );
-      await expect(
-        alice.upsert(table, [{ id: "planted", user_id: BOB }], ["id"]),
-      ).rejects.toThrow(/not this handle's owner/);
+      await expect(alice.upsert(table, [{ id: "planted", user_id: BOB }], ["id"])).rejects.toThrow(
+        /not this handle's owner/,
+      );
       await expect(alice.update(table, { id: "mine" }, { user_id: BOB })).rejects.toThrow(
         /not this handle's owner/,
       );
@@ -408,7 +405,9 @@ const contextFor = (repo: ReturnType<typeof inMemoryRepo>, userId: string): Runt
   ({ caller: { userId }, repo: repo as unknown as Repo }) as unknown as RuntimeContext;
 
 /** The kind and message of whatever a call threw, or a failure if it threw nothing. */
-const failureOf = async (call: () => Promise<unknown>): Promise<{
+const failureOf = async (
+  call: () => Promise<unknown>,
+): Promise<{
   kind: string;
   message: string;
 }> => {
@@ -628,6 +627,7 @@ describe("the browser projection never carries credentials", () => {
       [
         "accounts",
         "createdAt",
+        "disconnectedAt",
         "environment",
         "id",
         "kind",

@@ -46,6 +46,8 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
+      - name: MetaTrader connector tests (Python, no terminal)
+        run: cd connector && python3 -m unittest discover -s tests -t .
       - name: Unit, integration and VIE tests (DB suite skips here; it runs in the supabase job)
         run: bun test tests
       - run: bun run typecheck
@@ -123,6 +125,11 @@ jobs:
           npx playwright install --with-deps firefox webkit
           eval "$(scripts/local-supabase/stack.sh env)"
           node scripts/e2e/cross-browser-smoke.mjs e2e-xb-out firefox,webkit
+      - name: No page contacts another host; bundled fonts load (Chromium, Firefox, WebKit)
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          E2E_APP_URL=http://127.0.0.1:4320 \
+            node scripts/e2e/external-requests.mjs e2e-external-out chromium,firefox,webkit
       - name: Stored-run report, comparison and stress (SPR-06/07; Chromium, Firefox, WebKit)
         run: |
           eval "$(scripts/local-supabase/stack.sh env)"
@@ -130,6 +137,34 @@ jobs:
           for engine in chromium firefox webkit; do
             node scripts/e2e/stored-run-report.mjs "e2e-stored-out/$engine" "$IDS" "$engine"
           done
+      - name: MetaTrader 5 disconnect (real functions and connector; Chromium, Firefox, WebKit)
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          node scripts/e2e/mt5-disconnect.mjs e2e-mt5-out chromium,firefox,webkit
+      - name: SPR-09 switches on — cancel, export, delete, accessibility; then the restore drill
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          VITE_ACCOUNT_DATA_UI_ENABLED=true \
+          VITE_BACKTEST_ATTEMPTS_ENABLED=true \
+          VITE_PRODUCT_MEASUREMENT_ENABLED=true \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4323 > vite-operations-on.log 2>&1 &
+          APP_ORIGIN=http://127.0.0.1:4323 \
+            nohup bun scripts/e2e/serve-account-data.ts 4399 > vite-account-data.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4323/login && break; sleep 2; done
+          node scripts/e2e/operations.mjs e2e-operations-on-out on
+          # After the journey, so there are runs with trades to compare.
+          scripts/ops/restore-drill.sh
+      - name: SPR-09 switches off against a database at 0024 (production's state)
+        run: |
+          scripts/local-supabase/stack.sh reset-at 0024
+          eval "$(scripts/local-supabase/stack.sh env)"
+          env -u VITE_ACCOUNT_DATA_UI_ENABLED -u VITE_BACKTEST_ATTEMPTS_ENABLED \
+              -u VITE_PRODUCT_MEASUREMENT_ENABLED \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4324 > vite-operations-off.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4324/login && break; sleep 2; done
+          node scripts/e2e/operations.mjs e2e-operations-off-out off
       - name: SPR-08 flag off against a database WITHOUT migration 0027 (production's state)
         run: |
           # Rebuild the local database at 0026, run the production-default build (flag unset)
@@ -164,7 +199,11 @@ jobs:
             e2e-journal-on-out
             e2e-journal-off-out
             e2e-xb-out
+            e2e-operations-on-out
+            e2e-operations-off-out
+            e2e-external-out
             e2e-stored-out
+            e2e-mt5-out
             e2e-mock-out
             vite*.log
           retention-days: 14

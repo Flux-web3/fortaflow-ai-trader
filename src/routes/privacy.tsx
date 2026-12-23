@@ -1,4 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
+import {
+  ACCOUNT_DATA_UI_ENABLED,
+  BACKTEST_ATTEMPTS_ENABLED,
+  PRODUCT_MEASUREMENT_ENABLED,
+} from "@/lib/operations/flags";
 import { LegalLayout, LegalList, Section } from "@/components/legal/LegalLayout";
 
 /**
@@ -6,16 +11,18 @@ import { LegalLayout, LegalList, Section } from "@/components/legal/LegalLayout"
  *
  * Written from the schema rather than from a template. Every category named in
  * section 2 corresponds to real tables in `supabase/migrations/` — nothing is listed
- * that the application does not store, and the two data flows that leave our
- * infrastructure (the AI provider, and the broker/exchange bridges) are named
- * because they are the parts a reader could not otherwise discover.
+ * that the application does not store, and every company that receives data is named,
+ * because a reader could not otherwise discover them. `tests/privacy/privacy-notice.test.ts`
+ * ties the parts that can be checked to the code: change the code, change this page.
+ *
+ * It describes the build it ships in: passages about account deletion, export, run records
+ * and product measurement follow the switches in src/lib/operations/flags.ts. Turning one on
+ * changes this text, so the owner's legal review comes first (docs/operations).
  *
  * Where a real policy would want a fact this repository does not contain — a legal
- * entity, a postal address, a retention window in days, a hosting region — the gap is
- * marked in brackets instead of filled with a plausible-sounding number. Two things
- * are stated plainly because they are true and a reader deserves to know: there is no
- * analytics or tracking of any kind, and there is not yet a self-service
- * account-deletion button.
+ * entity, a postal address, a retention window in days — the gap is marked in brackets
+ * instead of filled with a plausible-sounding answer. Publishing this text is the owner's
+ * and counsel's decision.
  */
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -24,7 +31,7 @@ export const Route = createFileRoute("/privacy")({
       {
         name: "description",
         content:
-          "What data FortaFlow collects, why, who processes it, and how to delete it. No analytics, no tracking, no advertising — your strategy content is private to your account.",
+          "What data FortaFlow collects, why, who processes it, and what you can delete. No advertising and no third-party tracking — your strategy content is private to your account.",
       },
       { property: "og:title", content: "Privacy Policy — FortaFlow" },
     ],
@@ -34,7 +41,7 @@ export const Route = createFileRoute("/privacy")({
 
 function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" lastUpdated="24 August 2026">
+    <LegalLayout title="Privacy Policy" lastUpdated="23 December 2026">
       <Section heading="1. Scope, and the short version">
         <p>
           This policy covers the FortaFlow web application. It describes what the application
@@ -43,21 +50,24 @@ function PrivacyPage() {
         <p>The short version, all of which is expanded below:</p>
         <LegalList>
           <li>
-            There is no analytics, no telemetry, no advertising and no third-party tracking in
-            FortaFlow. Most products of this kind ship with at least one of those; this one
-            genuinely has none.
+            {PRODUCT_MEASUREMENT_ENABLED || BACKTEST_ATTEMPTS_ENABLED
+              ? "There is no advertising and no third-party tracking in FortaFlow. The operating records we keep ourselves are described in section 3."
+              : "There is no analytics, no telemetry, no advertising and no third-party tracking in FortaFlow. Most products of this kind ship with at least one of those; this one genuinely has none."}
           </li>
           <li>
             Your strategies, backtests and journal entries are private to your account and are not
             sold, published or shared with other users.
           </li>
           <li>
-            Two things do leave our infrastructure, both because you asked for a feature that
-            requires it: AI questions go to our AI provider, and connecting a broker or exchange
-            account involves that broker or exchange.
+            FortaFlow runs on two hosting companies, Vercel and Supabase. Beyond them, your data
+            goes to another company only when you use a feature that needs it: an AI feature,
+            signing in with Google, or connecting a cTrader or exchange account. Section 5 names
+            each one.
           </li>
           <li>
-            There is not yet a self-service delete-my-account button. Section 8 explains that.
+            {ACCOUNT_DATA_UI_ENABLED
+              ? "You can download your data and delete your account yourself, in Settings."
+              : "You cannot yet delete your whole account or export your data in the app, and we have not yet published an address to ask at. Sections 8 and 9 explain that."}
           </li>
         </LegalList>
       </Section>
@@ -66,11 +76,12 @@ function PrivacyPage() {
         <p>
           <span className="font-semibold text-on-surface">Account and sign-in data.</span> Your
           email address, and a password if you signed up with one. If you signed in with Google, we
-          receive your email address and the name on that Google account; we do not receive or store
-          your Google password, and we do not store a profile photo. A display name and a two-letter
-          set of initials are derived from that name, or from the part of your email before the @ if
-          there is no name. We also record whether you have finished onboarding, and when your
-          account was created and last updated.
+          receive and store your email address, the name on that Google account, its Google account
+          number and a link to its profile photo. We do not use the photo, and we never receive your
+          Google password. A display name and a two-letter set of initials are derived from that
+          name, or from the part of your email before the @ if there is no name. We also record
+          whether you have finished onboarding, when your account was created and last updated, and
+          the IP address and browser of each sign-in session.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Your workspace preferences.</span> The
@@ -82,7 +93,10 @@ function PrivacyPage() {
           Strategy names and descriptions, the market, instruments, timeframe and sessions a
           strategy applies to, its entry conditions, exit conditions, actions, risk rules, tags and
           status — plus the version history of all of it, including your own summary of what changed
-          between versions.
+          between versions, the description you typed to create it, and when you confirmed a
+          version&rsquo;s rules. Unfinished drafts you save are stored too. If you import a Pine
+          script, it is read in your browser: we store a fingerprint of it and the conversion
+          report, which can name parts of it, but not the script itself.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Backtests and simulated results.</span>{" "}
@@ -97,32 +111,41 @@ function PrivacyPage() {
           when, entry and exit prices, position size, risk percentage, R-multiple, profit or loss,
           outcome, session, which of your own rules you followed, an adherence score, and any
           free-text notes and market-conditions comments you write. Adherence scores and rule
-          violations derived from an entry are stored alongside it.
+          violations derived from an entry are stored alongside it. Trades you import from a file
+          become journal entries in the same way.
+        </p>
+        <p>
+          <span className="font-semibold text-on-surface">Price files you import.</span> Files you
+          load under Personal data, and the results of testing on them, stay in the browser you
+          used. They are not uploaded to us.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Alerts you configure.</span> The alert
-          name, instrument, the conditions, the plain-English description you typed, and which
-          channels you chose to be notified through.
+          name, instrument, the conditions and the plain-English description you typed.
         </p>
         <p>
           <span className="font-semibold text-on-surface">
             Connected broker and exchange accounts — only if you connect one.
           </span>{" "}
-          For a MetaTrader, cTrader or exchange connection: the platform, a label you choose, the
-          account number or login, the server name, whether it is a live or demo account, an account
-          identifier issued by the bridging provider, connection status and any last error, and the
-          balance, equity, leverage and currency read back from that account. Where a connection
-          syncs your trade history, we store those trades — symbol, direction, volume, prices, open
-          and close times, profit, commission, swap, net result, any comment on the trade, and the
-          original payload the provider returned. Section 5 covers the credentials for these
-          connections separately, because they are handled differently.
+          For a MetaTrader 5, cTrader or exchange connection: the platform, a label, the account
+          number or login, the server or broker name, whether it is a live or demo account,
+          connection status and any last error, and the balances, equity, leverage and currency read
+          from that account. We also store the orders, trades, open positions and deposits or
+          withdrawals the connection reads, with prices, times, volumes, profit, commission, swap
+          and any comment on the trade, and in some cases the original record the provider returned.
+          Section 5 covers how each connection works and how its credentials are handled.
         </p>
         <p>
-          <span className="font-semibold text-on-surface">Two functional cookies.</span> One
-          remembers your light/dark theme choice; one remembers whether the sidebar is collapsed.
-          Neither contains an identifier, neither is used to track you, and neither is shared with
-          anyone. There are no advertising, analytics or third-party cookies to consent to, which is
-          why you have not been shown a cookie banner.
+          <span className="font-semibold text-on-surface">Three functional cookies.</span> One
+          remembers your light/dark theme choice, one whether the sidebar is collapsed, and one
+          whether you view strategies as a list or a grid. None contains an identifier, none is used
+          to track you, and none is shared with anyone. There are no advertising, analytics or
+          third-party cookies to consent to, which is why you have not been shown a cookie banner.
+        </p>
+        <p>
+          <span className="font-semibold text-on-surface">Other data kept in your browser.</span>{" "}
+          Your sign-in session, a strategy you have started but not saved, and the price files and
+          results described above. Anyone who can use that browser profile can read them.
         </p>
         <p>
           <span className="font-semibold text-on-surface">
@@ -130,17 +153,35 @@ function PrivacyPage() {
           </span>{" "}
           Like any website, requests to FortaFlow and to the infrastructure it runs on carry an IP
           address and browser user-agent, and are handled in server and platform logs by our hosting
-          and database providers. We do not build profiles from this, and we do not have a product
-          analytics pipeline that any of it flows into.
+          and database providers. Our server functions also log whether a request succeeded, how
+          long it took and a random request number, without your content. We do not build profiles
+          from any of this.
         </p>
       </Section>
 
       <Section heading="3. What we do not collect">
         <p>
-          We do not run analytics, product telemetry, session recording, heatmaps, error-tracking
-          SDKs, advertising pixels or any third-party tracker. We do not buy data about you, and we
-          do not sell, rent or share your data with advertisers or data brokers.
+          We do not run {PRODUCT_MEASUREMENT_ENABLED ? "" : "analytics, product telemetry, "}
+          session recording, heatmaps, error-tracking SDKs, advertising pixels or any third-party
+          tracker. We do not buy data about you, and we do not sell, rent or share your data with
+          advertisers or data brokers.
         </p>
+        {BACKTEST_ATTEMPTS_ENABLED ? (
+          <p>
+            We do record each backtest attempt you start: its timeframe, how far it got, how many
+            bars it loaded, how long it took and, if it failed, a fixed word for why. This is how we
+            see that runs are failing. It does not include your rules, the instrument or the result.
+          </p>
+        ) : null}
+        {PRODUCT_MEASUREMENT_ENABLED ? (
+          <p>
+            If you allow it in Settings, we also record that you completed a step, such as
+            confirming rules or opening a result, and when. It is off until you turn it on, stays in
+            our own database, and never includes your rules, instruments, prices, results or notes.
+            Turning it off stops new records; it does not remove earlier ones, which go when their
+            retention period ends or you delete your account.
+          </p>
+        ) : null}
         <p>
           We do not ask for your date of birth, phone number, address, government identification or
           payment card details, and none of those exist anywhere in the application.
@@ -159,11 +200,8 @@ function PrivacyPage() {
             To read a connected broker or exchange account and import its trade history, when you
             have connected one.
           </li>
-          <li>To answer your questions when you use an AI feature — see section 6.</li>
-          <li>
-            To send transactional email: account confirmation codes and password resets. There is no
-            marketing email.
-          </li>
+          <li>To answer you when you use an AI feature — see section 6.</li>
+          <li>To email you a confirmation code when you sign up. There is no marketing email.</li>
           <li>To keep the Service secure, and to investigate abuse or a fault when one occurs.</li>
         </LegalList>
         <p>
@@ -175,43 +213,63 @@ function PrivacyPage() {
 
       <Section heading="5. Who processes it">
         <p>
-          <span className="font-semibold text-on-surface">Supabase</span> provides authentication,
-          the Postgres database and the server functions FortaFlow runs on. Supabase processes your
-          data on our behalf as a processor and stores essentially everything described in section
-          2.
+          <span className="font-semibold text-on-surface">Supabase</span> provides sign-in, the
+          database and the server functions FortaFlow runs on, and stores essentially everything
+          described in section 2. The database is in Ireland. Sign-up confirmation emails are sent
+          through it.
+        </p>
+        <p>
+          <span className="font-semibold text-on-surface">Vercel</span> hosts the website. It
+          handles every page request, including your IP address, on servers in the United States and
+          at locations nearer to you.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Google</span> is an optional sign-in
           provider. It is only involved if you choose "Continue with Google", in which case Google
-          tells us your email address and account name and learns that you signed in to FortaFlow.
-          Signing up with an email and password does not involve Google at all.
+          sends us the account details listed in section 2 and learns that you signed in to
+          FortaFlow. Signing up with an email and password does not involve Google at all.
         </p>
         <p>
           <span className="font-semibold text-on-surface">Anthropic</span> processes AI requests —
           section 6.
         </p>
         <p>
-          <span className="font-semibold text-on-surface">
-            Broker, exchange and market-data providers.
-          </span>{" "}
-          Historical price data is retrieved from public market-data endpoints; those requests are
-          for an instrument and a period and do not identify you. If you connect a trading account,
-          the relevant bridging provider and your own broker or exchange are involved in that
-          connection, and your relationship with your broker or exchange is governed by their terms
-          and their privacy policy, not ours.
+          <span className="font-semibold text-on-surface">Yahoo Finance and Binance</span> supply
+          historical prices. Our server asks them for an instrument and a period. Nothing in the
+          request identifies you, and your browser does not contact them.
         </p>
+        <p>
+          <span className="font-semibold text-on-surface">
+            Brokers and exchanges — only if you connect one.
+          </span>{" "}
+          Your relationship with them is governed by their terms and privacy policies, not ours.
+        </p>
+        <LegalList>
+          <li>
+            <span className="font-semibold text-on-surface">MetaTrader 5.</span> You install the
+            FortaFlow Connector on your own Windows computer. It reads the MetaTrader terminal you
+            are already signed in to and sends us the account details and trades listed in section
+            2, plus the terminal&rsquo;s name and version. FortaFlow does not ask for your
+            MetaTrader password and has no way to send the connector a trading instruction.
+            MetaTrader 4 cannot be connected.
+          </li>
+          <li>
+            <span className="font-semibold text-on-surface">cTrader.</span> You sign in on
+            cTrader&rsquo;s own site, run by Spotware, and allow view-only access. We never see your
+            cTrader password. Our server then reads your account from Spotware.
+          </li>
+          <li>
+            <span className="font-semibold text-on-surface">
+              Binance, Bybit, Coinbase, Kraken and OKX.
+            </span>{" "}
+            You give us an API key, and our server uses it to read your account from that exchange.
+          </li>
+        </LegalList>
         <p>
           <span className="font-semibold text-on-surface">Credentials for those connections</span>{" "}
           are handled deliberately, and not identically, so it is worth separating them.
         </p>
         <LegalList>
-          <li>
-            <span className="font-semibold text-on-surface">
-              MetaTrader passwords are not stored.
-            </span>{" "}
-            The investor password you enter is forwarded to the bridging provider at the moment you
-            connect and is never written to our database.
-          </li>
           <li>
             <span className="font-semibold text-on-surface">Exchange API keys are encrypted.</span>{" "}
             Keys for exchange connections are sealed with AES-256-GCM using a key held outside the
@@ -226,57 +284,71 @@ function PrivacyPage() {
             security enabled with no policy permitting any browser session to read it, so only a
             server-side function using a key that never reaches your browser can reach those rows.
             They are encrypted in transit and by the database platform at rest, but not sealed by us
-            the way exchange keys are. Bringing them onto the same footing is a known piece of
-            outstanding work, and we would rather say so here than describe the two as equivalent.
+            the way exchange keys are. We would rather say so here than describe the two as
+            equivalent.
           </li>
         </LegalList>
         <p>
           <span className="font-semibold text-on-surface">
-            [Hosting regions and a full sub-processor list to be published.]
+            [Formal sub-processor list, contract details and international-transfer terms to be
+            published.]
           </span>{" "}
-          We have named every third party the application actually contacts, but we have not yet
-          published the regions each one stores data in, or a formal sub-processor register with the
-          contractual detail a data protection officer would want. That is a gap we are naming
-          rather than papering over.
+          These are the companies the application contacts. We have not confirmed here which company
+          Supabase uses to deliver email, or published the contractual detail a data protection
+          officer would want.
         </p>
       </Section>
 
       <Section heading="6. AI features, and what they send">
         <p>
-          FortaFlow's AI coach is powered by{" "}
-          <span className="font-semibold text-on-surface">Anthropic</span>'s Claude models. This is
-          the only place where content you have written is sent to a third party, so it is worth
-          being precise about what goes with it.
+          FortaFlow has three AI features, all powered by{" "}
+          <span className="font-semibold text-on-surface">Anthropic</span>'s Claude models. Each
+          sends something you have written or uploaded, so it is worth being precise about what goes
+          with it. Our server makes the request, without your name, email address or account
+          identifier.
         </p>
-        <p>When you ask the coach a question, we send Anthropic:</p>
+        <p>
+          <span className="font-semibold text-on-surface">The AI coach.</span> When you ask a
+          question, we send:
+        </p>
         <LegalList>
-          <li>The question you typed, and the earlier turns of that conversation.</li>
+          <li>The question you typed, and recent earlier turns of that conversation.</li>
           <li>
             A summary of your workspace assembled to answer it: your strategy names and versions,
             the market, instruments, timeframe and sessions they cover, your entry, exit and risk
-            rules, and performance figures aggregated from your backtests and journal.
+            rules, and performance figures aggregated from your backtests and journal. Those include
+            net profit or loss, how often each rule was broken and, if you set a starting balance,
+            your account equity.
           </li>
         </LegalList>
         <p>
-          In other words, your strategy rules and your trading performance figures do reach
-          Anthropic when you use this feature. Your free-text journal notes are not part of what is
-          sent.
+          Your free-text journal notes and individual journal trades are not part of what is sent.
         </p>
         <p>
-          Nothing is sent unless you use an AI feature. The plain-language summary attached to a
-          backtest is not an AI feature — it is generated locally by FortaFlow's own code and no
-          request leaves our infrastructure to produce it. Anthropic's handling of API requests is
-          governed by its own terms and privacy policy.
+          <span className="font-semibold text-on-surface">Reading a chart.</span> We send the image
+          and any note you typed with it. This includes images you attach when you describe a
+          strategy. Crop out account numbers, names and anything else you do not want to send.
+        </p>
+        <p>
+          <span className="font-semibold text-on-surface">Reading a strategy description.</span>{" "}
+          When you describe a strategy in your own words and ask FortaFlow to read it, we send the
+          description and what was read from any chart you attached. To create a strategy without
+          sending anything to Anthropic, build it visually or import a Pine script.
+        </p>
+        <p>
+          Nothing is sent until you use one of these features. The plain-language summary attached
+          to a backtest is not an AI feature — it is generated by FortaFlow's own code. Anthropic's
+          handling of API requests is governed by its own terms and privacy policy.
         </p>
       </Section>
 
       <Section heading="7. Keeping it private and secure">
         <p>
           Every table holding your data is protected at the database level by row-level security
-          policies that match rows against the signed-in user's own identifier. This is enforced by
-          the database itself rather than by application code remembering to filter, which means a
-          bug in a query cannot return another user's rows. Credential tables go further and have no
-          browser-readable policy at all.
+          policies that match rows against the signed-in user's own identifier. The database itself
+          enforces this for everything your browser reads. Some of our server functions use a
+          privileged key that bypasses those policies, and they check which account a request
+          belongs to themselves. Credential tables have no browser-readable policy at all.
         </p>
         <p>
           Traffic is served over HTTPS. Passwords are never stored by us in a readable form —
@@ -298,36 +370,54 @@ function PrivacyPage() {
 
       <Section heading="8. Retention and deletion">
         <p>
-          We keep your data for as long as your account exists. There is no automatic expiry job
-          quietly deleting old journal entries or backtests — nothing is removed on a timer, and
-          your history stays until it is deleted on request or with your account.
+          We keep your data for as long as your account exists. Nothing in your strategies,
+          backtests or journal is removed on a timer.
         </p>
         <p>You can delete the following yourself, from within the app:</p>
         <LegalList>
           <li>
-            A connected broker or exchange account. Disconnecting deletes the connection, its stored
-            credentials and every trade imported through it, and the app tells you so before you
-            confirm.
+            A strategy, with its versions, its backtests and their simulated trades. Journal entries
+            that used it are kept.
+          </li>
+          <li>A strategy draft you saved.</li>
+          <li>
+            A cTrader connection. Disconnecting deletes the connection, its stored tokens and every
+            trade imported through it.
+          </li>
+          <li>
+            An exchange or MetaTrader 5 connection. Disconnecting deletes the stored key, or
+            withdraws the access of every paired computer, and stops anything new being stored. The
+            imported history is kept unless you choose to delete that too. Journal entries are kept
+            either way. We keep the name of each computer you paired, and when its access ended,
+            until you delete the history.
           </li>
         </LegalList>
         <p>
-          That is currently the whole list, and we would rather be straight about it than imply
-          otherwise. Strategies can be set to an archived status but not yet deleted, and there is
-          no delete control yet for individual backtests, journal entries or alerts. Both of those
-          are on the roadmap, and this section will change when they ship. Until then a deletion
-          request to the address below is handled by hand.
+          Disconnecting does not switch off access at the other end. Remove FortaFlow&rsquo;s access
+          in your cTrader account, or delete the API key at the exchange, as well.
         </p>
         <p>
-          <span className="font-semibold text-on-surface">
-            There is not yet a self-service "delete my account" button.
-          </span>{" "}
-          Until there is, ask us at{" "}
-          <span className="font-semibold text-on-surface">[contact email to be added]</span> and we
-          will delete the account. Deleting the account removes everything listed in section 2 that
-          belongs to it: the database is set up so that removing your account cascades through every
-          table that references it, rather than leaving orphaned rows behind. Building the button is
-          on the roadmap, and this section will change when it ships.
+          That is currently the whole list. There is no delete control yet for individual backtests,
+          journal entries or alerts.
         </p>
+        {ACCOUNT_DATA_UI_ENABLED ? (
+          <p>
+            <span className="font-semibold text-on-surface">You can delete your account</span> in
+            Settings. That removes everything listed in section 2 that belongs to it, including
+            uploaded images and stored credentials, and then checks that nothing is left. We keep a
+            record that a deletion took place, holding a one-way code instead of your name or email,
+            so that a restored backup can have the same deletion applied again. Data kept in another
+            browser stays there until you clear it.
+          </p>
+        ) : (
+          <p>
+            <span className="font-semibold text-on-surface">
+              There is not yet a way to delete your whole account in the app.
+            </span>{" "}
+            A deletion request needs a contact address, and we have not published one yet:{" "}
+            <span className="font-semibold text-on-surface">[contact email to be added]</span>.
+          </p>
+        )}
         <p>
           <span className="font-semibold text-on-surface">
             [Specific retention windows to be published.]
@@ -340,15 +430,16 @@ function PrivacyPage() {
 
       <Section heading="9. Your data is yours to take out">
         <p>
-          You can ask us for a copy of the data held against your account, or for it to be corrected
-          or deleted, using the contact address below. There is no automated export button yet; a
-          request is handled by a person, which is slower but works today.
+          {ACCOUNT_DATA_UI_ENABLED
+            ? "You can download a copy of the data held against your account in Settings, as JSON and CSV files with any uploaded images."
+            : "There is no export button in the app yet. A request for a copy of your data, or to correct or delete it, needs the contact address in section 12, which is not published yet."}{" "}
+          You can edit your own strategies, journal entries and preferences in the app.
         </p>
         <p>
           Depending on where you live you may have additional statutory rights over your personal
-          data — for example under the UK or EU GDPR, or under California law. We will honour
-          requests of that kind. We have not appointed a data protection officer or an EU or UK
-          representative, and we are not going to list one here that does not exist:{" "}
+          data — for example under the UK or EU GDPR, or under California law. We have not appointed
+          a data protection officer or an EU or UK representative, and we are not going to list one
+          here that does not exist:{" "}
           <span className="font-semibold text-on-surface">
             [legal entity, registered address and any statutory representative to be added]
           </span>
@@ -360,20 +451,20 @@ function PrivacyPage() {
         <p>
           FortaFlow is not intended for anyone under 18, and it is not designed for or directed at
           children. We do not knowingly collect data from anyone under 18. If you believe a minor
-          has created an account, contact us and we will delete it.
+          has created an account, please tell us at the address in section 12 once it is published.
         </p>
       </Section>
 
       <Section heading="11. Changes to this policy">
         <p>
-          This policy will be updated as the product changes — particularly when the
-          account-deletion button ships, when the sub-processor and retention detail above is filled
-          in, and if a new third-party service is ever added. The version on this page is always the
-          current one, and the date at the top of it tells you when it last changed.
+          This policy will be updated as the product changes — particularly when the missing details
+          above are filled in, and if a new third-party service is ever added. The version on this
+          page is always the current one, and the date at the top of it tells you when it last
+          changed.
         </p>
         <p>
-          For a change that materially affects how your data is handled, we will make a reasonable
-          effort to tell you in the app or by email rather than relying on you re-reading this page.
+          The app does not yet notify you when this policy changes, so check that date if it matters
+          to you.
         </p>
       </Section>
 

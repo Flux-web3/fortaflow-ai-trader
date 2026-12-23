@@ -3,6 +3,15 @@
 @import "tw-animate-css";
 
 /*
+ * Fonts are bundled and served from our own domain. Do not link a font CDN: it would send
+ * that company every visitor's IP address (tests/privacy/no-external-assets.test.ts).
+ * Browsers fetch only the subsets a page uses.
+ */
+@import "@fontsource-variable/hanken-grotesk";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
  * Matches when an ancestor carries `.dark`, and also when the document has not
  * been marked `.light` at all — which mirrors how the token blocks below resolve,
  * so a `dark:` utility and a token can never disagree about which scheme is live.
@@ -113,9 +122,9 @@
   --color-brand-from: var(--brand-gradient-from);
   --color-brand-to: var(--brand-gradient-to);
 
-  --font-display: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Hanken Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
 
   --spacing-unit: 4px;
   --spacing-stack-sm: 8px;
