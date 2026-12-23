@@ -122,6 +122,8 @@ describe("what the coach sends", () => {
   test("the notice discloses equity, rules and results, and says notes are not sent", () => {
     const notice = readFileSync(join(ROOT, "src/routes/privacy.tsx"), "utf8").replace(/\s+/g, " ");
     expect(notice).toContain("if you set a starting balance, your account equity");
-    expect(notice).toContain("Your free-text journal notes are not part of what is sent");
+    expect(notice).toContain(
+      "Your free-text journal notes and individual journal trades are not part of what is sent",
+    );
   });
 });

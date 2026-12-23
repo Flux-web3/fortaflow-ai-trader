@@ -238,8 +238,7 @@ function ConnectionDetail({
         purge,
       });
       setConfirming(false);
-      // Deliberately a warning and not an error: local data is gone either way, and
-      // the trader needs to know the half that did not happen at the provider.
+      // Set when the history was kept; a purge returns none and has deleted everything.
       if (warning) toast.warning(warning);
       else toast.success("Disconnected. Everything read through it has been deleted.");
       // This page's subject no longer exists, so staying here would render the
