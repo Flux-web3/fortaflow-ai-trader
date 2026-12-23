@@ -1,9 +1,19 @@
 # SPR-09: owner decisions and release gate
 
-Prepared 2026-12-23 from application commit `27b8330`. Read with `release-readiness.md`.
+Prepared 2026-12-23 from application commit `27b8330`. Updated the same day after D1 to D3 were prepared. Read with
+`release-readiness.md`.
 
 **Nothing here is approved.** Every "Recommended" line is a recommendation from engineering. It is not
 legal advice, and it takes effect only when the owner records a decision in the last table.
+
+**D1, D2 and D3 are implemented and tested, not merged.** The owner asked for them to be prepared. Merging, deploying and publishing
+still need approval.
+
+| Decision   | Pull request | Based on | What is left for the owner                                       |
+| ---------- | ------------ | -------- | ---------------------------------------------------------------- |
+| D3 MetaApi | #40          | `main`   | Approve the merge; finish D23                                    |
+| D2 Fonts   | #41          | `main`   | Approve the merge, which deploys the app                         |
+| D1 Notice  | #42          | #41      | Counsel review, D4, the publication date, then approve the merge |
 
 Sources: the seven canonical pages (FFB-021, 022, 023, 024, 046, 047, 048), the pages they point to
 (Requirements NAC-001 to NAC-006, 08 Privacy Framework, 09 Production Operations, 10 Event Taxonomy,
@@ -16,39 +26,25 @@ A merge publishes the notice and is followed by Edge Function deployments, so th
 ### D1. Correct the privacy notice, then publish it
 
 - **Specification:** "Privacy notice matches actual data flows" (FFB-022). Notices must "match the
-  actual enabled product behavior" (NAC-006.6).
-- **Now:** the live notice, dated 24 August, says the coach is "the only place" content goes to a third
-  party. That is wrong: chart reading and strategy interpretation also send content to Anthropic. This
-  pull request fixes that, but its own text still has the errors N1 to N7 in section 5.
-- **Choices:** (a) merge as it is: fixes the worst error and publishes the others. (b) Correct N1 to N7
-  first: one more change and CI run. (c) Publish a notice-only change ahead of SPR-09: fastest repair of
-  the live page, one extra release.
-- **Recommended:** (b). Choose (c) if SPR-09 will not merge within days, because the live page is
-  wrong today.
+  actual enabled product behavior" (NAC-006.6). They must not be published before qualified counsel has reviewed them.
+- **Now:** corrected in #42. The live notice, dated 24 August, is still wrong.
+- **Choices:** (a) counsel reviews #42, then it is published. (b) Publish #42 now and have it reviewed later: replaces a notice known
+  to be wrong, but departs from the canonical rule. (c) Leave the live notice as it is: it stays wrong.
+- **Recommended:** (a). If counsel cannot review it soon, (b) is the owner's exception to make and record.
 
 ### D2. Google Fonts
 
 - **Specification:** as D1; each recipient of personal data must be documented (NAC-001.1).
-- **Now:** every page loads fonts from Google, which gives Google each visitor's IP address and
-  browser details. The notice says email sign-up "does not involve Google at all". Confirmed on the live
-  page.
-- **Choices:** (a) host the fonts ourselves: the flow ends, small app change. (b) Keep and disclose: no
-  code, but a third party stays on every page. (c) System fonts: no flow, but the look changes.
-- **Recommended:** (a). It is free and makes the present sentence true.
+- **Now:** fixed in #41, which bundles the same fonts. The live site still contacts Google on every page.
+- **Recommended:** merge #41. It must go live before or with #42, whose sentence about Google depends on it.
 
 ### D3. Which `broker` source reaches production
 
 - **Specification:** no MetaApi (owner decision, removal approved and deployed 20 December). Read-only
   scopes (NAC-002.6). The deployed artifact is tied to a reviewed commit (NAC-002.5).
-- **Now:** production runs `broker` v10 **without** MetaApi. That source exists only in unmerged
-  pull request #35. `main` and this branch still contain the MetaApi client. **Deploying `broker` from
-  `main` or this branch would bring MetaApi back.** `account-data` in this branch also imports it.
-- **Choices:** (a) bring the removal to `main` first and adapt `account-data`. (b) Merge SPR-09 and never
-  deploy `broker` or `account-data` until that is done: safe only while everyone remembers. (c) Bring
-  MetaApi back: reverses your decision.
-- **Recommended:** (a). Pull request #35 also holds unrelated work, so take only the removal, its tests
-  and its record. Git reports a conflict in `broker/index.ts`. The import in `account-data` breaks
-  without any conflict being reported.
+- **Now:** #40 holds only the removal, its tests and its record; its `broker` folder is identical to #35. This branch includes it,
+  and `account-data` no longer imports the client. **`main` still contains MetaApi: do not deploy `broker` from it.**
+- **Recommended:** merge #40. No deployment is needed, because production already runs this version.
 
 ### D4. Contact, legal entity and jurisdiction
 
@@ -269,7 +265,9 @@ Journal attribution events are already decided (SPR-08): kept until the account 
 - **Specification:** no orphaned token remains accessible (FFB-048).
 - **Now:** the 20 December record leaves three steps with you: delete `METAAPI_TOKEN` in Supabase and revoke it
   at MetaApi, delete the one remaining MetaApi account, and tell the affected person to change their password.
-  **Whether these are done was not checked.** Secrets were not read.
+  Checked 23 December, counts only: no MetaTrader connection and no stored broker credential
+  is left in our database. There is no record that any of the three steps was done, and secret names cannot be listed with the
+  access available, so treat the token as still valid. Steps: `f3-broker-function-metaapi.md`.
 - **Choices:** (a) finish them. (b) Leave them: a trade-capable token and a stored broker password may
   still exist.
 - **Recommended:** (a), now. It does not depend on SPR-09.
@@ -286,41 +284,44 @@ Journal attribution events are already decided (SPR-08): kept until the account 
 
 ## 5. Privacy notice against the real data flows
 
-Checked: all outbound addresses in the source, the source of the deployed AI, price and broker functions,
-and the live page.
+Checked: every outbound address in the source, the source of the deployed AI, price and broker functions,
+the live page, and the field names Supabase Auth keeps for each sign-in method.
 
-| Flow                                                | What is sent                                                                                                                            | Does the notice in this pull request say so?                  | Gap |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | --- |
-| **Coach** → Anthropic                               | Question, up to 12 earlier turns, strategy names and rules, totals from runs and journal, net profit, equity if set. No notes or images | Yes                                                           | –   |
-| **Chart reading** → Anthropic                       | The image and the typed note. Also images attached in "Describe your strategy"                                                          | Yes. **The live notice does not**                             | –   |
-| **Strategy interpretation** → Anthropic             | The description, and what was read from attached charts                                                                                 | Yes, but it offers a choice that does not exist               | N3  |
-| Every page → Google Fonts                           | IP address, browser details                                                                                                             | **No. It says the opposite**                                  | N1  |
-| Every page → Vercel (hosting; functions in the US)  | IP address, browser details, requests                                                                                                   | Only "our hosting provider"                                   | N2  |
-| All data → Supabase (database in Ireland)           | Everything stored                                                                                                                       | Named; region left blank                                      | N2  |
-| Google sign-in, if chosen                           | Sign-in; we receive email and name                                                                                                      | Yes                                                           | –   |
-| Price data → Yahoo, Binance                         | Instrument and dates, from our server. Nothing about the person                                                                         | Described, not named                                          | N5  |
-| cTrader (Spotware), if connected                    | Sign-in code and tokens; reads account and trades                                                                                       | Described, not named; tokens described correctly              | N5  |
-| Binance, OKX, Bybit, Kraken, Coinbase, if connected | The person's API key; reads account and trades                                                                                          | Described, not named; encryption described                    | N5  |
-| MetaTrader                                          | Production no longer accepts a MetaTrader password. The connector on the person's own PC sends trades to us                             | **No.** It describes a password sent to a bridge              | N4  |
-| Account emails                                      | Email address and code                                                                                                                  | Yes, but not who delivers them. Not checked: account settings | N5  |
-| This browser                                        | Three cookies, the sign-in session, imported files, unsaved strategy drafts                                                             | Says **two** cookies; does not mention unsaved drafts         | N6  |
-| Analytics or advertising                            | None found. Vercel Analytics is off                                                                                                     | Yes                                                           | –   |
+| Flow                                                | What is sent                                                                                                                                                                        | In the corrected notice                         |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **Coach** → Anthropic                               | Question, up to 12 earlier turns, strategy names and rules, totals from runs and journal, how often rules were broken, net profit, equity if set. No notes, images or single trades | Yes                                             |
+| **Chart reading** → Anthropic                       | The image and the typed note. Also images attached when describing a strategy                                                                                                       | Yes. **The live notice does not say so**        |
+| **Strategy description** → Anthropic                | The description, and what was read from attached charts                                                                                                                             | Yes. **The live notice does not say so**        |
+| Every page → Google Fonts                           | Nothing, once #41 is live. Today: IP address and browser details                                                                                                                    | Yes, after #41                                  |
+| Every page → Vercel (functions in the US)           | IP address, browser details, requests                                                                                                                                               | Named                                           |
+| All data → Supabase (database in Ireland)           | Everything stored; sign-in sessions with IP address and browser                                                                                                                     | Named                                           |
+| Google sign-in, if chosen                           | We receive and keep the email, name, Google account number and a link to the photo                                                                                                  | Yes. **The live notice denies keeping a photo** |
+| Price data → Yahoo, Binance                         | Instrument and dates, from our server. Nothing about the person                                                                                                                     | Named                                           |
+| cTrader (Spotware), if connected                    | Sign-in code and tokens; reads account and trades                                                                                                                                   | Named                                           |
+| Binance, OKX, Bybit, Kraken, Coinbase, if connected | The person's API key; reads account and trades                                                                                                                                      | Named                                           |
+| MetaTrader 5 connector                              | The connector on the person's own PC sends account details and trades to us                                                                                                         | Yes                                             |
+| Account emails                                      | Email address and code                                                                                                                                                              | Yes. Who delivers them is not confirmed         |
+| This browser                                        | Three cookies, the sign-in session, imported files, unsaved strategies                                                                                                              | Yes                                             |
+| Analytics or advertising                            | None found. Vercel Analytics is off                                                                                                                                                 | Yes                                             |
 
-Proposed corrections. **Not applied**, because the wording is the owner's to approve:
+N1 to N6 are corrected in #41 and #42. `tests/privacy/privacy-notice.test.ts` fails if a cookie, an outside host in the
+server functions, or an AI feature is added without updating the notice.
 
-- **N1.** Host the fonts (D2). Otherwise: "Our pages load fonts from Google, which receives your IP address and
-  browser details."
-- **N2.** Name Vercel. State that the database is in Ireland (`eu-west-1`) and that the web app runs in the United
-  States (`iad1`). Counsel decides how to describe the transfer.
-- **N3.** Replace "If you leave the AI out, the description is read by our own code and is not sent" with
-  "Build with blocks does not use AI, and nothing is sent." **This error was added by this pull request.**
-- **N4.** Replace the MetaTrader password text with a description of the connector, after D3.
-- **N5.** Either name each provider or remove "We have named every third party the application actually
-  contacts". Naming them is better.
-- **N6.** "Three functional cookies": theme, sidebar, and the strategy list layout. Add that an unsaved strategy
-  draft is kept in this browser.
-- **N7.** Fill in the contact, the legal entity and the retention periods (D4, D8), and set the date on the day
-  it is published.
+**Also found and corrected** while checking each sentence:
+
+- The notice offered deletion and export by contacting an address that does not exist, password-reset emails, and advance notice of
+  changes. None of these exists.
+- An earlier version of this branch said Pine scripts are stored, and that images can be attached to a journal entry. Scripts are
+  not stored, and no screen attaches images.
+- The Disconnect dialog for exchanges and MetaTrader 5 said synced trades are deleted. They are kept unless the person ticks the
+  box, and journal entries are always kept.
+
+**Still open:**
+
+- **N7.** The contact, the legal entity, the retention periods and the email delivery company (D4, D8). They are shown as missing.
+  Set the date on the day the notice is published.
+- **N8, new.** Disconnecting MetaTrader 5 does not stop a paired connector. The server accepts its data until the computer is
+  retired. The notice and dialog say so. Recommended: a separate server change that retires paired computers on Disconnect.
 
 ## 6. Acceptance matrix
 
@@ -346,7 +347,7 @@ canonical pages also ask for a recorded review, and for hosted evidence where re
 | Task         | Criterion                                                  | Evidence still needed                                                             |
 | ------------ | ---------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | FFB-021      | Activation funnel is measurable                            | A sample group on a hosted project, after D5, D7, D13                             |
-| FFB-022      | Export, deletion and disconnect semantics tested           | The deployed function with real Auth and Storage, after D3                        |
+| FFB-022      | Export, deletion and disconnect semantics tested           | The deployed function with real Auth and Storage                                  |
 | FFB-022, 046 | Logs redact personal data and secrets                      | Read real logs after deployment. The deployed functions do not have this code yet |
 | FFB-023      | Slow and failing runs have explicit states                 | Failure simulation on a hosted project                                            |
 | FFB-023      | Resource limits prevent unbounded requests                 | The same                                                                          |
@@ -369,30 +370,30 @@ canonical pages also ask for a recorded review, and for hosted evidence where re
 
 ### D. Awaiting owner or legal approval
 
-| Task    | Criterion                                      | Decision                                                        |
-| ------- | ---------------------------------------------- | --------------------------------------------------------------- |
-| FFB-021 | Privacy review passes                          | D5, D7, D8, D9                                                  |
-| FFB-022 | Privacy notice matches actual data flows       | D1, D2, D4. **Not met: N1 to N7.** Earlier marked met, in error |
-| FFB-022 | Legal and privacy review recorded              | D5, D6                                                          |
-| FFB-023 | Runtime thresholds set from measured baselines | D20                                                             |
-| FFB-024 | Critical risks are dispositioned               | D3, D16, D22, D23                                               |
-| FFB-024 | Approved RPO, RTO and service thresholds       | D16, D20                                                        |
-| FFB-048 | Disconnect revokes credentials and tokens      | D11. Our copy is deleted and tested                             |
-| FFB-048 | Deletion follows documented retention rules    | D8, D10                                                         |
+| Task    | Criterion                                      | Decision                                                                                  |
+| ------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| FFB-021 | Privacy review passes                          | D5, D7, D8, D9                                                                            |
+| FFB-022 | Privacy notice matches actual data flows       | D1, D4. **Not met:** corrected and tested, but not reviewed or live, and N7 is open       |
+| FFB-022 | Legal and privacy review recorded              | D5, D6                                                                                    |
+| FFB-023 | Runtime thresholds set from measured baselines | D20                                                                                       |
+| FFB-024 | Critical risks are dispositioned               | D3 (#40 unmerged), D16, D22, D23                                                          |
+| FFB-024 | Approved RPO, RTO and service thresholds       | D16, D20                                                                                  |
+| FFB-048 | Disconnect revokes credentials and tokens      | D11. Our copy of keys and tokens is deleted and tested. **Not met for MetaTrader 5** (N8) |
+| FFB-048 | Deletion follows documented retention rules    | D8, D10                                                                                   |
 
 ## 7. Production check, 2026-12-23
 
-Read-only: project details, migration history, function source, and the names of hosting settings. **No table was
-queried and no customer data was read. No setting value was decrypted. Nothing was changed.**
+Read-only: project details, migration history, function source, and the names of hosting settings. **Tables were read only for row counts and
+sign-in field names. No customer value was read. No setting value was decrypted. Nothing was changed.**
 
-| Assumption                                        | Result                                                                                                                                                          |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database is at 0024; none of 0026 to 0030 applied | **Unchanged.** History is 0000 to 0024                                                                                                                          |
-| Free plan, no managed backup, no branch           | **Unchanged**                                                                                                                                                   |
-| Production runs `main` (`c33cd09`)                | **Unchanged.** `dpl_ATpZSmLXku2YbzSeRu5Dp2VDFp6a`, ready                                                                                                        |
-| No SPR-08, SPR-09 or VIE switch is set            | **Unchanged.** No such name exists in any environment                                                                                                           |
-| `account-data` and `vie-alerts` are not deployed  | **Unchanged**                                                                                                                                                   |
-| Deployed functions match `main`                   | **False for `broker`** (D3). `coach`, `chart-vision` and `market-data` match exactly. `strategy-interpret` is a bundle, so its text cannot be compared directly |
+| Assumption                                        | Result                                                                                                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Database is at 0024; none of 0026 to 0030 applied | **Unchanged.** History is 0000 to 0024                                                                                                                                         |
+| Free plan, no managed backup, no branch           | **Unchanged**                                                                                                                                                                  |
+| Production runs `main` (`c33cd09`)                | **Unchanged.** `dpl_ATpZSmLXku2YbzSeRu5Dp2VDFp6a`, ready                                                                                                                       |
+| No SPR-08, SPR-09 or VIE switch is set            | **Unchanged.** No such name exists in any environment                                                                                                                          |
+| `account-data` and `vie-alerts` are not deployed  | **Unchanged**                                                                                                                                                                  |
+| Deployed functions match `main`                   | **False for `broker`** until #40 is merged. `coach`, `chart-vision` and `market-data` match exactly. `strategy-interpret` is a bundle, so its text cannot be compared directly |
 
 Two leftover functions, `tickscalper-authorize` and `metaapi-decommission`, are still listed. The first only
 answers "disabled". The second was retired on 20 December. Both can be deleted when convenient.

@@ -24,11 +24,10 @@ import type { PublicConnection } from "@/lib/types";
  * irreversible half.
  *
  * WHY `purge` IS OPT-IN AND OFF BY DEFAULT
- * The default deletion is the mirror of the provider's data: the credential, the
- * discovered accounts, the synced rows. Journal entries a trader typed against those
- * trades are theirs, and a disconnect quietly deleting written work would be
- * unrecoverable and unforgivable. So the wider deletion exists — people leaving the
- * product deserve it — and it is a separate, clearly worded checkbox.
+ * Without it the server deletes only the stored credential and keeps the imported history
+ * (`disconnectAction`). With it the connection row goes, and every account and synced row
+ * goes with it by cascade. Journal entries survive both: their link to the account is
+ * `on delete set null`. The lists below follow the checkbox so they always say which.
  */
 export function DisconnectDialog({
   connection,
@@ -58,28 +57,34 @@ export function DisconnectDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Disconnect {connection.label}?</AlertDialogTitle>
           <AlertDialogDescription>
-            FortaFlow will stop reading from {connection.providerName}. Your key is revoked on our
-            side immediately — you should also delete it at {connection.providerName}, which is the
-            only place it can be used from.
+            {connection.providerId === "metatrader5"
+              ? "This does not stop the FortaFlow Connector on your computer. Retire that computer on this page first, or close the connector, so it stops sending."
+              : `FortaFlow will stop reading from ${connection.providerName} and delete the key we stored. Delete the key at ${connection.providerName} too: only that stops it working.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Consequences
             tone="removed"
-            title="Deleted, permanently"
+            title={purge ? "Deleted, permanently" : "Deleted"}
             items={[
-              "Your stored API credential",
-              `The ${connection.accounts.length} ${connection.accounts.length === 1 ? "account" : "accounts"} found on it`,
-              "Every trade, order and balance synced through it",
-              "Its sync history and any pending jobs",
+              ...(connection.providerId === "metatrader5" ? [] : ["Your stored API credential"]),
+              ...(purge
+                ? [
+                    `The ${connection.accounts.length} ${connection.accounts.length === 1 ? "account" : "accounts"} found on it`,
+                    "Every trade, order and balance synced through it",
+                    "Its sync history",
+                  ]
+                : []),
+              "Any sync waiting to run",
             ]}
           />
           <Consequences
             tone="kept"
             title="Kept"
             items={[
-              "Journal entries you wrote",
+              ...(purge ? [] : ["Every trade, order and balance already synced"]),
+              "Your journal entries",
               "Your strategies, rules and backtests",
               "Trades you added by hand or imported from a file",
               "Your FortaFlow account itself",
@@ -113,11 +118,11 @@ export function DisconnectDialog({
           />
           <span className="min-w-0">
             <span className="block text-[12px] font-medium text-on-surface">
-              Also delete everything derived from this connection
+              Also delete the history synced through this connection
             </span>
             <span className="block text-[11px] leading-relaxed text-on-surface-variant">
-              Includes journal entries and notes attached to trades that came from it. Leave this
-              unticked to keep your own writing. This cannot be undone.
+              Its accounts, orders, trades, positions and balances. Your journal entries are kept
+              either way. This cannot be undone.
             </span>
           </span>
         </label>
@@ -135,7 +140,7 @@ export function DisconnectDialog({
             className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
           >
             {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-            {purge ? "Disconnect and delete everything" : "Disconnect"}
+            {purge ? "Disconnect and delete history" : "Disconnect"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
