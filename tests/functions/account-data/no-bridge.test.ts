@@ -16,7 +16,11 @@ const reply = (body: unknown, status = 200) =>
     status,
     headers: { "Content-Type": "application/json" },
   });
-const user = { id: "00000000-0000-4000-8000-000000000001", aud: "authenticated", email: "me@example.test" };
+const user = {
+  id: "00000000-0000-4000-8000-000000000001",
+  aud: "authenticated",
+  email: "me@example.test",
+};
 const realFetch = globalThis.fetch;
 const realDeno = (globalThis as { Deno?: unknown }).Deno;
 
