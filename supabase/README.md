@@ -818,6 +818,10 @@ Then connect a cTrader **demo** account first.
 
 ### What disconnecting removes
 
+This is the `broker` function, which serves cTrader. MetaTrader 5 through the connector, and the
+exchanges, behave differently:
+`docs/operations/connection-disconnect-runbook.md`.
+
 - Every `broker_trades` row for that account — by cascade, not by application code.
 - The `broker_credentials` row, if it is a cTrader connection.
 - Nothing at the broker. The person can also withdraw access in their cTrader ID.
@@ -1013,7 +1017,9 @@ keep working unchanged.
 
 Eleven tables, in dependency order. Every one of them carries `user_id` referencing
 `auth.users (id) on delete cascade`, and `on delete cascade` runs the whole way down,
-so disconnecting is one `DELETE` of the `provider_connections` row.
+so deleting a connection with its history is one `DELETE` of the `provider_connections` row.
+Disconnecting **without** deleting the history is `disconnect_provider_connection()` (migration
+`0031`): see `docs/operations/connection-disconnect-runbook.md`.
 
 - **`provider_connections`** — one credential grant: `provider_id` (the descriptor
   id, text rather than an enum so a new provider is a code deploy), `label`,

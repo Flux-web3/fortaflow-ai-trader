@@ -385,10 +385,11 @@ function PrivacyPage() {
             trade imported through it.
           </li>
           <li>
-            An exchange or MetaTrader 5 connection. Disconnecting deletes the stored key but keeps
-            the imported history, unless you choose to delete that too. Journal entries are kept
-            either way. For MetaTrader 5, also retire the computer on the connection&rsquo;s page or
-            close the connector, because it can otherwise keep sending.
+            An exchange or MetaTrader 5 connection. Disconnecting deletes the stored key, or
+            withdraws the access of every paired computer, and stops anything new being stored. The
+            imported history is kept unless you choose to delete that too. Journal entries are kept
+            either way. We keep the name of each computer you paired, and when its access ended,
+            until you delete the history.
           </li>
         </LegalList>
         <p>

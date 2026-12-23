@@ -305,6 +305,22 @@ export interface ConnectorRevokeResult {
   revoked: true;
 }
 
+/** Mirrors `DisconnectResult` in `supabase/functions/integrations/actions/connections.ts`. */
+export interface DisconnectResult {
+  ok: true;
+  /** The four optional fields are absent from a deployment older than migration 0031. */
+  outcome?: "disconnected" | "already_disconnected" | "deleted" | "already_removed";
+  disconnectedAt?: string | null;
+  historyDeleted?: boolean;
+  providerSide?: {
+    state: "nothing_to_revoke" | "connector_stopped" | "awaiting_connector" | "manual" | "unknown";
+    computers: number;
+    confirmed: number;
+  };
+  /** What is left for the trader to do, or what did not work. */
+  warning: string | null;
+}
+
 /**
  * The stored data for one account, and whether there is any.
  *
@@ -533,11 +549,9 @@ export const integrationService = {
    * token to stop working while the connection, its accounts and its imported history all
    * stay exactly as they are. `disconnect` is the other request.
    *
-   * Takes effect on the revoked connector's next request — it is a stored `revoked_at` that
-   * `connector/auth.ts` refuses on, not a push — so a machine mid-sync finishes the batch it
-   * is sending and then stops. There is no channel from FortaFlow to a connector to
-   * interrupt it sooner, which is the same property that makes the whole arrangement
-   * read-only.
+   * Takes effect at once: the server checks before each thing it stores, so a machine that is
+   * mid-sync can finish at most the one write already under way. There is no channel from
+   * FortaFlow to a connector, so the program itself runs until it next calls and is refused.
    *
    * @returns `{ revoked: true }` for a device that was already revoked as well as for one
    *   this call revoked. Do not surface a second click as an error.
@@ -547,16 +561,18 @@ export const integrationService = {
   },
 
   /**
-   * Deletes the stored credential and marks the connection disconnected. The history
-   * already synced is kept unless `purge` is set.
+   * Disconnects at once: the stored credential is deleted, paired computers and unused codes
+   * stop working, and open syncs are cancelled. The history already synced is kept unless
+   * `purge` is set. Repeating it is a success.
    *
-   * @param purge also deletes the connection, its accounts and every row synced through
-   *   it. Journal entries are kept either way.
-   * @returns warning set when there is something the trader should still know, such as
-   *   that the imported history was kept.
+   * @param purge also deletes the connection, its accounts and every row synced through it.
+   *   Journal entries are kept either way.
+   * @returns `providerSide` is separate from `outcome` on purpose: FortaFlow having
+   *   disconnected says nothing about the key at the exchange or the program on the trader's
+   *   computer. Show both.
    */
-  disconnect(connectionId: string, purge = false): Promise<{ ok: true; warning: string | null }> {
-    return call<{ ok: true; warning: string | null }>({
+  disconnect(connectionId: string, purge = false): Promise<DisconnectResult> {
+    return call<DisconnectResult>({
       action: "disconnect",
       connectionId,
       purge,

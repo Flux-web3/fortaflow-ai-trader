@@ -23,6 +23,7 @@ import {
   pulledSummary,
 } from "@/components/integrations/connectionCopy";
 import { DisconnectDialog } from "@/components/integrations/DisconnectDialog";
+import { DisconnectedPanel } from "@/components/integrations/DisconnectedPanel";
 import { ConnectorPanel } from "@/components/integrations/ConnectorPanel";
 import {
   PermissionAllClear,
@@ -176,13 +177,24 @@ function ConnectionDetail({
   const syncMutation = useSyncMutation();
   const verifyMutation = useVerifyMutation();
   const reconcileMutation = useReconcileMutation();
+  const connections = useConnections();
   const disconnectMutation = useDisconnectMutation();
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState(false);
+  const [historyOnly, setHistoryOnly] = useState(false);
+  function ask(aboutHistoryOnly: boolean) {
+    setHistoryOnly(aboutHistoryOnly);
+    setConfirming(true);
+  }
 
   const pill = connectionPill[connection.status];
   const live = hasLiveJob(jobs);
   const pulled = pulledSummary(connection);
+  // Final: the database refuses anything new for it, so nothing that would start work is shown.
+  // A server without migration 0031 sends no `disconnectedAt` and guarantees none of that, so
+  // its connections keep the ordinary page, where a computer can still be retired.
+  const disconnected =
+    connection.status === "disconnected" && connection.disconnectedAt !== undefined;
 
   /**
    * The signal that decides which sentence a broken connection gets.
@@ -233,17 +245,19 @@ function ConnectionDetail({
 
   async function disconnect(purge: boolean) {
     try {
-      const { warning } = await disconnectMutation.mutateAsync({
+      const { warning, outcome } = await disconnectMutation.mutateAsync({
         connectionId: connection.id,
         purge,
       });
       setConfirming(false);
-      // Set when the history was kept; a purge returns none and has deleted everything.
+      const deleted =
+        outcome === undefined ? purge : outcome === "deleted" || outcome === "already_removed";
+      // Two separate facts: what FortaFlow did, and what is left to do elsewhere.
       if (warning) toast.warning(warning);
-      else toast.success("Disconnected. Everything read through it has been deleted.");
-      // This page's subject no longer exists, so staying here would render the
-      // "no longer exists" fallback at the trader as if something had gone wrong.
-      await navigate({ to: "/accounts", replace: true });
+      else toast.success(deleted ? "The connection and its history are deleted." : "Disconnected.");
+      // Only a deleted connection has nothing left to show. A disconnected one stays here,
+      // because this page is where the other end's status appears.
+      if (deleted) await navigate({ to: "/accounts", replace: true });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not disconnect that connection.");
     }
@@ -293,28 +307,30 @@ function ConnectionDetail({
             </span>
           }
           actions={
-            <div className="flex flex-wrap gap-2">
-              <Button onClick={syncAll} disabled={syncMutation.isPending || live}>
-                {syncMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-4 w-4" />
-                )}
-                {live ? "Sync running" : "Sync now"}
-              </Button>
-              <Button variant="outline" onClick={verify} disabled={verifyMutation.isPending}>
-                {verifyMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <ShieldCheck className="h-4 w-4" />
-                )}
-                Check credentials
-              </Button>
-            </div>
+            disconnected ? null : (
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={syncAll} disabled={syncMutation.isPending || live}>
+                  {syncMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" />
+                  )}
+                  {live ? "Sync running" : "Sync now"}
+                </Button>
+                <Button variant="outline" onClick={verify} disabled={verifyMutation.isPending}>
+                  {verifyMutation.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-4 w-4" />
+                  )}
+                  Check credentials
+                </Button>
+              </div>
+            )
           }
         />
 
-        {connection.lastError || verifyMutation.data ? (
+        {!disconnected && (connection.lastError || verifyMutation.data) ? (
           <div className="flex flex-col gap-3">
             {connection.lastError ? (
               <ConnectionErrorLine error={connection.lastError} retryingNow={retryingNow} />
@@ -342,7 +358,16 @@ function ConnectionDetail({
               and no jobs, so every section below this one is empty on the exact visit where
               pairing is the only thing the trader came here to do.
             */}
-            {connectorProvider ? <ConnectorPanel connection={connection} /> : null}
+            {disconnected ? (
+              <DisconnectedPanel
+                connection={connection}
+                checking={connections.isFetching}
+                onCheckAgain={() => void connections.refetch()}
+                onDeleteHistory={() => ask(true)}
+              />
+            ) : connectorProvider ? (
+              <ConnectorPanel connection={connection} />
+            ) : null}
 
             <ReportSection
               id="sync-activity"
@@ -379,15 +404,17 @@ function ConnectionDetail({
                         .filter(Boolean)
                         .join(" · ")}
                       action={
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={syncMutation.isPending || live}
-                          onClick={() => void accountSync(account.id)}
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          Sync
-                        </Button>
+                        disconnected ? null : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={syncMutation.isPending || live}
+                            onClick={() => void accountSync(account.id)}
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            Sync
+                          </Button>
+                        )
                       }
                       bodyClassName="p-4"
                     >
@@ -398,36 +425,38 @@ function ConnectionDetail({
               </ReportSection>
             ) : null}
 
-            <ReportSection
-              id="reconciliation"
-              title="Does this match the provider?"
-              description="Compares what FortaFlow stored against what the provider reports."
-              action={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={reconcile}
-                  disabled={reconcileMutation.isPending}
-                >
-                  {reconcileMutation.isPending ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <ScanSearch className="h-3.5 w-3.5" />
-                  )}
-                  Run a check
-                </Button>
-              }
-            >
-              {reconcileMutation.data ? (
-                <ReconciliationPanel report={reconcileMutation.data} />
-              ) : (
-                <p className="max-w-2xl type-meta text-on-surface-variant">
-                  Worth running if your numbers here look different from your provider's. It reads
-                  counts from the provider and compares them with what is stored — nothing is
-                  changed or deleted by it.
-                </p>
-              )}
-            </ReportSection>
+            {disconnected ? null : (
+              <ReportSection
+                id="reconciliation"
+                title="Does this match the provider?"
+                description="Compares what FortaFlow stored against what the provider reports."
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={reconcile}
+                    disabled={reconcileMutation.isPending}
+                  >
+                    {reconcileMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ScanSearch className="h-3.5 w-3.5" />
+                    )}
+                    Run a check
+                  </Button>
+                }
+              >
+                {reconcileMutation.data ? (
+                  <ReconciliationPanel report={reconcileMutation.data} />
+                ) : (
+                  <p className="max-w-2xl type-meta text-on-surface-variant">
+                    Worth running if your numbers here look different from your provider's. It reads
+                    counts from the provider and compares them with what is stored — nothing is
+                    changed or deleted by it.
+                  </p>
+                )}
+              </ReportSection>
+            )}
           </div>
 
           <aside
@@ -448,37 +477,43 @@ function ConnectionDetail({
               </dl>
             </Frame>
 
-            <Frame title="Manage" bodyClassName="p-2">
-              <div className="flex flex-col gap-1">
-                <Button variant="ghost" className="justify-start" asChild>
-                  <Link to="/accounts/connect" search={{ provider: connection.providerId }}>
-                    <KeyRound className="h-4 w-4" />
-                    Reconnect with a new key
-                  </Link>
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="justify-start text-destructive hover:text-destructive"
-                  onClick={() => setConfirming(true)}
-                >
-                  <Unplug className="h-4 w-4" />
-                  Disconnect
-                </Button>
-              </div>
-            </Frame>
+            {disconnected ? null : (
+              <Frame title="Manage" bodyClassName="p-2">
+                <div className="flex flex-col gap-1">
+                  {connectorProvider ? null : (
+                    <Button variant="ghost" className="justify-start" asChild>
+                      <Link to="/accounts/connect" search={{ provider: connection.providerId }}>
+                        <KeyRound className="h-4 w-4" />
+                        Reconnect with a new key
+                      </Link>
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    className="justify-start text-destructive hover:text-destructive"
+                    onClick={() => ask(false)}
+                  >
+                    <Unplug className="h-4 w-4" />
+                    Disconnect
+                  </Button>
+                </div>
+              </Frame>
+            )}
 
-            <Callout tone="info" title="What FortaFlow can and cannot do here">
-              This connection is read-only. FortaFlow reads your history, balances and open
-              positions from {connection.providerName}. It cannot place, change or cancel an order,
-              and it cannot move funds — not with this key, and not with any key. Your credentials
-              are encrypted on our servers and are never sent back to your browser, which is why
-              nothing on this page shows them.
-            </Callout>
+            {disconnected ? null : (
+              <Callout tone="info" title="What FortaFlow can and cannot do here">
+                This connection is read-only.{" "}
+                {connectorProvider
+                  ? "The connector on your computer sends your history, balances and open positions. FortaFlow holds no MetaTrader password and has no way to send the connector a trading instruction."
+                  : `FortaFlow reads your history, balances and open positions from ${connection.providerName}. It cannot place, change or cancel an order, and it cannot move funds. Your credentials are encrypted on our servers and are never sent back to your browser, which is why nothing on this page shows them.`}
+              </Callout>
+            )}
           </aside>
         </div>
 
         <DisconnectDialog
           connection={connection}
+          historyOnly={historyOnly}
           open={confirming}
           onOpenChange={setConfirming}
           onConfirm={disconnect}

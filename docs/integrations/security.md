@@ -14,11 +14,11 @@ Neighbouring ground, owned elsewhere and not restated:
 
 Every venue sells API access in three separable tiers:
 
-| Tier | What the holder can do | Implemented |
-| --- | --- | --- |
-| READ DATA | List orders, fills, positions, balances, transfers | Yes |
-| EXECUTE TRADES | Place, amend or cancel an order | No |
-| WITHDRAW FUNDS | Move funds off the venue, or between wallets | No |
+| Tier           | What the holder can do                             | Implemented |
+| -------------- | -------------------------------------------------- | ----------- |
+| READ DATA      | List orders, fills, positions, balances, transfers | Yes         |
+| EXECUTE TRADES | Place, amend or cancel an order                    | No          |
+| WITHDRAW FUNDS | Move funds off the venue, or between wallets       | No          |
 
 FortaFlow is a journal, so it needs only the first. The separation matters because a leaked read-only key costs a
 trader their privacy while a leaked trading or withdrawal key costs them their money, so the second and third
@@ -32,13 +32,13 @@ literal and `toPublicDescriptor()` writes `readOnly: true` outright rather than 
 browser receives cannot be weakened by a descriptor either.
 
 **No adapter reaches a mutating endpoint**, which is the other half — a literal type constrains what a provider
-may *claim*, not what its client code does. `tests/architecture/testability.test.ts` reads the source text of
+may _claim_, not what its client code does. `tests/architecture/testability.test.ts` reads the source text of
 every file under `integrations/` and fails the build where a quoted mutating verb (`"POST"`, `"PUT"`, `"DELETE"`)
 shares a line with an order, trade, transfer or withdrawal path: `/order`, `AddOrder`, `CancelOrder`,
 `/Withdraw`, `asset/transfer` and the rest of `FORBIDDEN_MUTATION`. Both conditions are required because
 Kraken's private reads are POST-only — `decisions.md` §2 owns that argument — and exactly one `method: "POST"`
 exists under `providers/` today, in `providers/kraken/client.ts`, on that signing path. The check is
-comment-aware in both directions and self-tests each way, so a note about *not* implementing `AddOrder` cannot
+comment-aware in both directions and self-tests each way, so a note about _not_ implementing `AddOrder` cannot
 fail the build and comment-stripping cannot hide a live URL.
 
 ## 2. Least privilege: ask for less, then check what was given
@@ -63,7 +63,7 @@ carries the answer — `read`, `trade`, `withdraw`, `transfer`, the provider's v
 honest, "no withdrawal permission" when nobody was asked is not, and the UI must not render them alike.
 
 Bybit is the worked example. It declares `permissionIntrospection`, maps a `Wallet` group containing `Withdraw`
-to `withdraw: true`, and then *fails* verification — `ok` is literally `!permissions.withdraw`. A warning would
+to `withdraw: true`, and then _fails_ verification — `ok` is literally `!permissions.withdraw`. A warning would
 not do: a key that can trade but not withdraw is usable and worth warning about, while a key that can withdraw is
 a refusal. MetaTrader shows the discipline the flag needs, because MetaApi can report whether the trader's own MT
 password is read-only but says nothing about the `METAAPI_TOKEN` that actually authorises every call and has no
@@ -84,7 +84,7 @@ because it need only be unique. Reusing one under a single key is not a weakness
 under one nonce leak the XOR of their plaintexts and permit forgery.
 
 **The connection id and the key version are bound in as authenticated data**, which the file calls its most
-important line. Encryption stops an attacker reading a credential; it does nothing to stop one *moving* it.
+important line. Encryption stops an attacker reading a credential; it does nothing to stop one _moving_ it.
 Someone with write access to the table but not the key can copy a sealed blob into another row, and without AAD
 binding it still opens — sync then runs the victim's key under the attacker's `user_id` and writes the victim's
 trades where the attacker can read them, without their ever learning the secret. Because the AAD is
@@ -177,7 +177,9 @@ UPDATE refusals pinned as regression tests. Nothing is lost: connect, verify, sy
 all function-mediated under `service_role`, and `src/` contains no reference to any `provider_*` table. (§14's
 heading comment in the migration still describes the old posture; the policies are authoritative.)
 
-**Layer two — the service role**, which no policy constrains at all. The only guard is an explicit `user_id`
+**Layer two — the service role**, which no policy constrains at all. Since migration 0031, triggers on the
+`provider_*` and `connector_*` tables refuse a row whose owner is not the connection's owner, and any row for a
+disconnected connection, for this role too. Before the database is reached, the guard is an explicit `user_id`
 filter on every query, which is what `ScopedRepo` makes unforgettable: `Repo.scoped(userId)` is the handle the
 request path gets, `Repo.service(reason)` demands a reason string so a cross-tenant operation is visible in a
 diff, and `InMemoryRepo` counts service calls so a test can assert `repo.serviceCalls === 0`. The tenancy filter
@@ -229,10 +231,10 @@ Ten names — `key`, `secret`, `token`, `password`, `passphrase`, `signature`, `
 `credential` — are matched case-insensitively and as substrings, so `apiKey`, `X-MBX-APIKEY`,
 `OK-ACCESS-PASSPHRASE` and `refresh_token` are all caught by four of them. The over-eagerness is the point:
 redacting a field that did not need it costs a log line some detail, while missing one puts a live credential in a
-retained log. The field *name* survives and only the value is replaced, because `signature=<redacted>` answers the
+retained log. The field _name_ survives and only the value is replaced, because `signature=<redacted>` answers the
 usual question — was it sent at all. Hyphens are excluded from the bare-blob class so a UUID survives, MetaApi
 account ids being UUIDs that are not secrets. `redactDeep(value)` does the same for structured fields, recursing
-to a depth of six and redacting any value whose *key name* is secret-shaped whatever its type, which catches a
+to a depth of six and redacting any value whose _key name_ is secret-shaped whatever its type, which catches a
 credential arriving as a number.
 
 **Redaction has to happen at construction, not only at logging.** `toWire()` returns
@@ -258,7 +260,7 @@ A security document that lists only its wins is misleading, so:
   human with production access.
 - **A provider-side breach.** If an exchange leaks its own key database, our scoping and our encryption are
   irrelevant to that event. What limits the damage is that the key we hold can only read.
-- **A trader handing us an over-permissioned key.** We refuse a key we can *see* holds withdrawal rights, but where
+- **A trader handing us an over-permissioned key.** We refuse a key we can _see_ holds withdrawal rights, but where
   a provider exposes no introspection — MetaTrader being the clear case — we cannot tell, and a full-access key
   will be accepted. Binding the key to our egress addresses is the real mitigation, and only the trader can do it.
 - **Unbounded verification attempts.** Nothing in the `verify` handler rate-limits it and each attempt reaches the

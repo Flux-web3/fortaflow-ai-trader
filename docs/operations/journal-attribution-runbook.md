@@ -87,6 +87,8 @@ alone.
   rollback parity suite also runs at 0024.
 - Applying 0027 first leaves a gap in the ledger. When 0026 is released later,
   `supabase db push` needs `--include-all`.
+- **Apply 0027 before 0030 (SPR-09).** 0030 adds its CSV-import trigger only if 0027's
+  `journal_import_batches` already exists; the other way round, imports are silently not counted.
 
 ## Stage 1: verified backup
 

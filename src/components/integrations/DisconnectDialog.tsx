@@ -20,14 +20,16 @@ import type { PublicConnection } from "@/lib/types";
  * "Are you sure?" is not consent. A trader disconnecting an exchange has one real
  * question — will this delete my journal — and a generic confirm dialog does not answer
  * it, so they either keep a connection they no longer want or lose work they wanted to
- * keep. Both lists are itemised, and the deleted list comes first because that is the
- * irreversible half.
+ * keep. Both lists follow the checkbox, so they always describe what will really happen.
  *
  * WHY `purge` IS OPT-IN AND OFF BY DEFAULT
- * Without it the server deletes only the stored credential and keeps the imported history
- * (`disconnectAction`). With it the connection row goes, and every account and synced row
- * goes with it by cascade. Journal entries survive both: their link to the account is
- * `on delete set null`. The lists below follow the checkbox so they always say which.
+ * Without it the synced history stays. With it the connection goes, and its accounts and
+ * every synced row with it. Journal entries survive both: their link to the account is
+ * `on delete set null`.
+ *
+ * `historyOnly` asks only about deleting the history, for a connection already disconnected.
+ * The caller fixes it when the dialog opens. Reading it off `connection.status` would turn an
+ * open "Disconnect" button into "Delete the history" the moment another tab disconnects.
  */
 export function DisconnectDialog({
   connection,
@@ -35,40 +37,63 @@ export function DisconnectDialog({
   onOpenChange,
   onConfirm,
   busy,
+  historyOnly: already = false,
 }: {
   connection: PublicConnection;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: (purge: boolean) => void;
   busy: boolean;
+  historyOnly?: boolean;
 }) {
-  const [purge, setPurge] = useState(false);
+  const [ticked, setTicked] = useState(false);
+  const purge = already || ticked;
+  const metatrader = connection.providerId === "metatrader5";
 
   return (
     <AlertDialog
       open={open}
       onOpenChange={(next) => {
         if (busy) return;
-        if (!next) setPurge(false);
+        if (!next) setTicked(false);
         onOpenChange(next);
       }}
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Disconnect {connection.label}?</AlertDialogTitle>
+          <AlertDialogTitle>
+            {already
+              ? `Delete the history from ${connection.label}?`
+              : `Disconnect ${connection.label}?`}
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            {connection.providerId === "metatrader5"
-              ? "This does not stop the FortaFlow Connector on your computer. Retire that computer on this page first, or close the connector, so it stops sending."
-              : `FortaFlow will stop reading from ${connection.providerName} and delete the key we stored. Delete the key at ${connection.providerName} too: only that stops it working.`}
+            {already
+              ? "This connection is already disconnected. This deletes what was synced through it."
+              : metatrader
+                ? connection.disconnectedAt === undefined
+                  ? "This does not stop the FortaFlow Connector on your computer. Retire that computer on this page first, or close the connector, so it stops sending."
+                  : "FortaFlow stops accepting anything from your paired computers straight away. It cannot close the connector on them: afterwards this page shows whether each one is known to have stopped."
+                : `FortaFlow stops reading from ${connection.providerName} straight away and deletes the key it stored. Delete the key at ${connection.providerName} too: only that stops it working.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Consequences
             tone="removed"
-            title={purge ? "Deleted, permanently" : "Deleted"}
+            title={purge ? "Deleted, permanently" : "Stopped or deleted"}
             items={[
-              ...(connection.providerId === "metatrader5" ? [] : ["Your stored API credential"]),
+              ...(already
+                ? []
+                : [
+                    ...(metatrader && connection.disconnectedAt === undefined
+                      ? []
+                      : [
+                          metatrader
+                            ? "Every paired computer's access, and any unused pairing code"
+                            : "Your stored API credential",
+                        ]),
+                    "Any sync that is waiting or running",
+                  ]),
               ...(purge
                 ? [
                     `The ${connection.accounts.length} ${connection.accounts.length === 1 ? "account" : "accounts"} found on it`,
@@ -76,7 +101,6 @@ export function DisconnectDialog({
                     "Its sync history",
                   ]
                 : []),
-              "Any sync waiting to run",
             ]}
           />
           <Consequences
@@ -100,35 +124,39 @@ export function DisconnectDialog({
           without colour (SC 1.4.1), and the full-strength border clears the 3:1 that
           SC 1.4.11 asks of a component boundary.
         */}
-        <label
-          className={cn(
-            "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3",
-            purge
-              ? "border-destructive bg-surface-container-highest"
-              : "border-outline-variant hover:border-outline",
-            busy && "cursor-not-allowed opacity-60",
-          )}
-        >
-          <input
-            type="checkbox"
-            checked={purge}
-            disabled={busy}
-            onChange={(e) => setPurge(e.target.checked)}
-            className="mt-0.5 h-4 w-4 shrink-0 accent-destructive"
-          />
-          <span className="min-w-0">
-            <span className="block text-[12px] font-medium text-on-surface">
-              Also delete the history synced through this connection
+        {already ? null : (
+          <label
+            className={cn(
+              "flex cursor-pointer items-start gap-2.5 rounded-lg border p-3",
+              purge
+                ? "border-destructive bg-surface-container-highest"
+                : "border-outline-variant hover:border-outline",
+              busy && "cursor-not-allowed opacity-60",
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={ticked}
+              disabled={busy}
+              onChange={(e) => setTicked(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-destructive"
+            />
+            <span className="min-w-0">
+              <span className="block text-[12px] font-medium text-on-surface">
+                Also delete the history synced through this connection
+              </span>
+              <span className="block text-[11px] leading-relaxed text-on-surface-variant">
+                Its accounts, orders, trades, positions and balances. Your journal entries are kept
+                either way. This cannot be undone.
+              </span>
             </span>
-            <span className="block text-[11px] leading-relaxed text-on-surface-variant">
-              Its accounts, orders, trades, positions and balances. Your journal entries are kept
-              either way. This cannot be undone.
-            </span>
-          </span>
-        </label>
+          </label>
+        )}
 
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Keep it connected</AlertDialogCancel>
+          <AlertDialogCancel disabled={busy}>
+            {already ? "Keep the history" : "Keep it connected"}
+          </AlertDialogCancel>
           <AlertDialogAction
             disabled={busy}
             onClick={(event) => {
@@ -140,7 +168,11 @@ export function DisconnectDialog({
             className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
           >
             {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-            {purge ? "Disconnect and delete history" : "Disconnect"}
+            {already
+              ? "Delete the history"
+              : purge
+                ? "Disconnect and delete history"
+                : "Disconnect"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

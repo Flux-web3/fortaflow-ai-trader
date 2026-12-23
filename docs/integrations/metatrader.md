@@ -245,7 +245,26 @@ Pairing is the only moment the two halves meet, and the code is the whole securi
    states the invariant, and a `user_id` in a body is ignored rather than validated.
 
 Revocation is the `connector-revoke` action, idempotent, and sets `revoked_at` rather than
-deleting the row so a token can never be re-issued by collision.
+deleting the row so a token can never be re-issued by collision. A trigger keeps it set
+(migration 0031).
+
+### Disconnecting
+
+`connector-revoke` retires one computer. `disconnect` ends the connection: in one transaction
+it revokes every device, expires unused codes, cancels open jobs and marks the connection
+`disconnected`, which is final. From that commit the database itself refuses any write for the
+connection (SQLSTATE `ZD001`), so a push that was already being processed stores nothing more,
+and no code minted earlier can pair a computer. A push that had not finished keeps what it had
+already stored.
+
+FortaFlow has no channel to the connector, so it cannot close the program or delete
+`device.json`. It records two kinds of evidence instead: `connector_devices.refused_at` (the
+device called after losing access and got a 401, on which the connector exits) and
+`unpaired_at` (`python -m fortaflow_connector unpair` deleted the local token and said so).
+With neither, the UI says "Not confirmed yet". The `unpair` action accepts a revoked token,
+stores only that timestamp, and answers `{ ok: true }`.
+
+Operations, release order and account deletion: `docs/operations/connection-disconnect-runbook.md`.
 
 ### The two tables
 
@@ -502,19 +521,19 @@ rows directly.
 
 ## Failure modes a trader will actually hit
 
-| What happened                                               | Where it surfaces                                                                  | What FortaFlow says and does                                                                                                                                                      |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| MT5 closed, or open but signed out                          | `attach()` raises `TerminalUnavailable`; heartbeat carries `terminalOnline: false` | Card reads **MT Terminal Offline**. The connector logs "MetaTrader is not available right now", keeps heartbeating and picks up on its own. Not an error and not a retry          |
-| The whole machine is off, asleep or the program was closed  | No heartbeat; `last_seen_at` goes stale                                            | Card reads **Offline**. History stays visible and the next sync catches up from where it left off                                                                                 |
-| The terminal is signed in to a different account            | `verify()` raises `AccountMismatch`                                                | Refuses to sync and says which login was paired and which was found. Not retried, not fatal — the heartbeat already recorded the login, so the mismatch is visible after the fact |
-| Device revoked in the web app                               | HTTP 401 → `DeviceRevoked`                                                         | The only revocation exit: the loop stops with exit code 2 and tells the trader to pair again                                                                                      |
-| Any other 4xx from the endpoint                             | Non-retryable `ConnectorError`                                                     | The loop stops with exit code 1, having logged the server's message. This is why the server maps every transient condition to 5xx or 429                                          |
-| FortaFlow down, network out, 500, 429                       | Retryable                                                                          | Exponential backoff, 5s to 300s, fully jittered so the fleet does not return in lockstep                                                                                          |
-| Pairing code wrong, expired, already used, or lost the race | `pair`                                                                             | One indistinguishable message: codes are single-use and expire shortly, generate a new one. Nothing tells a guesser which case they hit                                           |
-| Re-pairing a computer that already has a token              | `pair` without `--force`                                                           | Refused, because the new token would replace the stored one                                                                                                                       |
-| A terminal read returns the package's `None`                | `_rows()`                                                                          | Read as empty for that window **and** a batch note naming the call and `last_error()`, because empty-because-error and empty-because-nothing look identical otherwise             |
-| Enum integer the connector does not have a table for        | Any batch containing one                                                           | Forwarded raw with `RAW_ENUM_NOTE` on the batch, rather than silently mislabelled                                                                                                 |
-| `python` not recognised                                     | Install                                                                            | Python was installed without "Add Python to PATH"; reinstall with the box ticked                                                                                                  |
+| What happened                                                  | Where it surfaces                                                                  | What FortaFlow says and does                                                                                                                                                      |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MT5 closed, or open but signed out                             | `attach()` raises `TerminalUnavailable`; heartbeat carries `terminalOnline: false` | Card reads **MT Terminal Offline**. The connector logs "MetaTrader is not available right now", keeps heartbeating and picks up on its own. Not an error and not a retry          |
+| The whole machine is off, asleep or the program was closed     | No heartbeat; `last_seen_at` goes stale                                            | Card reads **Offline**. History stays visible and the next sync catches up from where it left off                                                                                 |
+| The terminal is signed in to a different account               | `verify()` raises `AccountMismatch`                                                | Refuses to sync and says which login was paired and which was found. Not retried, not fatal — the heartbeat already recorded the login, so the mismatch is visible after the fact |
+| Device retired, or the connection disconnected, in the web app | HTTP 401 → `DeviceRevoked`                                                         | The only revocation exit: the loop stops with exit code 2 and tells the trader to pair again                                                                                      |
+| Any other 4xx from the endpoint                                | Non-retryable `ConnectorError`                                                     | The loop stops with exit code 1, having logged the server's message. This is why the server maps every transient condition to 5xx or 429                                          |
+| FortaFlow down, network out, 500, 429                          | Retryable                                                                          | Exponential backoff, 5s to 300s, fully jittered so the fleet does not return in lockstep                                                                                          |
+| Pairing code wrong, expired, already used, or lost the race    | `pair`                                                                             | One indistinguishable message: codes are single-use and expire shortly, generate a new one. Nothing tells a guesser which case they hit                                           |
+| Re-pairing a computer that already has a token                 | `pair` without `--force`                                                           | Refused, because the new token would replace the stored one                                                                                                                       |
+| A terminal read returns the package's `None`                   | `_rows()`                                                                          | Read as empty for that window **and** a batch note naming the call and `last_error()`, because empty-because-error and empty-because-nothing look identical otherwise             |
+| Enum integer the connector does not have a table for           | Any batch containing one                                                           | Forwarded raw with `RAW_ENUM_NOTE` on the batch, rather than silently mislabelled                                                                                                 |
+| `python` not recognised                                        | Install                                                                            | Python was installed without "Add Python to PATH"; reinstall with the box ticked                                                                                                  |
 
 ## Where things live
 
@@ -532,7 +551,7 @@ rows directly.
 | `supabase/functions/connector/heartbeat.ts`                                 | Liveness onto the device row; the constant `{ ok: true }`                                                     |
 | `supabase/functions/connector/ingest.ts`, `ingest-map.ts`, `ingest-rows.ts` | Batch to `provider_*` rows, conflict keys, the `provider_sync_jobs` row for the run                           |
 | `supabase/functions/integrations/repo/connector.ts`                         | Pairing code generation and TTL, `deriveDeviceStatus`, the device projection that never carries `token_hash`  |
-| `supabase/functions/integrations/actions/connections.ts`                    | `connector-pair` and `connector-revoke`                                                                       |
+| `supabase/functions/integrations/actions/connections.ts`                    | `connector-pair`, `connector-revoke` and `disconnect`                                                         |
 | `supabase/migrations/0012_mt5_connector.sql`                                | `connector_pairings`, `connector_devices`, the promoted MetaTrader columns, RLS, `claim_connector_pairing`    |
 | `providers/metatrader/descriptor.ts`                                        | The two descriptors, `kind: "connector"`, capabilities, the trader-facing limitations                         |
 | `tests/sql/rls.sql`                                                         | The RLS boundary run, including deny-all on both connector tables                                             |

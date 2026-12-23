@@ -34,7 +34,7 @@ import type { Capability, ProviderDescriptor, RateLimitProfile } from "./core/ca
 import { accountCapabilities, CAPABILITIES } from "./core/capabilities.ts";
 import type { CredentialFields, Keyring, SealedCredential } from "./core/crypto.ts";
 import { openCredential, sealCredential } from "./core/crypto.ts";
-import { authError, badRequest } from "./core/errors.ts";
+import { authError, badRequest, IntegrationError } from "./core/errors.ts";
 import type { AccountSegment, Environment } from "./core/types.ts";
 import { providers } from "./providers/index.ts";
 import type { Budget } from "./sync/limiter.ts";
@@ -150,14 +150,16 @@ export function keyring(): Promise<Keyring> {
  * what it means to the trader: the connection exists, its key does not, and the fix is
  * to reconnect. Retryable is false — waiting will not create the row.
  */
-export async function credentialsFor(ctx: RuntimeContext, connectionId: string): Promise<CredentialFields> {
+export async function credentialsFor(
+  ctx: RuntimeContext,
+  connectionId: string,
+): Promise<CredentialFields> {
   const repo = ctx.repo.scoped(ctx.caller.userId);
   const row = await repo.selectOne(TABLES.credentials, { connection_id: connectionId });
   if (row === undefined) {
-    throw authError(
-      "This connection has no stored credential. Reconnect the account to add one.",
-      { retryable: false },
-    );
+    throw authError("This connection has no stored credential. Reconnect the account to add one.", {
+      retryable: false,
+    });
   }
   const sealed: SealedCredential = {
     ciphertext: String(row["ciphertext"] ?? ""),
@@ -293,6 +295,21 @@ export async function loadConnection(ctx: RuntimeContext, connectionId: string):
     throw badRequest("That connection does not exist.");
   }
   return row;
+}
+
+/**
+ * `loadConnection` for an action that would read from the provider or attach something to it.
+ * The database refuses the writes anyway; this says so before a provider is called.
+ */
+export async function loadLiveConnection(ctx: RuntimeContext, connectionId: string): Promise<Row> {
+  const connection = await loadConnection(ctx, connectionId);
+  if (connection["status"] === "disconnected") {
+    throw new IntegrationError(
+      "badRequest",
+      "This connection has been disconnected. Connect the account again to resume.",
+    );
+  }
+  return connection;
 }
 
 /** Every account under one connection, oldest first, for a stable render order. */
@@ -470,4 +487,3 @@ export function engineFor(ctx: RuntimeContext): RunSync {
     log: ctx.log,
   });
 }
-
