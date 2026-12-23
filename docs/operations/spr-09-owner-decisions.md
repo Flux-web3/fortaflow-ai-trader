@@ -50,8 +50,8 @@ A merge publishes the notice and is followed by Edge Function deployments, so th
 
 - **Specification:** 08 Privacy Framework, section 12, leaves open the "operating legal entity,
   controller/processor roles", "initial countries/regions" and the "DPO/privacy lead arrangement".
-- **Now:** the notice tells people to ask for deletion or a copy at "[contact email to be added]". So the
-  published way to exercise those rights does not work. The legal entity and the governing law in the
+- **Now:** the live notice tells people to ask for deletion or a copy at "[contact email to be added]", which cannot
+  work. The corrected notice says plainly that no address exists yet, so there is still no way to exercise those rights. The legal entity and the governing law in the
   terms are also blank.
 - **Choices:** (a) publish a monitored address now and the entity when settled. (b) Wait for both: the
   rights route stays broken. (c) Turn on self-service deletion instead: helps, but does not replace a contact.
