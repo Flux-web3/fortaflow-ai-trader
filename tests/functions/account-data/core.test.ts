@@ -21,7 +21,7 @@ function world(over: Partial<DeletionPorts> = {}, remote: string[] = []) {
       closed.push(u),
       { status: u.status, ...(u.reason ? { reason: u.reason } : {}) }
     ),
-    recordStart: async () => (calls.push("record"), 1),
+    recordStart: async () => (calls.push("record"), 2),
     remoteAccounts: async () => remote,
     removeRemoteAccount: async (id) => void calls.push(`remote:${id}`),
     removeFiles: async () => (calls.push("files"), present ? 3 : 0),
@@ -146,13 +146,15 @@ describe("deleteAccount", () => {
     expect(w.calls).toEqual([]);
   });
 
-  test("no record outside the database, no deletion", async () => {
-    const w = world({ recordStart: async () => 0 });
-    expect(await deleteAccount(w.ports, "u", careful)).toMatchObject({
-      status: "blocked",
-      reason: "record_failed",
-    });
-    expect(w.calls).not.toContain("files");
+  test("fewer than two records outside the database, no deletion", async () => {
+    for (const copies of [0, 1]) {
+      const w = world({ recordStart: async () => copies });
+      expect(await deleteAccount(w.ports, "u", careful)).toMatchObject({
+        status: "blocked",
+        reason: "record_failed",
+      });
+      expect(w.calls.filter((call) => /^(files|user|traces|remote)/.test(call))).toEqual([]);
+    }
   });
 
   test("anything left, unknown or unseen afterwards is never called completed", async () => {

@@ -127,7 +127,7 @@ export async function buildExport(
         ? manifest.uploadedFiles.length
         : place.startsWith("public.")
           ? (manifest.tables[name]?.rows ?? 0)
-          : 0;
+          : (manifest.copies[place]?.rows ?? 0);
     if (included >= held || name in NOT_EXPORTED || place in NOT_EXPORTED_ELSEWHERE) continue;
     manifest.missing.push(`${held - included} of ${held} records in ${place}`);
   }

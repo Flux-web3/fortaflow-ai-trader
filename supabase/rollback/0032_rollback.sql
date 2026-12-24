@@ -17,8 +17,8 @@ begin
 end;
 $$;
 
-drop policy if exists "uploads need an existing account" on storage.objects;
-drop policy if exists "file changes need an existing account" on storage.objects;
+drop trigger if exists refuse_file_without_account on storage.objects;
+drop function if exists public.refuse_file_without_account();
 
 -- The two 0029 functions, exactly as 0029 defines them.
 
@@ -74,6 +74,7 @@ drop function if exists public.my_data_coverage();
 drop function if exists public.account_erase_login_traces(uuid, text[]);
 drop function if exists public.account_data_audit(uuid, text[]);
 drop function if exists public.account_identifiers(uuid);
+drop function if exists public.personal_data_unsearchable(oid);
 drop function if exists public.personal_data_places();
 drop table if exists public.personal_data_registry;
 
@@ -85,4 +86,5 @@ alter table public.account_deletion_receipts
   drop constraint account_deletion_receipts_reason_code_check,
   add constraint account_deletion_receipts_reason_code_check
     check (reason_code in ('remote_cleanup_failed', 'storage_failed', 'auth_delete_failed', 'residual_found')),
-  drop column deleting_at, drop column blockers, drop column mentioned, drop column record_copies;
+  drop column deleting_at, drop column blockers, drop column mentioned, drop column record_copies,
+  drop column deletion_no, drop column loaded_at;

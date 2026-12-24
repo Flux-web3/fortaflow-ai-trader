@@ -2,7 +2,7 @@
  *  same code runs in the tests against a real local Auth, database and Storage. */
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
 import type { Audit, DeletionPorts } from "./core.ts";
-import { recordOf, saveRecord, type RecordStore } from "./records.ts";
+import { recordOf, REQUIRED_COPIES, saveRecord, type RecordStore } from "./records.ts";
 
 const PAGE = 100;
 
@@ -116,7 +116,7 @@ export function deletionPorts(
       const copies = open["deleting_at"]
         ? await saveRecord(stores, recordOf({ ...open, ...final }))
         : 0;
-      if (final.status === "completed" && copies < 1) {
+      if (final.status === "completed" && copies < REQUIRED_COPIES) {
         final.status = "incomplete";
         final.reason_code = "record_failed";
       }
@@ -156,9 +156,11 @@ export function deletionPorts(
         for (let i = 0; i < paths.length; i += PAGE) {
           must(await db.storage.from(bucket).remove(paths.slice(i, i + PAGE)), "delete files");
         }
-        // Storage answers a refused delete with success and an empty list, so look again.
-        const left = await listFiles(db, bucket, userId);
-        if (left.length > 0) throw new Error("some files could not be deleted");
+        // Storage answers a refused delete with success and an empty list, so look again. One
+        // uploaded meanwhile is not a refusal: the second clean-up finds it, and the last audit.
+        const left = new Set(await listFiles(db, bucket, userId));
+        if (paths.some((path) => left.has(path)))
+          throw new Error("some files could not be deleted");
         removed += paths.length;
       }
       return removed;

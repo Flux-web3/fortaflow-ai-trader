@@ -148,7 +148,7 @@ const ok = <T extends { error: unknown }>(r: T): T => {
   test("deletion leaves no row, file or token, and touches nobody else", async () => {
     const [me, other] = await Promise.all([person(3), person(1)]);
     const removed: string[] = [];
-    const ports = deletionPorts(admin, async (id) => void removed.push(id), [kept]);
+    const ports = deletionPorts(admin, async (id) => void removed.push(id), [kept, kept]);
     const before = await held(me.id);
     expect(before["storage.objects"]).toBe(3);
     const otherBefore = await held(other.id);
@@ -177,7 +177,7 @@ const ok = <T extends { error: unknown }>(r: T): T => {
     let up = false;
     const ports = deletionPorts(admin, async () => {
       if (!up) throw new Error("bridge down");
-    }, [kept]);
+    }, [kept, kept]);
     const before = await held(me.id);
     const first = await deleteAccount(ports, me.id, { proceedWithoutRemote: false });
     expect(first).toMatchObject({ status: "blocked", reason: "remote_cleanup_failed" });

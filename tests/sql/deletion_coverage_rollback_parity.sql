@@ -5,13 +5,24 @@
 -- exactly their state before 0032, refuses while receipts exist, and keeps every receipt when
 -- told to go on. Also: at both starting points 0032 leaves no unclassified place.
 --
--- stack.sh parity runs it at 0031, and at 0024 (production), where it applies 0029 first.
+-- stack.sh parity runs it at 0031, and at 0024 with what else production has: the release order
+-- there is 0031, 0029, 0032.
 -- ===========================================================================
 begin;
 select ('COVERAGE PARITY: run this before 0032 is applied; found public.' || relname)::uuid
 from pg_class where oid = to_regclass('public.personal_data_registry');
 select to_regclass('public.account_deletion_receipts') is null as needs_0029 \gset
 \if :needs_0029
+-- Columns that hosted projects have and a local stack does not.
+alter table supabase_migrations.schema_migrations add created_by text, add idempotency_key text, add rollback text[];
+create schema backup_20261213;
+create table backup_20261213.schema_migrations as select * from supabase_migrations.schema_migrations;
+create table backup_20261213.profiles as select * from public.profiles;
+create table backup_20261213.strategies as select * from public.strategies;
+create table backup_20261213.strategy_versions as select * from public.strategy_versions;
+create table backup_20261213.backtests as select * from public.backtests;
+create table backup_20261213.backtest_trades as select * from public.backtest_trades;
+\i supabase/migrations/0031_connection_disconnect.sql
 \i supabase/migrations/0029_account_deletion.sql
 \endif
 create temporary table snap (phase text, item text, val text);
@@ -48,7 +59,7 @@ create function pg_temp.snapshot(p_phase text) returns void language sql as $$
   union all
   select p_phase, format('trigger %s.%s', t.tgrelid::regclass, t.tgname), t.tgfoid::regproc::text || ' ' || t.tgenabled::text
   from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace
-  where n.nspname = 'public' and not t.tgisinternal
+  where n.nspname in ('public', 'storage') and not t.tgisinternal
   union all
   select p_phase, format('privilege %s %s %s', r, c.relname, pr),
          has_table_privilege(r, c.oid, pr)::text
@@ -73,6 +84,14 @@ begin
 end; $$;
 
 select pg_temp.snapshot('before');
+-- What the 0029 check called complete was never proved.
+savepoint old_claim;
+insert into public.account_deletion_receipts (id, subject_digest, status, finished_at) values
+  ('a0320000-0000-4000-8000-000000000002', repeat('b', 64), 'completed', now());
+\i supabase/migrations/0032_deletion_coverage.sql
+select pg_temp.must('COVERAGE PARITY FAIL: an unproved completion was kept',
+  (select status = 'incomplete' and reason_code = 'coverage_unknown' from public.account_deletion_receipts where id = 'a0320000-0000-4000-8000-000000000002'));
+rollback to savepoint old_claim;
 \i supabase/migrations/0032_deletion_coverage.sql
 select pg_temp.snapshot('at_0032');
 select pg_temp.must('COVERAGE PARITY FAIL: 0032 changed too little; the comparison is vacuous',

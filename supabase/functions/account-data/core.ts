@@ -7,8 +7,8 @@
  *      WHILE we still know its id. If one cannot, stop: nothing has been deleted, and the
  *      trader decides whether to go on. Only an old MetaTrader row can reach this, and its
  *      bridge is gone (F-3), so it always stops here.
- *   3. Save a record outside the database that deletion is starting. Without one, a restored
- *      backup could bring the person back unnoticed, so stop if none can be saved.
+ *   3. Save a record in two places outside the database that deletion is starting. Without it a
+ *      restored backup could bring the person back unnoticed, so otherwise stop.
  *   4. Files. Storage rows have no key to the user, so nothing cascades to them.
  *   5. The auth user; every table cascades from it. Then login history, which has no key either.
  *   6. Files again: a request already in flight could have uploaded one in between.
@@ -17,6 +17,8 @@
  *
  * Running it again after any failure is safe: every step ends in the same state.
  */
+
+import { REQUIRED_COPIES } from "./records.ts";
 
 export type Footprint = Record<string, number>;
 export interface Blocker {
@@ -139,7 +141,8 @@ export async function deleteAccount(
     return close("blocked", "remote_cleanup_failed");
   }
 
-  if ((await ports.recordStart(receiptId)) < 1) return close("blocked", "record_failed");
+  if ((await ports.recordStart(receiptId)) < REQUIRED_COPIES)
+    return close("blocked", "record_failed");
 
   try {
     filesDeleted += await ports.removeFiles(userId);

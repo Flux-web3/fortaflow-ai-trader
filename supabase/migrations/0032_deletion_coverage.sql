@@ -16,7 +16,8 @@
 --   * my_data_coverage(): what the signed-in person's export has to account for.
 --   * receipts gain what a record outside this database needs; load_deletion_records() and
 --     deletion_replay_check() apply those records to a restored backup.
---   * a session that outlives its account can no longer upload files.
+--   * no file can be added to the folder of an account that is gone, by a session or an upload
+--     link that outlived it.
 --
 -- It deletes nothing and does not touch backup_20261213. INDEPENDENCE: needs 0029 only; the
 -- registry lists tables of other migrations, and an entry for an absent table does nothing.
@@ -76,12 +77,12 @@ select 'table', 'auth.' || t, 'account', '{}'::text[] from unnest(array[
   'mfa_amr_claims', 'mfa_challenges', 'mfa_recovery_codes', 'saml_relay_states']) t
 union all
 select 'table', t, 'none', '{}'::text[] from unnest(array[
-  'public.account_deletion_receipts', 'public.approved_evaluation_sources', 'public.personal_data_registry',
+  'public.account_deletion_receipts', 'public.approved_evaluation_sources',
   'public.product_event_types', 'public.product_measurement_settings', 'public.vie_alert_run_lease',
   'public.vie_alert_runs', 'public.vie_observations',
-  'auth.custom_oauth_providers', 'auth.instances', 'auth.oauth_client_states', 'auth.oauth_clients',
+  'auth.instances', 'auth.oauth_client_states', 'auth.oauth_clients',
   'auth.saml_providers', 'auth.schema_migrations', 'auth.scim_tokens', 'auth.sso_domains', 'auth.sso_providers',
-  '_realtime.extensions', '_realtime.feature_flags', '_realtime.schema_migrations', '_realtime.tenants',
+  '_realtime.extensions', '_realtime.feature_flags', '_realtime.schema_migrations',
   'realtime.messages', 'realtime.schema_migrations', 'realtime.subscription',
   'storage.bucket_lifecycle_states', 'storage.buckets_analytics', 'storage.buckets_vectors',
   'storage.iceberg_namespaces', 'storage.iceberg_tables', 'storage.lifecycle_abandoned_artifacts',
@@ -97,13 +98,16 @@ insert into public.personal_data_registry (kind, name, class, owner_columns, rev
   ('table', 'auth.refresh_tokens', 'trace', '{user_id}', '{}', 'follows its session; an old one may have none'),
   ('table', 'auth.flow_state', 'trace', '{user_id}', '{}', 'sign-in attempts; no key to the login'),
   ('table', 'auth.audit_log_entries', 'trace', '{}', '{}', 'sign-in history as JSON; holds ids and email addresses'),
-  ('table', 'auth.scim_users', 'none', '{}', '{user_id}', 'company sign-in, unused; keeps the name when the login goes, so a match blocks'),
+  ('table', 'public.personal_data_registry', 'none', '{}', '{owner_columns}', 'column names'),
+  ('table', '_realtime.tenants', 'none', '{}', '{max_concurrent_users}', 'a limit'),
+  ('table', 'auth.custom_oauth_providers', 'none', '{}', '{email_optional,userinfo_url}', 'settings'),
+  ('table', 'auth.scim_users', 'none', '{}', '{user_id,user_name}', 'company sign-in, unused; keeps the name when the login goes, so a match blocks'),
   ('table', 'storage.objects', 'file', '{}', '{owner,owner_id}', null),
   -- Hosted projects have this column and a local stack does not. Empty in production; a match blocks.
   ('table', 'supabase_migrations.schema_migrations', 'none', '{}', '{created_by}', 'who ran a migration'),
   ('table', 'backup_20261213.schema_migrations', 'none', '{}', '{created_by}', 'who ran a migration'),
   ('table', 'storage.buckets', 'none', '{}', '{owner,owner_id}', null),
-  ('table', 'storage.s3_multipart_uploads', 'none', '{}', '{owner_id}', 'unfinished uploads; a match blocks'),
+  ('table', 'storage.s3_multipart_uploads', 'none', '{}', '{owner_id,user_metadata}', 'unfinished uploads; a match blocks'),
   ('table', 'storage.s3_multipart_uploads_parts', 'none', '{}', '{owner_id}', 'unfinished uploads; a match blocks'),
   ('table', 'backup_20261213.profiles', 'copy', '{id}', '{email}', null),
   ('table', 'backup_20261213.strategies', 'copy', '{user_id}', '{}', null),
@@ -148,6 +152,8 @@ language sql stable security definer set search_path = '' set row_security = off
                   or exists (select 1 from pg_catalog.pg_constraint k
                              where k.conrelid = rel.oid and k.contype = 'f' and a.attnum = any (k.conkey)
                                and k.confrelid = 'auth.users'::regclass)
+                  -- Rows of these outlive the account, so anything that sounds like a person counts.
+                  or (rel.class in ('none', 'copy') and a.attname ~ '(user|owner|mail|phone|author(_|$)|person|customer|member|contact|actor|profile|(full|first|last|display)_?name|created_by|updated_by|address)')
                   or (rel.class = 'none' and exists (
                         select 1 from pg_catalog.pg_constraint k join rel parent on parent.oid = k.confrelid
                         where k.conrelid = rel.oid and k.contype = 'f' and a.attnum = any (k.conkey)
@@ -166,6 +172,10 @@ language sql stable security definer set search_path = '' set row_security = off
   select 'bucket ' || b.id, null, null, '{}', 'unknown_bucket' from storage.buckets b
   where not exists (select 1 from public.personal_data_registry r where r.kind = 'bucket' and r.name = b.id)
   union all
+  -- Deleting a file there leaves the old one behind. Read as JSON: older projects lack the column.
+  select 'bucket ' || b.id, null, null, '{}', 'bucket_keeps_old_versions' from storage.buckets b
+  where coalesce(to_jsonb(b) ->> 'versioning_status', 'DISABLED') <> 'DISABLED'
+  union all
   -- A restored copy beside the live database holds everyone.
   select 'database ' || d.datname, null, null, '{}', 'unknown_database' from pg_catalog.pg_database d
   where d.datname not in ('template0', 'template1', pg_catalog.current_database())
@@ -173,6 +183,22 @@ language sql stable security definer set search_path = '' set row_security = off
   union all
   select 'large objects', null, null, '{}', 'unknown_table'
   where exists (select 1 from pg_catalog.pg_largeobject_metadata)
+$$;
+
+-- Binary and encrypted content (vault.secrets among it) cannot be searched, so in a table whose
+-- rows outlive the account it is "unknown", not "nothing". Errors go to the caller.
+create function public.personal_data_unsearchable(p_rel oid)
+returns boolean language plpgsql stable security definer set search_path = '' set row_security = off as $$
+declare
+  v_any text;
+  v_found boolean;
+begin
+  select string_agg(format('zz_row.%I is not null', a.attname), ' or ') into v_any from pg_catalog.pg_attribute a
+    where a.attrelid = p_rel and a.attnum > 0 and not a.attisdropped and a.atttypid in ('bytea'::regtype, 'bytea[]'::regtype);
+  if v_any is null then return false; end if;
+  execute format('select exists (select 1 from %s as zz_row where %s)', p_rel::regclass, v_any) into v_found;
+  return v_found;
+end;
 $$;
 
 -- 3. Everything held for one person -------------------------------------------------------
@@ -185,6 +211,8 @@ returns text[] language sql stable security definer set search_path = '' set row
       unnest(array[u.email, u.email_change, u.phone, u.phone_change]::text[]) x where u.id = p_user
     union select pg_catalog.lower(p.email) from public.profiles p where p.id = p_user
     union select pg_catalog.lower(i.email) from auth.identities i where i.user_id = p_user
+    -- The person's id at Google and the like. For an email login it is the user id.
+    union select pg_catalog.lower(i.provider_id) from auth.identities i where i.user_id = p_user
   ) s where pg_catalog.length(v) >= 6
 $$;
 
@@ -193,9 +221,10 @@ $$;
 -- mentioned: rows that belong to ANOTHER account and contain this person's details, such as
 --            somebody's own note. Reported, not removed: they are the other person's data.
 -- blockers:  places nobody has classified, or that could not be read. Never empty-handed success.
+-- The API applies the longer time limit; without it a large database could never be checked.
 create function public.account_data_audit(p_user uuid, p_identifiers text[] default null)
 returns jsonb language plpgsql stable security definer
-set search_path = '' set row_security = off set lock_timeout = '3s' as $$
+set search_path = '' set row_security = off set lock_timeout = '3s' set statement_timeout = '55s' as $$
 declare
   p record;
   v_id text := replace(p_user::text, '-', '');
@@ -207,8 +236,10 @@ declare
 begin
   if p_user is null then raise exception 'which user?' using errcode = '22004'; end if;
   -- Whole addresses only: "ann@x.io" must not be found inside "joann@x.io".
-  select coalesce(array_agg('(^|[^a-z0-9._%+-])' || regexp_replace(lower(i), '([^a-z0-9@])', '\\\1', 'g')
-                            || '($|[^a-z0-9.-]|[.-]($|[^a-z0-9]))'), '{}')
+  -- A phone number may be written with a "+", or with spaces, dots, dashes or brackets.
+  select coalesce(array_agg(case when i ~ '^[0-9]+$' then '(^|[^0-9])' || regexp_replace(i, '([0-9])(?=[0-9])', '\1[ .()-]*', 'g') || '($|[^0-9])'
+                            else '(^|[^a-z0-9._%+-])' || regexp_replace(lower(i), '([^a-z0-9@])', '\\\1', 'g')
+                            || '($|[^a-z0-9.-]|[.-]($|[^a-z0-9]))' end), '{}')
     into v_patterns
     from unnest(coalesce(p_identifiers, public.account_identifiers(p_user))) i where length(i) >= 6;
   -- The whole row as text, so a renamed column or a value inside JSON is found too.
@@ -231,6 +262,9 @@ begin
                      v_other, case when (select relkind from pg_catalog.pg_class where oid = p.relid) = 'r' then 'only' else '' end,
                      p.relid::regclass, v_match)
         into v_mine, v_theirs using v_id, v_patterns;
+      if p.class in ('none', 'copy') and public.personal_data_unsearchable(p.relid) then
+        v_blockers := v_blockers || jsonb_build_object('place', p.place, 'problem', 'unsearchable');
+      end if;
     exception when others then
       v_blockers := v_blockers || jsonb_build_object('place', p.place, 'problem', 'unreadable', 'code', sqlstate);
       continue;
@@ -276,35 +310,35 @@ end;
 $$;
 
 -- 4. What an export has to account for ----------------------------------------------------
--- Rows of a registered copy are returned because the app cannot reach that schema. Unknown
--- places are only counted by kind: their names are nobody's business outside the team.
+-- The same search as a deletion makes, so an export cannot know less than a deletion does. Rows of
+-- a registered copy are returned because the app cannot reach that schema. Unknown places are only
+-- counted by kind: their names, and what they hold, are nobody's business outside the team.
 create function public.my_data_coverage()
 returns jsonb language plpgsql stable security definer set search_path = '' set row_security = off as $$
 declare
   p record;
-  n bigint;
   v_rows jsonb;
   v_user uuid := auth.uid();
-  v_held jsonb := '{}'; v_copies jsonb := '{}'; v_problems jsonb;
+  v_audit jsonb;
+  v_copies jsonb := '{}';
 begin
   if v_user is null then raise exception 'sign in first' using errcode = '28000'; end if;
+  v_audit := public.account_data_audit(v_user);
   for p in select q.*, (select string_agg(format('zz_row.%I::text = $1', o), ' or ') from unnest(q.owner_columns) o) as mine
-           from public.personal_data_places() q
-           where q.problem is null and cardinality(q.owner_columns) > 0 order by place loop
-    if p.class = 'copy' then
+           from public.personal_data_places() q where q.problem is null and q.class = 'copy' order by place loop
+    begin
       execute format('select coalesce(jsonb_agg(to_jsonb(zz_row)), ''[]'') from %s as zz_row where %s', p.relid::regclass, p.mine)
         into v_rows using v_user::text;
-      if v_rows <> '[]' then v_copies := v_copies || jsonb_build_object(p.place, v_rows); end if;
-    else
-      execute format('select count(*) from %s as zz_row where %s', p.relid::regclass, p.mine) into n using v_user::text;
-      if n > 0 then v_held := v_held || jsonb_build_object(p.place, n); end if;
-    end if;
+    exception when insufficient_privilege or lock_not_available then
+      continue;  -- already among the blockers
+    end;
+    if v_rows <> '[]' then v_copies := v_copies || jsonb_build_object(p.place, v_rows); end if;
   end loop;
-  select count(*) into n from storage.objects o where o.name like v_user::text || '/%' or o.owner_id = v_user::text;
-  if n > 0 then v_held := v_held || jsonb_build_object('storage.objects', n); end if;
-  select coalesce(jsonb_object_agg(problem, c), '{}') into v_problems
-    from (select problem, count(*) c from public.personal_data_places() where problem is not null group by 1) s;
-  return jsonb_build_object('held', v_held, 'copies', v_copies, 'unchecked', v_problems);
+  return jsonb_build_object('copies', v_copies,
+    'held', (select coalesce(jsonb_object_agg(h.key, h.value), '{}') from jsonb_each(v_audit -> 'held') h
+             where exists (select 1 from public.personal_data_registry r where r.kind = 'table' and r.name = h.key)),
+    'unchecked', (select coalesce(jsonb_object_agg(problem, c), '{}') from (
+                    select b ->> 'problem' as problem, count(*) c from jsonb_array_elements(v_audit -> 'blockers') b group by 1) s));
 end;
 $$;
 
@@ -314,23 +348,44 @@ alter table public.account_deletion_receipts
   add column blockers jsonb not null default '[]'::jsonb,
   add column mentioned jsonb not null default '{}'::jsonb,
   add column record_copies integer not null default 0 check (record_copies >= 0),
+  add column deletion_no bigint,
+  add column loaded_at timestamptz,
   drop constraint account_deletion_receipts_reason_code_check,
   add constraint account_deletion_receipts_reason_code_check check (reason_code in
     ('remote_cleanup_failed', 'storage_failed', 'auth_delete_failed', 'residual_found',
      'coverage_unknown', 'copies_remain', 'audit_failed', 'record_failed')),
-  drop constraint account_deletion_receipts_completed_is_clean,
+  drop constraint account_deletion_receipts_completed_is_clean;
+-- A deletion the 0029 check called complete was never proved: say so.
+update public.account_deletion_receipts set deleting_at = requested_at where status in ('completed', 'incomplete');
+update public.account_deletion_receipts set status = 'incomplete', reason_code = 'coverage_unknown' where status = 'completed';
+alter table public.account_deletion_receipts
   add constraint account_deletion_receipts_completed_is_clean check
-    (status <> 'completed' or (residual = '{}'::jsonb and blockers = '[]'::jsonb and record_copies > 0));
+    (status <> 'completed' or (residual = '{}'::jsonb and blockers = '[]'::jsonb and (record_copies >= 2 or loaded_at is not null)));
 comment on column public.account_deletion_receipts.deleting_at is
   'Set just before anything is removed. A receipt still "started" with this set may be a finished deletion.';
 comment on column public.account_deletion_receipts.record_copies is
-  'How many places outside this database confirmed this record. Completed needs at least one.';
+  'How many places outside this database confirmed this record. Completed needs two.';
+comment on column public.account_deletion_receipts.deletion_no is
+  'Counts deletions that reached the point of no return, so a record missing from every outside place leaves a gap.';
+comment on column public.account_deletion_receipts.loaded_at is
+  'When this record was last read from outside, after a restore. scripts/ops/restore-open.sql needs one read since it was closed.';
 
+
+-- Final once finished, with two exceptions: the time it was read from outside; and when only the
+-- outside record was missing, it becomes complete once two places have it.
 create function public.account_deletion_receipts_final()
 returns trigger language plpgsql set search_path = '' as $$
 begin
-  if old.finished_at is not null or new.id <> old.id or new.subject_digest <> old.subject_digest then
+  if new.id <> old.id or new.subject_digest <> old.subject_digest or (old.finished_at is not null
+       and to_jsonb(new) - 'loaded_at' <> to_jsonb(old) - 'loaded_at' and not (
+       new.record_copies >= 2 and old.status = 'incomplete' and old.reason_code = 'record_failed' and new.status = 'completed'
+       and to_jsonb(new) - '{status,reason_code,record_copies}'::text[] = to_jsonb(old) - '{status,reason_code,record_copies}'::text[])) then
     raise exception 'a finished deletion receipt cannot be changed' using errcode = '55000';
+  end if;
+  if new.deleting_at is not null and old.deleting_at is null and new.deletion_no is null then
+    -- Not a sequence: a rolled-back transaction would leave a gap that means nothing.
+    perform pg_advisory_xact_lock(320032);
+    select coalesce(max(deletion_no), 0) + 1 into new.deletion_no from public.account_deletion_receipts;
   end if;
   return new;
 end;
@@ -347,24 +402,30 @@ declare
   o public.account_deletion_receipts;
   n integer := 0;
 begin
+  perform pg_advisory_xact_lock(320032);  -- two operators at once; later deletions count on from here
   if jsonb_typeof(p_records) is distinct from 'array' then raise exception 'expected a list of records' using errcode = '22023'; end if;
   for v in select r.id, r.subject_digest, r.status, r.requested_at, r.finished_at, '{}'::jsonb as rows_before,
                   r.residual, r.files_deleted, r.remote_unresolved, r.reason_code, r.deleting_at, r.blockers,
-                  r.mentioned, 1 as record_copies  -- it was just read from one
+                  r.mentioned, 0 as record_copies, r.deletion_no, now() as loaded_at
            from jsonb_populate_recordset(null::public.account_deletion_receipts, p_records) r
            order by r.finished_at nulls first loop
     select * into o from public.account_deletion_receipts where id = v.id;
     if not found then
       insert into public.account_deletion_receipts values (v.*);
       n := n + 1;
-    elsif o.subject_digest <> v.subject_digest or (o.finished_at is not null and v.finished_at is not null and o.status <> v.status) then
+    elsif o.subject_digest <> v.subject_digest or (o.finished_at is not null and v.finished_at is not null and o.status <> v.status
+          -- The same deletion, before and after its record was saved in enough places.
+          and not ((o.status = 'completed' and v.status = 'incomplete' and v.reason_code is not distinct from 'record_failed')
+                or (v.status = 'completed' and o.status = 'incomplete' and o.reason_code is not distinct from 'record_failed'))) then
       raise exception 'record % contradicts the one already here', v.id using errcode = '23505';
     elsif o.finished_at is null and (v.finished_at is not null or (o.deleting_at is null and v.deleting_at is not null)) then
       update public.account_deletion_receipts set status = v.status, finished_at = v.finished_at, residual = v.residual,
         files_deleted = v.files_deleted, remote_unresolved = v.remote_unresolved, reason_code = v.reason_code,
-        deleting_at = v.deleting_at, blockers = v.blockers, mentioned = v.mentioned, record_copies = v.record_copies
+        deleting_at = v.deleting_at, blockers = v.blockers, mentioned = v.mentioned, deletion_no = v.deletion_no, loaded_at = v.loaded_at
       where id = v.id;
       n := n + 1;
+    else
+      update public.account_deletion_receipts set loaded_at = v.loaded_at where id = v.id;
     end if;
   end loop;
   return n;
@@ -373,13 +434,15 @@ $$;
 
 -- 6. After a restore ------------------------------------------------------------------------
 -- due:       people whose deletion finished and who are somewhere in this database again, in any
---            table of any schema, with or without a login.
+--            table of any schema, with or without a login. Another person's note that names
+--            them does not count (`mentioned` in the audit).
 -- undecided: receipts whose deletion may or may not have finished. A person decides.
--- problems:  places that could not be judged.
+-- problems:  places that could not be judged, and numbers with no record. A record lost before the
+--            first or after the last one known here cannot be noticed.
 -- A restored database must not serve anyone until all three are empty.
 create function public.deletion_replay_check()
 returns jsonb language plpgsql stable security definer
-set search_path = '' set row_security = off set lock_timeout = '3s' as $$
+set search_path = '' set row_security = off set lock_timeout = '3s' set statement_timeout = '55s' as $$
 declare
   p record;
   v_ids uuid[];
@@ -387,8 +450,11 @@ declare
   v_digests text[];
   v_problems jsonb := '[]';
   v_finished text[];
+  v_back text[];
 begin
-  select coalesce(array_agg(distinct subject_digest), '{}') into v_digests from public.account_deletion_receipts;
+  -- Not the refused ones: those people are still customers.
+  select coalesce(array_agg(distinct subject_digest), '{}') into v_digests from public.account_deletion_receipts
+    where status in ('completed', 'incomplete') or (status = 'started' and deleting_at is not null);
   -- An "incomplete" receipt still has its login only when deleting the login is what failed.
   select coalesce(array_agg(distinct subject_digest), '{}') into v_finished from public.account_deletion_receipts
     where status = 'completed' or (status = 'incomplete' and reason_code is distinct from 'auth_delete_failed');
@@ -396,23 +462,33 @@ begin
     if p.problem is not null then
       v_problems := v_problems || jsonb_build_object('place', p.place, 'problem', p.problem);
     end if;
-    if p.relid is null or p.problem is not distinct from 'foreign_table' or cardinality(v_digests) = 0 then continue; end if;
+    if p.relid is null or p.problem is not distinct from 'foreign_table' then continue; end if;
     begin
       execute format($q$select array_agg(u) from (
           select distinct (regexp_matches(lower(zz_row::text), '[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}', 'g'))[1]::uuid u
           from %s as zz_row) s where public.account_subject_digest(u) = any ($1)$q$, p.relid::regclass)
         into v_ids using v_digests;
       v_all := v_all || coalesce(v_ids, '{}');
+      if p.class in ('none', 'copy') and public.personal_data_unsearchable(p.relid) then
+        v_problems := v_problems || jsonb_build_object('place', p.place, 'problem', 'unsearchable');
+      end if;
     exception when others then
       v_problems := v_problems || jsonb_build_object('place', p.place, 'problem', 'unreadable', 'code', sqlstate);
     end;
   end loop;
+  select v_problems || coalesce(jsonb_agg(jsonb_build_object('place', 'deletion record ' || g, 'problem', 'record_missing') order by g), '[]')
+    into v_problems
+    from (select min(deletion_no) lo, max(deletion_no) hi from public.account_deletion_receipts) x, generate_series(x.lo, x.hi) g
+    where not exists (select 1 from public.account_deletion_receipts r where r.deletion_no = g);
+  select coalesce(array_agg(distinct u), '{}') into v_all from unnest(v_all) u
+    where public.account_data_audit(u) -> 'held' <> '{}'::jsonb;
+  select coalesce(array_agg(public.account_subject_digest(u)), '{}') into v_back from unnest(v_all) u;
   return jsonb_build_object(
     'due', (select coalesce(jsonb_agg(distinct u), '[]') from unnest(v_all) u where public.account_subject_digest(u) = any (v_finished)),
     'undecided', (select coalesce(jsonb_agg(r.id order by r.requested_at), '[]') from public.account_deletion_receipts r
       where not r.subject_digest = any (v_finished)
         and ((r.status = 'started' and r.deleting_at is not null) or (r.status = 'incomplete' and r.reason_code = 'auth_delete_failed'))
-        and exists (select 1 from unnest(v_all) u where public.account_subject_digest(u) = r.subject_digest)),
+        and r.subject_digest = any (v_back)),
     'problems', v_problems);
 end;
 $$;
@@ -421,17 +497,30 @@ returns table (user_id uuid) language sql stable security definer set search_pat
   select u::uuid from jsonb_array_elements_text(public.deletion_replay_check() -> 'due') u
 $$;
 
--- 7. A session outlives its account by up to an hour. The tables refuse it by key; Storage has
---    none, so a file could be added after the final check.
-create policy "uploads need an existing account" on storage.objects as restrictive for insert to authenticated
-  with check (exists (select 1 from public.profiles p where p.id = (select auth.uid())));
-create policy "file changes need an existing account" on storage.objects as restrictive for update to authenticated
-  using (exists (select 1 from public.profiles p where p.id = (select auth.uid())));
+-- 7. A session outlives its account by up to an hour, and an upload link made before the deletion
+--    by two; a link skips row security. Tables refuse both by key. Storage has none, so a file
+--    could be added after the final check, or put back from a backup of the files.
+create function public.refuse_file_without_account()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_owner text := lower(split_part(new.name, '/', 1));
+begin
+  if v_owner ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then
+    -- The lock makes a deletion wait for this upload, and its second clean-up then finds the file.
+    perform 1 from public.profiles p where p.id = v_owner::uuid for key share;
+    if not found then raise exception 'this account no longer exists' using errcode = '42501'; end if;
+  end if;
+  return new;
+end;
+$$;
+create trigger refuse_file_without_account before insert or update of name, bucket_id on storage.objects
+  for each row execute function public.refuse_file_without_account();
 
 -- 8. Who may call what ----------------------------------------------------------------------
 revoke execute on function public.personal_data_places(), public.account_identifiers(uuid),
   public.account_data_audit(uuid, text[]), public.account_erase_login_traces(uuid, text[]), public.my_data_coverage(),
-  public.account_deletion_receipts_final(), public.load_deletion_records(jsonb), public.deletion_replay_check()
+  public.account_deletion_receipts_final(), public.personal_data_unsearchable(oid), public.refuse_file_without_account(),
+  public.load_deletion_records(jsonb), public.deletion_replay_check()
   from public, anon, authenticated, service_role;
 grant execute on function public.account_identifiers(uuid), public.account_data_audit(uuid, text[]),
   public.account_erase_login_traces(uuid, text[]), public.load_deletion_records(jsonb), public.deletion_replay_check()

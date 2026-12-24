@@ -52,7 +52,7 @@ rollback;
 --    restore, finds it; deleting it again leaves nothing in the database.
 begin;
 insert into public.account_deletion_receipts (subject_digest, status, finished_at, record_copies)
-values (public.account_subject_digest('bbbbbbbb-0000-4000-8000-00000000000b'), 'completed', now(), 1);
+values (public.account_subject_digest('bbbbbbbb-0000-4000-8000-00000000000b'), 'completed', now(), 2);
 do $$
 declare n bigint; v_left jsonb;
 begin

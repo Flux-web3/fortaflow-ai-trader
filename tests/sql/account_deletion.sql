@@ -57,7 +57,7 @@ select pg_temp.expect('B2 the other user is untouched', public.account_footprint
 
 select pg_temp.expect_error('C1 completion with residue is impossible', '23514',
   $$update public.account_deletion_receipts set status = 'completed', finished_at = now(), residual = '{"storage.objects": 1}' where id = 'a0280000-0000-4000-8000-0000000009aa'$$);
-update public.account_deletion_receipts set status = 'completed', finished_at = now(), record_copies = 1 where id = 'a0280000-0000-4000-8000-0000000009aa';
+update public.account_deletion_receipts set status = 'completed', finished_at = now(), record_copies = 2 where id = 'a0280000-0000-4000-8000-0000000009aa';
 select pg_temp.expect('C2 the receipt does not name the user', (select to_jsonb(r)::text !~ 'a0280000-0000-4000-8000-00000000000a' and to_jsonb(r)::text !~ 'spr09-a' from public.account_deletion_receipts r where id = 'a0280000-0000-4000-8000-0000000009aa'));
 select pg_temp.expect('C3a a file left behind keeps the account due (0032)',
   (select array_agg(user_id) = array['a0280000-0000-4000-8000-00000000000a'::uuid] from public.accounts_due_for_redeletion()));

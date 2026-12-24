@@ -25,6 +25,10 @@ describe("edge log", () => {
     expect(text).not.toContain(jwt);
     expect(text).not.toContain("someone@example.test");
     expect(text.length).toBeLessThanOrEqual(300);
+    const id = "3132f7ec-55f2-4a93-b661-ad257d9ab59c";
+    expect(safeDetail(new Error(`no row for ${id} in ${id.toUpperCase()}/a.png`))).toBe(
+      "Error: no row for <id> in <id>/a.png",
+    );
     expect(safeDetail({ secret: "s" })).toBe("a non-error was thrown");
   });
 

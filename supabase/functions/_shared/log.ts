@@ -20,12 +20,13 @@ export interface OutcomeLine {
   detail?: string;
 }
 
+const UUID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 export function safeDetail(error: unknown): string {
   const text =
     error instanceof Error ? `${error.name}: ${error.message}` : "a non-error was thrown";
-  return redact(text).replace(EMAIL, "<email>").slice(0, 300);
+  return redact(text).replace(EMAIL, "<email>").replace(UUID, "<id>").slice(0, 300);
 }
 
 export function logOutcome(

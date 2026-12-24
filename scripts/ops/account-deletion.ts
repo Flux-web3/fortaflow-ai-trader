@@ -8,9 +8,10 @@
  *   delete  --user ID --records DIR --records DIR [--without-third-party]
  *   save    --records DIR --records DIR     copy every deletion record out of the database
  *   replay  --records DIR --records DIR [--delete] [--keep RECEIPT] [--accept-single]
- *           [--no-deletions-ever]     after a restore: load the records, find who came back.
+ *           [--accept-missing NUMBER] [--no-deletions-ever]     after a restore: load the records, find who came back.
  *                                     --keep: a person checked this undecided receipt, and the
- *                                     account stays
+ *                                     account stays. --accept-missing: a number without a
+ *                                     record was looked into and is explained.
  *
  * SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY come from the environment, never from the command
  * line. Anything but the local stack also needs --project with the exact host name.
@@ -36,7 +37,7 @@ import { parseArgs } from "node:util";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { deleteAccount, type DeletionPorts } from "../../supabase/functions/account-data/core.ts";
 import {
-  recordName,
+  readRecord,
   recordOf,
   saveRecord,
   type DeletionRecord,
@@ -75,6 +76,12 @@ export function folderStore(dir: string): RecordStore {
           closeSync(file);
         }
         renameSync(`${target}.part`, target);
+        const folder = openSync(dir, "r");
+        try {
+          fsyncSync(folder); // the name, not only the content
+        } finally {
+          closeSync(folder);
+        }
       }
       if (readFileSync(target, "utf8") !== text) throw new Error("the record was not kept");
     },
@@ -82,7 +89,7 @@ export function folderStore(dir: string): RecordStore {
 }
 
 /** Two different existing folders, neither inside a repository. */
-function recordFolders(given: string[] | undefined): string[] {
+function recordFolders(given: string[] | undefined, local: boolean): string[] {
   const folders = [...new Set((given ?? []).map((dir) => realpathSync(dir)))];
   if (folders.length < 2) refuse("Give --records twice, with two different folders.");
   for (const folder of folders) {
@@ -93,25 +100,23 @@ function recordFolders(given: string[] | undefined): string[] {
     }
   }
   if (new Set(folders.map((folder) => statSync(folder).dev)).size < folders.length) {
-    console.log("WARNING  These folders are on the same disk. One failure would lose both.");
+    if (!local) refuse("These folders are on the same disk. One failure would lose both.");
+    console.log("WARNING  These folders are on the same disk, which only the local stack allows.");
   }
   return folders;
 }
 
 /** Every record in the folders. Anything unreadable or contradictory stops it. */
-function readRecords(folders: string[]) {
+async function readRecords(folders: string[]) {
   const found = new Map<string, { text: string; copies: number; record: DeletionRecord }>();
   for (const folder of folders) {
     for (const name of readdirSync(folder)) {
       const text = readFileSync(join(folder, name), "utf8");
       let record: DeletionRecord;
       try {
-        record = JSON.parse(text) as DeletionRecord;
+        record = await readRecord(name, text);
       } catch {
-        return refuse(`${join(folder, name)} cannot be read as a record.`);
-      }
-      if (recordName(record) !== name || !/^[0-9a-f]{64}$/.test(record.subject_digest)) {
-        refuse(`${join(folder, name)} is not the record its name says.`);
+        return refuse(`${join(folder, name)} is damaged, or is not a deletion record.`);
       }
       const seen = found.get(name);
       if (seen && seen.text !== text) refuse(`${name} differs between the folders.`);
@@ -138,6 +143,7 @@ async function main(argv: string[]): Promise<number> {
       "without-third-party": { type: "boolean", default: false },
       delete: { type: "boolean", default: false },
       keep: { type: "string", multiple: true, default: [] },
+      "accept-missing": { type: "string", multiple: true, default: [] },
       "accept-single": { type: "boolean", default: false },
       "no-deletions-ever": { type: "boolean", default: false },
     },
@@ -151,7 +157,8 @@ async function main(argv: string[]): Promise<number> {
   const url = new URL(process.env["SUPABASE_URL"] || refuse("SUPABASE_URL is not set."));
   const key =
     process.env["SUPABASE_SERVICE_ROLE_KEY"] || refuse("SUPABASE_SERVICE_ROLE_KEY is not set.");
-  if (url.hostname !== "127.0.0.1" && (url.protocol !== "https:" || o.project !== url.host)) {
+  const local = url.hostname === "127.0.0.1";
+  if (!local && (url.protocol !== "https:" || o.project !== url.host)) {
     refuse(`This is not the local stack. If you mean it, add --project ${url.host}`);
   }
   console.log(`Project  ${url.host}`);
@@ -181,7 +188,7 @@ async function main(argv: string[]): Promise<number> {
     return stops ? 1 : 0;
   }
 
-  const folders = recordFolders(o.records);
+  const folders = recordFolders(o.records, local);
   const stores = folders.map(folderStore);
   const remove = async (id: string, withoutThirdParty: boolean) => {
     const result = await deleteAccount(deletionPorts(db, noBridge, stores), id, {
@@ -214,8 +221,19 @@ async function main(argv: string[]): Promise<number> {
       if (error) throw new Error(error.message);
       if (data.length === 0) break;
       for (const row of data) {
-        const copies = await saveRecord(stores, recordOf(row));
+        // Everything was gone and only the record was missing: with it, the deletion is complete.
+        const finish = row.status === "incomplete" && row.reason_code === "record_failed";
+        const final = finish ? { ...row, status: "completed", reason_code: null } : row;
+        const copies = await saveRecord(stores, recordOf(final));
         if (copies < stores.length) refuse(`Receipt ${row.id} is not in every folder.`);
+        if (finish) {
+          const closed = await db
+            .from("account_deletion_receipts")
+            .update({ status: "completed", reason_code: null, record_copies: copies })
+            .eq("id", row.id);
+          if (closed.error) throw new Error(closed.error.message);
+          console.log(`COMPLETED  receipt ${row.id}, now that its record is saved.`);
+        }
         saved += 1;
         after = row.id as string;
       }
@@ -225,7 +243,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   // replay
-  const records = readRecords(folders);
+  const records = await readRecords(folders);
   if (records.length === 0 && !o["no-deletions-ever"]) {
     refuse(
       "There are no deletion records here. If nobody has ever been deleted, add --no-deletions-ever.",
@@ -243,7 +261,12 @@ async function main(argv: string[]): Promise<number> {
   console.log(`Loaded   ${records.length} records, ${changed} new here.`);
   const look = async () => {
     const found = await call<ReplayCheck>("deletion_replay_check");
-    return { ...found, undecided: found.undecided.filter((id) => !o.keep.includes(id)) };
+    const explained = o["accept-missing"].map((number) => `deletion record ${number}`);
+    return {
+      due: found.due,
+      undecided: found.undecided.filter((id) => !o.keep.includes(id)),
+      problems: found.problems.filter((p) => !explained.includes(p.place)),
+    };
   };
   let state = await look();
   if (state.due.length > 0 && o.delete) {

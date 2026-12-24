@@ -98,4 +98,5 @@ export const NOT_EXPORTED_ELSEWHERE: Readonly<Record<string, string>> = {
 
 export const NOT_ON_THE_SERVER =
   "Price files and results under Personal data are kept only in the browser that imported them. " +
-  "FortaFlow has no copy, so they are not in this file.";
+  "FortaFlow has no copy, so they are not in this file. Neither is what other companies keep: " +
+  "Anthropic, for what you sent to the AI features, and the brokers and exchanges you connected.";

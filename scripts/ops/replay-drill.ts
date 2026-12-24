@@ -3,15 +3,23 @@
  *
  *   eval "$(scripts/local-supabase/stack.sh env)" && bun scripts/ops/replay-drill.ts
  *
- * It takes a real dump, with a disconnected copy in it like production's `backup_20261213`;
- * removes the copy and deletes a person with the operator's tool; restores the dump into a new
- * database and puts it in the place of the old one, under the running Auth, API and Storage; then
- * follows the restore section of docs/operations/account-data-runbook.md.
+ * It deletes three people with the operator's tool, and puts real dumps in the place of the running
+ * database, under the running Auth, API and Storage, following the restore section of
+ * docs/operations/account-data-runbook.md: one from before the deletions, with a disconnected copy
+ * like production's `backup_20261213` in it; the same one again; and one from after them. Between, it
+ * loses and damages records, stops halfway and lets two operators replay at once.
  *
  * It only talks to the local container. If it stops halfway, run `stack.sh reset`.
  */
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
@@ -97,40 +105,45 @@ async function person() {
   if (image.error) throw image.error;
   return { id, login };
 }
-const signsIn = async (login: { email: string; password: string }) =>
-  !(await createClient(URL_, ANON, quiet).auth.signInWithPassword(login)).error;
 
-try {
-  const [gone, stays] = [await person(), await person()];
-  await sql(
-    `create schema backup_20261213;
-     create table backup_20261213.profiles as select * from public.profiles;
-     create table backup_20261213.strategies as select * from public.strategies;`,
-    "postgres",
-    "postgres",
-  );
+const ask = createClient(URL_, ANON, quiet);
+/** What a person gets when they sign in and use the app: rows, and one upload. */
+async function access(who: { id: string; login: { email: string; password: string } }) {
+  const db = createClient(URL_, ANON, quiet);
+  const login = !(await db.auth.signInWithPassword(who.login)).error;
+  const rows = (await db.from("strategies").select("id")).data?.length ?? 0;
+  const files = (await db.storage.from("journal-images").list(who.id)).data?.length ?? 0;
+  const upload = !(
+    await db.storage
+      .from("journal-images")
+      .upload(`${who.id}/${randomUUID()}.png`, new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        contentType: "image/png",
+      })
+  ).error;
+  return { login, rows, files, upload };
+}
+const nothing = { login: false, rows: 0, files: 0, upload: false };
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+async function backUp(file: string) {
   const dump = await run(
-    inside(..."pg_dump -h 127.0.0.1 -U supabase_admin -Fc -f /tmp/replay.dump postgres".split(" ")),
+    inside(..."pg_dump -h 127.0.0.1 -U supabase_admin -Fc -f".split(" "), file, "postgres"),
   );
-  check("a backup is taken, with the disconnected copy in it", dump.code === 0, dump.out);
+  if (dump.code !== 0) throw new Error(dump.out);
+}
 
-  const first = await tool("delete", "--user", gone.id, ...records);
-  check("the copy stops the deletion", first.out.includes("copies_remain"), first.out);
-  await sql("drop schema backup_20261213 cascade");
-  const second = await tool("delete", "--user", gone.id, ...records);
-  check("without it the deletion completes", second.code === 0, second.out);
-  check("the login is gone", !(await signsIn(gone.login)));
-
-  // The database is lost, receipts and all, and the backup is put in its place.
+/** The database is lost, receipts and all, and a backup is put in its place, closed. */
+async function restoreInPlace(file: string) {
   await sql("create database restored template template0 owner postgres", "template1");
   const restore = await run(
-    inside(..."pg_restore -h 127.0.0.1 -U supabase_admin -d restored /tmp/replay.dump".split(" ")),
+    inside(..."pg_restore -h 127.0.0.1 -U supabase_admin -d restored".split(" "), file),
   );
   const unexpected = restore.out
     .split("\n")
     .filter((l) => l.startsWith("pg_restore: error") && !/ensure_rls|event trigger/.test(l));
-  check("the backup restores", unexpected.length === 0, unexpected.join("\n"));
-  await sql(readFileSync("scripts/ops/after-restore.sql", "utf8"), "restored", "postgres");
+  if (unexpected.length > 0) throw new Error(unexpected.join("\n"));
+  for (const script of ["restore-close", "after-restore"])
+    await sql(readFileSync(`scripts/ops/${script}.sql`, "utf8"), "restored", "postgres");
   await sql(
     `do $$ declare s record; begin
        for s in select unnest(setconfig) c from pg_db_role_setting
@@ -150,48 +163,200 @@ try {
   );
   for (let i = 0; i < 60; i += 1) {
     const api = await admin.from("account_deletion_receipts").select("id").limit(1);
-    if (!api.error && (await signsIn(stays.login))) break;
+    const auth = await admin.auth.admin.listUsers({ perPage: 1 });
+    if (!api.error && !auth.error && !(await admin.storage.listBuckets()).error) break;
     await Bun.sleep(500);
   }
-  check("RESURRECTED: the deleted person can sign in again", await signsIn(gone.login));
+}
+const dropLost = () =>
+  sql(
+    "alter database lost with allow_connections true; drop database lost with (force)",
+    "template1",
+  );
+/** The gate at the end of a restore. True when it opened. */
+const open = async (settings = "") =>
+  sql(
+    `${settings}\n${readFileSync("scripts/ops/restore-open.sql", "utf8")}`,
+    "postgres",
+    "postgres",
+  ).then(
+    () => "opened",
+    (error: unknown) => String(error),
+  );
+const recordFiles = (id: string) =>
+  folders.flatMap((folder) =>
+    readdirSync(folder)
+      .filter((name) => name.startsWith(id))
+      .map((name) => join(folder, name)),
+  );
+const receiptOf = (out: string) => /receipt ([0-9a-f-]{36})/.exec(out)![1]!;
+
+try {
+  const [gone, second, third, stays] = [
+    await person(),
+    await person(),
+    await person(),
+    await person(),
+  ];
+  await sql(
+    `create schema backup_20261213;
+     create table backup_20261213.profiles as select * from public.profiles;
+     create table backup_20261213.strategies as select * from public.strategies;`,
+    "postgres",
+    "postgres",
+  );
+  await backUp("/tmp/before.dump");
+
+  const first = await tool("delete", "--user", gone.id, ...records);
+  check("the copy stops the deletion", first.out.includes("copies_remain"), first.out);
+  await sql("drop schema backup_20261213 cascade");
+  const receipts: string[] = [];
+  for (const who of [gone, second, third]) {
+    const { out, code } = await tool("delete", "--user", who.id, ...records);
+    check("without it the deletion completes", code === 0, out);
+    receipts.push(receiptOf(out));
+  }
+  check("the logins are gone", same(await access(gone), nothing));
+  // Another person's note may name somebody who left. That is not a return.
+  await admin
+    .from("profiles")
+    .update({ name: `knew ${gone.id}` })
+    .eq("id", stays.id);
+  await backUp("/tmp/after.dump");
+
+  // --- A backup from BEFORE the deletions.
+  await restoreInPlace("/tmp/before.dump");
+  const back = await access(gone);
+  check("RESURRECTED: the login of a deleted person works again", back.login);
+  check(
+    "but while closed it reaches nothing",
+    same({ ...back, login: false }, nothing),
+    JSON.stringify(back),
+  );
+  check(
+    "nor does anybody without a login",
+    (await ask.from("profiles").select("id")).error !== null,
+  );
+  check(
+    "it cannot be opened yet",
+    (await open()).includes("not opened: no outside deletion records"),
+  );
 
   const empty = [0, 1].map(() => mkdtempSync(join(tmpdir(), "ff-drill-")));
   const none = await tool("replay", ...empty.flatMap((folder) => ["--records", folder]));
-  for (const folder of empty) rmSync(folder, { recursive: true, force: true });
   check("without the records the replay refuses", none.code === 2, none.out);
+  // The middle deletion's records are lost from both places.
+  for (const [i, folder] of folders.entries())
+    for (const name of readdirSync(folder))
+      if (!name.startsWith(receipts[1]!)) copyFileSync(join(folder, name), join(empty[i]!, name));
+  const gap = await tool("replay", ...empty.flatMap((folder) => ["--records", folder]));
+  check(
+    "a record missing from every place is noticed",
+    gap.code === 1 && gap.out.includes("record_missing"),
+    gap.out,
+  );
+  for (const folder of empty) rmSync(folder, { recursive: true, force: true });
+  const oneSide = recordFiles(receipts[1]!)[0]!;
+  const kept = readFileSync(oneSide);
+  rmSync(oneSide);
+  const single = await tool("replay", ...records);
+  check(
+    "and one missing from a single place",
+    single.code === 2 && single.out.includes("not in every folder"),
+    single.out,
+  );
+  writeFileSync(oneSide, "{");
+  const damaged = await tool("replay", ...records);
+  check("and a damaged one", damaged.code === 2 && damaged.out.includes("damaged"), damaged.out);
+  writeFileSync(oneSide, kept);
+
   const found = await tool("replay", ...records);
   check(
-    "with them it finds the person and says not to open",
-    found.code === 1 && found.out.includes(`"${gone.id}"`) && found.out.includes("STOP"),
+    "with them it finds all three and says not to open",
+    found.code === 1 && [gone, second, third].every((who) => found.out.includes(`"${who.id}"`)),
     found.out,
   );
   check("it finds nobody else", !found.out.includes(stays.id), found.out);
   check("and reports the lost database beside this one", found.out.includes("database lost"));
-  await sql(
-    "alter database lost with allow_connections true; drop database lost with (force)",
-    "template1",
-  );
-
+  check("it still cannot be opened", (await open()).includes("not opened: 3 due"));
+  await dropLost();
   const blocked = await tool("replay", ...records, "--delete");
   check(
-    "the copy that came back with the backup stops the repeat too",
-    blocked.code === 1 && blocked.out.includes("copies_remain"),
+    "the copy that came back stops the repeat too",
+    blocked.out.includes("copies_remain"),
     blocked.out,
   );
   await sql("drop schema backup_20261213 cascade");
-  const done = await tool("replay", ...records, "--delete");
-  check("without it the person is deleted again and it may open", done.code === 0, done.out);
-  check("the login is gone for good", !(await signsIn(gone.login)));
-  const left = await admin.rpc("account_footprint", { p_user: gone.id });
-  check("nothing of theirs is left", JSON.stringify(left.data) === "{}", JSON.stringify(left));
-  const others = await admin.from("strategies").select("id").eq("user_id", stays.id);
+
+  // Stopped halfway: one is deleted again, the tool dies, and nothing is open.
+  const half = await tool("delete", "--user", second.id, ...records);
   check(
-    "the other person signs in and has their work",
-    (await signsIn(stays.login)) && others.data?.length === 1,
+    "a replay that stopped halfway leaves it closed",
+    half.code === 0 && (await open()).includes("not opened: 2 due"),
+    half.out,
   );
+  // Two operators at once, neither knowing of the other.
+  await Promise.all([
+    tool("replay", ...records, "--delete"),
+    tool("replay", ...records, "--delete"),
+  ]);
+  const done = await tool("replay", ...records, "--delete");
+  check("two replays at once, and one more, end with nobody left", done.code === 0, done.out);
+  check("now it opens", (await open()) === "opened");
+  for (const who of [gone, second, third]) {
+    check("a deleted person has no login, row, file or upload", same(await access(who), nothing));
+    const left = await admin.rpc("account_data_audit", {
+      p_user: who.id,
+      p_identifiers: [who.login.email],
+    });
+    check("and nothing of theirs is left", same(left.data?.held, {}), JSON.stringify(left));
+  }
+  const other = await access(stays);
+  check(
+    "the other person has everything",
+    same(other, { login: true, rows: 1, files: 1, upload: true }),
+    JSON.stringify(other),
+  );
+
+  // --- The same backup once more. The records of the repeats must not confuse it.
+  await tool("save", ...records);
+  await restoreInPlace("/tmp/before.dump");
+  await dropLost();
+  await sql("drop schema backup_20261213 cascade");
+  check("restored a second time, the login works again", (await access(gone)).login);
+  check("and is closed again", (await open()).includes("not opened"));
+  const again = await tool("replay", ...records, "--delete");
+  check(
+    "the replay deletes them again",
+    again.code === 0 && (await open()) === "opened",
+    again.out,
+  );
+  check("and the login is gone again", same(await access(gone), nothing));
+
+  // --- A backup from AFTER the deletions.
+  await tool("save", ...records);
+  // This one also holds records that an earlier replay had read.
+  await backUp("/tmp/later.dump");
+  await restoreInPlace("/tmp/after.dump");
+  await dropLost();
+  const late = await tool("replay", ...records);
+  check(
+    "a later backup needs no deletion, whatever a friend wrote",
+    late.code === 0 && (await open()) === "opened",
+    late.out,
+  );
+  check("and nobody came back", same(await access(gone), nothing) && (await access(stays)).login);
+  await restoreInPlace("/tmp/later.dump");
+  await dropLost();
+  check(
+    "an earlier replay does not open a newer restore",
+    (await open()).includes("since it was closed"),
+  );
+  const last = await tool("replay", ...records);
+  check("reading the records again does", last.code === 0 && (await open()) === "opened", last.out);
   await tool("delete", "--user", stays.id, ...records);
 } finally {
-  await run(inside("rm", "-f", "/tmp/replay.dump"));
+  await run(inside("rm", "-f", "/tmp/before.dump", "/tmp/after.dump", "/tmp/later.dump"));
   for (const folder of folders) rmSync(folder, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

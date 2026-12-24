@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { buildExport } from "../../src/lib/account/buildExport.ts";
+import { EXPORT_TABLES } from "../../src/lib/account/exportRegistry.ts";
 import { exportSource } from "../../src/lib/account/exportSource.ts";
+import { recordOf, recordText } from "../../supabase/functions/account-data/records.ts";
 import { ANON, configured, SERVICE, URL_ } from "./edge-harness.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -51,7 +53,7 @@ async function run(command: string[], env: Record<string, string> = {}) {
 /** An outside record store that can be switched off, or can lie about having kept something. */
 function store() {
   const kept = new Map<string, string>();
-  const state = { mode: "up" as "up" | "down" | "forgets" };
+  const state = { mode: "up" as "up" | "down" | "forgets" | "corrupts" };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -61,6 +63,7 @@ function store() {
       if (request.headers.get("authorization") !== "Bearer t")
         return new Response(null, { status: 401 });
       if (request.method === "PUT" && state.mode === "up") kept.set(name, await request.text());
+      if (request.method === "GET" && state.mode === "corrupts") return new Response("{}");
       return request.method === "PUT"
         ? new Response(null, { status: 201 })
         : new Response(kept.get(name) ?? null, { status: kept.has(name) ? 200 : 404 });
@@ -449,9 +452,17 @@ function store() {
     await refused(me, "copies_remain", "storage.objects");
     await bucket.remove([stray]);
 
+    // Signed before the deletion and good for two hours; it skips row security.
+    const link = (
+      await me.db.storage.from("journal-images").createSignedUploadUrl(`${me.id}/l.png`)
+    ).data!;
     const answer = await ask(me);
     expect(answer).toMatchObject({ status: "completed" });
     expect((await receipt(answer["receiptId"]))["files_deleted"]).toBe(2);
+    const linked = await me.db.storage
+      .from("journal-images")
+      .uploadToSignedUrl(link.path, link.token, PNG, { contentType: "image/png" });
+    expect(linked.error).not.toBeNull();
     const old = createClient(URL_, ANON, {
       ...quiet,
       global: { headers: { Authorization: `Bearer ${me.jwt}` } },
@@ -463,27 +474,150 @@ function store() {
     expect((await admin.rpc("account_footprint", { p_user: me.id })).data).toEqual({});
   }, 30_000);
 
+  test("a session that outlives its account reads nothing, writes nothing and cannot be renewed", async () => {
+    const me = await person(["a.png"]);
+    expect(await ask(me)).toMatchObject({ status: "completed" });
+    const old = createClient(URL_, ANON, {
+      ...quiet,
+      global: { headers: { Authorization: `Bearer ${me.jwt}` } },
+    });
+    for (const { table } of EXPORT_TABLES) {
+      const read = await old.from(table).select("*").limit(1);
+      expect([table, read.data?.length ?? 0]).toEqual([table, 0]);
+      const row = table === "profiles" ? { id: me.id, email: me.email } : { user_id: me.id };
+      expect([table, (await old.from(table).insert(row as never)).error === null]).toEqual([
+        table,
+        false,
+      ]);
+    }
+    const strategy = await old.rpc("create_strategy", {
+      p_strategy: DEFINITION,
+      p_change_summary: "x",
+      p_authoring: null,
+      p_request_id: randomUUID(),
+    });
+    expect(strategy.error).not.toBeNull();
+    expect(
+      (await old.rpc("begin_backtest_attempt", { p_id: randomUUID(), p_timeframe: "H1" })).error,
+    ).not.toBeNull();
+    expect((await me.db.auth.refreshSession()).error).not.toBeNull();
+    expect((await me.db.auth.getUser(me.jwt)).error).not.toBeNull();
+    expect(
+      (await admin.rpc("account_data_audit", { p_user: me.id, p_identifiers: [me.email] })).data,
+    ).toMatchObject({ held: {}, blockers: [] });
+  }, 30_000);
+
+  test("writing while the deletion runs leaves nothing behind", async () => {
+    const [me, other] = [await person(["a.png"]), await person(["b.png"])];
+    let going = true;
+    let refusedWrites = 0;
+    const written = { files: 0, rows: 0 };
+    const writer = async (n: number) => {
+      for (let i = 0; going; i += 1) {
+        const file = await me.db.storage
+          .from("journal-images")
+          .upload(`${me.id}/${n}-${i}.png`, PNG, { contentType: "image/png" });
+        const row = await me.db.from("alerts").insert({
+          user_id: me.id,
+          name: "x",
+          instrument: "EUR/USD",
+          timeframe: "H1",
+          strategy_name: "x",
+          natural_language: "x",
+        });
+        if (!file.error) written.files += 1;
+        if (!row.error) written.rows += 1;
+        if (file.error && row.error) refusedWrites += 1;
+      }
+    };
+    const writers = [0, 1, 2, 3].map(writer);
+    await Bun.sleep(150);
+    const answer = await ask(me);
+    await Bun.sleep(300);
+    going = false;
+    await Promise.all(writers);
+    expect(written.files).toBeGreaterThan(0);
+    expect(written.rows).toBeGreaterThan(0);
+    expect(refusedWrites).toBeGreaterThan(0);
+    expect(answer).toMatchObject({ status: "completed" });
+    expect(
+      (await admin.rpc("account_data_audit", { p_user: me.id, p_identifiers: [me.email] })).data,
+    ).toMatchObject({ held: {}, blockers: [] });
+    expect((await exportSource(other.db, other.id).files()).length).toBe(1);
+  }, 30_000);
+
+  test("a bucket that keeps deleted versions stops it", async () => {
+    const me = await person();
+    await make(
+      "set session_replication_role = replica; update storage.buckets set versioning_status = 'ENABLED' where id = 'journal-images'",
+      "set session_replication_role = replica; update storage.buckets set versioning_status = 'DISABLED' where id = 'journal-images'",
+      "supabase_admin",
+    );
+    await refused(me, "coverage_unknown", "bucket_keeps_old_versions");
+  }, 30_000);
+
+  test("the export names a held place it does not know, and one it could not read", async () => {
+    const me = await person(["a.png"]);
+    await admin.storage
+      .from("journal-images")
+      .upload(`exports/${me.id}.png`, PNG, { contentType: "image/png" });
+    await sql(
+      `insert into realtime.subscription (subscription_id, entity, claims)
+               values (gen_random_uuid(), 'public.alerts', '{"sub":"${me.id}","role":"authenticated"}')`,
+      "supabase_admin",
+    ).then(() =>
+      undo.push(`delete from realtime.subscription where claims ->> 'sub' = '${me.id}'`),
+    );
+    const { manifest } = await buildExport(exportSource(me.db, me.id));
+    expect(manifest.complete).toBe(false);
+    expect(manifest.missing).toEqual(
+      ["1 of 2 records in storage.objects", "1 of 1 records in realtime.subscription"].sort(
+        (a, b) => manifest.missing.indexOf(a) - manifest.missing.indexOf(b),
+      ),
+    );
+    await admin.storage.from("journal-images").remove([`exports/${me.id}.png`]);
+  }, 30_000);
+
   test("paused means refused by the server, whatever the app shows", async () => {
     const me = await person(["a.png"]);
     expect(await ask(me, paused!)).toMatchObject({
       http: 503,
       error: "Account deletion is paused. Nothing was deleted.",
     });
+    // Nothing a client can send switches it on.
+    const forced = await fetch(`${paused}/?ACCOUNT_DELETION_ENABLED=true`, {
+      method: "POST",
+      headers: {
+        Origin: ORIGIN,
+        Authorization: `Bearer ${me.jwt}`,
+        ACCOUNT_DELETION_ENABLED: "true",
+        "X-Account-Deletion-Enabled": "true",
+        Cookie: "ACCOUNT_DELETION_ENABLED=true",
+      },
+      body: JSON.stringify({
+        action: "delete",
+        confirmEmail: me.email,
+        ACCOUNT_DELETION_ENABLED: "true",
+        enabled: true,
+      }),
+    });
+    expect(forced.status).toBe(503);
     expect(await exists(me)).toBe(true);
   });
 
-  test("records: one store may be down; with none, nothing is deleted; one that forgets does not count", async () => {
+  test("records: two must confirm, before anything is deleted and before it is called complete", async () => {
     const [me, next] = [await person(["a.png"]), await person()];
-    for (const mode of ["down", "forgets"] as const) {
-      for (const s of stores) s.state.mode = mode;
-      expect(await ask(me)).toMatchObject({ status: "blocked", reason: "record_failed" });
-      expect(await exists(me)).toBe(true);
-      expect((await exportSource(me.db, me.id).files()).length).toBe(1);
-    }
-    stores[1]!.state.mode = "up";
+    for (const store of stores)
+      for (const mode of ["down", "forgets", "corrupts"] as const) {
+        store.state.mode = mode;
+        expect(await ask(me)).toMatchObject({ status: "blocked", reason: "record_failed" });
+        expect(await exists(me)).toBe(true);
+        expect((await exportSource(me.db, me.id).files()).length).toBe(1);
+        store.state.mode = "up";
+      }
     const answer = await ask(me);
     expect(answer).toMatchObject({ status: "completed" });
-    expect(await receipt(answer["receiptId"])).toMatchObject({ record_copies: 1 });
+    expect(await receipt(answer["receiptId"])).toMatchObject({ record_copies: 2 });
     const kept = [...stores[1]!.kept].filter(([name]) =>
       name.startsWith(String(answer["receiptId"])),
     );
@@ -494,8 +628,7 @@ function store() {
       expect(text).not.toContain("rows_before");
     }
 
-    // Lost after the login is gone: the deletion happened, and is not called complete.
-    for (const s of stores) s.state.mode = "up";
+    // One lost after the login is gone: the deletion happened, and is not called complete.
     await make(
       `create function public.zz_slow() returns trigger language plpgsql as $f$ begin perform pg_sleep(1.5); return old; end $f$;
        create trigger zz_slow before delete on public.profiles for each row execute function public.zz_slow()`,
@@ -511,9 +644,24 @@ function store() {
       if (rows.data!.some((r) => stores[0]!.kept.has(`${r.id}.started.json`))) break;
       await Bun.sleep(20);
     }
-    for (const s of stores) s.state.mode = "down";
-    expect(await running).toMatchObject({ status: "incomplete", reason: "record_failed" });
+    stores[1]!.state.mode = "down";
+    const lost = await running;
+    expect(lost).toMatchObject({ status: "incomplete", reason: "record_failed" });
     expect(await exists(next)).toBe(false);
+
+    // The operator saves it in two places, and only then is it complete. The same text as the
+    // store that was up has, so nothing contradicts anything after a restore.
+    const name = `${String(lost["receiptId"])}.completed.json`;
+    expect(stores[0]!.kept.has(name)).toBe(true);
+    expect((await tool("save", ...recordArgs)).out).toContain(
+      `COMPLETED  receipt ${lost["receiptId"]}`,
+    );
+    expect(await receipt(lost["receiptId"])).toMatchObject({
+      status: "completed",
+      record_copies: 2,
+    });
+    for (const folder of folders)
+      expect(readFileSync(join(folder, name), "utf8")).toBe(stores[0]!.kept.get(name)!);
   }, 30_000);
 
   test("the same account deleted several times at once: one outcome, never a false one", async () => {
@@ -602,12 +750,16 @@ function store() {
         no(["replay", ...two], /no deletion records here/),
       ]);
       writeFileSync(join(empty[0]!, "x.json"), "{");
-      await no(["replay", ...two], /cannot be read/);
+      await no(["replay", ...two], /damaged/);
       rmSync(join(empty[0]!, "x.json"));
-      const record = { id, subject_digest: "a".repeat(64), status: "completed" };
-      writeFileSync(join(empty[0]!, `${id}.completed.json`), JSON.stringify(record));
+      const text = (extra: object) =>
+        recordText(recordOf({ id, subject_digest: "a".repeat(64), status: "completed", ...extra }));
+      const [first, second] = empty.map((f) => join(f, `${id}.completed.json`));
+      writeFileSync(first!, await text({}));
       await no(["replay", ...two], /1 of 1 records are not in every folder/);
-      writeFileSync(join(empty[1]!, `${id}.completed.json`), JSON.stringify({ ...record, x: 1 }));
+      writeFileSync(second!, (await text({})).replace("aaa", "aab"));
+      await no(["replay", ...two], /damaged/);
+      writeFileSync(second!, await text({ files_deleted: 1 }));
       await no(["replay", ...two], /differs between the folders/);
     } finally {
       for (const f of empty) rmSync(f, { recursive: true, force: true });

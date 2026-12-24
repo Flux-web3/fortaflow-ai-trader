@@ -7,7 +7,7 @@ import { join } from "node:path";
 import * as supabaseJs from "@supabase/supabase-js";
 
 const PROJECT = "http://project.test";
-const STORES = ["https://a.test", "https://b.test"];
+const STORES = ["https://one.test", "https://two.test"];
 const records = new Map<string, string>();
 const calls: string[] = [];
 let enabled: string | undefined = "true";
@@ -39,8 +39,9 @@ beforeAll(async () => {
     if (url.pathname.endsWith("/rpc/account_erase_login_traces"))
       return new Response(null, { status: 204 });
     if (STORES.includes(url.origin)) {
-      if (method === "PUT") records.set(url.pathname, String(init?.body));
-      return new Response(records.get(url.pathname));
+      const name = url.origin + url.pathname;
+      if (method === "PUT") records.set(name, String(init?.body));
+      return new Response(records.get(name), { status: records.has(name) ? 200 : 404 });
     }
     if (url.pathname.endsWith("/rpc/account_subject_digest")) return reply("digest");
     if (url.pathname.endsWith("/account_deletion_receipts"))
@@ -80,6 +81,7 @@ afterAll(() => {
 
 const remove = async (extra: Record<string, unknown> = {}) => {
   calls.length = 0;
+  records.clear(); // every receipt here has the same id
   const response = await handler(
     new Request("http://functions.test/account-data", {
       method: "POST",
