@@ -90,6 +90,7 @@ const NOT_DELETED: Record<NonNullable<DeletionOutcome["reason"]>, string> = {
   audit_failed: GONE_UNCONFIRMED,
   coverage_unknown: CANNOT_FINISH,
   copies_remain: CANNOT_FINISH,
+  records_conflict: CANNOT_FINISH,
   sessions_failed: "Nothing was deleted, because we could not sign you out everywhere. Try again.",
   record_failed: "Nothing was deleted, because we could not save a record of it. Try again later.",
 };
@@ -215,8 +216,8 @@ export function DeleteAccountPanel({
               </>
             ) : (
               <p className="mt-3 type-meta text-on-surface-variant">
-                You sign in without a password here. If you signed in more than 5 minutes ago, sign
-                out, sign in again and come straight back. You are signed out after each attempt.
+                You sign in without a password here. Unless you signed in just now, sign out, sign
+                in again and come straight back. You are signed out after each attempt.
               </p>
             )}
           </form>

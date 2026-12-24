@@ -1,34 +1,41 @@
 # Runbook: account export and deletion
 
-**Self-service deletion is paused.** Nothing on this page is live: migrations 0029, 0031 and 0032 are
+**Self-service deletion is paused.** Nothing on this page is live: migrations 0029, 0031, 0032 and 0033 are
 not applied to production, `account-data` is not deployed and the app's switch is off. Until the owner
 approves turning it on, a person who asks to be deleted goes through "Delete an account by hand".
 
-| Switch                                     | Where           | What it does                                                         |
-| ------------------------------------------ | --------------- | -------------------------------------------------------------------- |
-| `ACCOUNT_DELETION_ENABLED`, exactly `true` | Function secret | Without it the function refuses every request and reads nothing      |
-| `DELETION_RECORD_STORES`                   | Function secret | Two places outside this project for deletion records. Not chosen yet |
-| `VITE_ACCOUNT_DATA_UI_ENABLED=true`        | Vercel          | Shows the export and the delete button                               |
+| Switch                                        | Where           | What it does                                                                        |
+| --------------------------------------------- | --------------- | ----------------------------------------------------------------------------------- |
+| `ACCOUNT_DELETION_ENABLED`, exactly `true`    | Function secret | Without it the function refuses every request and reads nothing                     |
+| `DELETION_RECORD_STORES`                      | Function secret | Two places outside this project for deletion records. Not chosen yet                |
+| `ACCOUNT_DELETION_SIGN_IN_SECONDS`, 60 to 900 | Function secret | How recent the sign-in must be. **No default: without it every request is refused** |
+| `ACCOUNT_DELETION_HOLD_HOURS`, 1 to 168       | Function secret | The wait after a password, email or phone change. **No default either**             |
+| `VITE_ACCOUNT_DATA_UI_ENABLED=true`           | Vercel          | Shows the export and the delete button                                              |
 
-Turn deletion on only after 0032 is applied, two record stores exist, `backup_20261213` is dealt with
-and D8, D10 and D16 in `spr-09-owner-decisions.md` are decided.
+Turn deletion on only after 0033 is applied, two record stores exist, `backup_20261213` is dealt with
+and everything in `deletion-decision-register.md` that is needed first is decided.
 
 ## Who may delete
 
 Having a session is not enough: it can be old, on a shared computer, or stolen. The function asks for all of these, and reads
 nothing about the person's data before they are met:
 
-- a token that Supabase Auth accepts, from a sign-in **in the last 5 minutes**. Renewing a session does not make it recent.
+- a token that Supabase Auth accepts, from a sign-in **in the last few minutes** (proposed: 5). Renewing a session does not make it recent.
   Only a password or a provider such as Google counts, not an emailed link or code;
+- no change of password, email, phone or way to sign in **in the last hours** (proposed: 24). Otherwise somebody with a stolen session
+  could set a password of their own and sign in with it. It also holds up a person who has just reset a forgotten password; they wait, or go by hand;
 - the second factor as well, if the person has set one up. The app has no screen for that yet, so they go by hand;
 - the account's own email address, typed again.
 
 The sign-in is used up by the request, also when the deletion is refused, so a captured request cannot be sent again. Just before the
 first thing is removed, every session of the person is ended. A computer that is still signed in can read for up to an hour
-until its token runs out, but only until the account is gone, and it cannot renew.
+until its token runs out, but only until the account is gone, and it cannot renew. Uploads for that person are refused from then on, and for
+2 hours and 10 minutes if the deletion stops halfway, because upload links made before last 2 hours.
+
+If Supabase Auth does not answer, or answers with an error, the request is refused with "try again". It is never taken for a yes.
 
 With a password, the app asks for it in the dialog. Without one, the person signs out, signs in again and comes back.
-**Five minutes is our proposal, not an approved number.**
+**5 minutes and 24 hours are proposals, not approved numbers** (DD-4 and DD-5 in `deletion-decision-register.md`).
 
 An operator who deletes by hand (below) skips all this, so step 1 there is what protects the person.
 
@@ -39,7 +46,9 @@ An operator who deletes by hand (below) skips all this, so step 1 there is what 
    - a schema, table, bucket or database is not in `personal_data_registry` (`coverage_unknown`);
    - it may not read one, or one is locked (`coverage_unknown`);
    - a copy or a stray file holds the person and deleting the account would leave it (`copies_remain`).
-2. **Save a record** in two places outside the database that the deletion is starting. If fewer than two confirm, stop.
+2. **Compare the history** with every place outside. If any place knows a deletion that the database does not, or another one under the same number,
+   or has lost one that it had confirmed, stop (`records_conflict`). One place is enough to stop it, also if two others agree.
+   Then **save a record** in at least two places that the deletion is starting. If fewer than two confirm, stop.
 3. End every session. Delete files, close the connections, delete the login (every linked table follows), erase sign-in history that
    names the person, then delete files again.
 4. **Look everywhere again,** and save the result outside. Only an empty answer with the result saved in two places is `completed`. The
@@ -60,7 +69,7 @@ table is counted but not opened: its rows could belong to anyone. If a person ge
 
 ## Delete an account by hand
 
-Needs 0029, 0031 and 0032 on that database. **Production has none of them yet.** If a request arrives first, record
+Needs 0029, 0031, 0032 and 0033 on that database. **Production has none of them yet.** If a request arrives first, record
 the date, tell the person it was received, and ask the owner to approve the migrations. Do not improvise with SQL:
 nothing would check the result.
 
@@ -105,6 +114,8 @@ two folders on **different disks**, outside any repository, that the two custodi
      --records /path/to/first --records /path/to/second
    ```
 
+   **Write down the number and code it prints** (`--known-last`), where nobody who can change a record can change it.
+
 5. **Verify.** It is finished only if the tool printed `COMPLETED` and exited with 0. Anything else: see the next table.
 6. **Record** the date, receipt number, both people's names and the copies handled. No name, email or id of the person
    deleted. Then tell the person, including that encrypted backups still hold them until those expire.
@@ -119,6 +130,7 @@ Running it again is always safe, also after the login has gone.
 | `blocked`, `coverage_unknown`          | Nothing was deleted. `blockers` names the places                    | Step 3                                                                                      |
 | `blocked`, `copies_remain`             | Nothing was deleted. `residual` names the copies                    | Step 3                                                                                      |
 | `blocked`, `record_failed`             | Nothing was deleted. Fewer than two record stores confirmed         | Fix the store, try again                                                                    |
+| `blocked`, `records_conflict`          | Nothing was deleted. A place outside contradicts the database       | **Stop all deletions.** Do not try again. "When the records do not agree" below             |
 | `blocked`, `sessions_failed`           | Nothing was deleted. The person could not be signed out everywhere  | Try again                                                                                   |
 | `blocked`, `remote_cleanup_failed`     | Nothing was deleted; there is an old MetaTrader row                 | The person may go on (`--without-third-party`), and should change their MetaTrader password |
 | `blocked`, `storage_failed`            | The login still exists; some files may be gone                      | Check Storage, then try again                                                               |
@@ -146,7 +158,7 @@ in at least two separate places. **Two must confirm before anything is deleted, 
 two places, either one being down holds deletions up. Set up a third to avoid that.
 
 A record holds: a receipt number, the SHA-256 of the person's random id, dates, the result, and names and counts of
-tables. It also has a running number, so a record missing from every place leaves a gap, and a checksum that shows damage
+tables. It also has a running number, a link to the one before (next section), so a record missing from every place leaves a gap, and a checksum that shows damage
 (it does not prove who wrote it). It has no name, email or id. It is still about a person, to somebody who also has a backup, so the custodians keep it.
 
 - **By hand:** the two folders. Except on the local stack, the tool refuses two folders on one disk. After every deletion, and before every backup, run:
@@ -172,6 +184,65 @@ tables. It also has a running number, so a record missing from every place leave
 - **How long:** until every backup made before the deletion has expired, plus a margin. Proposed: 30 days after that.
   **Not approved; needs legal review.** Nothing deletes records automatically.
 
+A place is anything that can save a text under a name once, and give it back: the interface is `RecordStore` in `records.ts`. There is one for HTTPS and
+one for a folder. Another kind has to pass `tests/functions/account-data/store-contract.ts` first. Each place has its own key and its own time limit, and one that fails does
+not stop the others from being asked.
+
+To read back all that the function's stores have, into one folder for each, in the same order:
+
+```bash
+bun scripts/ops/account-deletion.ts collect --project <host> --records /path/to/first --records /path/to/second
+```
+
+It counts up through the numbers, because a store has no list. After a gap of more than 30 it needs `--up-to <the last number you know>`. A store
+that is down is `FAILED`, never "empty".
+
+## How the records are linked
+
+Each deletion's **code** is a SHA-256 of its number, receipt number, person's digest, start time and the code before it. So the last code covers all the
+deletions before it. Each place also keeps a small file with every number and its code (`no-<number>.json`).
+
+What this shows, and what it does not:
+
+| Somebody...                                                          | Shown by                                                                   |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| puts the database back to an older state                             | The next deletion is refused; `verify`; any one place that is up is enough |
+| removes or changes a record in one place, or in the database         | `verify`; for the latest five, also the next deletion                      |
+| removes one in the middle, everywhere                                | A gap in the numbers                                                       |
+| changes one everywhere, with its checksum                            | The link after it does not fit                                             |
+| removes the latest everywhere, and in the database                   | **Only** a checkpoint, or the last number and code that a person kept      |
+| writes the whole history again, everywhere                           | **Only** the same                                                          |
+| changes how a deletion ended ("blocked" for "completed"), everywhere | **Only** a checkpoint. The code covers who and when, not the end           |
+| changes everything and also what the person kept                     | **Nothing**                                                                |
+
+There is no secret in a code. Anybody can work one out, so it shows a change but not who made it, and it is not a signature. The time in a record is the
+database's clock, not a proof of when.
+
+To compare the database, every place and, if given, a proof, without changing anything:
+
+```bash
+bun scripts/ops/account-deletion.ts verify --project <host> --stores --known-last "<number>: <code>"
+```
+
+**When:** weekly, before every backup, and whenever a deletion says `records_conflict`. Supabase's log line of each deletion also has the number and code, for as long as
+the plan keeps logs. That helps an investigation. It is not a proof, because the same account can reach both.
+
+## When the records do not agree
+
+**Stop if any of these is true:** `records_conflict`; `verify` says PROBLEM; a fingerprint or a code does not match; a place answers but has less than before.
+
+1. Set `ACCOUNT_DELETION_ENABLED` to anything but `true`. Tell the owner. Do not repair, `save`, `recover` or restore anything yet.
+2. Keep the evidence: `collect` into new folders (or copy the folders), the output of `verify`, and the SHA-256 of every file. Write down the time and who did it.
+3. Find out which it is:
+   - **The database went back** (somebody restored it): every place has more than the database. Treat it as a restore, "After a restore" below. The people deleted since are back.
+   - **One place went back or lost files:** the others and the database agree, and match the kept code. Replace that place's key, ask its
+     administrator what happened, then `save --stores` fills it again. If it has a **different** record under a name, it cannot be filled: use a new place.
+   - **Several places agree with each other and not with the kept code or checkpoint:** assume that somebody has the keys. Replace every key and the service
+     key. The checkpoint is what counts.
+4. Go on only when `verify` prints OK **with a proof**, and two people have signed the note: what happened, the evidence, which records were accepted and why.
+
+If nobody can explain it, deletions stay off and a restored database stays closed.
+
 ## Checkpoints
 
 Two stores protect against losing one. They do not protect against somebody who can write to both, or against both going back to an
@@ -188,6 +259,8 @@ bun scripts/ops/account-deletion.ts checkpoint --project <host> --records /path/
 - **Write the fingerprint, the date and the last number down where nobody who can write to a store can change it**: on paper, held by
   somebody who is not a custodian of either store. Without that, a checkpoint proves nothing.
 - Keep the file apart from both stores. It has no name, email or id either, and falls under the same retention.
+- **Lost the checkpoint, but have the last number and code?** `--known-last` takes its place in `checkpoint`, `verify` and `replay`. It does not cover how deletions
+  ended, so make a new checkpoint afterwards.
 - **When:** after every deletion by hand; daily once self-service is on; and before every backup. Whatever was deleted since the last one
   is protected only by the two stores.
 
@@ -220,10 +293,12 @@ also between checkpoints. It needs a key that somebody has to keep safe, and it 
 
 **A restored database must not serve anyone until this says OK.** Do it before pointing the app at it.
 
-1. Straight after `pg_restore`, run `scripts/ops/restore-close.sql` as `postgres`. Until step 7 only the service key can read or
-   change anything. A deleted person's old password may work, but it reaches nothing. If the backup is older than 0032, apply the
-   migrations.
-2. Collect every record from both places into two folders. If the old database can still be read, run `save` there first.
+1. Straight after `pg_restore`, run `scripts/ops/restore-close.sql` as `postgres`. Until step 7 only the operator's tool can read or
+   change anything: not people, not visitors, and not our own functions, though they have the service key. A deleted person's old password may work, but it reaches nothing.
+   This stops what runs by itself. It does **not** stop somebody who has the service key and knows the word the tool sends, or the database password.
+   If the restored database takes the place of one that is running, our functions can still get an answer for a second or two before the API reads the setting. Uploads and logins do not pass that check, so also leave the app and the sync schedule pointing away from it. If the backup is older than 0033, apply the
+   migrations, then run `restore-close.sql` again. If the tool says that the database still answers our functions, stop every function by hand before `--functions-stopped`.
+2. Collect every record from every place into its own folder (`collect`, for the function's stores). If the old database can still be read, run `save` there first.
 3. Load them and look. Without records it refuses to go on:
 
    ```bash
@@ -233,7 +308,8 @@ also between checkpoints. It needs a key that somebody has to keep safe, and it 
 
    Records made after the checkpoint make it stop and give their number. Each can delete an account, so the custodians confirm the
    number before you add `--accept-newer <number>`. A checkpoint belongs to one project: in a **new** Supabase project add
-   `--from-project <old host>`, also for the first `checkpoint` there. `--no-checkpoint` is only for when none was ever made.
+   `--from-project <old host>`, also for the first `checkpoint` there. With a kept number and code, use `--known-last` instead of, or beside, the checkpoint.
+   `--no-checkpoint` is only for when there is neither; the database then stays closed until two people decide (step 7).
 
 4. Read the answer.
    - `due`: people whose deletion had finished and who are back, in any table of any schema, even without a login.
@@ -247,11 +323,17 @@ also between checkpoints. It needs a key that somebody has to keep safe, and it 
 5. Add `--delete`. Each person is deleted again by the same code, with a new receipt.
 6. Repeat until it prints OK and exits with 0. Put the uploaded files back; files of deleted people are refused. Remove the old
    database: beside the new one, it is a copy of everyone.
-7. Run `scripts/ops/restore-open.sql` as `postgres`. It looks again, and opens the database only if nobody is left.
+7. Run `scripts/ops/restore-open.sql` as `postgres`. It looks again, and opens the database only if nobody is left, a replay has **finished since it was closed**,
+   with a proof, and no receipt was added or changed since that replay. If there is no proof, it refuses until somebody sets
+   `fortaflow.no_outside_proof`. Two people decide that, in writing: it means that deleted people may be back and nobody can tell.
+8. Run `verify` against every place, then make a new checkpoint. Only then may deletions be switched on again.
+
+**Interrupted?** Every step can be run again. It stays closed until step 7 succeeds. **Restored again?** Start at step 1: an earlier replay does not count.
+**Keep:** both custodians' names, the backup's SHA-256, the output of `collect`, each `replay` and `restore-open.sql`, the proof used, and the reason for every `--accept-` option.
 
 `scripts/ops/replay-drill.ts` rehearses this in CI: it restores a real dump under the running local services, shows that
 deleted people's logins work again but reach nothing, and that the replay removes them and nobody else. It repeats that with the
-same backup, with a later one, with missing and damaged records, after a replay that stopped halfway, and with two at once.
+same backup (where it also shows that a deletion is refused on a database that went back), with a later one, with missing and damaged records, after a replay that stopped halfway, and with two at once.
 
 ## When a migration adds a table, schema or bucket
 

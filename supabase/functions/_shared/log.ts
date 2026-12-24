@@ -14,6 +14,8 @@ export interface OutcomeLine {
   outcome: "ok" | "refused" | "retryable" | "error";
   /** A fixed word saying why. */
   reason?: string;
+  /** Where a deletion is in the history: its number and code. Names nobody (0033). */
+  history?: string;
   requestId: string;
   ms: number;
   /** An unexpected error's name and redacted message. */
@@ -33,7 +35,7 @@ export function logOutcome(
   line: OutcomeLine,
   write: (text: string) => void = line.outcome === "error" ? console.error : console.log,
 ): void {
-  const { fn, action, outcome, reason, requestId, ms, detail } = line;
+  const { fn, action, outcome, reason, history, requestId, ms, detail } = line;
   write(
     JSON.stringify({
       at: new Date().toISOString(),
@@ -41,6 +43,7 @@ export function logOutcome(
       action,
       outcome,
       reason,
+      history,
       requestId,
       ms,
       detail,
@@ -54,7 +57,10 @@ export function requestLog(fn: string) {
   const requestId = crypto.randomUUID();
   return {
     requestId,
-    done(outcome: OutcomeLine["outcome"], extra: Pick<OutcomeLine, "action" | "reason"> = {}) {
+    done(
+      outcome: OutcomeLine["outcome"],
+      extra: Pick<OutcomeLine, "action" | "reason" | "history"> = {},
+    ) {
       logOutcome({ fn, outcome, requestId, ms: Date.now() - startedAt, ...extra });
     },
     unexpected(error: unknown, extra: Pick<OutcomeLine, "action"> = {}) {

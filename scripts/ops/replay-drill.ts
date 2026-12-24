@@ -75,7 +75,10 @@ const tool = (...args: string[]) =>
     SUPABASE_SERVICE_ROLE_KEY: SERVICE,
   });
 const quiet = { auth: { persistSession: false, autoRefreshToken: false } };
-const admin = createClient(URL_, SERVICE, quiet);
+const admin = createClient(URL_, SERVICE, {
+  ...quiet,
+  global: { headers: { "x-fortaflow-restore": "operator" } },
+});
 
 async function person() {
   const login = { email: `drill-${randomUUID()}@fortaflow.example.test`, password: randomUUID() };
@@ -136,6 +139,8 @@ async function backUp(file: string) {
 }
 
 /** The database is lost, receipts and all, and a backup is put in its place, closed. */
+/** With the server's own key, as an edge function has it, and without the operator's word. */
+const asServer = () => createClient(URL_, SERVICE, quiet);
 async function restoreInPlace(file: string) {
   await sql("create database restored template template0 owner postgres", "template1");
   const restore = await run(
@@ -170,6 +175,12 @@ async function restoreInPlace(file: string) {
     if (!api.error && !auth.error && !(await admin.storage.listBuckets()).error) break;
     await Bun.sleep(500);
   }
+  // The API reads the setting that closes it a moment after it finds the new database. An operator
+  // waits for that too (runbook); if it never comes, the checks below fail.
+  for (let i = 0; i < 40; i += 1) {
+    if ((await asServer().from("profiles").select("id").limit(1)).error) break;
+    await Bun.sleep(250);
+  }
 }
 const dropLost = () =>
   sql(
@@ -192,6 +203,14 @@ const recordFiles = (id: string) =>
       .filter((name) => name.startsWith(id))
       .map((name) => join(folder, name)),
   );
+/** What the tool says to write down after a deletion. */
+const codeOf = (out: string) => /--known-last "([0-9]+: [0-9a-f ]+)"/.exec(out)?.[1] ?? "";
+/** Replay with a proof, as an operator would: told how many are later, look, and then say so. */
+async function proven(proof: string[], ...rest: string[]) {
+  const first = await tool("replay", ...proof, ...rest);
+  const later = /(\d+) (?:deletions are later|records are not in)/.exec(first.out)?.[1];
+  return later ? tool("replay", ...proof, "--accept-newer", later, ...rest) : first;
+}
 const receiptOf = (out: string) => /receipt ([0-9a-f-]{36})/.exec(out)![1]!;
 
 try {
@@ -214,10 +233,12 @@ try {
   check("the copy stops the deletion", first.out.includes("copies_remain"), first.out);
   await sql("drop schema backup_20261213 cascade");
   const receipts: string[] = [];
+  let written = "";
   for (const who of [gone, second, third]) {
     const { out, code } = await tool("delete", "--user", who.id, ...records);
     check("without it the deletion completes", code === 0, out);
     receipts.push(receiptOf(out));
+    written = codeOf(out);
   }
   check("the logins are gone", same(await access(gone), nothing));
   const vault = mkdtempSync(join(tmpdir(), "ff-checkpoint-"));
@@ -254,6 +275,12 @@ try {
     "nor does anybody without a login",
     (await ask.from("profiles").select("id")).error !== null,
   );
+  const server = await asServer().from("profiles").select("id");
+  check(
+    "nor does the server's own key, which every edge function uses",
+    server.error?.message === "closed after a restore",
+    JSON.stringify(server),
+  );
   check(
     "it cannot be opened yet",
     (await open()).includes("not opened: no outside deletion records"),
@@ -271,6 +298,14 @@ try {
     }
     return pair.flatMap((folder) => ["--records", folder]);
   };
+  /** Every trace of a deletion in a folder, or only its record. */
+  const forget = (folder: string, id: string, also = true) => {
+    for (const name of readdirSync(folder)) {
+      const text = readFileSync(join(folder, name), "utf8");
+      if (name.startsWith(id) || (also && name.startsWith("no-") && text.includes(id)))
+        rmSync(join(folder, name));
+    }
+  };
   const rewrite = (id: string, change: object) => async (folder: string) => {
     const at = join(folder, `${id}.completed.json`);
     const { record } = JSON.parse(readFileSync(at, "utf8"));
@@ -282,10 +317,12 @@ try {
     [
       "the latest record removed from both, which leaves no gap",
       /missing {2}.*completed/,
-      await tampered((folder) => {
-        for (const name of readdirSync(folder))
-          if (name.startsWith(receipts[2]!)) rmSync(join(folder, name));
-      }),
+      await tampered((folder) => forget(folder, receipts[2]!)),
+    ],
+    [
+      "a record removed from both, and its number forgotten there",
+      /has a number here and no record/,
+      await tampered((folder) => forget(folder, receipts[1]!, false)),
     ],
     [
       "a record in both changed to somebody else",
@@ -328,7 +365,7 @@ try {
   const loaded = await admin
     .from("account_deletion_receipts")
     .select("id", { count: "exact", head: true })
-    .not("loaded_at", "is", null);
+    .in("id", [...receipts, forged]);
   check("and none of that reached the database", loaded.count === 0 && (await access(stays)).login);
   const wrong = await tool("replay", ...proof.slice(0, 3), "0".repeat(64), ...records);
   check("a checkpoint with another fingerprint is refused", wrong.code === 2, wrong.out);
@@ -342,8 +379,8 @@ try {
   check("without the records the replay refuses", none.code === 2, none.out);
   // The middle deletion's records are lost from both places.
   for (const [i, folder] of folders.entries())
-    for (const name of readdirSync(folder))
-      if (!name.startsWith(receipts[1]!)) copyFileSync(join(folder, name), join(empty[i]!, name));
+    for (const name of readdirSync(folder)) copyFileSync(join(folder, name), join(empty[i]!, name));
+  for (const folder of empty) forget(folder, receipts[1]!);
   const gap = await tool(
     "replay",
     "--no-checkpoint",
@@ -413,6 +450,20 @@ try {
   ]);
   const done = await tool("replay", "--no-checkpoint", ...records, "--delete");
   check("two replays at once, and one more, end with nobody left", done.code === 0, done.out);
+  check(
+    "but without a proof kept elsewhere it stays closed",
+    (await open()).includes("nothing proved that the records are complete"),
+  );
+  const shown = await proven(["--known-last", written], ...records);
+  check("the code written down after the last deletion is a proof", shown.code === 0, shown.out);
+  await admin
+    .from("account_deletion_receipts")
+    .insert({ subject_digest: "e".repeat(64), deleting_at: new Date().toISOString() });
+  check(
+    "a receipt added after the replay keeps it closed",
+    /not opened: (0 due|the receipts changed)/.test(await open()),
+  );
+  await sql("delete from public.account_deletion_receipts where subject_digest = repeat('e', 64)");
   check("now it opens", (await open()) === "opened");
   for (const who of [gone, second, third]) {
     check("a deleted person has no login, row, file or upload", same(await access(who), nothing));
@@ -436,6 +487,19 @@ try {
   await sql("drop schema backup_20261213 cascade");
   check("restored a second time, the login works again", (await access(gone)).login);
   check("and is closed again", (await open()).includes("not opened"));
+  // Nobody replayed. The next deletion would get the number of a lost one.
+  const early = await tool("delete", "--user", stays.id, ...records);
+  check(
+    "a deletion on a database that went back is refused, and removes nothing",
+    early.out.includes("records_conflict") && (await access(stays)).login,
+    early.out,
+  );
+  const story = await tool("verify", ...records);
+  check(
+    "and a look shows what the database has lost",
+    story.code === 1 && story.out.includes("is not in the database"),
+    story.out,
+  );
   // The repeats made new records. A person has to say how many they expect.
   const more = await tool("replay", ...proof, ...records, "--delete");
   const count = /(\d+) records are not in the checkpoint/.exec(more.out)?.[1] ?? "";
@@ -456,7 +520,7 @@ try {
   await backUp("/tmp/later.dump");
   await restoreInPlace("/tmp/after.dump");
   await dropLost();
-  const late = await tool("replay", "--no-checkpoint", ...records);
+  const late = await proven(["--known-last", written], ...records);
   check(
     "a later backup needs no deletion, whatever a friend wrote",
     late.code === 0 && (await open()) === "opened",
@@ -469,7 +533,7 @@ try {
     "an earlier replay does not open a newer restore",
     (await open()).includes("since it was closed"),
   );
-  const last = await tool("replay", "--no-checkpoint", ...records);
+  const last = await proven(["--known-last", written], ...records);
   check("reading the records again does", last.code === 0 && (await open()) === "opened", last.out);
   await tool("delete", "--user", stays.id, ...records);
 } finally {

@@ -3,6 +3,7 @@
  * (0031): an account is deleted while its own paired computers are sending. The deletion code,
  * the `connector` and `integrations` functions, Auth, Storage and Postgres are all real.
  */
+import { memoryStore } from "./memory-store.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -55,18 +56,18 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
       ],
     };
   };
+  const outside = [memoryStore(), memoryStore()];
   const remove = (user: TestUser) =>
     deleteAccount(
       deletionPorts(edge.service, () => Promise.reject(new Error("no bridge client")), [
-        { save: async () => {} },
-        { save: async () => {} },
+        ...outside,
       ]),
       user.id,
       { proceedWithoutRemote: false },
     );
 
   test("it completes first time, leaves nothing, and every computer is refused", async () => {
-    let refused = 0;
+    let refused = 0; // while the deletion was still running
     const first: string[] = [];
     for (let round = 0; round < 4; round += 1) {
       await Promise.all(
@@ -77,11 +78,19 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
             .from("journal-images")
             .upload(`${user.id}/a.png`, PNG, { contentType: "image/png" });
           expect(image.error).toBeNull();
-          const pushes = Array.from({ length: 6 }, (_, n) => edge.connector(token, push(n + 1)));
+          // However long the deletion takes, somebody is sending from before it to after it.
+          let running = true;
+          const senders = Array.from({ length: 6 }, async (_, n) => {
+            while (running) {
+              const { status } = await edge.connector(token, push(n + 1));
+              if (running && status !== 200) refused += 1;
+            }
+          });
           await Bun.sleep(i * 12);
           const result = await remove(user);
+          running = false;
           first.push(result.reason ?? result.status);
-          refused += (await Promise.all(pushes)).filter((r) => r.status !== 200).length;
+          await Promise.all(senders);
           for (let n = 0; n < 5 && (await remove(user)).status !== "completed"; n += 1);
           const left = await edge.service.rpc("account_footprint", { p_user: user.id });
           expect(left.data).toEqual({});

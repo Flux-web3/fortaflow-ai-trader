@@ -5,6 +5,7 @@
  *
  * Skipped visibly without LOCAL_SUPABASE_*; a failure when REQUIRE_LOCAL_SUPABASE=1 (CI).
  */
+import { memoryStore } from "./memory-store.ts";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -25,7 +26,7 @@ const { deletionPorts } = (await import(
     stores: readonly RecordStore[],
   ) => DeletionPorts;
 };
-const kept: RecordStore = { save: async () => {} };
+const kept = [memoryStore(), memoryStore()];
 
 const URL_ = process.env["LOCAL_SUPABASE_URL"] ?? "";
 const ANON = process.env["LOCAL_SUPABASE_ANON_KEY"] ?? "";
@@ -148,7 +149,7 @@ const ok = <T extends { error: unknown }>(r: T): T => {
   test("deletion leaves no row, file or token, and touches nobody else", async () => {
     const [me, other] = await Promise.all([person(3), person(1)]);
     const removed: string[] = [];
-    const ports = deletionPorts(admin, async (id) => void removed.push(id), [kept, kept]);
+    const ports = deletionPorts(admin, async (id) => void removed.push(id), kept);
     const before = await held(me.id);
     expect(before["storage.objects"]).toBe(3);
     const otherBefore = await held(other.id);
@@ -175,9 +176,13 @@ const ok = <T extends { error: unknown }>(r: T): T => {
   test("a blocked deletion changes nothing and can be finished later", async () => {
     const me = await person();
     let up = false;
-    const ports = deletionPorts(admin, async () => {
-      if (!up) throw new Error("bridge down");
-    }, [kept, kept]);
+    const ports = deletionPorts(
+      admin,
+      async () => {
+        if (!up) throw new Error("bridge down");
+      },
+      kept,
+    );
     const before = await held(me.id);
     const first = await deleteAccount(ports, me.id, { proceedWithoutRemote: false });
     expect(first).toMatchObject({ status: "blocked", reason: "remote_cleanup_failed" });

@@ -7,7 +7,9 @@
  *      WHILE we still know its id. If one cannot, stop: nothing has been deleted, and the
  *      trader decides whether to go on. Only an old MetaTrader row can reach this, and its
  *      bridge is gone (F-3), so it always stops here.
- *   3. Save a record in two places outside the database that deletion is starting. Without it a
+ *   3. Ask the places that keep records whether the history of deletions is whole (history.ts).
+ *      If one knows a deletion that this database does not, the database was put back to an
+ *      earlier state. Then save a record in two places outside the database that deletion is starting. Without it a
  *      restored backup could bring the person back unnoticed, so otherwise stop.
  *   4. End every session of the person, so nothing signed in elsewhere can renew itself.
  *   5. Files. Storage rows have no key to the user, so nothing cascades to them.
@@ -19,7 +21,7 @@
  * Running it again after any failure is safe: every step ends in the same state.
  */
 
-import { REQUIRED_COPIES } from "./records.ts";
+import { Conflict, REQUIRED_COPIES } from "./records.ts";
 
 export type Footprint = Record<string, number>;
 export interface Blocker {
@@ -48,7 +50,8 @@ export type ReceiptReason =
   | "copies_remain"
   | "audit_failed"
   | "record_failed"
-  | "sessions_failed";
+  | "sessions_failed"
+  | "records_conflict";
 
 export interface ReceiptUpdate {
   status: "completed" | "incomplete" | "blocked";
@@ -63,7 +66,12 @@ export interface ReceiptUpdate {
 export interface DeletionPorts {
   audit(userId: string): Promise<Audit>;
   openReceipt(userId: string, before: Footprint): Promise<string>;
-  /** Mark the point of no return and save it outside the database; how many places confirmed. */
+  /** Resolves when two outside places answer and none contradicts this database (`Conflict`). */
+  checkHistory(): Promise<void>;
+  /**
+   * Mark the point of no return and save it outside the database; how many places confirmed.
+   * Rejects with `Conflict` when one of them already has something else.
+   */
   recordStart(id: string): Promise<number>;
   /** Save how it ended outside the database, then close the receipt. Returns the final state. */
   closeReceipt(
@@ -145,8 +153,14 @@ export async function deleteAccount(
     return close("blocked", "remote_cleanup_failed");
   }
 
-  if ((await ports.recordStart(receiptId)) < REQUIRED_COPIES)
-    return close("blocked", "record_failed");
+  try {
+    await ports.checkHistory();
+    if ((await ports.recordStart(receiptId)) < REQUIRED_COPIES) {
+      return await close("blocked", "record_failed");
+    }
+  } catch (error) {
+    return close("blocked", error instanceof Conflict ? "records_conflict" : "record_failed");
+  }
 
   try {
     await ports.endSessions(userId);

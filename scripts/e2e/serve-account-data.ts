@@ -34,6 +34,9 @@ const env: Record<string, string | undefined> = {
   SUPABASE_SERVICE_ROLE_KEY: process.env["LOCAL_SUPABASE_SERVICE_ROLE_KEY"],
   ALLOWED_ORIGINS: process.env["APP_ORIGIN"],
   ACCOUNT_DELETION_ENABLED: process.env["ACCOUNT_DELETION_ENABLED"] ?? "true",
+  // The proposed values, so the tests run what the owner is asked to approve.
+  ACCOUNT_DELETION_SIGN_IN_SECONDS: process.env["ACCOUNT_DELETION_SIGN_IN_SECONDS"] ?? "300",
+  ACCOUNT_DELETION_HOLD_HOURS: process.env["ACCOUNT_DELETION_HOLD_HOURS"] ?? "24",
   DELETION_RECORD_STORES:
     process.env["DELETION_RECORD_STORES"] ??
     JSON.stringify(
