@@ -96,7 +96,7 @@ update public.account_deletion_receipts set status = 'blocked', finished_at = no
 insert into public.account_deletion_receipts (id, subject_digest, status, finished_at, deleting_at, reason_code) values
   ('a0330000-0000-4000-8000-000000000009', repeat('c', 64), 'incomplete', now(), now(), 'coverage_unknown');
 \i supabase/migrations/0033_deletion_history.sql
-select pg_temp.must('HISTORY PARITY FAIL: earlier receipts are not all linked: ' || public.deletion_history_check(),
+select pg_temp.must('HISTORY PARITY FAIL: earlier receipts are not all linked: ' || public.deletion_history_check()::text,
   public.deletion_history_check() = '[]' and (select count(*) = 4 from public.account_deletion_receipts where id::text like 'a0330000%' and chain is not null));
 rollback to savepoint earlier;
 \i supabase/migrations/0033_deletion_history.sql
