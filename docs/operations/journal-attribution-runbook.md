@@ -1,5 +1,8 @@
 # Runbook: SPR-08 journal attribution (migration 0027 and the UI flag)
 
+> **Not part of the current release** ([`production-release.md`](production-release.md)). If 0027 is ever wanted, decide before 0030 is applied (R-1 in
+> [`approval-register.md`](approval-register.md)). Its backup is gate 1 of that page, not stage 1 below.
+
 **Nothing in this runbook has been done on any hosted environment.** Each stage needs its
 own explicit owner approval before anyone runs it. Do the stages in order. **Applying 0027
 to production needs a separate approval from merging the PR.**
@@ -95,10 +98,10 @@ alone.
 The project is on the Supabase **free plan, which has no managed backups**. Without this
 stage there is nothing to restore from. **Stop if the backup or its restore check fails.**
 
-> **Do not rely on the five files below.** They restore with exit 0 but leave out the sign-up trigger
+> **Do not use the five files below.** They restore with exit 0 but leave out the sign-up trigger
 > on `auth.users`, the four Storage policies and `ensure_rls` (found 2026-12-23). Use
-> `scripts/ops/backup-gate/` and the backup section of `release-runbook.md`. That script expects 0024
-> and rehearses 0031, so it must be updated before it is used at a later migration.
+> `scripts/ops/backup-gate/` instead. It knows 0024 and the states of the current release. **It refuses a
+> database with 0026 or 0027**, so it must be extended before a backup is taken after either.
 
 The files contain customer data and password hashes: keep them outside the repository on an
 encrypted disk, and never upload or commit them. Storage files (journal images) are not

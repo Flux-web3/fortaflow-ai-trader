@@ -38,7 +38,7 @@ Self-service deletion stays off until every row in the first table is decided. *
 | DD-15 | Second factors other than an authenticator app, and recovery codes   | People with one could delete by themselves. Until then an operator does it. Nobody in production has one             | Open    |
 | DD-16 | Supabase's own setting that a password change needs a recent sign-in | A second barrier before DD-5. A production setting: not looked at or changed                                         | Open    |
 
-`deletion-activation-checklist.md` has the order of the work, with a place for each approval.
+`approval-register.md` lists these with every other open approval. `deletion-activation-checklist.md` has the order of the work, with a place for each approval.
 
 ## What to ask of a place for records (DD-1)
 

@@ -172,7 +172,21 @@ async function backUp(file: string) {
     inside(..."pg_dump -h 127.0.0.1 -U supabase_admin -Fc -f".split(" "), file, "postgres"),
   );
   if (dump.code !== 0) throw new Error(dump.out);
+  const list = await sql(readFileSync("scripts/ops/backup-gate/fingerprint.sql", "utf8"));
+  writeFileSync(join(custody, `${file.split("/").pop()}.txt`), `${list}\n`);
 }
+/** The report that somebody has to sign after a real restore: only the machine's half of it. */
+const accept = (phase: "integrity" | "final", file: string) =>
+  run(
+    [
+      "bash",
+      "scripts/ops/release/restore-acceptance.sh",
+      phase,
+      join(custody, `${file.split("/").pop()}.txt`),
+    ],
+    "",
+    { SUPABASE_DB_URL: DB_URL },
+  );
 
 /** With the server's own key, as an edge function has it. */
 const asServer = () => createClient(URL_, SERVICE, quiet);
@@ -420,6 +434,15 @@ try {
 
   // --- A backup from BEFORE the deletions.
   await restoreInPlace("/tmp/before.dump");
+  const whole = await accept("integrity", "/tmp/before.dump");
+  check("the acceptance report finds everything that was backed up", whole.code === 0, whole.out);
+  const early = await accept("final", "/tmp/before.dump");
+  check(
+    "and does not accept it before the deletions are repeated",
+    early.code === 1 &&
+      /FAIL {2}nobody on record as deleted|FAIL {2}a replay of the deletions/.test(early.out),
+    early.out,
+  );
   const inCopy = await sql(`select count(*) from auth.users where id = '${gone.id}'`);
   check("RESURRECTED: a deleted person's login is in it again", inCopy === "1");
   check("but it does not work, and reaches nothing", same(await access(gone), nothing));
@@ -726,6 +749,8 @@ try {
   );
   await sql("delete from public.account_deletion_receipts where subject_digest = repeat('e', 64)");
   check("now it opens", (await open()) === "opened");
+  const accepted = await accept("final", "/tmp/before.dump");
+  check("and the acceptance report passes", accepted.code === 0, accepted.out);
   for (const who of [gone, second, third]) {
     check("a deleted person has no login, row, file or upload", same(await access(who), nothing));
     const left = await admin.rpc("account_data_audit", {
@@ -752,11 +777,11 @@ try {
     (await open("set fortaflow.no_deletions_ever = 'on';")) === "opened",
   );
   // Nobody replayed. The next deletion would get the number of a lost one.
-  const early = await tool("delete", "--user", stays.id, ...records, ...fresh);
+  const tooSoon = await tool("delete", "--user", stays.id, ...records, ...fresh);
   check(
     "a deletion on a database that went back is refused, and removes nothing",
-    early.out.includes("records_conflict") && (await access(stays)).login,
-    early.out,
+    tooSoon.out.includes("records_conflict") && (await access(stays)).login,
+    tooSoon.out,
   );
   const story = await tool("verify", ...records);
   check(

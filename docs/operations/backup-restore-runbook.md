@@ -40,6 +40,8 @@ records from after it was made (`account-data-runbook.md`).
 
 ## Restore
 
+**Follow [`recovery-certification.md`](recovery-certification.md).** It has the same steps with their checks, the conditions to stop, and the report to sign. What follows is the short version for an incident.
+
 1. Declare the incident and stop writes: pause the sync schedule. The app has no maintenance switch, so tell people not to
    enter new work.
 2. **Save the deletion records from the current database**, if it can still be read: `account-deletion.ts save`

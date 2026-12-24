@@ -1,6 +1,6 @@
 # Checklist: switching account deletion on
 
-**Not started, and nothing is approved.** Work from the top. Every line needs its own approval by the owner, in writing; approving one does not
+**Not started, and nothing is approved.** These are the lines behind gates 6 and 7 of `production-release.md`. Work from the top. Every line needs its own approval by the owner, in writing; approving one does not
 approve the next. Leave a line empty until it is true. Nobody fills in a name for somebody else. The DD numbers are in
 `deletion-decision-register.md`.
 
@@ -36,8 +36,8 @@ The software checks none of these.
 
 | #    | Done                                                                                                                                                        | Approved by, date | Done by, date | Evidence |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------- | -------- |
-| 3.1  | A verified production backup, and a successful restore of it (`release-runbook.md`)                                                                         |                   |               |          |
-| 3.2  | Migrations 0029, 0031, 0032, 0033 and 0034 applied, in `release-runbook.md`'s order                                                                         |                   |               |          |
+| 3.1  | A verified production backup, and a successful restore of it (`production-release.md`, gate 1)                                                              |                   |               |          |
+| 3.2  | All seven migrations of the release applied, in its order (`production-release.md`, gate 2)                                                                 |                   |               |          |
 | 3.3  | `backup_20261213` removed by the operator of 1.9                                                                                                            |                   |               |          |
 | 3.4  | `select * from public.personal_data_places() where problem is not null` returns nothing                                                                     |                   |               |          |
 | 3.5  | `gate-arm.sql` run; `select public.database_gate_state()` says `open`; the app still works                                                                  |                   |               |          |
@@ -45,7 +45,7 @@ The software checks none of these.
 | 3.7  | Signing key made by its custodian, on their own computer. Private key and passphrase are apart                                                              |                   |               |          |
 | 3.8  | First checkpoint made, signed and published. `verify` says OK                                                                                               |                   |               |          |
 | 3.9  | A new backup, because the ones from before 3.5 do not close themselves                                                                                      |                   |               |          |
-| 3.10 | A restore of 3.9 into an empty database: it was closed before anybody did anything, and steps 1 to 8 of "After a restore" went through                      |                   |               |          |
+| 3.10 | A restore of 3.9 into an empty database: it was closed before anybody did anything, and the report in `recovery-certification.md` is complete               |                   |               |          |
 | 3.11 | Two people, not the author of the code, have each gone through the lost-witness and lost-store tables with test folders                                     |                   |               |          |
 
 ## 4. Switching on
