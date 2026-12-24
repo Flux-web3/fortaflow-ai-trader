@@ -111,6 +111,13 @@ select pg_temp.expect_error('C10b nor by having been read from outside', '55000'
     ('a0320000-0000-4000-8000-0000000009bc', repeat('e', 64), 'incomplete', now(), now(), 'record_failed', now()) returning 1) select * from x;
   update public.account_deletion_receipts set status = 'completed', reason_code = null, record_copies = 1 where id = 'a0320000-0000-4000-8000-0000000009bc'$$);
 
+savepoint refused_late;
+insert into public.account_deletion_receipts (subject_digest, status, finished_at, deleting_at, reason_code) values
+  (public.account_subject_digest('a0320000-0000-4000-8000-00000000000b'), 'blocked', now(), now(), 'storage_failed');
+select pg_temp.expect('C13 one refused after it had started is for two people to decide, not forgotten',
+  jsonb_array_length(public.deletion_replay_check() -> 'undecided') = 1 and not public.deletion_replay_check() -> 'due' @> '["a0320000-0000-4000-8000-00000000000b"]');
+rollback to refused_late;
+
 savepoint numbers;
 delete from public.account_deletion_receipts;
 insert into public.account_deletion_receipts (id, subject_digest) select gen_random_uuid(), repeat('f', 64) from generate_series(1, 4);

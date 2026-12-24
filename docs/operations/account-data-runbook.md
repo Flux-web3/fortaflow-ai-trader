@@ -13,6 +13,25 @@ approves turning it on, a person who asks to be deleted goes through "Delete an 
 Turn deletion on only after 0032 is applied, two record stores exist, `backup_20261213` is dealt with
 and D8, D10 and D16 in `spr-09-owner-decisions.md` are decided.
 
+## Who may delete
+
+Having a session is not enough: it can be old, on a shared computer, or stolen. The function asks for all of these, and reads
+nothing about the person's data before they are met:
+
+- a token that Supabase Auth accepts, from a sign-in **in the last 5 minutes**. Renewing a session does not make it recent.
+  Only a password or a provider such as Google counts, not an emailed link or code;
+- the second factor as well, if the person has set one up. The app has no screen for that yet, so they go by hand;
+- the account's own email address, typed again.
+
+The sign-in is used up by the request, also when the deletion is refused, so a captured request cannot be sent again. Just before the
+first thing is removed, every session of the person is ended. A computer that is still signed in can read for up to an hour
+until its token runs out, but only until the account is gone, and it cannot renew.
+
+With a password, the app asks for it in the dialog. Without one, the person signs out, signs in again and comes back.
+**Five minutes is our proposal, not an approved number.**
+
+An operator who deletes by hand (below) skips all this, so step 1 there is what protects the person.
+
 ## How a deletion works
 
 1. **Look everywhere.** `account_data_audit` reads every table in every schema and searches whole rows
@@ -21,7 +40,7 @@ and D8, D10 and D16 in `spr-09-owner-decisions.md` are decided.
    - it may not read one, or one is locked (`coverage_unknown`);
    - a copy or a stray file holds the person and deleting the account would leave it (`copies_remain`).
 2. **Save a record** in two places outside the database that the deletion is starting. If fewer than two confirm, stop.
-3. Delete files, close the connections, delete the login (every linked table follows), erase sign-in history that
+3. End every session. Delete files, close the connections, delete the login (every linked table follows), erase sign-in history that
    names the person, then delete files again.
 4. **Look everywhere again,** and save the result outside. Only an empty answer with the result saved in two places is `completed`. The
    database refuses any other `completed`.
@@ -100,6 +119,7 @@ Running it again is always safe, also after the login has gone.
 | `blocked`, `coverage_unknown`          | Nothing was deleted. `blockers` names the places                    | Step 3                                                                                      |
 | `blocked`, `copies_remain`             | Nothing was deleted. `residual` names the copies                    | Step 3                                                                                      |
 | `blocked`, `record_failed`             | Nothing was deleted. Fewer than two record stores confirmed         | Fix the store, try again                                                                    |
+| `blocked`, `sessions_failed`           | Nothing was deleted. The person could not be signed out everywhere  | Try again                                                                                   |
 | `blocked`, `remote_cleanup_failed`     | Nothing was deleted; there is an old MetaTrader row                 | The person may go on (`--without-third-party`), and should change their MetaTrader password |
 | `blocked`, `storage_failed`            | The login still exists; some files may be gone                      | Check Storage, then try again                                                               |
 | `incomplete`, `auth_delete_failed`     | Files are gone, the login is not                                    | Try again                                                                                   |
@@ -140,8 +160,61 @@ tables. It also has a running number, so a record missing from every place leave
   the same text on `GET`, and answer 404 for a name it does not have. It should refuse to replace or delete. Whoever can write to
   both can make a replay delete an account, so guard the keys like the service key. Which services, and who holds their keys, is the owner's
   decision. Nothing has been set up.
+  Each store also has to say its `provider`, its `administrator` (a role will do) and its `location`. No two may share any of
+  these, a domain or a token; tokens have at least 32 characters. Then run
+  `bun scripts/ops/check-record-stores.ts` with the same settings: it tries to read and write with the wrong key, and to change and remove
+  a record. Run it again after any change to a store.
+- **What no check can confirm.** The three labels are only what we typed. People must find out, and write down: whether the two
+  companies are really separate (resellers, or one cloud under both); whether the accounts, sign-in emails, second factors, recovery and
+  payment are separate; whether one person or one password manager can change both; whether an administrator can replace or remove a
+  record, and whether that is logged; and what happens to records when a bill is not paid. For two folders, the tool sees two
+  disks, but not whether they are two parts of one disk, or in one bag.
 - **How long:** until every backup made before the deletion has expired, plus a margin. Proposed: 30 days after that.
   **Not approved; needs legal review.** Nothing deletes records automatically.
+
+## Checkpoints
+
+Two stores protect against losing one. They do not protect against somebody who can write to both, or against both going back to an
+older state: every record still looks right. A checkpoint shows it. It is one file with every record, and a **fingerprint** of
+64 characters.
+
+```bash
+bun scripts/ops/account-deletion.ts checkpoint --project <host> --records /path/to/first --records /path/to/second \
+  --out /path/to/third --checkpoint <the last file> --fingerprint "<as written down>"      # the very first time: --first
+```
+
+- It saves all records first, compares them with the last checkpoint, and refuses if one is gone, changed, missing a number, or not in the
+  database.
+- **Write the fingerprint, the date and the last number down where nobody who can write to a store can change it**: on paper, held by
+  somebody who is not a custodian of either store. Without that, a checkpoint proves nothing.
+- Keep the file apart from both stores. It has no name, email or id either, and falls under the same retention.
+- **When:** after every deletion by hand; daily once self-service is on; and before every backup. Whatever was deleted since the last one
+  is protected only by the two stores.
+
+| What happened                                       | How it shows                                           | What to do                                                                                               |
+| --------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| The latest records are gone from both               | `missing`. Without a checkpoint this **does not show** | Keep both stores as evidence. `recover` into two new folders, then find the deletions made since (below) |
+| Both were changed in the same way                   | `changed`                                              | The same. Assume the keys are known to somebody: replace them                                            |
+| A record was made up, which would delete a customer | "records are not in the checkpoint"                    | Do not accept the number before both custodians agree on it                                              |
+| Both were put back to an older state                | `missing`                                              | As the first row                                                                                         |
+| The checkpoint itself was replaced                  | It does not match the fingerprint                      | Use the file that does. If there is none, treat it as if no checkpoint existed                           |
+| Both stores are lost, and the database is well      | `save` fails                                           | `save` into two new stores, then `checkpoint` against the last one                                       |
+| Both stores **and** the database are lost           |                                                        | `recover` into two new folders, then the restore below                                                   |
+| All that and the checkpoint too                     |                                                        | Nothing can show who was deleted. **Do not open the database.** The owner and a lawyer decide            |
+
+**Deletions made after the last checkpoint.** Nothing here can list them if both stores and the database are gone. Count them
+from what is left: the operator's own notes, the `account-data` lines with `ok` in Supabase's logs, and emails from people who asked. If
+the count does not match, do not open the database.
+
+`recover` writes only into empty folders:
+
+```bash
+bun scripts/ops/account-deletion.ts recover --project <host> --checkpoint <file> --fingerprint "<as written down>" \
+  --records /path/to/new-first --records /path/to/new-second
+```
+
+Not done, for the owner to decide: signing each record with a key that neither store has. That would show a made-up record at once,
+also between checkpoints. It needs a key that somebody has to keep safe, and it would still not show that the latest are missing.
 
 ## After a restore
 
@@ -154,12 +227,17 @@ tables. It also has a running number, so a record missing from every place leave
 3. Load them and look. Without records it refuses to go on:
 
    ```bash
-   bun scripts/ops/account-deletion.ts replay --project <new host> --records /path/to/first --records /path/to/second
+   bun scripts/ops/account-deletion.ts replay --project <new host> --records /path/to/first --records /path/to/second \
+     --checkpoint <the last file> --fingerprint "<as written down>"
    ```
+
+   Records made after the checkpoint make it stop and give their number. Each can delete an account, so the custodians confirm the
+   number before you add `--accept-newer <number>`. A checkpoint belongs to one project: in a **new** Supabase project add
+   `--from-project <old host>`, also for the first `checkpoint` there. `--no-checkpoint` is only for when none was ever made.
 
 4. Read the answer.
    - `due`: people whose deletion had finished and who are back, in any table of any schema, even without a login.
-   - `undecided`: a deletion that started and whose end is unknown. Two people decide. Delete the account by hand, or, if the
+   - `undecided`: a deletion that started and whose end is unknown, or that was refused after it had started. Two people decide. Delete the account by hand, or, if the
      person is still a customer, repeat the command with `--keep <receipt>` and write down why.
    - `problems`: unclassified or unreadable places. A backup from before `backup_20261213` was removed brings that back too.
    - `record_missing`: a deletion with that number was made and nobody has its record. Look for it. If it is explained, add

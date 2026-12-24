@@ -9,10 +9,11 @@
  *      bridge is gone (F-3), so it always stops here.
  *   3. Save a record in two places outside the database that deletion is starting. Without it a
  *      restored backup could bring the person back unnoticed, so otherwise stop.
- *   4. Files. Storage rows have no key to the user, so nothing cascades to them.
- *   5. The auth user; every table cascades from it. Then login history, which has no key either.
- *   6. Files again: a request already in flight could have uploaded one in between.
- *   7. Audit again, and save how it ended outside the database too. Only an empty audit with
+ *   4. End every session of the person, so nothing signed in elsewhere can renew itself.
+ *   5. Files. Storage rows have no key to the user, so nothing cascades to them.
+ *   6. The auth user; every table cascades from it. Then login history, which has no key either.
+ *   7. Files again: a request already in flight could have uploaded one in between.
+ *   8. Audit again, and save how it ended outside the database too. Only an empty audit with
  *      nothing unaccounted for and a saved record is "completed".
  *
  * Running it again after any failure is safe: every step ends in the same state.
@@ -46,7 +47,8 @@ export type ReceiptReason =
   | "coverage_unknown"
   | "copies_remain"
   | "audit_failed"
-  | "record_failed";
+  | "record_failed"
+  | "sessions_failed";
 
 export interface ReceiptUpdate {
   status: "completed" | "incomplete" | "blocked";
@@ -72,6 +74,8 @@ export interface DeletionPorts {
   remoteAccounts(userId: string): Promise<string[]>;
   /** Resolves when the third party has confirmed; throws otherwise. */
   removeRemoteAccount(externalId: string): Promise<void>;
+  /** Sign the person out everywhere. Resolves when no session is left to renew. */
+  endSessions(userId: string): Promise<void>;
   /** Delete every file under the user's prefix in every bucket; returns how many. */
   removeFiles(userId: string): Promise<number>;
   /** Resolves when the login is gone, including when it already was. */
@@ -143,6 +147,12 @@ export async function deleteAccount(
 
   if ((await ports.recordStart(receiptId)) < REQUIRED_COPIES)
     return close("blocked", "record_failed");
+
+  try {
+    await ports.endSessions(userId);
+  } catch {
+    return close("blocked", "sessions_failed");
+  }
 
   try {
     filesDeleted += await ports.removeFiles(userId);

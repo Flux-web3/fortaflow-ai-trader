@@ -19,6 +19,19 @@ const reply = (body: unknown, status = 200) =>
     status,
     headers: { "Content-Type": "application/json" },
   });
+/** A token as the auth server makes it. The fake server below accepts any; the claims matter. */
+const token = (age = 0, change: Record<string, unknown> = {}) => {
+  const claims = {
+    sub: user.id,
+    session_id: "00000000-0000-4000-8000-00000000000a",
+    aal: "aal1",
+    amr: [{ method: "password", timestamp: Math.floor(Date.now() / 1000) - age }],
+    ...change,
+  };
+  return `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+};
+let factors: { status: string }[] = [];
+let used: unknown = true;
 const user = {
   id: "00000000-0000-4000-8000-000000000001",
   aud: "authenticated",
@@ -32,7 +45,11 @@ beforeAll(async () => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     calls.push(`${method} ${url.origin}${url.pathname}`);
-    if (url.pathname.endsWith("/auth/v1/user")) return reply(user);
+    if (url.pathname.endsWith("/auth/v1/user")) return reply({ ...user, factors });
+    if (url.pathname.endsWith("/rpc/account_use_session"))
+      return used === null ? reply({ message: "no" }, 500) : reply(used);
+    if (url.pathname.endsWith("/rpc/account_end_sessions"))
+      return new Response(null, { status: 204 });
     if (url.pathname.endsWith("/rpc/account_identifiers")) return reply([user.email]);
     if (url.pathname.endsWith("/rpc/account_data_audit"))
       return reply({ held: {}, manual: {}, mentioned: {}, blockers: [] });
@@ -63,7 +80,15 @@ beforeAll(async () => {
           SUPABASE_SERVICE_ROLE_KEY: "service",
           ALLOWED_ORIGINS: "http://app.test",
           ACCOUNT_DELETION_ENABLED: enabled,
-          DELETION_RECORD_STORES: JSON.stringify(STORES.map((url) => ({ url, token: "t" }))),
+          DELETION_RECORD_STORES: JSON.stringify(
+            STORES.map((url, i) => ({
+              url,
+              token: `token-${i}-`.padEnd(32, "x"),
+              provider: `p${i}`,
+              administrator: `a${i}`,
+              location: `l${i}`,
+            })),
+          ),
         })[name],
     },
     serve: (serve: typeof handler) => {
@@ -79,13 +104,13 @@ afterAll(() => {
   (globalThis as { Deno?: unknown }).Deno = realDeno;
 });
 
-const remove = async (extra: Record<string, unknown> = {}) => {
+const remove = async (extra: Record<string, unknown> = {}, jwt = token()) => {
   calls.length = 0;
   records.clear(); // every receipt here has the same id
   const response = await handler(
     new Request("http://functions.test/account-data", {
       method: "POST",
-      headers: { Origin: "http://app.test", Authorization: "Bearer token" },
+      headers: { Origin: "http://app.test", Authorization: `Bearer ${jwt}` },
       body: JSON.stringify({ action: "delete", confirmEmail: user.email, ...extra }),
     }),
   );
@@ -135,6 +160,89 @@ describe("account-data without the MetaTrader bridge", () => {
       }
     } finally {
       enabled = "true";
+    }
+  });
+
+  test("a session is not enough: the person must have signed in just now", async () => {
+    oldConnections = [];
+    const now = Math.floor(Date.now() / 1000);
+    const at = (method: string, age: number) => ({ amr: [{ method, timestamp: now - age }] });
+    for (const [why, jwt] of [
+      ["an old sign-in", token(301)],
+      // Renewing gives a new token and a new `iat`, and keeps the time of the sign-in.
+      ["an old sign-in, renewed", token(3600, { iat: now, exp: now + 3600 })],
+      ["a time from the future", token(-31)],
+      ["no proof", token(0, { amr: [] })],
+      ["no list", token(0, { amr: undefined })],
+      ["names without times", token(0, { amr: ["password"] })],
+      ["a time as text", token(0, { amr: [{ method: "password", timestamp: String(now) }] })],
+      ["an emailed code", token(0, at("otp", 0))],
+      ["an emailed link", token(0, at("magiclink", 0))],
+      ["a password reset", token(0, at("recovery", 0))],
+      ["a renewal", token(0, at("token_refresh", 0))],
+      ["somebody else's", token(0, { sub: "00000000-0000-4000-8000-000000000002" })],
+      ["no session", token(0, { session_id: undefined })],
+      ["anonymous", token(0, { is_anonymous: true })],
+    ] as const) {
+      expect([why, await remove({}, jwt)]).toEqual([
+        why,
+        expect.objectContaining({ code: "recent_sign_in_required" }),
+      ]);
+      // Asked who it is, and nothing else.
+      expect([why, calls]).toEqual([why, [`GET ${PROJECT}/auth/v1/user`]]);
+    }
+    expect(await remove({}, token(290))).toMatchObject({ status: "completed" });
+    expect(await remove({}, token(0, at("oauth", 10)))).toMatchObject({ status: "completed" });
+    expect((await remove({}, "not-a-token"))["error"]).toMatch(/Something went wrong/);
+    expect(deleted()).toEqual([]);
+  });
+
+  test("with a second factor set up, it must have been used now too", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const both = (age: number) => [
+      { method: "password", timestamp: now },
+      { method: "totp", timestamp: now - age },
+    ];
+    try {
+      factors = [{ status: "verified" }];
+      const refused = { code: "recent_sign_in_required" };
+      expect(await remove()).toMatchObject(refused);
+      expect(await remove({}, token(0, { amr: both(0) }))).toMatchObject(refused); // still aal1
+      expect(await remove({}, token(0, { aal: "aal2", amr: both(400) }))).toMatchObject(refused);
+      expect(deleted()).toEqual([]);
+      expect(await remove({}, token(0, { aal: "aal2", amr: both(0) }))).toMatchObject({
+        status: "completed",
+      });
+      factors = [{ status: "unverified" }];
+      expect(await remove()).toMatchObject({ status: "completed" });
+    } finally {
+      factors = [];
+    }
+  });
+
+  test("a sign-in that was used before, or cannot be used up, deletes nothing", async () => {
+    try {
+      for (used of [false, null, "true", 1]) {
+        expect((await remove())["error"]).toMatch(/Sign in again|Something went wrong/);
+        expect(calls.at(-1)).toBe(`POST ${PROJECT}/rest/v1/rpc/account_use_session`);
+      }
+    } finally {
+      used = true;
+    }
+  });
+
+  test("the address must be repeated, and other words are not a confirmation", async () => {
+    for (const extra of [
+      { confirmEmail: undefined },
+      { confirmEmail: "" },
+      { confirmEmail: true },
+      { confirmEmail: "you@example.test" },
+      { confirmEmail: `${user.email}.evil.test` },
+      { action: undefined },
+      { action: "export" },
+    ]) {
+      expect((await remove(extra))["error"]).toMatch(/^Type your account/);
+      expect(deleted()).toEqual([]);
     }
   });
 

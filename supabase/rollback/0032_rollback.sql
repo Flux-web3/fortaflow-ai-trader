@@ -72,6 +72,8 @@ drop trigger if exists account_deletion_receipts_final on public.account_deletio
 drop function if exists public.account_deletion_receipts_final();
 drop function if exists public.my_data_coverage();
 drop function if exists public.account_erase_login_traces(uuid, text[]);
+drop function if exists public.account_end_sessions(uuid);
+drop function if exists public.account_use_session(uuid, uuid);
 drop function if exists public.account_data_audit(uuid, text[]);
 drop function if exists public.account_identifiers(uuid);
 drop function if exists public.personal_data_unsearchable(oid);
@@ -79,7 +81,7 @@ drop function if exists public.personal_data_places();
 drop table if exists public.personal_data_registry;
 
 update public.account_deletion_receipts set reason_code = null
-where reason_code in ('coverage_unknown', 'copies_remain', 'audit_failed', 'record_failed');
+where reason_code in ('coverage_unknown', 'copies_remain', 'audit_failed', 'record_failed', 'sessions_failed');
 alter table public.account_deletion_receipts
   drop constraint account_deletion_receipts_completed_is_clean,
   add constraint account_deletion_receipts_completed_is_clean check (status <> 'completed' or residual = '{}'::jsonb),

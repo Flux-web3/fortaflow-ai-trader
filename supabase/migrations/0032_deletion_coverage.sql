@@ -293,6 +293,27 @@ returns jsonb language sql stable security definer set search_path = '' as $$
 $$;
 
 -- Login history has no key to the login, so it survives the deletion. Only once the login is gone.
+create function public.account_use_session(p_user uuid, p_session uuid)
+returns boolean language plpgsql security definer set search_path = '' set row_security = off as $$
+begin
+  delete from auth.sessions where id = p_session and user_id = p_user;
+  return found;
+end;
+$$;
+comment on function public.account_use_session(uuid, uuid) is
+  'Uses up the sign-in a deletion was asked with. True for exactly one caller, so a captured request is worth nothing.';
+
+create function public.account_end_sessions(p_user uuid)
+returns void language plpgsql security definer set search_path = '' set row_security = off as $$
+begin
+  if p_user is null then raise exception 'which user?' using errcode = '22004'; end if;
+  delete from auth.refresh_tokens where user_id = p_user::text;
+  delete from auth.sessions where user_id = p_user;
+end;
+$$;
+comment on function public.account_end_sessions(uuid) is
+  'Signs the person out everywhere, just before their data is deleted. No session can be renewed afterwards.';
+
 create function public.account_erase_login_traces(p_user uuid, p_identifiers text[])
 returns void language plpgsql security definer set search_path = '' set row_security = off as $$
 begin
@@ -353,7 +374,7 @@ alter table public.account_deletion_receipts
   drop constraint account_deletion_receipts_reason_code_check,
   add constraint account_deletion_receipts_reason_code_check check (reason_code in
     ('remote_cleanup_failed', 'storage_failed', 'auth_delete_failed', 'residual_found',
-     'coverage_unknown', 'copies_remain', 'audit_failed', 'record_failed')),
+     'coverage_unknown', 'copies_remain', 'audit_failed', 'record_failed', 'sessions_failed')),
   drop constraint account_deletion_receipts_completed_is_clean;
 -- A deletion the 0029 check called complete was never proved: say so.
 update public.account_deletion_receipts set deleting_at = requested_at where status in ('completed', 'incomplete');
@@ -452,9 +473,9 @@ declare
   v_finished text[];
   v_back text[];
 begin
-  -- Not the refused ones: those people are still customers.
+  -- Not the ones refused before anything started: those people are still customers.
   select coalesce(array_agg(distinct subject_digest), '{}') into v_digests from public.account_deletion_receipts
-    where status in ('completed', 'incomplete') or (status = 'started' and deleting_at is not null);
+    where status in ('completed', 'incomplete') or deleting_at is not null;
   -- An "incomplete" receipt still has its login only when deleting the login is what failed.
   select coalesce(array_agg(distinct subject_digest), '{}') into v_finished from public.account_deletion_receipts
     where status = 'completed' or (status = 'incomplete' and reason_code is distinct from 'auth_delete_failed');
@@ -487,7 +508,9 @@ begin
     'due', (select coalesce(jsonb_agg(distinct u), '[]') from unnest(v_all) u where public.account_subject_digest(u) = any (v_finished)),
     'undecided', (select coalesce(jsonb_agg(r.id order by r.requested_at), '[]') from public.account_deletion_receipts r
       where not r.subject_digest = any (v_finished)
-        and ((r.status = 'started' and r.deleting_at is not null) or (r.status = 'incomplete' and r.reason_code = 'auth_delete_failed'))
+        and ((r.status = 'started' and r.deleting_at is not null) or (r.status = 'incomplete' and r.reason_code = 'auth_delete_failed')
+          -- Refused after it had started. Most likely still a customer, but two people should say so.
+          or (r.status = 'blocked' and r.deleting_at is not null))
         and r.subject_digest = any (v_back)),
     'problems', v_problems);
 end;
@@ -518,11 +541,11 @@ create trigger refuse_file_without_account before insert or update of name, buck
 
 -- 8. Who may call what ----------------------------------------------------------------------
 revoke execute on function public.personal_data_places(), public.account_identifiers(uuid),
-  public.account_data_audit(uuid, text[]), public.account_erase_login_traces(uuid, text[]), public.my_data_coverage(),
+  public.account_data_audit(uuid, text[]), public.account_erase_login_traces(uuid, text[]), public.account_end_sessions(uuid), public.account_use_session(uuid, uuid), public.my_data_coverage(),
   public.account_deletion_receipts_final(), public.personal_data_unsearchable(oid), public.refuse_file_without_account(),
   public.load_deletion_records(jsonb), public.deletion_replay_check()
   from public, anon, authenticated, service_role;
 grant execute on function public.account_identifiers(uuid), public.account_data_audit(uuid, text[]),
-  public.account_erase_login_traces(uuid, text[]), public.load_deletion_records(jsonb), public.deletion_replay_check()
+  public.account_erase_login_traces(uuid, text[]), public.account_end_sessions(uuid), public.account_use_session(uuid, uuid), public.load_deletion_records(jsonb), public.deletion_replay_check()
   to service_role;
 grant execute on function public.my_data_coverage() to authenticated;

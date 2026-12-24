@@ -23,7 +23,7 @@ const never = async () => {
 };
 
 describe("deletion", () => {
-  const open = (answers: (DeletionOutcome | Error)[]) => {
+  const open = (answers: (DeletionOutcome | Error)[], hasPassword = true) => {
     const deleteAccount = mock(async (_: unknown) => {
       const next = answers.shift()!;
       if (next instanceof Error) throw next;
@@ -32,7 +32,7 @@ describe("deletion", () => {
     const onDeleted = mock(() => {});
     show(
       <DeleteAccountPanel
-        service={{ deleteAccount, exportAll: never }}
+        service={{ deleteAccount, exportAll: never, hasPassword: async () => hasPassword }}
         email="Me@Example.test"
         onDeleted={onDeleted}
       />,
@@ -42,19 +42,25 @@ describe("deletion", () => {
   };
   const confirm = () =>
     screen.getByRole("button", { name: "Delete permanently" }) as HTMLButtonElement;
-  const type = (value: string) =>
+  const type = (value: string, password = "secret") => {
     fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value } });
+    const field = screen.queryByLabelText("Your password");
+    if (field) fireEvent.change(field, { target: { value: password } });
+  };
 
   test("needs the account's own address, then reports completion once", async () => {
     const w = open([{ status: "completed", receiptId: "r1", remoteUnresolved: 0 }]);
     expect(confirm().disabled).toBe(true);
     type("other@example.test");
     expect(confirm().disabled).toBe(true);
+    type(" me@example.test ", "");
+    expect(confirm().disabled).toBe(true);
     type(" me@example.test ");
     fireEvent.click(confirm());
     await eventually(() => expect(w.onDeleted).toHaveBeenCalledTimes(1));
     expect(w.deleteAccount.mock.calls[0]?.[0]).toEqual({
       confirmEmail: " me@example.test ",
+      password: "secret",
       proceedWithoutRemote: false,
     });
   });
@@ -76,6 +82,16 @@ describe("deletion", () => {
     expect(w.deleteAccount.mock.calls[1]?.[0]).toMatchObject({ proceedWithoutRemote: true });
   });
 
+  test("somebody without a password is told to sign in again, not asked for one", async () => {
+    const w = open([{ status: "completed", receiptId: "r1", remoteUnresolved: 0 }], false);
+    await eventually(() => expect(screen.getByText(/sign in without a password/)).toBeTruthy());
+    expect(screen.queryByLabelText("Your password")).toBeNull();
+    type("me@example.test");
+    fireEvent.click(confirm());
+    await eventually(() => expect(w.onDeleted).toHaveBeenCalledTimes(1));
+    expect(w.deleteAccount.mock.calls[0]?.[0]).toMatchObject({ password: null });
+  });
+
   test("an unreachable server is shown, never taken for success", async () => {
     const w = open([new Error("we do not know whether your account was deleted")]);
     type("me@example.test");
@@ -92,6 +108,7 @@ describe("every ending says whether the account still exists", () => {
       <DeleteAccountPanel
         service={{
           exportAll: never,
+          hasPassword: async () => true,
           deleteAccount: async () =>
             ({ receiptId: "r9", remoteUnresolved: 0, ...outcome }) as DeletionOutcome,
         }}
@@ -101,11 +118,12 @@ describe("every ending says whether the account still exists", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
     fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value: "me@example.test" } });
+    fireEvent.change(screen.getByLabelText("Your password"), { target: { value: "secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     return onDeleted;
   };
 
-  test.each(["coverage_unknown", "copies_remain", "record_failed"] as const)(
+  test.each(["coverage_unknown", "copies_remain", "record_failed", "sessions_failed"] as const)(
     "blocked, %s: nothing was deleted, and the person stays signed in",
     async (reason) => {
       const onDeleted = await ending({ status: "blocked", reason });
@@ -132,6 +150,7 @@ test("an incomplete export is given, and says so", async () => {
     <ExportPanel
       service={{
         deleteAccount: never,
+        hasPassword: never,
         exportAll: async () => ({
           file: new Blob(["x"]),
           name: "x.zip",
@@ -157,6 +176,7 @@ test("a failed export says no file was made", async () => {
     <ExportPanel
       service={{
         deleteAccount: never,
+        hasPassword: never,
         exportAll: async () => {
           throw new Error("Could not read your alerts.");
         },

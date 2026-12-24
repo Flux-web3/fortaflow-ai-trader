@@ -16,6 +16,7 @@ import { buildExport } from "../../src/lib/account/buildExport.ts";
 import { EXPORT_TABLES } from "../../src/lib/account/exportRegistry.ts";
 import { exportSource } from "../../src/lib/account/exportSource.ts";
 import { recordOf, recordText } from "../../supabase/functions/account-data/records.ts";
+import { fingerprintOf, writeCheckpoint } from "../../scripts/ops/deletion-checkpoint.ts";
 import { ANON, configured, SERVICE, URL_ } from "./edge-harness.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -51,7 +52,8 @@ async function run(command: string[], env: Record<string, string> = {}) {
 }
 
 /** An outside record store that can be switched off, or can lie about having kept something. */
-function store() {
+function store(n: number) {
+  const token = `test-token-${n}-`.padEnd(32, "x");
   const kept = new Map<string, string>();
   const state = { mode: "up" as "up" | "down" | "forgets" | "corrupts" };
   const server = Bun.serve({
@@ -60,7 +62,7 @@ function store() {
     async fetch(request) {
       const name = new URL(request.url).pathname.slice(1);
       if (state.mode === "down") return new Response(null, { status: 503 });
-      if (request.headers.get("authorization") !== "Bearer t")
+      if (request.headers.get("authorization") !== `Bearer ${token}`)
         return new Response(null, { status: 401 });
       if (request.method === "PUT" && state.mode === "up") kept.set(name, await request.text());
       if (request.method === "GET" && state.mode === "corrupts") return new Response("{}");
@@ -69,13 +71,13 @@ function store() {
         : new Response(kept.get(name) ?? null, { status: kept.has(name) ? 200 : 404 });
     },
   });
-  return { kept, state, server, url: `http://127.0.0.1:${server.port}` };
+  return { kept, state, server, token, url: `http://127.0.0.1:${server.port}` };
 }
 
 (configured ? describe : describe.skip)("copies nobody linked to an account", () => {
   let admin: SupabaseClient;
   let container: string;
-  const stores = [store(), store()];
+  const stores = [store(1), store(2)];
   const servers: Bun.Subprocess[] = [];
   const undo: string[] = [];
   const folders = [0, 1].map(() => mkdtempSync(join(tmpdir(), "ff-records-")));
@@ -120,7 +122,15 @@ function store() {
             ...process.env,
             APP_ORIGIN: ORIGIN,
             ACCOUNT_DELETION_ENABLED: enabled,
-            DELETION_RECORD_STORES: JSON.stringify(stores.map((s) => ({ url: s.url, token: "t" }))),
+            DELETION_RECORD_STORES: JSON.stringify(
+              stores.map((s, i) => ({
+                url: s.url,
+                token: s.token,
+                provider: `test company ${i}`,
+                administrator: `test custodian ${i}`,
+                location: `test place ${i}`,
+              })),
+            ),
           },
         }),
       );
@@ -163,15 +173,24 @@ function store() {
         .upload(`${id}/${file}`, PNG, { contentType: "image/png" });
       if (error) throw error;
     }
-    return { id, email, db, jwt: session.access_token };
+    return { id, email, password, db, jwt: session.access_token };
   }
   type Person = Awaited<ReturnType<typeof person>>;
 
-  /** The function, as the app calls it. */
-  const ask = async (who: Person, url = deleting!): Promise<Record<string, unknown>> => {
+  const signIn = async (who: Person) => {
+    const db = createClient(URL_, ANON, quiet);
+    return { db, session: (await db.auth.signInWithPassword(who)).data.session };
+  };
+  /** The function, as the app calls it: with a sign-in made for this request, unless given one. */
+  const ask = async (
+    who: Person,
+    url = deleting!,
+    given?: string,
+  ): Promise<Record<string, unknown>> => {
+    const jwt = given ?? (await signIn(who)).session?.access_token ?? who.jwt;
     const response = await fetch(url, {
       method: "POST",
-      headers: { Origin: ORIGIN, Authorization: `Bearer ${who.jwt}` },
+      headers: { Origin: ORIGIN, Authorization: `Bearer ${jwt}` },
       body: JSON.stringify({ action: "delete", confirmEmail: who.email }),
     });
     return { http: response.status, ...((await response.json()) as Record<string, unknown>) };
@@ -546,6 +565,161 @@ function store() {
     expect((await exportSource(other.db, other.id).files()).length).toBe(1);
   }, 30_000);
 
+  test("only a sign-in made just now deletes, once, and it signs out every other device", async () => {
+    const me = await person(["a.png"]);
+    const sessions = async (when = "") =>
+      Number(await sql(`select count(*) from auth.sessions where user_id = '${me.id}' ${when}`));
+    const refusal = { http: 403, code: "recent_sign_in_required" };
+
+    // A session of an hour ago, renewed a second ago. Auth itself makes the token.
+    await sql(
+      `update auth.mfa_amr_claims set created_at = now() - interval '1 hour', updated_at = now() - interval '1 hour'
+       where session_id in (select id from auth.sessions where user_id = '${me.id}')`,
+      "supabase_admin",
+    );
+    const renewed = (await me.db.auth.refreshSession()).data.session!.access_token;
+    expect(await ask(me, deleting!, renewed)).toMatchObject(refusal);
+    // Made to look recent: the signature no longer fits, and Auth does not know it.
+    const [head, body, signature] = renewed.split(".");
+    const claims = JSON.parse(Buffer.from(body!, "base64url").toString());
+    claims.amr = [{ method: "password", timestamp: Math.floor(Date.now() / 1000) }];
+    const forged = `${head}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.${signature}`;
+    expect(await ask(me, deleting!, forged)).toMatchObject({ http: 401 });
+    for (const none of [ANON, SERVICE, ""])
+      expect((await ask(me, deleting!, none))["http"]).toBe(401);
+    expect(await exists(me)).toBe(true);
+
+    // Refused for another reason: the sign-in is used up, and the other sessions go on.
+    await make(
+      `create table public.zz_copy as select '${me.email}'::text as contact`,
+      "drop table if exists public.zz_copy",
+    );
+    const before = await sessions();
+    const once = (await signIn(me)).session!.access_token;
+    expect(await ask(me, deleting!, once)).toMatchObject({ http: 200, status: "blocked" });
+    expect(await sessions()).toBe(before);
+    await sql(undo.pop()!, "supabase_admin");
+    expect(await ask(me, deleting!, once)).toMatchObject({ http: 401 });
+    expect(await exists(me)).toBe(true);
+
+    // A phone signed in long ago cannot renew itself once the deletion has begun, also when that
+    // deletion then fails.
+    const phone = (await signIn(me)).db;
+    await make(
+      `create function public.zz_no() returns trigger language plpgsql as $f$ begin raise exception 'no'; end $f$;
+       create trigger zz_no before delete on public.strategies for each row execute function public.zz_no()`,
+      "drop trigger if exists zz_no on public.strategies; drop function if exists public.zz_no()",
+    );
+    expect(await ask(me)).toMatchObject({ status: "incomplete", reason: "auth_delete_failed" });
+    expect(await sessions()).toBe(0);
+    expect((await phone.auth.refreshSession()).error).not.toBeNull();
+    await sql(undo.pop()!, "supabase_admin");
+
+    // Several requests with one captured token: at most one is accepted.
+    const captured = (await signIn(me)).session!.access_token;
+    const answers = await Promise.all([1, 2, 3, 4].map(() => ask(me, deleting!, captured)));
+    expect(answers.map((a) => a["http"]).sort()).toEqual([200, 401, 401, 401]);
+    expect(answers.filter((a) => a["status"] === "completed")).toHaveLength(1);
+    expect(await exists(me)).toBe(false);
+  }, 30_000);
+
+  test("sessions that cannot be ended stop it before anything is removed", async () => {
+    const me = await person(["a.png"]);
+    await make(
+      `alter function public.account_end_sessions(uuid) rename to zz_end;
+       notify pgrst, 'reload schema'`,
+      `alter function public.zz_end(uuid) rename to account_end_sessions;
+       notify pgrst, 'reload schema'`,
+    );
+    for (let i = 0; i < 50; i += 1) {
+      const { error } = await admin.rpc("account_end_sessions", { p_user: randomUUID() });
+      if (error?.code === "PGRST202") break;
+      await Bun.sleep(50);
+    }
+    expect(await ask(me)).toMatchObject({ status: "blocked", reason: "sessions_failed" });
+    expect((await exportSource(me.db, me.id).files()).length).toBe(1);
+    await sql(undo.pop()!, "supabase_admin");
+    for (let i = 0; i < 50; i += 1) {
+      if (!(await admin.rpc("account_end_sessions", { p_user: randomUUID() })).error) break;
+      await Bun.sleep(50);
+    }
+    expect(await ask(me)).toMatchObject({ status: "completed" });
+  }, 30_000);
+
+  test("the store check finds a store that can be changed, or shares a key", async () => {
+    /** A good one keeps the first text for ever; each fault is one a real service could have. */
+    const service = (
+      n: number,
+      fault: "" | "overwrites" | "removes" | "public" | "any key" | "claims" = "",
+    ) => {
+      const token = `check-token-${n}-`.padEnd(32, "x");
+      const kept = new Map<string, string>();
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          const name = new URL(request.url).pathname;
+          const given = request.headers.get("authorization");
+          const right = given === `Bearer ${token}` || (fault === "any key" && given !== null);
+          if (!right && !(fault === "public" && request.method === "GET"))
+            return new Response(null, { status: 401 });
+          if (request.method === "DELETE") {
+            if (fault === "removes") kept.delete(name);
+            return new Response(null, { status: fault === "removes" ? 204 : 403 });
+          }
+          if (request.method === "PUT") {
+            if (kept.has(name) && fault !== "overwrites")
+              return new Response(null, { status: 409 });
+            kept.set(name, await request.text());
+            return new Response(null, { status: 201 });
+          }
+          if (kept.has(name)) return new Response(kept.get(name)!);
+          return new Response("", { status: fault === "claims" ? 200 : 404 });
+        },
+      });
+      const entry = {
+        url: `http://127.0.0.1:${server.port}`,
+        token,
+        provider: `company ${n}`,
+        administrator: `custodian ${n}`,
+        location: `place ${n}`,
+      };
+      return { entry, server };
+    };
+    const verdict = async (fault: Parameters<typeof service>[1], change: object = {}) => {
+      const [one, two] = [service(1), service(2, fault)];
+      try {
+        return await run(["bun", "scripts/ops/check-record-stores.ts"], {
+          SUPABASE_URL: URL_,
+          SUPABASE_SERVICE_ROLE_KEY: SERVICE,
+          DELETION_RECORD_STORES: JSON.stringify([one.entry, { ...two.entry, ...change }]),
+        });
+      } finally {
+        await Promise.all([one.server.stop(true), two.server.stop(true)]);
+      }
+    };
+    const good = await verdict("");
+    expect(good.out).not.toContain("FAIL");
+    expect(good.out).toContain("NOT checked");
+    expect(good.out).not.toContain("check-token");
+    expect(good.code).toBe(0);
+    const faults = [
+      ["overwrites", "does not let the function change"],
+      ["removes", "does not let the function remove"],
+      ["public", "refuses to read with another store's token, or none"],
+      ["any key", "refuses to write with another store's token"],
+      ["claims", "does not claim to have what it was never given"],
+    ] as const;
+    const found = await Promise.all(faults.map(([fault]) => verdict(fault)));
+    for (const [i, [, says]] of faults.entries()) {
+      expect(found[i]!.out).toContain(`FAIL  store 2 ${says}`);
+      expect(found[i]!.code).toBe(1);
+    }
+    const shared = await verdict("", { administrator: "Custodian 1" });
+    expect(shared.out).toContain("REFUSED  deletion record stores share the same administrator");
+    expect(shared.code).toBe(2);
+  }, 30_000);
+
   test("a bucket that keeps deleted versions stops it", async () => {
     const me = await person();
     await make(
@@ -708,6 +882,8 @@ function store() {
       ["account_identifiers", { p_user: other.id }],
       ["account_erase_login_traces", { p_user: other.id, p_identifiers: [] }],
       ["load_deletion_records", { p_records: [] }],
+      ["account_end_sessions", { p_user: other.id }],
+      ["account_use_session", { p_user: other.id, p_session: other.id }],
       ["deletion_replay_check", {}],
       ["personal_data_places", {}],
     ] as const)
@@ -722,6 +898,7 @@ function store() {
     const id = randomUUID();
     const empty = [0, 1].map(() => mkdtempSync(join(tmpdir(), "ff-empty-")));
     const two = empty.flatMap((f) => ["--records", f]);
+    const vault = mkdtempSync(join(tmpdir(), "ff-vault-"));
     const no = async (args: string[], says: RegExp, env: Record<string, string> = {}) => {
       const { out, code } = await run(["bun", "scripts/ops/account-deletion.ts", ...args], {
         SUPABASE_URL: URL_,
@@ -734,6 +911,9 @@ function store() {
     try {
       await Promise.all([
         no([], /Say check, delete/),
+        no(["recover", ...two], /--checkpoint with the file/),
+        no(["checkpoint", ...two], /--out/),
+        no(["checkpoint", ...two, "--out", empty[0]!], /apart from the records/),
         no(["check", "--user", "me"], /account id/),
         no(["check", "--user", id], /--project example\.test/, {
           SUPABASE_URL: "https://example.test",
@@ -756,13 +936,29 @@ function store() {
         recordText(recordOf({ id, subject_digest: "a".repeat(64), status: "completed", ...extra }));
       const [first, second] = empty.map((f) => join(f, `${id}.completed.json`));
       writeFileSync(first!, await text({}));
-      await no(["replay", ...two], /1 of 1 records are not in every folder/);
+      await no(["replay", ...two], /Give --checkpoint and --fingerprint/);
+      await no(["replay", ...two, "--no-checkpoint"], /1 of 1 records are not in every folder/);
+      // A checkpoint of one project is refused in another, unless somebody says that it moved.
+      const known = writeCheckpoint({
+        project: "old.example.test",
+        made_at: new Date(0).toISOString(),
+        previous: null,
+        records: { [`${id}.completed.json`]: await text({}) },
+      });
+      const file = join(vault, "checkpoint.json");
+      writeFileSync(file, known);
+      const moved = ["--checkpoint", file, "--fingerprint", fingerprintOf(known)];
+      await no(["replay", ...two, ...moved], /this checkpoint is for old\.example\.test/);
+      await no(
+        ["replay", ...two, ...moved, "--from-project", "old.example.test"],
+        /1 of 1 records/,
+      );
       writeFileSync(second!, (await text({})).replace("aaa", "aab"));
       await no(["replay", ...two], /damaged/);
       writeFileSync(second!, await text({ files_deleted: 1 }));
       await no(["replay", ...two], /differs between the folders/);
     } finally {
-      for (const f of empty) rmSync(f, { recursive: true, force: true });
+      for (const f of [...empty, vault]) rmSync(f, { recursive: true, force: true });
     }
   }, 30_000);
 

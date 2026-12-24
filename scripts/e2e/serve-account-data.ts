@@ -36,7 +36,15 @@ const env: Record<string, string | undefined> = {
   ACCOUNT_DELETION_ENABLED: process.env["ACCOUNT_DELETION_ENABLED"] ?? "true",
   DELETION_RECORD_STORES:
     process.env["DELETION_RECORD_STORES"] ??
-    JSON.stringify([recordStore(), recordStore()].map((url) => ({ url, token: "local" }))),
+    JSON.stringify(
+      [recordStore(), recordStore()].map((url, i) => ({
+        url,
+        token: `local-store-${i}-`.padEnd(32, "x"),
+        provider: `test company ${i}`,
+        administrator: `test custodian ${i}`,
+        location: `test place ${i}`,
+      })),
+    ),
 };
 
 plugin({

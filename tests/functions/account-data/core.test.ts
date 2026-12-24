@@ -22,6 +22,7 @@ function world(over: Partial<DeletionPorts> = {}, remote: string[] = []) {
       { status: u.status, ...(u.reason ? { reason: u.reason } : {}) }
     ),
     recordStart: async () => (calls.push("record"), 2),
+    endSessions: async () => void calls.push("sessions"),
     remoteAccounts: async () => remote,
     removeRemoteAccount: async (id) => void calls.push(`remote:${id}`),
     removeFiles: async () => (calls.push("files"), present ? 3 : 0),
@@ -45,6 +46,7 @@ describe("deleteAccount", () => {
       "open",
       "remote:m1",
       "record",
+      "sessions",
       "files",
       "user",
       "traces",
@@ -153,8 +155,27 @@ describe("deleteAccount", () => {
         status: "blocked",
         reason: "record_failed",
       });
-      expect(w.calls.filter((call) => /^(files|user|traces|remote)/.test(call))).toEqual([]);
+      expect(w.calls.filter((call) => /^(files|user|traces|remote|sessions)/.test(call))).toEqual(
+        [],
+      );
     }
+  });
+
+  test("everybody is signed out before the first thing is removed, or nothing is", async () => {
+    const w = world();
+    await deleteAccount(w.ports, "u", careful);
+    expect(w.calls.indexOf("sessions")).toBeGreaterThan(w.calls.indexOf("record"));
+    expect(w.calls.indexOf("sessions")).toBeLessThan(w.calls.indexOf("files"));
+    const stuck = world({
+      endSessions: async () => {
+        throw new Error("no");
+      },
+    });
+    expect(await deleteAccount(stuck.ports, "u", careful)).toMatchObject({
+      status: "blocked",
+      reason: "sessions_failed",
+    });
+    expect(stuck.calls.filter((call) => /^(files|user|traces)/.test(call))).toEqual([]);
   });
 
   test("anything left, unknown or unseen afterwards is never called completed", async () => {

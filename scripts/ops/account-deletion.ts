@@ -7,11 +7,20 @@
  *   check   --user ID                 what is held for one person, everywhere. Changes nothing.
  *   delete  --user ID --records DIR --records DIR [--without-third-party]
  *   save    --records DIR --records DIR     copy every deletion record out of the database
- *   replay  --records DIR --records DIR [--delete] [--keep RECEIPT] [--accept-single]
+ *   checkpoint  --records DIR --records DIR --out DIR (--first | --checkpoint FILE --fingerprint HEX)
+ *                                     save, compare with the last checkpoint, and make a new one
+ *   recover --checkpoint FILE --fingerprint HEX --records DIR --records DIR
+ *                                     both stores are lost: write the records from the checkpoint
+ *   replay  --records DIR --records DIR (--checkpoint FILE --fingerprint HEX [--accept-newer COUNT]
+ *           | --no-checkpoint) [--delete] [--keep RECEIPT] [--accept-single]
  *           [--accept-missing NUMBER] [--no-deletions-ever]     after a restore: load the records, find who came back.
- *                                     --keep: a person checked this undecided receipt, and the
+ *                                     --accept-newer: that many records were made after the
+ *                                     checkpoint, and somebody confirmed the count. --keep: a person checked this undecided receipt, and the
  *                                     account stays. --accept-missing: a number without a
  *                                     record was looked into and is explained.
+ *
+ * A checkpoint belongs to one project. After a restore into a NEW one, name the old one's host
+ * with --from-project.
  *
  * SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY come from the environment, never from the command
  * line. Anything but the local stack also needs --project with the exact host name.
@@ -37,7 +46,14 @@ import { parseArgs } from "node:util";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { deleteAccount, type DeletionPorts } from "../../supabase/functions/account-data/core.ts";
 import {
+  compareWith,
+  fingerprintOf,
+  openCheckpoint,
+  writeCheckpoint,
+} from "./deletion-checkpoint.ts";
+import {
   readRecord,
+  recordName,
   recordOf,
   saveRecord,
   type DeletionRecord,
@@ -56,6 +72,9 @@ const { deletionPorts } = (await import(
 };
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** Left behind by check-record-stores.ts. */
+const PROBE = /^probe-[0-9a-f-]{36}\.txt$/;
 
 class Refused extends Error {}
 const refuse = (why: string): never => {
@@ -111,6 +130,7 @@ async function readRecords(folders: string[]) {
   const found = new Map<string, { text: string; copies: number; record: DeletionRecord }>();
   for (const folder of folders) {
     for (const name of readdirSync(folder)) {
+      if (PROBE.test(name)) continue;
       const text = readFileSync(join(folder, name), "utf8");
       let record: DeletionRecord;
       try {
@@ -144,14 +164,21 @@ async function main(argv: string[]): Promise<number> {
       delete: { type: "boolean", default: false },
       keep: { type: "string", multiple: true, default: [] },
       "accept-missing": { type: "string", multiple: true, default: [] },
+      checkpoint: { type: "string" },
+      fingerprint: { type: "string" },
+      "from-project": { type: "string" },
+      "no-checkpoint": { type: "boolean", default: false },
+      "accept-newer": { type: "string", default: "0" },
+      first: { type: "boolean", default: false },
+      out: { type: "string" },
       "accept-single": { type: "boolean", default: false },
       "no-deletions-ever": { type: "boolean", default: false },
     },
   });
   const [command, ...rest] = positionals;
   if (rest.length > 0) refuse(`Unexpected: ${rest.join(" ")}`);
-  if (!["check", "delete", "save", "replay"].includes(command ?? "")) {
-    refuse("Say check, delete, save or replay.");
+  if (!["check", "delete", "save", "checkpoint", "recover", "replay"].includes(command ?? "")) {
+    refuse("Say check, delete, save, checkpoint, recover or replay.");
   }
 
   const url = new URL(process.env["SUPABASE_URL"] || refuse("SUPABASE_URL is not set."));
@@ -207,8 +234,52 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "delete") return (await remove(person(), o["without-third-party"])) ? 0 : 1;
 
-  if (command === "save") {
-    let saved = 0;
+  const checkpoint = async () => {
+    if (!o.checkpoint || !o.fingerprint) {
+      return refuse("Give --checkpoint with the file, and --fingerprint as it was written down.");
+    }
+    try {
+      return await openCheckpoint(
+        readFileSync(o.checkpoint, "utf8"),
+        o.fingerprint,
+        o["from-project"] ?? url.host,
+      );
+    } catch (error) {
+      return refuse(`${o.checkpoint}: ${(error as Error).message}`);
+    }
+  };
+  type Found = Awaited<ReturnType<typeof readRecords>>;
+  /** Refuses when a record is gone or changed. Returns how many are not in the checkpoint. */
+  const compare = (known: Awaited<ReturnType<typeof checkpoint>>, found: Found) => {
+    const now = new Map(found.map((r) => [recordName(r.record), r.text]));
+    const { missing, changed, newer } = compareWith(known, now);
+    if (missing.length + changed.length > 0) {
+      refuse(
+        `The folders do not match the checkpoint of ${known.made_at}. Somebody changed or removed records, or put back old ones.\n` +
+          [...missing.map((n) => `  missing  ${n}`), ...changed.map((n) => `  changed  ${n}`)].join(
+            "\n",
+          ),
+      );
+    }
+    return newer.length;
+  };
+
+  if (command === "recover") {
+    const known = await checkpoint();
+    const names = Object.entries(known.records);
+    if (folders.some((folder) => readdirSync(folder).length > 0)) {
+      refuse("Use new, empty folders. What is left of the old ones is evidence: keep it.");
+    }
+    for (const store of stores) for (const [name, text] of names) await store.save(name, text);
+    console.log(
+      `OK       ${names.length} records written, as they were on ${known.made_at}. Deletions made after that are NOT here.`,
+    );
+    return 0;
+  }
+
+  /** Every record in the database to every folder. Returns the receipts seen. */
+  const save = async () => {
+    const ids = new Set<string>();
     for (let after = ""; ;) {
       let page = db
         .from("account_deletion_receipts")
@@ -234,11 +305,59 @@ async function main(argv: string[]): Promise<number> {
           if (closed.error) throw new Error(closed.error.message);
           console.log(`COMPLETED  receipt ${row.id}, now that its record is saved.`);
         }
-        saved += 1;
+        ids.add(row.id as string);
         after = row.id as string;
       }
     }
-    console.log(`OK       ${saved} records are in all ${stores.length} folders.`);
+    return ids;
+  };
+  if (command === "save") {
+    const saved = await save();
+    console.log(`OK       ${saved.size} records are in all ${stores.length} folders.`);
+    return 0;
+  }
+
+  if (command === "checkpoint") {
+    const out = realpathSync(o.out ?? refuse("Give --out with the folder for the checkpoint."));
+    if (folders.includes(out)) refuse("Keep the checkpoint apart from the records.");
+    if (!local && folders.some((folder) => statSync(folder).dev === statSync(out).dev)) {
+      refuse("The checkpoint would be on the same disk as records.");
+    }
+    if (o.first === Boolean(o.checkpoint)) {
+      refuse("Give the last --checkpoint and its --fingerprint, or --first if there is none.");
+    }
+    const known = o.first ? null : await checkpoint();
+    const inDatabase = await save();
+    const found = await readRecords(folders);
+    if (found.some((r) => r.copies < folders.length))
+      refuse("Some records are in one folder only.");
+    const strangers = found.filter((r) => !inDatabase.has(r.record.id)).length;
+    if (strangers > 0) {
+      refuse(
+        `${strangers} records are not in the database. It was restored and not replayed, or they are made up.`,
+      );
+    }
+    const newer = known ? compare(known, found) : found.length;
+    const numbers = new Set(found.map((r) => Number(r.record["deletion_no"])));
+    const last = Math.max(0, ...numbers);
+    for (let n = Math.min(...numbers); n < last; n += 1) {
+      if (!numbers.has(n) && !o["accept-missing"].includes(String(n))) {
+        refuse(`Deletion ${n} has no record. Find out why, then add --accept-missing ${n}.`);
+      }
+    }
+    const text = writeCheckpoint({
+      project: url.host,
+      made_at: new Date().toISOString(),
+      previous: o.fingerprint?.replace(/\s/g, "").toLowerCase() ?? null,
+      records: Object.fromEntries(found.map((r) => [recordName(r.record), r.text])),
+    });
+    const print = fingerprintOf(text);
+    await folderStore(out).save(`checkpoint-${print.slice(0, 16)}.json`, text);
+    console.log(
+      `OK       ${found.length} records, ${newer} of them new. Last deletion: number ${last}.\n` +
+        `Write this down where nobody who can change a record store can change it:\n` +
+        `         ${print.match(/.{8}/g)!.join(" ")}`,
+    );
     return 0;
   }
 
@@ -248,6 +367,19 @@ async function main(argv: string[]): Promise<number> {
     refuse(
       "There are no deletion records here. If nobody has ever been deleted, add --no-deletions-ever.",
     );
+  }
+  if (o["no-checkpoint"] === Boolean(o.checkpoint)) {
+    refuse(
+      "Give --checkpoint and --fingerprint. If none was ever made, say --no-checkpoint: nothing then shows that records were changed or that the latest are missing.",
+    );
+  }
+  if (o.checkpoint) {
+    const newer = compare(await checkpoint(), records);
+    if (String(newer) !== o["accept-newer"]) {
+      refuse(
+        `${newer} records are not in the checkpoint. They were made after it, or made up, and each can delete an account. If the custodians expect exactly ${newer}, add --accept-newer ${newer}.`,
+      );
+    }
   }
   const single = records.filter((r) => r.copies < folders.length).length;
   if (single > 0 && !o["accept-single"]) {

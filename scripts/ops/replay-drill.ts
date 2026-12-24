@@ -7,7 +7,8 @@
  * database, under the running Auth, API and Storage, following the restore section of
  * docs/operations/account-data-runbook.md: one from before the deletions, with a disconnected copy
  * like production's `backup_20261213` in it; the same one again; and one from after them. Between, it
- * loses and damages records, stops halfway and lets two operators replay at once.
+ * loses and damages records, stops halfway and lets two operators replay at once. It also changes
+ * both stores in the same way, which only a checkpoint shows, and loses both.
  *
  * It only talks to the local container. If it stops halfway, run `stack.sh reset`.
  */
@@ -23,6 +24,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
+import { recordOf, recordText } from "../../supabase/functions/account-data/records.ts";
 
 const URL_ = process.env["LOCAL_SUPABASE_URL"] ?? "";
 const ANON = process.env["LOCAL_SUPABASE_ANON_KEY"] ?? "";
@@ -64,6 +66,7 @@ const check = (what: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${what}${ok || !detail ? "" : `\n${detail}`}`);
 };
 
+const spare: string[] = [];
 const folders = [0, 1].map(() => mkdtempSync(join(tmpdir(), "ff-drill-")));
 const records = folders.flatMap((folder) => ["--records", folder]);
 const tool = (...args: string[]) =>
@@ -217,6 +220,20 @@ try {
     receipts.push(receiptOf(out));
   }
   check("the logins are gone", same(await access(gone), nothing));
+  const vault = mkdtempSync(join(tmpdir(), "ff-checkpoint-"));
+  spare.push(vault);
+  const made = await tool("checkpoint", "--first", "--out", vault, ...records);
+  check(
+    "a checkpoint is made",
+    made.code === 0 && made.out.includes("Last deletion: number"),
+    made.out,
+  );
+  const proof = [
+    "--checkpoint",
+    join(vault, readdirSync(vault)[0]!),
+    "--fingerprint",
+    /^ +((?:[0-9a-f]{8} ?){8})$/m.exec(made.out)![1]!,
+  ];
   // Another person's note may name somebody who left. That is not a return.
   await admin
     .from("profiles")
@@ -242,14 +259,96 @@ try {
     (await open()).includes("not opened: no outside deletion records"),
   );
 
+  // Somebody can write to both stores, and makes the same change in both. Every record has a right
+  // checksum and the two agree, so only the checkpoint tells.
+  const tampered = async (change: (folder: string) => Promise<void> | void) => {
+    const pair = [0, 1].map(() => mkdtempSync(join(tmpdir(), "ff-drill-")));
+    spare.push(...pair);
+    for (const [i, folder] of folders.entries()) {
+      for (const name of readdirSync(folder))
+        copyFileSync(join(folder, name), join(pair[i]!, name));
+      await change(pair[i]!);
+    }
+    return pair.flatMap((folder) => ["--records", folder]);
+  };
+  const rewrite = (id: string, change: object) => async (folder: string) => {
+    const at = join(folder, `${id}.completed.json`);
+    const { record } = JSON.parse(readFileSync(at, "utf8"));
+    writeFileSync(at, await recordText(recordOf({ ...record, ...change })));
+  };
+  const forged = randomUUID();
+  const staysDigest = (await admin.rpc("account_subject_digest", { p_user: stays.id })).data;
+  const cases: [string, RegExp, string[]][] = [
+    [
+      "the latest record removed from both, which leaves no gap",
+      /missing {2}.*completed/,
+      await tampered((folder) => {
+        for (const name of readdirSync(folder))
+          if (name.startsWith(receipts[2]!)) rmSync(join(folder, name));
+      }),
+    ],
+    [
+      "a record in both changed to somebody else",
+      /changed {2}/,
+      await tampered(rewrite(receipts[0]!, { subject_digest: "f".repeat(64) })),
+    ],
+    [
+      "a made-up record in both, which would delete a customer",
+      /1 records are not in the checkpoint/,
+      await tampered(async (folder) => {
+        const from = { id: forged, subject_digest: staysDigest, status: "completed" };
+        const record = recordOf({
+          ...from,
+          deletion_no: 999,
+          requested_at: new Date(0).toISOString(),
+          deleting_at: new Date(0).toISOString(),
+          finished_at: new Date(0).toISOString(),
+          residual: {},
+          mentioned: {},
+          blockers: [],
+          files_deleted: 0,
+          remote_unresolved: 0,
+          reason_code: null,
+        });
+        writeFileSync(join(folder, `${forged}.completed.json`), await recordText(record));
+      }),
+    ],
+    [
+      "both put back to before any deletion",
+      /no deletion records here/,
+      await tampered((folder) => {
+        for (const name of readdirSync(folder)) rmSync(join(folder, name));
+      }),
+    ],
+  ];
+  for (const [what, says, pair] of cases) {
+    const { out, code } = await tool("replay", "--delete", ...proof, ...pair);
+    check(`refused: ${what}`, code === 2 && says.test(out), out);
+  }
+  const loaded = await admin
+    .from("account_deletion_receipts")
+    .select("id", { count: "exact", head: true })
+    .not("loaded_at", "is", null);
+  check("and none of that reached the database", loaded.count === 0 && (await access(stays)).login);
+  const wrong = await tool("replay", ...proof.slice(0, 3), "0".repeat(64), ...records);
+  check("a checkpoint with another fingerprint is refused", wrong.code === 2, wrong.out);
+
   const empty = [0, 1].map(() => mkdtempSync(join(tmpdir(), "ff-drill-")));
-  const none = await tool("replay", ...empty.flatMap((folder) => ["--records", folder]));
+  const none = await tool(
+    "replay",
+    "--no-checkpoint",
+    ...empty.flatMap((folder) => ["--records", folder]),
+  );
   check("without the records the replay refuses", none.code === 2, none.out);
   // The middle deletion's records are lost from both places.
   for (const [i, folder] of folders.entries())
     for (const name of readdirSync(folder))
       if (!name.startsWith(receipts[1]!)) copyFileSync(join(folder, name), join(empty[i]!, name));
-  const gap = await tool("replay", ...empty.flatMap((folder) => ["--records", folder]));
+  const gap = await tool(
+    "replay",
+    "--no-checkpoint",
+    ...empty.flatMap((folder) => ["--records", folder]),
+  );
   check(
     "a record missing from every place is noticed",
     gap.code === 1 && gap.out.includes("record_missing"),
@@ -259,18 +358,30 @@ try {
   const oneSide = recordFiles(receipts[1]!)[0]!;
   const kept = readFileSync(oneSide);
   rmSync(oneSide);
-  const single = await tool("replay", ...records);
+  const single = await tool("replay", "--no-checkpoint", ...records);
   check(
     "and one missing from a single place",
     single.code === 2 && single.out.includes("not in every folder"),
     single.out,
   );
   writeFileSync(oneSide, "{");
-  const damaged = await tool("replay", ...records);
+  const damaged = await tool("replay", "--no-checkpoint", ...records);
   check("and a damaged one", damaged.code === 2 && damaged.out.includes("damaged"), damaged.out);
   writeFileSync(oneSide, kept);
 
-  const found = await tool("replay", ...records);
+  // Both stores lost: the checkpoint is a third copy.
+  const anew = [0, 1].map(() => mkdtempSync(join(tmpdir(), "ff-drill-")));
+  spare.push(...anew);
+  const rebuilt = anew.flatMap((folder) => ["--records", folder]);
+  const recovered = await tool("recover", ...proof, ...rebuilt);
+  check(
+    "lost from both stores, the records are written again",
+    recovered.code === 0,
+    recovered.out,
+  );
+  const over = await tool("recover", ...proof, ...rebuilt);
+  check("but never over what is left", over.code === 2 && over.out.includes("evidence"), over.out);
+  const found = await tool("replay", ...proof, ...rebuilt);
   check(
     "with them it finds all three and says not to open",
     found.code === 1 && [gone, second, third].every((who) => found.out.includes(`"${who.id}"`)),
@@ -280,7 +391,7 @@ try {
   check("and reports the lost database beside this one", found.out.includes("database lost"));
   check("it still cannot be opened", (await open()).includes("not opened: 3 due"));
   await dropLost();
-  const blocked = await tool("replay", ...records, "--delete");
+  const blocked = await tool("replay", "--no-checkpoint", ...records, "--delete");
   check(
     "the copy that came back stops the repeat too",
     blocked.out.includes("copies_remain"),
@@ -297,10 +408,10 @@ try {
   );
   // Two operators at once, neither knowing of the other.
   await Promise.all([
-    tool("replay", ...records, "--delete"),
-    tool("replay", ...records, "--delete"),
+    tool("replay", "--no-checkpoint", ...records, "--delete"),
+    tool("replay", "--no-checkpoint", ...records, "--delete"),
   ]);
-  const done = await tool("replay", ...records, "--delete");
+  const done = await tool("replay", "--no-checkpoint", ...records, "--delete");
   check("two replays at once, and one more, end with nobody left", done.code === 0, done.out);
   check("now it opens", (await open()) === "opened");
   for (const who of [gone, second, third]) {
@@ -325,7 +436,11 @@ try {
   await sql("drop schema backup_20261213 cascade");
   check("restored a second time, the login works again", (await access(gone)).login);
   check("and is closed again", (await open()).includes("not opened"));
-  const again = await tool("replay", ...records, "--delete");
+  // The repeats made new records. A person has to say how many they expect.
+  const more = await tool("replay", ...proof, ...records, "--delete");
+  const count = /(\d+) records are not in the checkpoint/.exec(more.out)?.[1] ?? "";
+  check("newer records wait for a person", more.code === 2 && Number(count) > 0, more.out);
+  const again = await tool("replay", ...proof, "--accept-newer", count, ...records, "--delete");
   check(
     "the replay deletes them again",
     again.code === 0 && (await open()) === "opened",
@@ -335,11 +450,13 @@ try {
 
   // --- A backup from AFTER the deletions.
   await tool("save", ...records);
+  const next = await tool("checkpoint", ...proof, "--out", vault, ...records);
+  check("the next checkpoint builds on the last", next.code === 0, next.out);
   // This one also holds records that an earlier replay had read.
   await backUp("/tmp/later.dump");
   await restoreInPlace("/tmp/after.dump");
   await dropLost();
-  const late = await tool("replay", ...records);
+  const late = await tool("replay", "--no-checkpoint", ...records);
   check(
     "a later backup needs no deletion, whatever a friend wrote",
     late.code === 0 && (await open()) === "opened",
@@ -352,11 +469,11 @@ try {
     "an earlier replay does not open a newer restore",
     (await open()).includes("since it was closed"),
   );
-  const last = await tool("replay", ...records);
+  const last = await tool("replay", "--no-checkpoint", ...records);
   check("reading the records again does", last.code === 0 && (await open()) === "opened", last.out);
   await tool("delete", "--user", stays.id, ...records);
 } finally {
   await run(inside("rm", "-f", "/tmp/before.dump", "/tmp/after.dump", "/tmp/later.dump"));
-  for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+  for (const folder of [...folders, ...spare]) rmSync(folder, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

@@ -11,12 +11,20 @@ import {
 } from "../../../supabase/functions/account-data/records.ts";
 
 const PROJECT = "https://project.example.test";
-const setting = (...urls: string[]) => JSON.stringify(urls.map((url) => ({ url, token: "t" })));
+const KEY = "the-service-key-of-this-project-1234";
+const entry = (url: string, i: number) => ({
+  url,
+  token: `token-of-store-${i}-`.padEnd(32, "x"),
+  provider: `Company ${i}`,
+  administrator: `custodian ${i}`,
+  location: `Country ${i}`,
+});
+const setting = (...urls: string[]) => JSON.stringify(urls.map(entry));
 
 describe("where records go", () => {
   test("anything but two https stores that are separate services stops deletion", () => {
     const [a, b] = ["https://a.one.test/x", "https://b.two.test"];
-    expect(storesFrom(setting(a, b), PROJECT)).toHaveLength(2);
+    expect(storesFrom(setting(a, b), PROJECT, KEY)).toHaveLength(2);
     for (const bad of [
       undefined,
       "",
@@ -39,8 +47,38 @@ describe("where records go", () => {
         { url: b, token: "t" },
       ]),
       setting(a, "not a url"),
+      // An address or an inside name says nothing about whose it is.
+      setting("https://203.0.113.7", "https://198.51.100.9"),
+      setting("https://[2001:db8::1]", b),
+      setting(a, "https://localhost"),
+      setting(a, "https://0x7f.1"),
     ])
-      expect(() => storesFrom(bad, PROJECT)).toThrow();
+      expect(() => storesFrom(bad, PROJECT, KEY)).toThrow();
+  });
+
+  test("two stores may not share the same key, a company, an administrator or a place", () => {
+    const [one, two] = [entry("https://a.one.test", 1), entry("https://b.two.test", 2)];
+    const stores = (change: object) => () =>
+      storesFrom(JSON.stringify([one, { ...two, ...change }]), PROJECT, KEY);
+    expect(stores({})()).toHaveLength(2);
+    expect(stores({ token: one.token })).toThrow("share the same token");
+    expect(stores({ token: KEY })).toThrow("share the same token");
+    expect(stores({ token: "short" })).toThrow("32 characters");
+    expect(stores({ provider: "COMPANY-1" })).toThrow("share the same provider");
+    expect(stores({ administrator: " Custodian 1. " })).toThrow("share the same administrator");
+    expect(stores({ location: "country 1" })).toThrow("share the same location");
+    for (const what of ["provider", "administrator", "location"])
+      for (const nothing of [undefined, "", " - "])
+        expect(stores({ [what]: nothing })).toThrow(`does not say its ${what}`);
+    // A third one counts by the same rules, against both.
+    const three = (change: object) => () =>
+      storesFrom(
+        JSON.stringify([one, two, { ...entry("https://c.three.test", 3), ...change }]),
+        PROJECT,
+        KEY,
+      );
+    expect(three({})()).toHaveLength(3);
+    expect(three({ administrator: two.administrator })).toThrow("share the same administrator");
   });
 
   test("a store counts only if it gives the same text back", async () => {

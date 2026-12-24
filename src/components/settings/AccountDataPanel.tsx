@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,7 +19,7 @@ import {
   type DeletionOutcome,
 } from "@/lib/services/accountDataService";
 
-type Service = Pick<typeof accountDataService, "exportAll" | "deleteAccount">;
+type Service = Pick<typeof accountDataService, "exportAll" | "deleteAccount" | "hasPassword">;
 
 function save(file: Blob, name: string) {
   const url = URL.createObjectURL(file);
@@ -90,6 +90,7 @@ const NOT_DELETED: Record<NonNullable<DeletionOutcome["reason"]>, string> = {
   audit_failed: GONE_UNCONFIRMED,
   coverage_unknown: CANNOT_FINISH,
   copies_remain: CANNOT_FINISH,
+  sessions_failed: "Nothing was deleted, because we could not sign you out everywhere. Try again.",
   record_failed: "Nothing was deleted, because we could not save a record of it. Try again later.",
 };
 
@@ -105,14 +106,30 @@ export function DeleteAccountPanel({
 }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
+  const [password, setPassword] = useState("");
   const [proceed, setProceed] = useState(false);
+  const how = useQuery({
+    queryKey: ["account-has-password", email],
+    queryFn: () => service.hasPassword(),
+    enabled: open,
+  });
+  // Until we know, ask for it: the server refuses an old sign-in either way.
+  const needsPassword = how.data !== false;
   const run = useMutation({
-    mutationFn: () => service.deleteAccount({ confirmEmail: typed, proceedWithoutRemote: proceed }),
+    mutationFn: () =>
+      service.deleteAccount({
+        confirmEmail: typed,
+        password: needsPassword ? password : null,
+        proceedWithoutRemote: proceed,
+      }),
     onSuccess: async (outcome) => {
       if (loginIsGone(outcome)) await onDeleted(outcome);
     },
   });
-  const matches = typed.trim().toLowerCase() === email.toLowerCase() && email !== "";
+  const matches =
+    typed.trim().toLowerCase() === email.toLowerCase() &&
+    email !== "" &&
+    (!needsPassword || password !== "");
   const remoteBlocked = run.data?.reason === "remote_cleanup_failed";
   const problem = run.isError
     ? run.error.message
@@ -136,6 +153,7 @@ export function DeleteAccountPanel({
           setOpen(next);
           if (!next) {
             setTyped("");
+            setPassword("");
             setProceed(false);
             run.reset();
           }
@@ -161,7 +179,7 @@ export function DeleteAccountPanel({
             <li>We keep a record that a deletion happened, without your name or email.</li>
           </ul>
           <form
-            id="delete-account"
+            id="delete-account-form"
             onSubmit={(event) => {
               event.preventDefault();
               if (matches && !run.isPending) run.mutate();
@@ -180,6 +198,27 @@ export function DeleteAccountPanel({
               disabled={run.isPending}
               onChange={(event) => setTyped(event.target.value)}
             />
+            {needsPassword ? (
+              <>
+                <Label htmlFor="confirm-password" className="mt-3 block">
+                  Your password
+                </Label>
+                <Input
+                  id="confirm-password"
+                  type="password"
+                  className="mt-1.5"
+                  autoComplete="current-password"
+                  value={password}
+                  disabled={run.isPending}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              </>
+            ) : (
+              <p className="mt-3 type-meta text-on-surface-variant">
+                You sign in without a password here. If you signed in more than 5 minutes ago, sign
+                out, sign in again and come straight back. You are signed out after each attempt.
+              </p>
+            )}
           </form>
           {problem ? (
             <p role="alert" className="type-value text-destructive">
@@ -206,7 +245,7 @@ export function DeleteAccountPanel({
             </Button>
             <Button
               type="submit"
-              form="delete-account"
+              form="delete-account-form"
               variant="destructive"
               disabled={!matches || run.isPending}
             >

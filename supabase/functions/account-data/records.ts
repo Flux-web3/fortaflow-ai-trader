@@ -101,11 +101,16 @@ export function httpStore(url: string, token: string, send: typeof fetch = fetch
 }
 
 /**
- * DELETION_RECORD_STORES: a JSON list of at least two `{ "url", "token" }` under different
- * domains, none of them this Supabase project. Throws otherwise, so a wrong setting stops
- * deletion. Two names of one service (a.store.com, b.store.com, another port) count as one. Two
- * domains with the same owner cannot be told apart here: the owner of FortaFlow has to choose well.
+ * DELETION_RECORD_STORES: a JSON list of at least two
+ * `{ "url", "token", "provider", "administrator", "location" }`, all five different between any
+ * two, and none of them this Supabase project. Throws otherwise, so a wrong setting stops deletion.
+ *
+ * Two names of one service (a.store.com, b.store.com, another port) count as one. The last three
+ * are what the owner of FortaFlow DECLARES: which company runs it, who can administer it (a role
+ * will do), and where it is. Code cannot check them, only that nobody declared the same thing twice.
  */
+const DECLARED = ["provider", "administrator", "location"] as const;
+const MIN_TOKEN = 32;
 const LOOPBACK = "127.0.0.1";
 function serviceOf(url: URL): string {
   // Loopback is for tests: each port is a store of its own.
@@ -113,7 +118,20 @@ function serviceOf(url: URL): string {
   return url.hostname.replace(/\.$/, "").split(".").slice(-2).join(".");
 }
 
-export function storesFrom(setting: string | undefined, projectUrl: string): RecordStore[] {
+export interface StoreSetting {
+  url: string;
+  token: string;
+  provider: string;
+  administrator: string;
+  location: string;
+}
+
+/** `serviceKey` must not be handed to anybody else, so it cannot be a store's token. */
+export function storeSettings(
+  setting: string | undefined,
+  projectUrl: string,
+  serviceKey: string,
+): StoreSetting[] {
   let list: unknown;
   try {
     list = JSON.parse(setting ?? "");
@@ -122,15 +140,34 @@ export function storesFrom(setting: string | undefined, projectUrl: string): Rec
   }
   const project = new URL(projectUrl);
   const services = new Set<string>([serviceOf(project)]);
+  const taken = new Set<string>([`token ${serviceKey}`]);
   const stores = (Array.isArray(list) ? list : []).map((entry: unknown) => {
-    const { url, token } = (entry ?? {}) as { url?: unknown; token?: unknown };
-    if (typeof url !== "string" || typeof token !== "string" || !token) {
-      throw new Error("a deletion record store has no url or token");
+    const given = (entry ?? {}) as Partial<Record<keyof StoreSetting, unknown>>;
+    const { url, token } = given;
+    if (typeof url !== "string" || typeof token !== "string" || token.length < MIN_TOKEN) {
+      throw new Error("a deletion record store has no url, or no token of 32 characters or more");
+    }
+    const labels = DECLARED.map((what) => {
+      const text = String(given[what] ?? "")
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]/gu, "");
+      if (!text) throw new Error(`a deletion record store does not say its ${what}`);
+      return `${what} ${text}`;
+    });
+    for (const label of [`token ${token}`, ...labels]) {
+      if (taken.has(label)) {
+        throw new Error(`deletion record stores share the same ${label.split(" ")[0]}`);
+      }
+      taken.add(label);
     }
     const at = new URL(url);
     const local = at.hostname === LOOPBACK && project.hostname === LOOPBACK;
     if (!local && (at.protocol !== "https:" || at.hostname === LOOPBACK)) {
       throw new Error("a deletion record store must use https");
+    }
+    // An address says nothing about whose it is, and a name without a dot is inside a network.
+    if (!local && !/\.[a-z][a-z0-9-]*\.?$/.test(at.hostname)) {
+      throw new Error("a deletion record store must have a public name");
     }
     if (at.search || at.hash || at.username) {
       throw new Error("a deletion record store must be a plain address");
@@ -138,8 +175,11 @@ export function storesFrom(setting: string | undefined, projectUrl: string): Rec
     const service = serviceOf(at);
     if (services.has(service)) throw new Error("deletion record stores must be separate services");
     services.add(service);
-    return httpStore(url, token);
+    return given as StoreSetting;
   });
   if (stores.length < REQUIRED_COPIES) throw new Error("two deletion record stores are needed");
   return stores;
 }
+
+export const storesFrom = (...from: Parameters<typeof storeSettings>): RecordStore[] =>
+  storeSettings(...from).map(({ url, token }) => httpStore(url, token));

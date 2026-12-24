@@ -5,8 +5,9 @@
  * button; this one refuses the request. It also needs DELETION_RECORD_STORES (records.ts).
  *
  * WHO. Only the signed-in caller, taken from a token the auth server verifies. No user id is
- * accepted from the body. The caller must also repeat their own email address, so neither a
- * stray click nor a forged cross-site call can do it.
+ * accepted from the body. They must have signed in within the last five minutes (authorize.ts)
+ * and repeat their own email address. The sign-in is used up by the request, whatever comes of
+ * it: a request that somebody captured cannot be sent again.
  *
  * Export is not here: the browser reads the caller's rows and files under their own RLS.
  *
@@ -16,6 +17,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.112.3";
 import { requestLog } from "../_shared/log.ts";
 import { corsFor } from "../strategy-interpret/shared.ts";
 import { deletionPorts } from "./adapter.ts";
+import { claimsOf, signedInRecently } from "./authorize.ts";
 import { deleteAccount } from "./core.ts";
 import { storesFrom } from "./records.ts";
 
@@ -47,7 +49,7 @@ Deno.serve(async (request) => {
     const url = Deno.env.get("SUPABASE_URL");
     const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !key) throw new Error("the function is not configured");
-    const stores = storesFrom(Deno.env.get("DELETION_RECORD_STORES"), url);
+    const stores = storesFrom(Deno.env.get("DELETION_RECORD_STORES"), url, key);
     const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 
     const jwt = (request.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -61,6 +63,29 @@ Deno.serve(async (request) => {
     if (body["action"] !== "delete" || !sameEmail(body["confirmEmail"], caller.user.email)) {
       log.done("refused", { reason: "not_confirmed" });
       return json({ error: "Type your account's email address to confirm." }, headers, 400);
+    }
+
+    const claims = claimsOf(jwt);
+    if (!signedInRecently(claims, caller.user, Date.now() / 1000)) {
+      log.done("refused", { reason: "sign_in_too_old" });
+      return json(
+        {
+          error: "Nothing was deleted. Sign in again, then delete your account within 5 minutes.",
+          code: "recent_sign_in_required",
+        },
+        headers,
+        403,
+      );
+    }
+    // Of several requests with one sign-in, exactly one gets past this.
+    const used = await db.rpc("account_use_session", {
+      p_user: caller.user.id,
+      p_session: claims["session_id"],
+    });
+    if (used.error) throw new Error(`use up the sign-in: ${used.error.message}`);
+    if (used.data !== true) {
+      log.done("refused", { reason: "sign_in_already_used" });
+      return json({ error: "Sign in again to delete your account." }, headers, 401);
     }
 
     const result = await deleteAccount(

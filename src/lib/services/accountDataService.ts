@@ -6,7 +6,7 @@ import { buildExport, type ExportManifest } from "@/lib/account/buildExport";
 import { exportSource } from "@/lib/account/exportSource";
 import { zip } from "@/lib/account/zip";
 import { ACCOUNT_DATA_UI_ENABLED } from "@/lib/operations/flags";
-import { getSupabase, requireUserId } from "@/lib/supabase/client";
+import { freshSignIn, getSupabase, requireUserId } from "@/lib/supabase/client";
 import { removeLegacyOwnerData } from "@/lib/vie/legacyMigration";
 import { researchStore } from "@/lib/vie/localDataService";
 
@@ -25,7 +25,8 @@ export interface DeletionOutcome {
     | "coverage_unknown"
     | "copies_remain"
     | "audit_failed"
-    | "record_failed";
+    | "record_failed"
+    | "sessions_failed";
   receiptId: string;
   remoteUnresolved: number;
 }
@@ -46,13 +47,37 @@ export const accountDataService = {
     };
   },
 
+  /** False for somebody who only ever used Google or another provider. */
+  async hasPassword(): Promise<boolean> {
+    const { data, error } = await getSupabase().auth.getUser();
+    if (error) throw error;
+    return (data.user.identities ?? []).some((identity) => identity.provider === "email");
+  },
+
+  /**
+   * The server only accepts a sign-in of the last five minutes, and accepts it once. With a
+   * password we make one here. Without, the person's own must be recent.
+   */
   async deleteAccount(input: {
     confirmEmail: string;
+    password: string | null;
     proceedWithoutRemote: boolean;
   }): Promise<DeletionOutcome> {
     assertEnabled();
-    const { data, error } = await getSupabase().functions.invoke<DeletionOutcome>("account-data", {
-      body: { action: "delete", ...input },
+    const { password, ...request } = input;
+    let client = getSupabase();
+    if (password !== null) {
+      client = await freshSignIn(input.confirmEmail.trim(), password).catch((error: unknown) => {
+        const wrong = (error as { code?: unknown }).code === "invalid_credentials";
+        throw new Error(
+          wrong
+            ? "That password is not right. Nothing was deleted."
+            : "We could not check your password. Nothing was deleted. Try again.",
+        );
+      });
+    }
+    const { data, error } = await client.functions.invoke<DeletionOutcome>("account-data", {
+      body: { action: "delete", ...request },
     });
     if (error) {
       const context = (error as { context?: unknown }).context;

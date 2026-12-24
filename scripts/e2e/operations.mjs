@@ -413,7 +413,15 @@ if (!ON) {
     try {
       await p.getByRole("button", { name: "Delete my account" }).click();
       await p.locator("#confirm-email").fill(email);
+      await p.locator("#confirm-password").fill("not the password");
       await p.keyboard.press("Enter");
+      const wrong = p.getByRole("dialog").getByText(/password is not right/);
+      await wrong.waitFor({ timeout: 30_000 });
+      record("C0 a wrong password deletes nothing", await wrong.isVisible());
+      await p.locator("#confirm-password").fill(person.password);
+      // With the mouse this time: E uses the keyboard.
+      await p.getByRole("button", { name: "Delete permanently" }).click();
+      await wrong.waitFor({ state: "hidden", timeout: 30_000 });
       const alert = p.getByRole("dialog").getByRole("alert");
       await alert.waitFor({ timeout: 30_000 });
       const said = await alert.textContent();
@@ -467,6 +475,7 @@ if (!ON) {
     );
     await p.keyboard.press("Enter");
     await p.locator("#confirm-email").fill(email);
+    await p.locator("#confirm-password").fill(person.password);
     await p.screenshot({ path: join(OUT, "delete-dialog.png") });
     await p.keyboard.press("Enter");
     await p.getByText(/Your account and its data were deleted/).waitFor({ timeout: 30_000 });

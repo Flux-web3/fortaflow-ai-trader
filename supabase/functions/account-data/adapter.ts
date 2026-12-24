@@ -148,6 +148,10 @@ export function deletionPorts(
 
     removeRemoteAccount,
 
+    async endSessions(userId) {
+      must(await db.rpc("account_end_sessions", { p_user: userId }), "end the sessions");
+    },
+
     async removeFiles(userId) {
       let removed = 0;
       const buckets = must(await db.storage.listBuckets(), "list buckets") ?? [];
