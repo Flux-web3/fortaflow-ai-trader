@@ -211,8 +211,13 @@ function store() {
       "supabase_migrations.schema_migrations",
     ]
       .map((t) => `create table backup_20261213.${t.split(".")[1]} as select * from ${t};`)
-      .join("");
-  const DROP_SNAPSHOT = "drop schema if exists backup_20261213 cascade";
+      .join("") +
+    // Hosted projects have these columns; the local stack does not.
+    "alter table backup_20261213.schema_migrations add created_by text, add idempotency_key text;" +
+    "alter table supabase_migrations.schema_migrations add created_by text, add idempotency_key text;";
+  const DROP_SNAPSHOT =
+    "drop schema if exists backup_20261213 cascade;" +
+    "alter table supabase_migrations.schema_migrations drop if exists created_by, drop if exists idempotency_key;";
 
   test("backup_20261213 as it is in production: refused until the person's rows are gone", async () => {
     const [inside, other] = [await person(["a.png"]), await person()];

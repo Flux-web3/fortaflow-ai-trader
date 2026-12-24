@@ -157,14 +157,19 @@ export async function deleteAccount(
   }
 
   // The account is gone, so a failure here is residue to report, not a reason to stop: the
-  // audit below counts whatever is left.
-  await ports.eraseLoginTraces(userId).catch(() => {});
-  try {
-    filesDeleted += await ports.removeFiles(userId);
-  } catch {
-    // As above.
+  // audit counts whatever is left. More than once, because Auth writes a line of sign-in history
+  // when it deletes a login, and another run for the same person may cause one just after ours.
+  let after: Audit | null = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await ports.eraseLoginTraces(userId).catch(() => {});
+    try {
+      filesDeleted += await ports.removeFiles(userId);
+    } catch {
+      // As above.
+    }
+    after = await look();
+    if (after && isEmpty(after.held)) break;
   }
-  const after = await look();
   if (!after) return close("incomplete", "audit_failed");
   if (!isEmpty(after.held)) return close("incomplete", "residual_found", after);
   if (after.blockers.length > 0) return close("incomplete", "coverage_unknown", after);

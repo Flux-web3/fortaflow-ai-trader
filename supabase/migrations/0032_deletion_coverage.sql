@@ -86,7 +86,7 @@ select 'table', t, 'none', '{}'::text[] from unnest(array[
   'storage.bucket_lifecycle_states', 'storage.buckets_analytics', 'storage.buckets_vectors',
   'storage.iceberg_namespaces', 'storage.iceberg_tables', 'storage.lifecycle_abandoned_artifacts',
   'storage.migrations', 'storage.vector_indexes', 'supabase_functions.hooks', 'supabase_functions.migrations',
-  'supabase_migrations.schema_migrations', 'vault.secrets', 'backup_20261213.schema_migrations']) t;
+  'vault.secrets']) t;
 
 insert into public.personal_data_registry (kind, name, class, owner_columns, reviewed, note) values
   ('table', 'public.profiles', 'account', '{id}', '{email}', null),
@@ -99,6 +99,9 @@ insert into public.personal_data_registry (kind, name, class, owner_columns, rev
   ('table', 'auth.audit_log_entries', 'trace', '{}', '{}', 'sign-in history as JSON; holds ids and email addresses'),
   ('table', 'auth.scim_users', 'none', '{}', '{user_id}', 'company sign-in, unused; keeps the name when the login goes, so a match blocks'),
   ('table', 'storage.objects', 'file', '{}', '{owner,owner_id}', null),
+  -- Hosted projects have this column and a local stack does not. Empty in production; a match blocks.
+  ('table', 'supabase_migrations.schema_migrations', 'none', '{}', '{created_by}', 'who ran a migration'),
+  ('table', 'backup_20261213.schema_migrations', 'none', '{}', '{created_by}', 'who ran a migration'),
   ('table', 'storage.buckets', 'none', '{}', '{owner,owner_id}', null),
   ('table', 'storage.s3_multipart_uploads', 'none', '{}', '{owner_id}', 'unfinished uploads; a match blocks'),
   ('table', 'storage.s3_multipart_uploads_parts', 'none', '{}', '{owner_id}', 'unfinished uploads; a match blocks'),

@@ -125,6 +125,21 @@ describe("deleteAccount", () => {
     }
   });
 
+  test("history written by another run a moment later is erased, not reported as left over", async () => {
+    const line = { held: { "auth.audit_log_entries": 1 } };
+    const w = world(audited({}, line, line, {}));
+    expect(await deleteAccount(w.ports, "u", careful)).toMatchObject({ status: "completed" });
+    expect(w.calls.filter((c) => c === "traces").length).toBe(3);
+
+    const stays = world(audited({}, line));
+    expect(await deleteAccount(stays.ports, "u", careful)).toMatchObject({
+      status: "incomplete",
+      reason: "residual_found",
+    });
+    expect(stays.calls.filter((c) => c === "traces").length).toBe(3);
+    expect(stays.closed[0]?.residual).toEqual(line.held);
+  });
+
   test("without a first look there is no deletion at all", async () => {
     const w = world(audited(new Error("timeout")));
     await expect(deleteAccount(w.ports, "u", careful)).rejects.toThrow("timeout");
