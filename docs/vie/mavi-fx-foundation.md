@@ -1,5 +1,7 @@
 # MAVI FX foundation and rights-aware provider adapters (24 Nov 2026)
 
+> **27 Nov 2026:** MAVI's canonical instrument and typed-observation contract (FFB-105) is defined in [docs/mavi/canonical-contract.md](../mavi/canonical-contract.md). The `fx_otc:fx_spot` pair identity below is unchanged. It remains the identity for personal, pair-level FX files, and MAVI observations do not attach to it (ADR §6).
+
 Status: **Draft PR, personal and device-local only.** It is not merged and not deployed, and no live provider ingestion is enabled. It builds on PR #26 (`d72eb91`).
 
 ## Domain model
