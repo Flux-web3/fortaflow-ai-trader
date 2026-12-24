@@ -173,6 +173,8 @@ If Supabase adds a table of its own, deletions stop until a migration classifies
 - It sees one database project. Downloads, other computers, providers' own copies and logs are outside it (step 3).
 - It finds ids, email addresses and phone numbers. It does not find a name alone, or text that is encoded, compressed or
   encrypted. Unknown tables are refused whatever they contain; a **known** table holding such text is not noticed.
+- A file whose **name** holds someone else's id or email stops that person's deletion, because it cannot be told from a
+  stray copy. An operator looks at it (step 3). Nothing is lost, but it can delay a deletion.
 - The last look is one moment. Someone with database access could make a copy a second later. The next deletion would find it.
 - Postgres keeps removed rows in its files until it cleans up, and Supabase's own infrastructure copies follow its schedule.
 
