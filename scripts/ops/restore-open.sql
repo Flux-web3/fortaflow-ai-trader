@@ -15,11 +15,14 @@ declare
   v_unproven boolean := coalesce(current_setting('fortaflow.no_outside_proof', true), '') = 'on';
   v_never boolean := coalesce(current_setting('fortaflow.no_deletions_ever', true), '') = 'on';
 begin
-  select policyname into strict v_policy from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'closed after a restore %';
+  select policyname into v_policy from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'closed after a restore %';
+  if v_policy is null then
+    raise exception 'not opened: run restore-close.sql first. If the gate closed this database by itself, whatever was replayed before that proves nothing.' using errcode = '55000';
+  end if;
   v_closed := to_timestamp(split_part(v_policy, 'closed after a restore ', 2)::float8);
-  if to_regprocedure('public.deletion_history_check()') is null then
+  if to_regprocedure('public.database_gate_state()') is null then
     if not v_never then
-      raise exception 'not opened: this backup is older than 0033. Apply the migrations, then replay the deletions.' using errcode = '55000';
+      raise exception 'not opened: this backup is older than 0034. Apply the migrations, then replay the deletions.' using errcode = '55000';
     end if;
   else
     -- Read since it was closed. The backup may hold rows from an earlier replay, which prove nothing.
@@ -51,11 +54,17 @@ begin
       end if;
     end if;
   end if;
-  grant usage on schema public to public, anon, authenticated;
+  grant usage on schema public to public, anon, authenticated, service_role;
   execute format('drop policy %I on storage.objects', v_policy);
-  -- Last: if anything above failed, the API stays closed.
-  execute format('alter role authenticator in database %I reset pgrst.db_pre_request', current_database());
-  drop function if exists public.refuse_while_restoring();
+  drop trigger if exists a_closed_after_restore on storage.objects;
+  drop trigger if exists a_closed_after_restore on auth.users;
+  drop trigger if exists a_closed_after_restore on auth.sessions;
+  drop trigger if exists a_closed_after_restore on auth.refresh_tokens;
+  drop function if exists public.closed_after_restore();
+  -- From now on this is the database that was opened.
+  if to_regclass('public.database_gate') is not null then
+    insert into public.database_gate (identity) values (public.database_identity())
+      on conflict (singleton) do update set identity = excluded.identity, opened_at = clock_timestamp();
+  end if;
 end $$;
-notify pgrst, 'reload config';
 notify pgrst, 'reload schema';

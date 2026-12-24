@@ -10,8 +10,8 @@
  *   - does it still have the last one it confirmed? If not, the place lost or changed its records.
  *
  * Either stops deletions until a person has looked. The fingerprints use no secret: somebody who
- * can rewrite the database and every place can make a new history that fits. Only the last
- * fingerprint, kept by a person, or a checkpoint shows that.
+ * can rewrite the database and every place can make a new history that fits. Only a checkpoint signed
+ * by a person (witness.ts), or the last fingerprint kept by one, shows that.
  */
 import {
   Conflict,
@@ -43,42 +43,55 @@ const LOOK_AHEAD = 3;
 /** How many to put in a place that was down, or is new. An operator saves the rest. */
 const LOOK_BACK = 5;
 
+/** Does this place tell the same story? `keep` puts a record there that it never had. */
+export async function askPlace(
+  history: History,
+  store: RecordStore,
+  keep: (record: DeletionRecord) => Promise<void>,
+): Promise<void> {
+  const last = await history.last();
+  for (let no = last + 1; no <= last + LOOK_AHEAD; no += 1) {
+    const there = await store.read(markerName(no));
+    if (there === null) continue;
+    // Perhaps somebody else's deletion that started since we asked.
+    const here = await history.numbered(no);
+    if (!here || markerOf(recordOf(here)) !== there) {
+      const why = differs(markerName(no), there);
+      if (!(why instanceof Conflict)) throw why;
+      throw new Conflict(`${store.name} knows a deletion ${no} that this database does not`);
+    }
+  }
+  for (let no = last; no > Math.max(0, last - LOOK_BACK); no -= 1) {
+    const receipt = await history.numbered(no);
+    if (!receipt || !history.settled(receipt)) continue;
+    const record = recordOf(receipt);
+    const there = await store.read(markerName(no));
+    if (there !== null) {
+      if (there !== markerOf(record)) throw differs(markerName(no), there);
+      return;
+    }
+    if (((receipt["record_places"] as string[] | null) ?? []).includes(store.name)) {
+      throw new Conflict(`${store.name} no longer has deletion ${no}, which it had confirmed`);
+    }
+    await keep(record);
+    await history.confirmed(receipt, [store.name]);
+  }
+}
+
 /** Resolves when two places answer and nothing contradicts. Rejects with `Conflict`, or an error. */
 export async function checkHistory(
   history: History,
   stores: readonly RecordStore[],
 ): Promise<void> {
-  const last = await history.last();
   const answers = await Promise.allSettled(
-    stores.map(async (store) => {
-      for (let no = last + 1; no <= last + LOOK_AHEAD; no += 1) {
-        const there = await store.read(markerName(no));
-        if (there === null) continue;
-        // Perhaps somebody else's deletion that started since we asked.
-        const here = await history.numbered(no);
-        if (!here || markerOf(recordOf(here)) !== there) {
-          const why = differs(markerName(no), there);
-          if (!(why instanceof Conflict)) throw why;
-          throw new Conflict(`${store.name} knows a deletion ${no} that this database does not`);
-        }
-      }
-      for (let no = last; no > Math.max(0, last - LOOK_BACK); no -= 1) {
-        const receipt = await history.numbered(no);
-        if (!receipt || !history.settled(receipt)) continue;
-        const record = recordOf(receipt);
-        const there = await store.read(markerName(no));
-        if (there !== null) {
-          if (there !== markerOf(record)) throw differs(markerName(no), there);
-          return;
-        }
-        if (((receipt["record_places"] as string[] | null) ?? []).includes(store.name)) {
-          throw new Conflict(`${store.name} no longer has deletion ${no}, which it had confirmed`);
-        }
+    stores.map((store) =>
+      askPlace(history, store, async (record) => {
         const { places } = await saveEverywhere([store], record);
-        if (places.length === 0) throw new Error(`${store.name} did not keep deletion ${no}`);
-        await history.confirmed(receipt, places);
-      }
-    }),
+        if (places.length === 0) {
+          throw new Error(`${store.name} did not keep deletion ${record["deletion_no"]}`);
+        }
+      }),
+    ),
   );
   const refused = answers.flatMap((a) => (a.status === "rejected" ? [a.reason as unknown] : []));
   // One place that contradicts is enough, however many agree.

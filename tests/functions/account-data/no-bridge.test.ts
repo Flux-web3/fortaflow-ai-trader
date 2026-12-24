@@ -5,9 +5,13 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { join } from "node:path";
 import * as supabaseJs from "@supabase/supabase-js";
+import { custodian } from "../../../scripts/e2e/test-witness.ts";
 
 const PROJECT = "http://project.test";
 const STORES = ["https://one.test", "https://two.test"];
+const WITNESS = "https://three.test";
+const by = custodian("project.test");
+let gate: unknown = "open";
 const records = new Map<string, string>();
 const calls: string[] = [];
 let enabled: string | undefined = "true";
@@ -60,7 +64,13 @@ beforeAll(async () => {
       return reply({ held: {}, manual: {}, mentioned: {}, blockers: [] });
     if (url.pathname.endsWith("/rpc/account_erase_login_traces"))
       return new Response(null, { status: 204 });
-    if (STORES.includes(url.origin)) {
+    if (url.pathname.endsWith("/rpc/database_gate_state"))
+      return gate === undefined ? reply({ message: "no" }, 500) : reply(gate);
+    if (url.pathname.endsWith("/rpc/deletion_history_check")) return reply([]);
+    if (url.pathname.endsWith("/rpc/note_deletion_seal"))
+      return new Response(null, { status: 204 });
+    if (url.pathname.endsWith("/deletion_seals")) return reply([]);
+    if ([...STORES, WITNESS].includes(url.origin)) {
       const name = url.origin + url.pathname;
       if (method === "PUT") records.set(name, String(init?.body));
       return new Response(records.get(name), { status: records.has(name) ? 200 : 404 });
@@ -105,6 +115,15 @@ beforeAll(async () => {
               location: `l${i}`,
             })),
           ),
+          DELETION_WITNESS: JSON.stringify({
+            url: WITNESS,
+            token: "token-w-".padEnd(32, "x"),
+            provider: "pw",
+            administrator: "aw",
+            location: "lw",
+            key: by.key,
+          }),
+          DELETION_CHECKPOINT_MAX_AGE_HOURS: "24",
         })[name],
     },
     serve: (serve: typeof handler) => {
@@ -123,6 +142,7 @@ afterAll(() => {
 const remove = async (extra: Record<string, unknown> = {}, jwt = token()) => {
   calls.length = 0;
   records.clear(); // every receipt here has the same id
+  records.set(`${WITNESS}/seal-1.json`, by.seal()[1]);
   const response = await handler(
     new Request("http://functions.test/account-data", {
       method: "POST",
@@ -204,8 +224,11 @@ describe("account-data without the MetaTrader bridge", () => {
         why,
         expect.objectContaining({ code: "recent_sign_in_required" }),
       ]);
-      // Asked who it is, and nothing else.
-      expect([why, calls]).toEqual([why, [`GET ${PROJECT}/auth/v1/user`]]);
+      // Asked who it is and whether the database is open, and nothing else.
+      expect([why, calls]).toEqual([
+        why,
+        [`GET ${PROJECT}/auth/v1/user`, `POST ${PROJECT}/rest/v1/rpc/database_gate_state`],
+      ]);
     }
     expect(await remove({}, token(290))).toMatchObject({ status: "completed" });
     expect(await remove({}, token(0, at("oauth", 10)))).toMatchObject({ status: "completed" });
@@ -296,6 +319,19 @@ describe("account-data without the MetaTrader bridge", () => {
     }
   });
 
+  test("a database that is closed, has no gate or cannot say deletes nothing", async () => {
+    try {
+      for (gate of ["closed", "unarmed", undefined, null, "OPEN", true]) {
+        expect((await remove())["error"]).toBe(
+          "Account deletion is not available right now. Nothing was deleted.",
+        );
+        expect(calls.at(-1)).toBe(`POST ${PROJECT}/rest/v1/rpc/database_gate_state`);
+      }
+    } finally {
+      gate = "open";
+    }
+  });
+
   test("the address must be repeated, and other words are not a confirmation", async () => {
     for (const extra of [
       { confirmEmail: undefined },
@@ -311,11 +347,11 @@ describe("account-data without the MetaTrader bridge", () => {
     }
   });
 
-  test("only our own project and the record stores are ever contacted", async () => {
+  test("only our own project, the record stores and the witness are ever contacted", async () => {
     oldConnections = [{ external_account_id: "ext-1" }];
     await remove({ proceedWithoutRemote: true });
     expect(
       [...new Set(calls.map((call) => new URL(call.split(" ")[1] ?? "").origin))].sort(),
-    ).toEqual([PROJECT, ...STORES].sort());
+    ).toEqual([PROJECT, ...STORES, WITNESS].sort());
   });
 });

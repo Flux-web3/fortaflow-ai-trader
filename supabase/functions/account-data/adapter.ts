@@ -5,11 +5,14 @@ import type { Audit, DeletionPorts } from "./core.ts";
 import { checkHistory, type Receipt } from "./history.ts";
 import {
   Conflict,
+  markerName,
+  markerOf,
   recordOf,
   REQUIRED_COPIES,
   saveEverywhere,
   type RecordStore,
 } from "./records.ts";
+import { checkWitness, Unproven, type SealedHistory, type Witness } from "./witness.ts";
 
 const PAGE = 100;
 
@@ -46,11 +49,23 @@ async function listFiles(db: SupabaseClient, bucket: string, prefix: string): Pr
 /** A deletion takes seconds. One still open after this long has stopped. */
 const STOPPED_MS = 10 * 60_000;
 
+/**
+ * Only for repeating deletions in a database that is closed after a restore. A person has proved the
+ * records complete there, and the newest checkpoint may well be old. `null`: the witness was lost.
+ */
+export interface Restoring {
+  restoring: RecordStore | null;
+}
+
 export function deletionPorts(
   db: SupabaseClient,
   removeRemoteAccount: DeletionPorts["removeRemoteAccount"],
   stores: readonly RecordStore[],
+  witness: Witness | Restoring,
 ): DeletionPorts {
+  const watching = "restoring" in witness ? witness.restoring : witness.store;
+  /** Receipts whose start the witness has confirmed. */
+  const witnessed = new Set<string>();
   // The person's contact details, read while the login exists and kept only in memory: a copy
   // may hold an email address and no id. A later run no longer knows them and relies on the id
   // and on there being no unclassified place.
@@ -70,6 +85,72 @@ export function deletionPorts(
       "read the receipt",
     ) as Receipt;
   const receipts = () => db.from("account_deletion_receipts").select("*");
+
+  const history: SealedHistory = {
+    async numbered(no) {
+      const rows = must(await receipts().eq("deletion_no", no), "read the history");
+      if ((rows ?? []).length > 1) throw new Conflict(`deletion ${no} is there twice`);
+      return (rows?.[0] as Receipt | undefined) ?? null;
+    },
+    async last() {
+      const rows = must(
+        await receipts()
+          .not("deletion_no", "is", null)
+          .order("deletion_no", { ascending: false })
+          .limit(1),
+        "read the history",
+      );
+      return Number((rows?.[0] as Receipt | undefined)?.["deletion_no"] ?? 0);
+    },
+    settled: (receipt) =>
+      receipt["finished_at"] !== null ||
+      Date.now() - Date.parse(String(receipt["deleting_at"])) > STOPPED_MS,
+    async confirmed(receipt, places) {
+      const known = (receipt["record_places"] as string[] | null) ?? [];
+      must(
+        await db
+          .from("account_deletion_receipts")
+          .update({ record_places: [...new Set([...known, ...places])] })
+          .eq("id", String(receipt["id"])),
+        "note where the record is",
+      );
+    },
+    async sealSeen(key) {
+      const rows = must(
+        await db
+          .from("deletion_seals")
+          .select("no, fingerprint")
+          .eq("key_id", key)
+          .order("no", { ascending: false })
+          .limit(1),
+        "read the last checkpoint seen",
+      ) as { no: number; fingerprint: string }[] | null;
+      return rows?.[0] ?? null;
+    },
+    async sawSeal(key, seal, fingerprint) {
+      must(
+        await db.rpc("note_deletion_seal", {
+          p_key: key,
+          p_no: seal.no,
+          p_fingerprint: fingerprint,
+          p_made_at: seal.made_at,
+        }),
+        "remember the checkpoint",
+      );
+    },
+    async countTo(no) {
+      const { count, error } = await db
+        .from("account_deletion_receipts")
+        .select("id", { count: "exact", head: true })
+        .lte("deletion_no", no);
+      if (error || count === null) throw new Error("count the history");
+      return count;
+    },
+    async problems() {
+      return (must(await db.rpc("deletion_history_check"), "check the history") as unknown[])
+        .length;
+    },
+  };
 
   return {
     async audit(userId) {
@@ -98,40 +179,14 @@ export function deletionPorts(
       return row.id;
     },
 
-    checkHistory: () =>
-      checkHistory(
-        {
-          async numbered(no) {
-            const rows = must(await receipts().eq("deletion_no", no), "read the history");
-            if ((rows ?? []).length > 1) throw new Conflict(`deletion ${no} is there twice`);
-            return (rows?.[0] as Receipt | undefined) ?? null;
-          },
-          async last() {
-            const rows = must(
-              await receipts()
-                .not("deletion_no", "is", null)
-                .order("deletion_no", { ascending: false })
-                .limit(1),
-              "read the history",
-            );
-            return Number((rows?.[0] as Receipt | undefined)?.["deletion_no"] ?? 0);
-          },
-          settled: (receipt) =>
-            receipt["finished_at"] !== null ||
-            Date.now() - Date.parse(String(receipt["deleting_at"])) > STOPPED_MS,
-          async confirmed(receipt, places) {
-            const known = (receipt["record_places"] as string[] | null) ?? [];
-            must(
-              await db
-                .from("account_deletion_receipts")
-                .update({ record_places: [...new Set([...known, ...places])] })
-                .eq("id", String(receipt["id"])),
-              "note where the record is",
-            );
-          },
-        },
-        stores,
-      ),
+    async checkHistory() {
+      if (!("restoring" in witness)) {
+        const gate = must(await db.rpc("database_gate_state"), "ask the gate");
+        if (gate !== "open") throw new Unproven(`the gate of this database is ${String(gate)}`);
+        await checkWitness(history, witness, stores);
+      }
+      await checkHistory(history, stores);
+    },
 
     async recordStart(id) {
       must(
@@ -148,6 +203,14 @@ export function deletionPorts(
       const { places, conflicts } = await saveEverywhere(stores, recordOf(receipt));
       if (conflicts.length > 0) {
         throw new Conflict(`${conflicts.join(", ")} already has another deletion with this number`);
+      }
+      if (watching) {
+        // Without its word nothing starts, however many stores have it.
+        await watching.save(
+          markerName(Number(receipt["deletion_no"])),
+          markerOf(recordOf(receipt)),
+        );
+        witnessed.add(id);
       }
       return places.length;
     },
@@ -178,7 +241,11 @@ export function deletionPorts(
       must(
         await db
           .from("account_deletion_receipts")
-          .update({ ...final, record_copies: places.length, record_places: places })
+          .update({
+            ...final,
+            record_copies: places.length,
+            record_places: [...places, ...(watching && witnessed.has(id) ? [watching.name] : [])],
+          })
           .eq("id", id),
         "close the receipt",
       );

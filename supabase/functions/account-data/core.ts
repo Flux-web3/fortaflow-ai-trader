@@ -7,7 +7,8 @@
  *      WHILE we still know its id. If one cannot, stop: nothing has been deleted, and the
  *      trader decides whether to go on. Only an old MetaTrader row can reach this, and its
  *      bridge is gone (F-3), so it always stops here.
- *   3. Ask the places that keep records whether the history of deletions is whole (history.ts).
+ *   3. Ask the places that keep records whether the history of deletions is whole (history.ts), and
+ *      the witness for a recent checkpoint that a person signed (witness.ts).
  *      If one knows a deletion that this database does not, the database was put back to an
  *      earlier state. Then save a record in two places outside the database that deletion is starting. Without it a
  *      restored backup could bring the person back unnoticed, so otherwise stop.
@@ -22,6 +23,7 @@
  */
 
 import { Conflict, REQUIRED_COPIES } from "./records.ts";
+import { Unproven } from "./witness.ts";
 
 export type Footprint = Record<string, number>;
 export interface Blocker {
@@ -51,7 +53,8 @@ export type ReceiptReason =
   | "audit_failed"
   | "record_failed"
   | "sessions_failed"
-  | "records_conflict";
+  | "records_conflict"
+  | "history_unproven";
 
 export interface ReceiptUpdate {
   status: "completed" | "incomplete" | "blocked";
@@ -66,7 +69,10 @@ export interface ReceiptUpdate {
 export interface DeletionPorts {
   audit(userId: string): Promise<Audit>;
   openReceipt(userId: string, before: Footprint): Promise<string>;
-  /** Resolves when two outside places answer and none contradicts this database (`Conflict`). */
+  /**
+   * Resolves when two outside places answer and none contradicts this database (`Conflict`), and
+   * the witness has a recent signed checkpoint that fits (`Unproven`).
+   */
   checkHistory(): Promise<void>;
   /**
    * Mark the point of no return and save it outside the database; how many places confirmed.
@@ -159,7 +165,8 @@ export async function deleteAccount(
       return await close("blocked", "record_failed");
     }
   } catch (error) {
-    return close("blocked", error instanceof Conflict ? "records_conflict" : "record_failed");
+    if (error instanceof Conflict) return close("blocked", "records_conflict");
+    return close("blocked", error instanceof Unproven ? "history_unproven" : "record_failed");
   }
 
   try {

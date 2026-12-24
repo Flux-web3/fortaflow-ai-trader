@@ -23,6 +23,9 @@ export SUPABASE_CLI="$CLI"
 # proved against real files (SPR-09).
 EXCLUDE="studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta"
 
+# Second factors, for the deletion tests. Not in config.toml: that file could be pushed to a project.
+export SUPABASE_AUTH_MFA_TOTP_ENROLL_ENABLED=true SUPABASE_AUTH_MFA_TOTP_VERIFY_ENABLED=true
+
 load_env() {
   local out
   out="$("$CLI" status -o env 2>/dev/null)"
@@ -44,6 +47,10 @@ db_container() { docker ps --format '{{.Names}}' | grep '^supabase_db_' | head -
 # Seeds only once PostgREST serves the migrated schema (see api-schema.mjs: a reset can
 # leave it with a cache from part-way through the migrations).
 seed_users() {
+  # The gate as production will have it once account deletion is on, so every suite runs through it.
+  docker exec -i -e PGPASSWORD=postgres "$(db_container)" sh -c \
+    'if [ "$(psql -h 127.0.0.1 -U postgres -XAtc "select to_regclass('"'public.database_gate'"') is not null")" = t ]; then psql -h 127.0.0.1 -U postgres -Xq -v ON_ERROR_STOP=1; fi' \
+    < scripts/ops/gate-arm.sql
   node scripts/local-supabase/api-schema.mjs "$(db_container)"
   node scripts/local-supabase/seed.mjs
 }
@@ -70,6 +77,8 @@ parity_target() {
     deletion_coverage_rollback_parity.sql) echo "0031 0024" ;;
     # 0033 needs 0032: proved at 0032, and on production's 0024 + 0031 + 0029 + 0032.
     deletion_history_rollback_parity.sql) echo "0032 0024" ;;
+    # 0034 needs 0033: proved at 0033, and on production's 0024 + 0031 + 0029 + 0032 + 0033.
+    restore_gate_rollback_parity.sql) echo "0033 0024" ;;
     *) echo "" ;;
   esac
 }
@@ -77,7 +86,8 @@ parity_target() {
 copy_repo() {
   local c="$1"
   docker exec "$c" rm -rf /tmp/repo
-  docker exec "$c" mkdir -p /tmp/repo/tests /tmp/repo/supabase
+  docker exec "$c" mkdir -p /tmp/repo/tests /tmp/repo/supabase /tmp/repo/scripts
+  docker cp scripts/ops "$c":/tmp/repo/scripts/ >/dev/null
   docker cp tests/sql "$c":/tmp/repo/tests/ >/dev/null
   docker cp supabase/migrations "$c":/tmp/repo/supabase/ >/dev/null
   docker cp supabase/rollback "$c":/tmp/repo/supabase/ >/dev/null

@@ -10,40 +10,45 @@
  *   collect --records DIR ...         copy what each of the function's stores has into its folder
  *
  * Changes something:
- *   delete  --user ID <places> [--without-third-party]
- *   save    <places>                  copy every deletion record out of the database
+ *   delete  --user ID <places> <witness> [--without-third-party]
+ *   save    <places> [<witness>]      copy every deletion record out of the database
+ *   publish --seal FILE <witness>     give a signed checkpoint to the witness
  *   checkpoint <places> --out DIR (--first | --checkpoint FILE --fingerprint HEX)
  *                                     save, compare with the last checkpoint, and make a new one
  *   recover --checkpoint FILE --fingerprint HEX <places>
  *                                     every place is lost: write the records from the checkpoint
- *   replay  <places> (<proof> [--accept-newer COUNT] | --no-checkpoint) [--delete] [--keep RECEIPT]
+ *   replay  <places> (<proof> [--accept-newer COUNT] | --no-checkpoint) (--witness DIR --key PUBLIC | --no-witness)
+ *           [--delete] [--keep RECEIPT]
  *           [--accept-single] [--accept-missing NUMBER] [--accept-history NUMBER] [--no-deletions-ever]
  *                                     after a restore: load the records, find who came back
  *
  * <places>  --records DIR --records DIR, and --stores for the ones in DELETION_RECORD_STORES.
  *           `collect`, `replay` and `recover` use folders only.
- * <proof>   what a person kept apart from the places: --checkpoint FILE --fingerprint HEX, or
+ * <witness> --witness DIR --key PUBLIC --max-age HOURS, or --stores for the one in DELETION_WITNESS.
+ *           `replay` takes a folder only; `collect --witness DIR` fills one. Without the witness nothing
+ *           shows that the LATEST deletions are there, so restore-open.sql then asks for two people.
+ * <proof>   what a person kept apart from the places: --checkpoint FILE --fingerprint HEX, or in place
+ *           of the fingerprint --seal FILE --key PUBLIC (deletion-seal.ts), or
  *           --known-last NUMBER:CODE as this tool printed after a deletion, or both.
  *
  * The --accept options are for what two people looked into and can explain. --accept-newer: that
  * many are not covered by the proof. --keep: this undecided person stays. --accept-missing: this number has
- * no record. --accept-history: this number is used twice, or its link does not fit.
- *
- * --functions-stopped: the API setting of restore-close.sql has no effect here, and every edge
- * function was stopped by hand instead.
+ * no record. --accept-history: this number is used twice, its link does not fit, or the witness does
+ * not know it.
  *
  * A checkpoint belongs to one project. After a restore into a NEW one, name the old one's host
  * with --from-project.
  *
  * SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY come from the environment, never from the command
- * line. Anything but the local stack also needs --project with the exact host name.
+ * line. Anything but the local stack also needs --project with the exact host name. A database closed
+ * after a restore gives nothing to the API, so there SUPABASE_DB_URL is needed too (operator-db.ts).
  *
  * It runs the same code as the `account-data` function. It never touches a disconnected copy such
  * as a backup schema: it refuses, and says where the copy is.
  * Exit code 0 only when the deletion is complete, or the restored database may be opened.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { deleteAccount, type DeletionPorts } from "../../supabase/functions/account-data/core.ts";
@@ -67,11 +72,24 @@ import {
   type RecordStore,
 } from "../../supabase/functions/account-data/records.ts";
 import {
+  readSeal,
+  sealName,
+  signedBy,
+  witnessFrom,
+  PUBLIC_KEY,
+  type Witness,
+} from "../../supabase/functions/account-data/witness.ts";
+import { connect, overDatabase } from "./operator-db.ts";
+import {
   folderStore,
   markersWithoutRecord,
   readFolder,
   readStore,
+  readWitnessFolder,
+  readWitnessStore,
+  witnessProblems,
   type Contents,
+  type WitnessContents,
 } from "./record-places.ts";
 
 // By path: check:edge types the adapter against the real client; other configs have only a stub.
@@ -82,6 +100,7 @@ const { deletionPorts } = (await import(
     db: SupabaseClient,
     remove: (id: string) => Promise<void>,
     stores: readonly RecordStore[],
+    witness: Witness | { restoring: RecordStore | null },
   ) => DeletionPorts;
 };
 
@@ -172,7 +191,11 @@ async function main(argv: string[]): Promise<number> {
       "accept-newer": { type: "string", default: "0" },
       "known-last": { type: "string" },
       "accept-history": { type: "string", multiple: true, default: [] },
-      "functions-stopped": { type: "boolean", default: false },
+      witness: { type: "string" },
+      "no-witness": { type: "boolean", default: false },
+      key: { type: "string" },
+      "max-age": { type: "string" },
+      seal: { type: "string" },
       stores: { type: "boolean", default: false },
       "up-to": { type: "string", default: "0" },
       first: { type: "boolean", default: false },
@@ -183,7 +206,7 @@ async function main(argv: string[]): Promise<number> {
   });
   const [command, ...rest] = positionals;
   if (rest.length > 0) refuse(`Unexpected: ${rest.join(" ")}`);
-  const commands = "check, delete, verify, save, collect, checkpoint, recover or replay";
+  const commands = "check, delete, verify, save, collect, checkpoint, publish, recover or replay";
   if (!commands.split(/, | or /).includes(command ?? "")) refuse(`Say ${commands}.`);
 
   const url = new URL(process.env["SUPABASE_URL"] || refuse("SUPABASE_URL is not set."));
@@ -194,11 +217,11 @@ async function main(argv: string[]): Promise<number> {
     refuse(`This is not the local stack. If you mean it, add --project ${url.host}`);
   }
   console.log(`Project  ${url.host}`);
-  const db = createClient(url.origin, key, {
+  const api = createClient(url.origin, key, {
     auth: { persistSession: false, autoRefreshToken: false },
-    // A database closed after a restore answers nobody else (restore-close.sql). Not a secret.
-    global: { headers: { "x-fortaflow-restore": "operator" } },
   });
+  const direct = process.env["SUPABASE_DB_URL"];
+  const db = direct ? overDatabase(api, connect(direct, url)) : api;
   const call = async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
     const { data, error } = await db.rpc(name, args);
     if (error) throw new Error(`${name}: ${error.message}`);
@@ -211,7 +234,7 @@ async function main(argv: string[]): Promise<number> {
   };
 
   if (command === "check") {
-    const audit = await deletionPorts(db, noBridge, []).audit(person());
+    const audit = await deletionPorts(db, noBridge, [], { restoring: null }).audit(person());
     console.log(JSON.stringify(audit, null, 2));
     const stops = audit.blockers.length + Object.keys(audit.manual).length;
     console.log(
@@ -234,6 +257,69 @@ async function main(argv: string[]): Promise<number> {
   };
   const upTo = Number(o["up-to"]);
   if (!Number.isSafeInteger(upTo) || upTo < 0) refuse("--up-to takes a number.");
+
+  const publicKey = () =>
+    PUBLIC_KEY.test(o.key ?? "")
+      ? o.key!
+      : refuse("Give --key with the custodian's public key, as deletion-seal.ts printed it.");
+  const project = o["from-project"] ?? url.host;
+  /** The witness's folder, when one was given. */
+  const witnessFolder = () => {
+    if (!o.witness) return null;
+    const dir = realpathSync(o.witness);
+    const given = (o.records ?? []).map((folder) => realpathSync(folder));
+    if (given.includes(dir)) refuse("The witness must be apart from the records.");
+    if (given.some((folder) => statSync(folder).dev === statSync(dir).dev) && !local) {
+      refuse("The witness is on the same disk as records.");
+    }
+    return dir;
+  };
+  const configuredWitness = () => {
+    try {
+      return witnessFrom(
+        {
+          witness: process.env["DELETION_WITNESS"],
+          stores: process.env["DELETION_RECORD_STORES"],
+          hours: process.env["DELETION_CHECKPOINT_MAX_AGE_HOURS"],
+        },
+        url.origin,
+        key,
+      );
+    } catch (error) {
+      return refuse(`DELETION_WITNESS: ${(error as Error).message}`);
+    }
+  };
+  /** Who confirms the history before a deletion. There is no way to go without. */
+  const witness = (): Witness => {
+    const dir = witnessFolder();
+    if (!dir) {
+      return o.stores
+        ? configuredWitness()
+        : refuse("Give --witness with its folder, or --stores for the one in DELETION_WITNESS.");
+    }
+    const maxAgeHours = Number(o["max-age"]);
+    if (!/^[0-9]{1,3}$/.test(o["max-age"] ?? "") || maxAgeHours < 1 || maxAgeHours > 744) {
+      refuse("Give --max-age: how many hours old the newest signed checkpoint may be, 1 to 744.");
+    }
+    return { store: folderStore(dir), key: publicKey(), project, maxAgeHours };
+  };
+
+  if (command === "publish") {
+    const to = witness();
+    const file = o.seal ?? refuse("Give --seal with the file from the custodian.");
+    const text = readFileSync(file, "utf8");
+    const { seal, signature } = readSeal(basename(file), text);
+    if (!(await signedBy(to.key, seal, signature))) refuse("It is not signed with this key.");
+    if (seal.project !== to.project) refuse(`It is for ${seal.project}.`);
+    if (seal.no > 1 && (await to.store.read(sealName(seal.no - 1))) === null) {
+      refuse(`The witness does not have checkpoint ${seal.no - 1}. Publish them in order.`);
+    }
+    await to.store.save(sealName(seal.no), text);
+    console.log(
+      `OK       ${to.store.name} has checkpoint ${seal.no}, of ${seal.made_at}. Deletions stop ${to.maxAgeHours} hours after that.`,
+    );
+    return 0;
+  }
 
   if (command === "collect") {
     const from = configured();
@@ -258,6 +344,28 @@ async function main(argv: string[]): Promise<number> {
         wrong += 1;
       }
     }
+    const dir = witnessFolder();
+    if (dir) {
+      const { store } = configuredWitness();
+      try {
+        const { seals, markers, damaged } = await readWitnessStore(
+          store,
+          upTo,
+          Math.max(MOST, upTo),
+        );
+        const folder = folderStore(dir);
+        for (const [no, text] of seals) await folder.save(sealName(no), text);
+        for (const [name, text] of markers) await folder.save(name, text);
+        for (const name of damaged) console.log(`DAMAGED  ${store.name} ${name}: not copied`);
+        console.log(
+          `${damaged.length ? "PARTLY  " : "OK      "} ${store.name}: ${markers.size} deletions witnessed, ${seals.size} signed checkpoints`,
+        );
+        wrong += damaged.length;
+      } catch (error) {
+        console.log(`FAILED   ${store.name}: ${(error as Error).message}`);
+        wrong += 1;
+      }
+    }
     if (wrong)
       console.log(
         "STOP     Not every store could be read whole. Keep it as it is: it is evidence.",
@@ -269,8 +377,12 @@ async function main(argv: string[]): Promise<number> {
   if (o.stores && foldersOnly) refuse(`${command} reads folders. Run collect first.`);
   const folders = o.stores && !o.records ? [] : recordFolders(o.records, local);
   const stores: RecordStore[] = [...folders.map(folderStore), ...(o.stores ? configured() : [])];
-  const remove = async (id: string, withoutThirdParty: boolean) => {
-    const result = await deleteAccount(deletionPorts(db, noBridge, stores), id, {
+  const remove = async (
+    id: string,
+    withoutThirdParty: boolean,
+    by: Witness | { restoring: RecordStore | null },
+  ) => {
+    const result = await deleteAccount(deletionPorts(db, noBridge, stores, by), id, {
       proceedWithoutRemote: withoutThirdParty,
     });
     const { data } = await db
@@ -289,18 +401,28 @@ async function main(argv: string[]): Promise<number> {
     return result.status === "completed";
   };
 
-  if (command === "delete") return (await remove(person(), o["without-third-party"])) ? 0 : 1;
+  if (command === "delete") {
+    return (await remove(person(), o["without-third-party"], witness())) ? 0 : 1;
+  }
 
+  /** What the checkpoint has to be, from the person who wrote it down or from who signed it. */
+  const fingerprint = async () => {
+    if (!o.seal) return o.fingerprint?.replace(/\s/g, "").toLowerCase();
+    const { seal, signature } = readSeal(basename(o.seal), readFileSync(o.seal, "utf8"));
+    if (!(await signedBy(publicKey(), seal, signature))) {
+      refuse(`${o.seal} is not signed with this key.`);
+    }
+    return seal.checkpoint;
+  };
   const checkpoint = async () => {
-    if (!o.checkpoint || !o.fingerprint) {
-      return refuse("Give --checkpoint with the file, and --fingerprint as it was written down.");
+    const print = await fingerprint();
+    if (!o.checkpoint || !print) {
+      return refuse(
+        "Give --checkpoint with the file, and --fingerprint as it was written down or --seal and --key.",
+      );
     }
     try {
-      return await openCheckpoint(
-        readFileSync(o.checkpoint, "utf8"),
-        o.fingerprint,
-        o["from-project"] ?? url.host,
-      );
+      return await openCheckpoint(readFileSync(o.checkpoint, "utf8"), print, project);
     } catch (error) {
       return refuse(`${o.checkpoint}: ${(error as Error).message}`);
     }
@@ -334,6 +456,15 @@ async function main(argv: string[]): Promise<number> {
       .filter((p) => !o["accept-history"].includes(String(p.no)))
       .map((p) => `deletion ${p.no}: ${p.problem}`);
   type Found = Awaited<ReturnType<typeof readRecords>>;
+  /**
+   * Refuses when the witness knows of a deletion that is not here, or of another one. What the
+   * places hold may all have been put back together; the witness has somebody else in charge.
+   */
+  const againstWitness = async (seen: WitnessContents, records: DeletionRecord[]) => {
+    const { said, seal } = await witnessProblems(seen, records, publicKey(), project);
+    const open = said.filter((p) => !o["accept-history"].includes(String(p.no)));
+    return { open: open.map((p) => p.problem), seal };
+  };
   /** Refuses when a record is gone or changed. Returns how many are not in the checkpoint. */
   const compare = (known: Awaited<ReturnType<typeof checkpoint>>, found: Found) => {
     const now = new Map(found.map((r) => [recordName(r.record), r.text]));
@@ -355,6 +486,20 @@ async function main(argv: string[]): Promise<number> {
     if (folders.some((folder) => readdirSync(folder).length > 0)) {
       refuse("Use new, empty folders. What is left of the old ones is evidence: keep it.");
     }
+    const lost = witnessFolder();
+    if (lost && readdirSync(lost).length > 0) refuse("Use a new, empty folder for the witness.");
+    if (lost) {
+      const place = folderStore(lost);
+      for (const [, text] of names) {
+        const { record } = JSON.parse(text) as { record: DeletionRecord };
+        if (record["deletion_no"]) {
+          await place.save(markerName(Number(record["deletion_no"])), markerOf(record));
+        }
+      }
+      console.log(
+        "OK       The witness has every deletion of the checkpoint again. Its signed checkpoints are with the custodian: publish them all, in order.",
+      );
+    }
     for (const store of stores) {
       for (const [name, text] of names) {
         const { record } = JSON.parse(text) as { record: DeletionRecord };
@@ -373,6 +518,8 @@ async function main(argv: string[]): Promise<number> {
   /** Every record in the database to every folder. Returns the receipts seen. */
   const save = async () => {
     const ids = new Set<string>();
+    const dir = witnessFolder();
+    const watching = dir ? folderStore(dir) : o.stores ? configuredWitness().store : null;
     for (let after = ""; ;) {
       let page = db
         .from("account_deletion_receipts")
@@ -396,6 +543,14 @@ async function main(argv: string[]): Promise<number> {
         }
         const copies = places.length;
         if (copies < stores.length) refuse(`Receipt ${row.id} is not in every folder.`);
+        if (watching) {
+          await watching
+            .save(markerName(Number(row.deletion_no)), markerOf(recordOf(row)))
+            .catch((error: unknown) =>
+              refuse(`The witness, receipt ${row.id}: ${(error as Error).message}`),
+            );
+          places.push(watching.name);
+        }
         const known = (row.record_places as string[] | null) ?? [];
         const all = [...new Set([...known, ...places])];
         if (all.length > known.length) {
@@ -507,7 +662,28 @@ async function main(argv: string[]): Promise<number> {
       }
     }
     if (o["known-last"]) reaches(rows);
-    const proof = o.checkpoint || o["known-last"];
+    const seenIn = witnessFolder();
+    if (seenIn || o.stores) {
+      try {
+        const by = seenIn ? null : configuredWitness();
+        const seen = by
+          ? await readWitnessStore(by.store, last, Math.max(MOST, last))
+          : await readWitnessFolder(seenIn!);
+        if (by) o.key ??= by.key;
+        const { open, seal } = await againstWitness(seen, rows);
+        said.push(...open.map((problem) => `witness  ${problem}`));
+        const hours = seal && (Date.now() - Date.parse(seal.made_at)) / 3_600_000;
+        console.log(
+          seal
+            ? `Witness  checkpoint ${seal.no} of ${seal.made_at}, ${hours!.toFixed(1)} hours old, up to deletion ${seal.last?.no ?? 0}`
+            : "Witness  no signed checkpoint",
+        );
+      } catch (error) {
+        if (error instanceof Refused) throw error;
+        said.push(`witness  cannot be read: ${(error as Error).message}`);
+      }
+    }
+    const proof = o.checkpoint || o["known-last"] || seenIn || o.stores;
     for (const line of [...new Set(said)]) console.log(`PROBLEM  ${line}`);
     console.log(
       said.length > 0
@@ -527,6 +703,8 @@ async function main(argv: string[]): Promise<number> {
       refuse("Give the last --checkpoint and its --fingerprint, or --first if there is none.");
     }
     const known = o.first ? null : await checkpoint();
+    // Before reading: a deletion made meanwhile is newer than the checkpoint.
+    const readAt = new Date().toISOString();
     const inDatabase = await save();
     const found = await readRecords(folders, o["accept-missing"]);
     if (found.some((r) => r.copies < folders.length))
@@ -546,10 +724,15 @@ async function main(argv: string[]): Promise<number> {
     const unfit = await broken(listed);
     if (unfit.length > 0) refuse(`The history does not fit together.\n  ${unfit.join("\n  ")}`);
     if (o["known-last"]) reaches(listed);
+    const seenIn = witnessFolder();
+    if (seenIn) {
+      const { open } = await againstWitness(await readWitnessFolder(seenIn), listed);
+      if (open.length > 0) refuse(`The witness does not agree.\n  ${open.join("\n  ")}`);
+    }
     const text = writeCheckpoint({
       project: url.host,
-      made_at: new Date().toISOString(),
-      previous: o.fingerprint?.replace(/\s/g, "").toLowerCase() ?? null,
+      made_at: readAt,
+      previous: (await fingerprint()) ?? null,
       records: Object.fromEntries(found.map((r) => [recordName(r.record), r.text])),
     });
     const print = fingerprintOf(text);
@@ -599,17 +782,40 @@ async function main(argv: string[]): Promise<number> {
       `The history does not fit together. A record was changed, removed or made up, or two databases ran at once.\n  ${unfit.join("\n  ")}`,
     );
   }
-  // Closed means closed to our own functions too. They have the same key and not the header.
+  // The proof is as old as it is. Only the witness can say that nothing came after it.
+  const seenIn = witnessFolder();
+  if (Boolean(seenIn) === o["no-witness"]) {
+    refuse(
+      "Give --witness and --key, from collect. If the witness is lost, say --no-witness: nothing then shows that the latest deletions are here.",
+    );
+  }
+  if (seenIn) {
+    const seen = await readWitnessFolder(seenIn);
+    if (seen.seals.size === 0) {
+      refuse(
+        "The witness has no signed checkpoint, so anybody may have written it. If that is right, say --no-witness.",
+      );
+    }
+    const { open } = await againstWitness(
+      seen,
+      records.map((r) => r.record),
+    );
+    if (open.length > 0) {
+      refuse(`The witness does not agree with the folders.\n  ${open.join("\n  ")}`);
+    }
+  }
+  // Closed means closed to our own functions too. They have the service key and nothing else.
   const asFunction = await createClient(url.origin, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
     .from("account_deletion_receipts")
     .select("id")
     .limit(1);
-  if (!asFunction.error && !o["functions-stopped"]) {
-    refuse(
-      "This database answers our own functions, so it is not closed. Run restore-close.sql. If you did, stop every function and the sync schedule, then add --functions-stopped.",
-    );
+  if (!asFunction.error) {
+    refuse("This database answers our own functions, so it is not closed. Run restore-close.sql.");
+  }
+  if (!direct) {
+    refuse("It is closed, so this tool needs its own connection: set SUPABASE_DB_URL.");
   }
   const changed = await call<number>("load_deletion_history", {
     p_records: records.map((r) => r.record),
@@ -629,8 +835,11 @@ async function main(argv: string[]): Promise<number> {
     };
   };
   let state = await look();
-  if (state.due.length > 0 && o.delete) {
-    for (const id of state.due) await remove(id, true);
+  // Twice at most: Auth lost its connections when the database was closed, and its first call may fail.
+  for (let pass = 0; pass < 2 && state.due.length > 0 && o.delete; pass += 1) {
+    for (const id of state.due) {
+      await remove(id, true, { restoring: seenIn ? folderStore(seenIn) : null });
+    }
     state = await look();
   }
   console.log(JSON.stringify(state, null, 2));
@@ -642,15 +851,12 @@ async function main(argv: string[]): Promise<number> {
   );
   if (!open) {
     // restore-open.sql asks for this, and that nothing was added since.
+    const complete = proven && seenIn !== null;
     await call("record_deletion_replay", {
-      p_proof: o.checkpoint ? "checkpoint" : proven ? "known_last" : "none",
-      p_digest: o.checkpoint
-        ? o.fingerprint!.replace(/\s/g, "").toLowerCase()
-        : proven
-          ? knownLast().code
-          : null,
+      p_proof: !complete ? "none" : o.checkpoint ? "checkpoint" : "known_last",
+      p_digest: !complete ? null : o.checkpoint ? await fingerprint() : knownLast().code,
     });
-    if (!proven)
+    if (!complete)
       console.log(
         "WARNING  Nothing showed that the records are complete. restore-open.sql will ask for two people.",
       );

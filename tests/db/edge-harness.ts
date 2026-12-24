@@ -67,7 +67,7 @@ export async function startEdge() {
   const upstream = `http://127.0.0.1:${proxy.port}`;
 
   const processes: ReturnType<typeof Bun.spawn>[] = [];
-  const start = async (name: string): Promise<string> => {
+  const start = async (name: string, more: Record<string, string> = {}): Promise<string> => {
     const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     const port = free.port;
     await free.stop(true);
@@ -89,6 +89,7 @@ export async function startEdge() {
           INTEGRATIONS_ENCRYPTION_KEY: btoa("local-test-key-32-bytes-long-..."),
           // One attempt per exchange call: the job-level retry is what these tests look at.
           INTEGRATIONS_MAX_ATTEMPTS: "1",
+          ...more,
         },
         stdout: "pipe",
         stderr: "ignore",
@@ -125,6 +126,9 @@ export async function startEdge() {
 
   return {
     service,
+    /** One more function on the same proxy; its address. */
+    start,
+    integrationsUrl,
     /** Everything the functions asked for since the last call. */
     requests: () => seen.splice(0),
     exchange: (up: boolean) => {

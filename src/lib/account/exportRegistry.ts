@@ -71,7 +71,7 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
   connector_pairings:
     "Hashed, short-lived pairing codes. Secrets are never sent to a browser; deleting the account deletes them.",
   account_credential_changes:
-    "When your password, email or phone last changed, to protect your account from somebody else deleting it. Deleting the account deletes it.",
+    "When your password, email, phone or another way to sign in last changed, to protect your account from somebody else deleting it. Deleting the account deletes it.",
   product_measurement_exclusions:
     "An internal list of staff and test accounts to leave out of statistics.",
 };
