@@ -5,10 +5,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildExport, toCsv, type ExportSource } from "../../src/lib/account/buildExport.ts";
-import { EXPORT_TABLES, NOT_EXPORTED } from "../../src/lib/account/exportRegistry.ts";
+import {
+  EXPORT_TABLES,
+  NOT_EXPORTED,
+  NOT_EXPORTED_ELSEWHERE,
+} from "../../src/lib/account/exportRegistry.ts";
 import { crc32, zip } from "../../src/lib/account/zip.ts";
 
 const source = (over: Partial<ExportSource> = {}): ExportSource => ({
+  coverage: async () => ({ held: { "public.strategies": 1 }, copies: {}, unchecked: {} }),
   rows: async ({ table }) =>
     table === "strategies"
       ? [{ id: "s1", name: '=HYPERLINK("x")', nested: { a: 1 }, risk: -2, note: "é, two" }]
@@ -32,9 +37,49 @@ describe("buildExport", () => {
         sha256: new Bun.CryptoHasher("sha256").update(new Uint8Array([1, 2, 3])).digest("hex"),
       },
     ]);
-    expect(manifest.notExported).toEqual({ ...NOT_EXPORTED });
+    expect(manifest.notExported).toEqual({ ...NOT_EXPORTED, ...NOT_EXPORTED_ELSEWHERE });
+    expect(manifest).toMatchObject({ complete: true, missing: [], copies: {} });
+    expect(JSON.stringify(manifest)).toBe(
+      new TextDecoder()
+        .decode(entries.find((e) => e.name === "manifest.json")!.bytes)
+        .replace(/\n\s*/g, "")
+        .replaceAll('": ', '":'),
+    );
     const readme = new TextDecoder().decode(entries.find((e) => e.name === "README.txt")!.bytes);
     expect(readme).toContain("broker_credentials");
+  });
+
+  test("anything held that is neither in the file nor listed is named, first thing", async () => {
+    const { manifest, entries } = await buildExport(
+      source({
+        coverage: async () => ({
+          held: {
+            "public.strategies": 3,
+            "public.brand_new": 2,
+            "public.broker_credentials": 1,
+            "auth.users": 1,
+            "auth.brand_new": 1,
+            "storage.objects": 2,
+          },
+          copies: { "old.profiles": [{ id: "me" }] },
+          unchecked: { unknown_table: 1, unreadable: 2 },
+        }),
+      }),
+    );
+    expect(manifest.complete).toBe(false);
+    expect(manifest.missing).toEqual([
+      "2 of 3 records in public.strategies",
+      "2 of 2 records in public.brand_new",
+      "1 of 1 records in auth.brand_new",
+      "1 of 2 records in storage.objects",
+      "1 place we could not check (unknown table)",
+      "2 places we could not check (unreadable)",
+    ]);
+    expect(manifest.copies["old.profiles"]?.rows).toBe(1);
+    const text = (name: string) =>
+      new TextDecoder().decode(entries.find((e) => e.name === name)!.bytes);
+    expect(text("README.txt").split("\r\n")[2]).toStartWith("THIS FILE IS INCOMPLETE");
+    expect(JSON.parse(text("copies/old.profiles.json"))).toEqual([{ id: "me" }]);
   });
 
   test("a failed read or file stops the export", async () => {
@@ -42,6 +87,7 @@ describe("buildExport", () => {
       throw new Error("Could not read");
     };
     await expect(buildExport(source({ rows: broken }))).rejects.toThrow("Could not read");
+    await expect(buildExport(source({ coverage: broken }))).rejects.toThrow("Could not read");
     await expect(buildExport(source({ files: broken }))).rejects.toThrow("Could not read");
   });
 

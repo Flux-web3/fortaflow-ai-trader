@@ -1,6 +1,6 @@
 /** Reads the export through the signed-in person's own client: RLS decides what comes back. */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { ExportSource, Row } from "./buildExport";
+import type { Coverage, ExportSource, Row } from "./buildExport";
 import type { ExportTable } from "./exportRegistry";
 
 const BUCKET = "journal-images";
@@ -10,6 +10,12 @@ const NO_SUCH_TABLE = new Set(["PGRST205", "42P01"]);
 
 export function exportSource(db: SupabaseClient, userId: string): ExportSource {
   return {
+    async coverage() {
+      const { data, error } = await db.rpc("my_data_coverage");
+      if (error) throw new Error("Could not check what is held for you.");
+      return data as Coverage;
+    },
+
     async rows({ table, key, owner = "user_id" }: ExportTable) {
       // journal_import_rows has no single-column key: read it one import at a time.
       if (table === "journal_import_rows") {
@@ -27,21 +33,33 @@ export function exportSource(db: SupabaseClient, userId: string): ExportSource {
 
     async files() {
       const out: { name: string; bytes: Uint8Array }[] = [];
-      for (let offset = 0; ; offset += FILE_PAGE) {
-        const { data, error } = await db.storage.from(BUCKET).list(userId, {
-          limit: FILE_PAGE,
-          offset,
-          sortBy: { column: "name", order: "asc" },
-        });
-        if (error) throw new Error("Could not read your uploaded images.");
-        for (const file of data) {
-          if (file.id === null) continue;
-          const got = await db.storage.from(BUCKET).download(`${userId}/${file.name}`);
-          if (got.error) throw new Error("Could not download one of your images.");
-          out.push({ name: file.name, bytes: new Uint8Array(await got.data.arrayBuffer()) });
+      const folders = [userId];
+      for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
+        for (let offset = 0; ; offset += FILE_PAGE) {
+          const { data, error } = await db.storage.from(BUCKET).list(folder, {
+            limit: FILE_PAGE,
+            offset,
+            sortBy: { column: "name", order: "asc" },
+          });
+          if (error) throw new Error("Could not read your uploaded images.");
+          for (const file of data) {
+            const path = `${folder}/${file.name}`;
+            // Storage reports a folder as an entry without an id.
+            if (file.id === null) {
+              folders.push(path);
+              continue;
+            }
+            const got = await db.storage.from(BUCKET).download(path);
+            if (got.error) throw new Error("Could not download one of your images.");
+            out.push({
+              name: path.slice(userId.length + 1),
+              bytes: new Uint8Array(await got.data.arrayBuffer()),
+            });
+          }
+          if (data.length < FILE_PAGE) break;
         }
-        if (data.length < FILE_PAGE) return out;
       }
+      return out;
     },
   };
 }

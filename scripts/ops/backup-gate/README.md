@@ -33,6 +33,10 @@ migration made; rows, tables, indexes, constraints, functions, triggers, policie
 security, grants, default grants, extensions and publications. `ensure_rls`, `on_auth_user_created` and the four
 Storage policies are each looked for by name. Role definitions are included, without their passwords.
 
+**That includes `auth`, with every login and password hash, and `backup_20261213`, an old copy of five people's profiles
+and strategies, while it exists.** Only the two named custodians may open the file; keep the passphrase apart from it, and log every use
+(`docs/operations/backup-restore-runbook.md`). Proposed, not legally approved: delete it within 30 days.
+
 ## What is not
 
 | Not in the backup                        | What to do                                                          |
@@ -66,3 +70,6 @@ It asks for the passphrase. Inside are `fortaflow.dump` (for `pg_restore`), `rol
 `evidence.txt`. Restore only into a new, empty project, never over production. **First remove the
 automatic grants on `public`**, as section 7 of the script does: otherwise database functions are open
 to more people than in production.
+
+**A backup brings back everyone deleted since it was made.** Before anybody uses a restored database, repeat the deletions:
+"After a restore" in `docs/operations/account-data-runbook.md`.

@@ -5,6 +5,8 @@
  * unchanged under Bun, with the two things Deno would provide: `Deno.env`/`Deno.serve`, and
  * the pinned `npm:` specifier.
  *
+ * Deletion records go to two stores in this process, unless DELETION_RECORD_STORES names others.
+ *
  *   APP_ORIGIN=http://127.0.0.1:4323 bun scripts/e2e/serve-account-data.ts 4399
  */
 import { plugin } from "bun";
@@ -12,10 +14,29 @@ import * as supabaseJs from "@supabase/supabase-js";
 
 const url = process.env["LOCAL_SUPABASE_URL"] ?? "";
 if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(url)) throw new Error("loopback only");
+/** Keeps what it is given, in memory: PUT stores, GET returns. */
+function recordStore(): string {
+  const kept = new Map<string, string>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (request.method === "PUT") kept.set(pathname, await request.text());
+      const text = kept.get(pathname);
+      return text === undefined ? new Response(null, { status: 404 }) : new Response(text);
+    },
+  });
+  return `http://127.0.0.1:${server.port}`;
+}
 const env: Record<string, string | undefined> = {
   SUPABASE_URL: url,
   SUPABASE_SERVICE_ROLE_KEY: process.env["LOCAL_SUPABASE_SERVICE_ROLE_KEY"],
   ALLOWED_ORIGINS: process.env["APP_ORIGIN"],
+  ACCOUNT_DELETION_ENABLED: process.env["ACCOUNT_DELETION_ENABLED"] ?? "true",
+  DELETION_RECORD_STORES:
+    process.env["DELETION_RECORD_STORES"] ??
+    JSON.stringify([recordStore(), recordStore()].map((url) => ({ url, token: "local" }))),
 };
 
 plugin({

@@ -74,6 +74,28 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
     "An internal list of staff and test accounts to leave out of statistics.",
 };
 
+/**
+ * Held outside `public`, by the sign-in and file services. The email and name on the login are
+ * the ones in `profiles`. Anything held that is in no list here makes the export say it is
+ * incomplete (buildExport.ts).
+ */
+const LOGIN = "Kept by the sign-in service. Deleting the account deletes it.";
+export const NOT_EXPORTED_ELSEWHERE: Readonly<Record<string, string>> = {
+  "auth.users": `Your login: email, password hash and sign-in dates. ${LOGIN}`,
+  "auth.identities": `How you sign in. ${LOGIN}`,
+  "auth.sessions": `Where you are signed in, with browser and network address. ${LOGIN}`,
+  "auth.refresh_tokens": `Secrets that keep you signed in. ${LOGIN}`,
+  "auth.flow_state": `Short-lived sign-in attempts. ${LOGIN}`,
+  "auth.one_time_tokens": `Email confirmation and reset codes. ${LOGIN}`,
+  "auth.mfa_factors": `Second sign-in steps. ${LOGIN}`,
+  "auth.mfa_recovery_code_sets": `Recovery codes. ${LOGIN}`,
+  "auth.oauth_authorizations": `Apps you allowed to use your login. ${LOGIN}`,
+  "auth.oauth_consents": `Apps you allowed to use your login. ${LOGIN}`,
+  "auth.webauthn_challenges": `Passkey sign-in attempts. ${LOGIN}`,
+  "auth.webauthn_credentials": `Passkeys. ${LOGIN}`,
+  "auth.audit_log_entries": `Sign-in history, if the service keeps any. ${LOGIN}`,
+};
+
 export const NOT_ON_THE_SERVER =
   "Price files and results under Personal data are kept only in the browser that imported them. " +
   "FortaFlow has no copy, so they are not in this file.";

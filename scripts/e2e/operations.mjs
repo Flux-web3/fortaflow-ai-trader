@@ -45,7 +45,7 @@ const A = {
   versionId: "aaaaaaaa-6666-4000-8000-00000000000a",
 };
 const NEW_NAMES =
-  /backtest_attempt|account_deletion|account-data|account_footprint|product_event|product_measurement|presentation_event|ops_health|ops_threshold/;
+  /backtest_attempt|account_deletion|account-data|account_footprint|my_data_coverage|product_event|product_measurement|presentation_event|ops_health|ops_threshold/;
 
 const results = [];
 const record = (name, pass, detail = "") => {
@@ -66,6 +66,14 @@ const rows = async (path) => {
   const res = await admin(`/rest/v1/${path}`);
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json();
+};
+
+/** SQL on the local container, for what no API can do: make a stray copy. */
+const database = (sql) => {
+  const names = execFileSync("docker", ["ps", "--format", "{{.Names}}"], { encoding: "utf8" });
+  const container = names.split("\n").find((name) => name.startsWith("supabase_db_"));
+  const psql = "psql -h 127.0.0.1 -U postgres -XqAt -v ON_ERROR_STOP=1 -c".split(" ");
+  execFileSync("docker", ["exec", "-e", "PGPASSWORD=postgres", container, ...psql, sql]);
 };
 
 const HOUR = 3_600_000;
@@ -397,6 +405,42 @@ if (!ON) {
         .isVisible()
         .catch(() => false),
     );
+  });
+  await step("C. a copy nobody linked to the account stops the deletion", own.page, async () => {
+    const p = own.page;
+    const copy = "public.e2e_people_backup";
+    database(`create table ${copy} as select email as contact from public.profiles`);
+    try {
+      await p.getByRole("button", { name: "Delete my account" }).click();
+      await p.locator("#confirm-email").fill(email);
+      await p.keyboard.press("Enter");
+      const alert = p.getByRole("dialog").getByRole("alert");
+      await alert.waitFor({ timeout: 30_000 });
+      const said = await alert.textContent();
+      const kept = await rows(`strategies?user_id=eq.${A.id}&select=id`);
+      const login = await (await admin(`/auth/v1/admin/users/${made.id}`)).json();
+      record(
+        "C1 the person is told nothing was deleted, and nothing was",
+        /^Nothing was deleted/.test(said ?? "") && login.id === made.id && kept.length > 0,
+        said ?? "",
+      );
+      await p.keyboard.press("Escape");
+      const waiting = p.waitForEvent("download", { timeout: 30_000 });
+      await p.getByRole("button", { name: "Download my data" }).click();
+      await (await waiting).path();
+      record(
+        "C2 the export says it is incomplete",
+        await p
+          .getByText(/This file is incomplete/)
+          .waitFor({ timeout: 10_000 })
+          .then(
+            () => true,
+            () => false,
+          ),
+      );
+    } finally {
+      database(`drop table if exists ${copy}`);
+    }
   });
   await step("E. delete by keyboard", own.page, async () => {
     const p = own.page;

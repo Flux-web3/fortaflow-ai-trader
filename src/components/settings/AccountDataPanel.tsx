@@ -13,7 +13,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Panel } from "@/components/ui/panel";
-import type { accountDataService, DeletionOutcome } from "@/lib/services/accountDataService";
+import {
+  loginIsGone,
+  type accountDataService,
+  type DeletionOutcome,
+} from "@/lib/services/accountDataService";
 
 type Service = Pick<typeof accountDataService, "exportAll" | "deleteAccount">;
 
@@ -55,6 +59,12 @@ export function ExportPanel({ service }: { service: Service }) {
           ? `Downloaded ${records} records and ${run.data.manifest.uploadedFiles.length} images.`
           : ""}
       </p>
+      {run.data && !run.data.manifest.complete ? (
+        <p role="alert" className="mt-2 type-meta text-destructive">
+          This file is incomplete. FortaFlow holds, or may hold, more about you than it could
+          include. README.txt inside lists what is missing.
+        </p>
+      ) : null}
       {run.isError ? (
         <p role="alert" className="mt-2 type-meta text-destructive">
           {run.error.message} No file was made, because it would have been incomplete. Try again.
@@ -65,6 +75,10 @@ export function ExportPanel({ service }: { service: Service }) {
 }
 
 /** What each unfinished ending means, and that trying again is safe. */
+const GONE_UNCONFIRMED =
+  "Your account was deleted, but we could not confirm that every record is gone.";
+const CANNOT_FINISH =
+  "Nothing was deleted. Some of what we hold about you cannot be removed automatically, so a person has to do it.";
 const NOT_DELETED: Record<NonNullable<DeletionOutcome["reason"]>, string> = {
   remote_cleanup_failed:
     "Nothing was deleted. The service that used to connect your MetaTrader account may still hold a copy of your login, and we can no longer remove it from here.",
@@ -72,7 +86,11 @@ const NOT_DELETED: Record<NonNullable<DeletionOutcome["reason"]>, string> = {
     "Your account was not deleted, because some uploaded images could not be. Try again.",
   auth_delete_failed:
     "Your uploaded images were deleted, but your account was not. Try again to finish.",
-  residual_found: "Your account was deleted, but we could not confirm that every record is gone.",
+  residual_found: GONE_UNCONFIRMED,
+  audit_failed: GONE_UNCONFIRMED,
+  coverage_unknown: CANNOT_FINISH,
+  copies_remain: CANNOT_FINISH,
+  record_failed: "Nothing was deleted, because we could not save a record of it. Try again later.",
 };
 
 export function DeleteAccountPanel({
@@ -91,9 +109,7 @@ export function DeleteAccountPanel({
   const run = useMutation({
     mutationFn: () => service.deleteAccount({ confirmEmail: typed, proceedWithoutRemote: proceed }),
     onSuccess: async (outcome) => {
-      if (outcome.status === "completed" || outcome.reason === "residual_found") {
-        await onDeleted(outcome);
-      }
+      if (loginIsGone(outcome)) await onDeleted(outcome);
     },
   });
   const matches = typed.trim().toLowerCase() === email.toLowerCase() && email !== "";

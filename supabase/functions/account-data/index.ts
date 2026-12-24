@@ -1,5 +1,8 @@
 /**
- * account-data - delete the caller's own account (FFB-048). Needs migration 0029.
+ * account-data - delete the caller's own account (FFB-048). Needs migrations 0029, 0031, 0032.
+ *
+ * PAUSED unless ACCOUNT_DELETION_ENABLED is exactly "true". The app's switch only hides the
+ * button; this one refuses the request. It also needs DELETION_RECORD_STORES (records.ts).
  *
  * WHO. Only the signed-in caller, taken from a token the auth server verifies. No user id is
  * accepted from the body. The caller must also repeat their own email address, so neither a
@@ -14,6 +17,7 @@ import { requestLog } from "../_shared/log.ts";
 import { corsFor } from "../strategy-interpret/shared.ts";
 import { deletionPorts } from "./adapter.ts";
 import { deleteAccount } from "./core.ts";
+import { storesFrom } from "./records.ts";
 
 function json(body: unknown, headers: Record<string, string>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -35,10 +39,15 @@ Deno.serve(async (request) => {
   if (request.method !== "POST") return json({ error: "Use POST." }, headers, 405);
 
   const log = requestLog("account-data");
+  if (Deno.env.get("ACCOUNT_DELETION_ENABLED") !== "true") {
+    log.done("refused", { reason: "paused" });
+    return json({ error: "Account deletion is paused. Nothing was deleted." }, headers, 503);
+  }
   try {
     const url = Deno.env.get("SUPABASE_URL");
     const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !key) throw new Error("the function is not configured");
+    const stores = storesFrom(Deno.env.get("DELETION_RECORD_STORES"), url);
     const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 
     const jwt = (request.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -57,7 +66,7 @@ Deno.serve(async (request) => {
     const result = await deleteAccount(
       // The MetaTrader bridge was removed (F-3), so an old copy there can no longer be
       // deleted from here. Say so and let the person decide, rather than claim it is gone.
-      deletionPorts(db, () => Promise.reject(new Error("no bridge client"))),
+      deletionPorts(db, () => Promise.reject(new Error("no bridge client")), stores),
       caller.user.id,
       { proceedWithoutRemote: body["proceedWithoutRemote"] === true },
     );

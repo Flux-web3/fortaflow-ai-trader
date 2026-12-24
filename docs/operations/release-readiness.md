@@ -59,28 +59,30 @@ code alone cannot close. The canonical pages also require evidence from staging,
 | FFB-047 | Keyboard use                                        | Met for run, export and delete                               | `scripts/e2e/operations.mjs`                                                                                                                                                                     |
 | FFB-047 | Screen-reader use                                   | **Not tested**                                               | Automated axe checks are not a substitute                                                                                                                                                        |
 | FFB-047 | Actionable errors; caveats stay visible             | Met for the journeys tested                                  | `operations.mjs`, `research-workspace.mjs`, `stored-run-report.mjs`                                                                                                                              |
-| FFB-048 | Export complete and usable                          | Met                                                          | `tests/account/export.test.ts`, `tests/db/account-data.local.test.ts`                                                                                                                            |
+| FFB-048 | Export complete and usable                          | Met; says so when it is not complete (0032)                  | `tests/account/export.test.ts`, `tests/db/account-data.local.test.ts`, `tests/db/deletion-coverage.local.test.ts`                                                                                |
 | FFB-048 | Disconnect revokes credentials                      | Met in code and tests; not live                              | `tests/db/connection-disconnect.local.test.ts`, `scripts/e2e/mt5-disconnect.mjs`. Not yet tried with a real MetaTrader terminal. The app cannot revoke access at a cTrader broker or an exchange |
 | FFB-048 | Deletion follows documented retention rules         | Built; rules not approved                                    | Receipts are kept indefinitely until the owner decides                                                                                                                                           |
-| FFB-048 | No orphaned file or token; evidence recorded        | Met                                                          | `tests/db/account-data.local.test.ts`, receipts in 0029                                                                                                                                          |
+| FFB-048 | No orphaned file or token; evidence recorded        | Met                                                          | `tests/db/deletion-coverage.local.test.ts`, `scripts/ops/replay-drill.ts`, receipts in 0029 and 0032                                                                                             |
 
 ## Release blockers
 
 These stop a production release of SPR-09 as a whole.
 
-| #   | Blocker                                                                                                                                 | Closed by                                 | Decision |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------- |
-| 1   | The live privacy notice is wrong, including about Google Fonts. The correction is not merged or reviewed                                | #41 and #42, then counsel                 | D1, D2   |
-| 2   | `main` still holds the MetaApi client that production removed. Deploying `broker` from `main` restores it                               | #40                                       | D3       |
-| 3   | No working contact for privacy requests, no legal entity                                                                                | Owner                                     | D4       |
-| 4   | No legal or privacy review; retention periods not approved                                                                              | Counsel and owner                         | D5, D8   |
-| 5   | No production backup exists: the one attempt was blocked (`release-runbook.md`). No recovery targets                                    | Owner, then operator                      | D16      |
-| 6   | No staging project, so the canonical staging evidence cannot be produced                                                                | Paid project or written waiver            | D17      |
-| 7   | No one is named to receive alerts or run an incident, and no channel exists                                                             | Owner                                     | D18      |
-| 8   | No approved service limits                                                                                                              | Owner, after measuring                    | D20      |
-| 9   | No screen-reader or user testing; no accessibility standard adopted                                                                     | Owner, then testers                       | D21      |
-| 10  | Critical and high package advisories neither fixed nor formally accepted                                                                | Separate change or sign-off               | D22      |
-| 11  | Production schema `backup_20261213` holds a copy of 5 people's data that account deletion does not reach and no retention period covers | Owner decides, before deletion is offered | None yet |
+| #   | Blocker                                                                                                            | Closed by                                                                                            | Decision     |
+| --- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------ |
+| 1   | The live privacy notice is wrong, including about Google Fonts. The correction is not merged or reviewed           | #41 and #42, then counsel                                                                            | D1, D2       |
+| 2   | `main` still holds the MetaApi client that production removed. Deploying `broker` from `main` restores it          | #40                                                                                                  | D3           |
+| 3   | No working contact for privacy requests, no legal entity                                                           | Owner                                                                                                | D4           |
+| 4   | No legal or privacy review; retention periods not approved                                                         | Counsel and owner                                                                                    | D5, D8       |
+| 5   | No production backup exists: the one attempt was blocked (`release-runbook.md`). No recovery targets               | Owner, then operator                                                                                 | D16          |
+| 6   | No staging project, so the canonical staging evidence cannot be produced                                           | Paid project or written waiver                                                                       | D17          |
+| 7   | No one is named to receive alerts or run an incident, and no channel exists                                        | Owner                                                                                                | D18          |
+| 8   | No approved service limits                                                                                         | Owner, after measuring                                                                               | D20          |
+| 9   | No screen-reader or user testing; no accessibility standard adopted                                                | Owner, then testers                                                                                  | D21          |
+| 10  | Critical and high package advisories neither fixed nor formally accepted                                           | Separate change or sign-off                                                                          | D22          |
+| 11  | Production schema `backup_20261213` holds a copy of 5 people's data. Obsolete by the owner's decision; not removed | A verified backup and restore, then the owner's approval and a named operator (`release-runbook.md`) | D16          |
+| 12  | Account deletion is paused. 0032 closes the gap in code and tests; it is not applied or deployed                   | Two record stores chosen, blocker 11, retention approved, then the owner lifts the pause             | D8, D10, D16 |
+| 13  | The two backup custodians are not named                                                                            | Owner                                                                                                | D16          |
 
 Nothing here has been approved on the owner's behalf.
 
@@ -122,14 +124,14 @@ No recovery-time or recovery-point objective is stated anywhere, because none ha
 The order, commands, gates and undo steps for everything in this branch are in
 [`release-runbook.md`](release-runbook.md), which replaces the list that was here. For SPR-09's own switches, after its step 10:
 
-1. **Deletion:** decide what happens to `backup_20261213` (`release-runbook.md`), deploy `account-data`, set its `ALLOWED_ORIGINS`, then set `VITE_ACCOUNT_DATA_UI_ENABLED=true` for Production
-   and redeploy.
+1. **Deletion:** paused. What has to happen first, and the switches, are in `account-data-runbook.md` and step 11 of
+   `release-runbook.md`.
 2. **Attempt record:** `VITE_BACKTEST_ATTEMPTS_ENABLED=true` and redeploy.
 3. **Measurement:** only after D5, D7, D8, D9, D12, D13 and D14. `VITE_PRODUCT_MEASUREMENT_ENABLED=true`, then the database
    switch in `docs/product/product-measurement.md`.
 
 A switch must never be on where its migration is absent. **To undo:** unset the switch and redeploy first; then, if needed, run
-`supabase/rollback/00NN_rollback.sql`, newest first. 0029 and 0030 refuse to discard receipts or consents unless told to.
+`supabase/rollback/00NN_rollback.sql`, newest first. 0029, 0030 and 0032 refuse to discard receipts or consents unless told to.
 
 ### Smoke test after each step
 

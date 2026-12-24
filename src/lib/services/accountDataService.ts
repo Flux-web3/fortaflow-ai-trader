@@ -17,10 +17,22 @@ function assertEnabled() {
 
 export interface DeletionOutcome {
   status: "completed" | "incomplete" | "blocked";
-  reason?: "remote_cleanup_failed" | "storage_failed" | "auth_delete_failed" | "residual_found";
+  reason?:
+    | "remote_cleanup_failed"
+    | "storage_failed"
+    | "auth_delete_failed"
+    | "residual_found"
+    | "coverage_unknown"
+    | "copies_remain"
+    | "audit_failed"
+    | "record_failed";
   receiptId: string;
   remoteUnresolved: number;
 }
+
+/** The login no longer exists, whether or not every record was confirmed gone. */
+export const loginIsGone = (o: DeletionOutcome) =>
+  o.status === "completed" || (o.status === "incomplete" && o.reason !== "auth_delete_failed");
 
 export const accountDataService = {
   async exportAll(): Promise<{ file: Blob; name: string; manifest: ExportManifest }> {

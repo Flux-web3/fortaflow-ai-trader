@@ -141,7 +141,7 @@ jobs:
         run: |
           eval "$(scripts/local-supabase/stack.sh env)"
           node scripts/e2e/mt5-disconnect.mjs e2e-mt5-out chromium,firefox,webkit
-      - name: SPR-09 switches on — cancel, export, delete, accessibility; then the restore drill
+      - name: SPR-09 switches on — cancel, export, delete, accessibility; then the restore and replay drills
         run: |
           eval "$(scripts/local-supabase/stack.sh env)"
           VITE_ACCOUNT_DATA_UI_ENABLED=true \
@@ -155,6 +155,8 @@ jobs:
           node scripts/e2e/operations.mjs e2e-operations-on-out on
           # After the journey, so there are runs with trades to compare.
           scripts/ops/restore-drill.sh
+          # Last: it puts a restored backup in the place of the running database.
+          bun scripts/ops/replay-drill.ts
       - name: SPR-09 switches off against a database at 0024 (production's state)
         run: |
           scripts/local-supabase/stack.sh reset-at 0024

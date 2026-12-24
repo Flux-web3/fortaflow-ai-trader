@@ -85,6 +85,73 @@ describe("deletion", () => {
   });
 });
 
+describe("every ending says whether the account still exists", () => {
+  const ending = async (outcome: Partial<DeletionOutcome>) => {
+    const onDeleted = mock(() => {});
+    show(
+      <DeleteAccountPanel
+        service={{
+          exportAll: never,
+          deleteAccount: async () =>
+            ({ receiptId: "r9", remoteUnresolved: 0, ...outcome }) as DeletionOutcome,
+        }}
+        email="me@example.test"
+        onDeleted={onDeleted}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value: "me@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    return onDeleted;
+  };
+
+  test.each(["coverage_unknown", "copies_remain", "record_failed"] as const)(
+    "blocked, %s: nothing was deleted, and the person stays signed in",
+    async (reason) => {
+      const onDeleted = await ending({ status: "blocked", reason });
+      await eventually(() =>
+        expect(screen.getByRole("alert").textContent).toMatch(/^Nothing was deleted.*r9/),
+      );
+      expect(onDeleted).not.toHaveBeenCalled();
+    },
+  );
+  test.each(["residual_found", "coverage_unknown", "audit_failed", "record_failed"] as const)(
+    "incomplete, %s: the login is gone, so the browser is cleared",
+    async (reason) => {
+      const onDeleted = await ending({ status: "incomplete", reason });
+      await eventually(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    },
+  );
+});
+
+test("an incomplete export is given, and says so", async () => {
+  const { URL: RealUrl } = globalThis;
+  const made = mock(() => "blob:x");
+  Object.assign(RealUrl, { createObjectURL: made, revokeObjectURL: () => {} });
+  show(
+    <ExportPanel
+      service={{
+        deleteAccount: never,
+        exportAll: async () => ({
+          file: new Blob(["x"]),
+          name: "x.zip",
+          manifest: {
+            complete: false,
+            missing: ["1 place"],
+            tables: {},
+            uploadedFiles: [],
+          } as never,
+        }),
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Download my data" }));
+  await eventually(() =>
+    expect(screen.getByRole("alert").textContent).toMatch(/This file is incomplete/),
+  );
+  expect(made).toHaveBeenCalledTimes(1);
+});
+
 test("a failed export says no file was made", async () => {
   show(
     <ExportPanel

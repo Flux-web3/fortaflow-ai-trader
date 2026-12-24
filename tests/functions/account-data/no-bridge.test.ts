@@ -7,7 +7,10 @@ import { join } from "node:path";
 import * as supabaseJs from "@supabase/supabase-js";
 
 const PROJECT = "http://project.test";
+const STORES = ["https://a.test", "https://b.test"];
+const records = new Map<string, string>();
 const calls: string[] = [];
+let enabled: string | undefined = "true";
 let oldConnections: { external_account_id: string }[] = [];
 let handler: (request: Request) => Promise<Response>;
 
@@ -30,10 +33,20 @@ beforeAll(async () => {
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     calls.push(`${method} ${url.origin}${url.pathname}`);
     if (url.pathname.endsWith("/auth/v1/user")) return reply(user);
-    if (url.pathname.endsWith("/rpc/account_footprint")) return reply({});
+    if (url.pathname.endsWith("/rpc/account_identifiers")) return reply([user.email]);
+    if (url.pathname.endsWith("/rpc/account_data_audit"))
+      return reply({ held: {}, manual: {}, mentioned: {}, blockers: [] });
+    if (url.pathname.endsWith("/rpc/account_erase_login_traces"))
+      return new Response(null, { status: 204 });
+    if (STORES.includes(url.origin)) {
+      if (method === "PUT") records.set(url.pathname, String(init?.body));
+      return new Response(records.get(url.pathname));
+    }
     if (url.pathname.endsWith("/rpc/account_subject_digest")) return reply("digest");
     if (url.pathname.endsWith("/account_deletion_receipts"))
-      return method === "POST" ? reply({ id: "r1" }, 201) : new Response(null, { status: 204 });
+      return method === "PATCH"
+        ? new Response(null, { status: 204 })
+        : reply({ id: "r1", status: "started", deleting_at: "2026-01-01T00:00:00Z" });
     if (url.pathname.endsWith("/broker_connections")) return reply(oldConnections);
     if (method === "PATCH" && url.pathname.endsWith("/provider_connections"))
       return new Response(null, { status: 204 });
@@ -48,6 +61,8 @@ beforeAll(async () => {
           SUPABASE_URL: PROJECT,
           SUPABASE_SERVICE_ROLE_KEY: "service",
           ALLOWED_ORIGINS: "http://app.test",
+          ACCOUNT_DELETION_ENABLED: enabled,
+          DELETION_RECORD_STORES: JSON.stringify(STORES.map((url) => ({ url, token: "t" }))),
         })[name],
     },
     serve: (serve: typeof handler) => {
@@ -108,11 +123,24 @@ describe("account-data without the MetaTrader bridge", () => {
     });
   });
 
-  test("only our own project is ever contacted", async () => {
+  test("unless the server's own switch says exactly true, nothing is even read", async () => {
+    try {
+      for (enabled of [undefined, "", "1", "TRUE", "false"]) {
+        expect(await remove()).toEqual({
+          error: "Account deletion is paused. Nothing was deleted.",
+        });
+        expect(calls).toEqual([]);
+      }
+    } finally {
+      enabled = "true";
+    }
+  });
+
+  test("only our own project and the record stores are ever contacted", async () => {
     oldConnections = [{ external_account_id: "ext-1" }];
     await remove({ proceedWithoutRemote: true });
-    expect([...new Set(calls.map((call) => new URL(call.split(" ")[1] ?? "").origin))]).toEqual([
-      PROJECT,
-    ]);
+    expect(
+      [...new Set(calls.map((call) => new URL(call.split(" ")[1] ?? "").origin))].sort(),
+    ).toEqual([PROJECT, ...STORES].sort());
   });
 });

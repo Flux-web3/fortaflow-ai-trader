@@ -199,6 +199,13 @@ Journal attribution events are already decided (SPR-08): kept until the account 
   permanent loss.
 - **Recommended:** (a): before every migration and weekly, by a named person, with one rehearsed restore into an
   isolated local database. Set the targets from that rehearsal. Promise users none until then.
+- **Decided on 24 December 2026:** two named custodians only, passphrases kept apart from the files, access logged;
+  `backup_20261213` is obsolete and is removed only after a verified backup and restore, with explicit approval and a
+  separate named operator; self-service deletion stays paused until the gap is fixed.
+- **Proposed by the owner, waiting for legal review:** backups deleted within 30 days; an exceptional copy inside
+  production within 7 days. Neither is a legal requirement or a promise to users.
+- **Still open:** the custodians' names, where files and passphrases are kept, the two stores for deletion records and how
+  long the records are kept, recovery targets, and all legal review.
 
 ### D17. Where staging evidence comes from
 

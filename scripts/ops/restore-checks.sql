@@ -51,14 +51,15 @@ rollback;
 -- 4. An account deleted after the backup came back with it. Its receipt, exported before the
 --    restore, finds it; deleting it again leaves nothing in the database.
 begin;
-insert into public.account_deletion_receipts (subject_digest, status, rows_before, residual, finished_at)
-values (public.account_subject_digest('bbbbbbbb-0000-4000-8000-00000000000b'), 'completed', '{}', '{}', now());
+insert into public.account_deletion_receipts (subject_digest, status, finished_at, record_copies)
+values (public.account_subject_digest('bbbbbbbb-0000-4000-8000-00000000000b'), 'completed', now(), 1);
 do $$
 declare n bigint; v_left jsonb;
 begin
   select count(*) into n from public.accounts_due_for_redeletion();
   if n <> 1 then raise exception 'expected one account to delete again, found %', n; end if;
   delete from auth.users where id = 'bbbbbbbb-0000-4000-8000-00000000000b';
+  perform public.account_erase_login_traces('bbbbbbbb-0000-4000-8000-00000000000b', '{trader.b@fortaflow.example.test}');
   v_left := public.account_footprint('bbbbbbbb-0000-4000-8000-00000000000b') - 'storage.objects';
   if v_left <> '{}'::jsonb then raise exception 'repeat deletion left %', v_left; end if;
   if (select count(*) from public.accounts_due_for_redeletion()) <> 0 then raise exception 'still due'; end if;

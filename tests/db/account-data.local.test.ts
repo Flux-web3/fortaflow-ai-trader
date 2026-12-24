@@ -13,13 +13,19 @@ import { buildExport } from "../../src/lib/account/buildExport.ts";
 import { exportSource } from "../../src/lib/account/exportSource.ts";
 import { EXPORT_TABLES, NOT_EXPORTED } from "../../src/lib/account/exportRegistry.ts";
 import { deleteAccount, type DeletionPorts } from "../../supabase/functions/account-data/core.ts";
+import type { RecordStore } from "../../supabase/functions/account-data/records.ts";
 
 // Loaded by path: check:edge types it against the real client; this config has only a stub.
 const { deletionPorts } = (await import(
   join(import.meta.dir, "../../supabase/functions/account-data/adapter.ts")
 )) as {
-  deletionPorts: (db: SupabaseClient, remove: (id: string) => Promise<void>) => DeletionPorts;
+  deletionPorts: (
+    db: SupabaseClient,
+    remove: (id: string) => Promise<void>,
+    stores: readonly RecordStore[],
+  ) => DeletionPorts;
 };
+const kept: RecordStore = { save: async () => {} };
 
 const URL_ = process.env["LOCAL_SUPABASE_URL"] ?? "";
 const ANON = process.env["LOCAL_SUPABASE_ANON_KEY"] ?? "";
@@ -100,6 +106,8 @@ const ok = <T extends { error: unknown }>(r: T): T => {
     }
     return { id, email, password, db };
   }
+  const held = async (id: string) =>
+    ok(await admin.rpc("account_footprint", { p_user: id })).data as Record<string, number>;
   const receipt = async (id: string) =>
     ok(await admin.from("account_deletion_receipts").select("*").eq("id", id).single())
       .data as Record<string, unknown>;
@@ -140,16 +148,16 @@ const ok = <T extends { error: unknown }>(r: T): T => {
   test("deletion leaves no row, file or token, and touches nobody else", async () => {
     const [me, other] = await Promise.all([person(3), person(1)]);
     const removed: string[] = [];
-    const ports = deletionPorts(admin, async (id) => void removed.push(id));
-    const before = await ports.footprint(me.id);
+    const ports = deletionPorts(admin, async (id) => void removed.push(id), [kept]);
+    const before = await held(me.id);
     expect(before["storage.objects"]).toBe(3);
-    const otherBefore = await ports.footprint(other.id);
+    const otherBefore = await held(other.id);
 
     const result = await deleteAccount(ports, me.id, { proceedWithoutRemote: false });
     expect(result.status).toBe("completed");
     expect(removed).toEqual([`ext-${me.id}`]);
-    expect(await ports.footprint(me.id)).toEqual({});
-    expect(await ports.footprint(other.id)).toEqual(otherBefore);
+    expect(await held(me.id)).toEqual({});
+    expect(await held(other.id)).toEqual(otherBefore);
 
     const signIn = await createClient(URL_, ANON, options).auth.signInWithPassword(me);
     expect(signIn.error).not.toBeNull();
@@ -169,11 +177,11 @@ const ok = <T extends { error: unknown }>(r: T): T => {
     let up = false;
     const ports = deletionPorts(admin, async () => {
       if (!up) throw new Error("bridge down");
-    });
-    const before = await ports.footprint(me.id);
+    }, [kept]);
+    const before = await held(me.id);
     const first = await deleteAccount(ports, me.id, { proceedWithoutRemote: false });
     expect(first).toMatchObject({ status: "blocked", reason: "remote_cleanup_failed" });
-    expect(await ports.footprint(me.id)).toEqual(before);
+    expect(await held(me.id)).toEqual(before);
     up = true;
     expect((await deleteAccount(ports, me.id, { proceedWithoutRemote: false })).status).toBe(
       "completed",

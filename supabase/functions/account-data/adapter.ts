@@ -1,7 +1,8 @@
 /** The deletion ports over a service-role Supabase client. Kept apart from `Deno.serve` so the
  *  same code runs in the tests against a real local Auth, database and Storage. */
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
-import type { DeletionPorts, Footprint } from "./core.ts";
+import type { Audit, DeletionPorts } from "./core.ts";
+import { recordOf, saveRecord, type RecordStore } from "./records.ts";
 
 const PAGE = 100;
 
@@ -35,16 +36,41 @@ async function listFiles(db: SupabaseClient, bucket: string, prefix: string): Pr
   return files;
 }
 
+type Receipt = Record<string, unknown>;
+
 export function deletionPorts(
   db: SupabaseClient,
   removeRemoteAccount: DeletionPorts["removeRemoteAccount"],
+  stores: readonly RecordStore[],
 ): DeletionPorts {
+  // The person's contact details, read while the login exists and kept only in memory: a copy
+  // may hold an email address and no id. A later run no longer knows them and relies on the id
+  // and on there being no unclassified place.
+  const identifiers = new Map<string, string[]>();
+  const known = async (userId: string) => {
+    let found = identifiers.get(userId);
+    if (!found) {
+      const rpc = await db.rpc("account_identifiers", { p_user: userId });
+      found = must(rpc, "read the contact details") as string[];
+      identifiers.set(userId, found);
+    }
+    return found;
+  };
+  const read = async (id: string) =>
+    must(
+      await db.from("account_deletion_receipts").select("*").eq("id", id).single(),
+      "read the receipt",
+    ) as Receipt;
+
   return {
-    async footprint(userId) {
+    async audit(userId) {
       return must(
-        await db.rpc("account_footprint", { p_user: userId }),
-        "read the footprint",
-      ) as Footprint;
+        await db.rpc("account_data_audit", {
+          p_user: userId,
+          p_identifiers: await known(userId),
+        }),
+        "look for the person's data",
+      ) as Audit;
     },
 
     async openReceipt(userId, before) {
@@ -63,21 +89,48 @@ export function deletionPorts(
       return row.id;
     },
 
-    async closeReceipt(id, update) {
+    async recordStart(id) {
       must(
         await db
           .from("account_deletion_receipts")
-          .update({
-            status: update.status,
-            reason_code: update.reason ?? null,
-            residual: update.residual,
-            files_deleted: update.filesDeleted,
-            remote_unresolved: update.remoteUnresolved,
-            finished_at: new Date().toISOString(),
-          })
+          .update({ deleting_at: new Date().toISOString() })
+          .eq("id", id),
+        "mark the start",
+      );
+      return saveRecord(stores, recordOf(await read(id)));
+    },
+
+    async closeReceipt(id, update) {
+      const final = {
+        status: update.status,
+        reason_code: update.reason ?? null,
+        residual: update.residual,
+        mentioned: update.mentioned,
+        blockers: update.blockers,
+        files_deleted: update.filesDeleted,
+        remote_unresolved: update.remoteUnresolved,
+        finished_at: new Date().toISOString(),
+      };
+      const open = await read(id);
+      // Before deletion began there is nothing a restore would have to repeat.
+      const copies = open["deleting_at"]
+        ? await saveRecord(stores, recordOf({ ...open, ...final }))
+        : 0;
+      if (final.status === "completed" && copies < 1) {
+        final.status = "incomplete";
+        final.reason_code = "record_failed";
+      }
+      must(
+        await db
+          .from("account_deletion_receipts")
+          .update({ ...final, record_copies: copies })
           .eq("id", id),
         "close the receipt",
       );
+      return {
+        status: final.status,
+        ...(final.reason_code ? { reason: final.reason_code } : {}),
+      };
     },
 
     async remoteAccounts(userId) {
@@ -124,7 +177,18 @@ export function deletionPorts(
         "close the connections",
       );
       const { error } = await db.auth.admin.deleteUser(userId);
-      if (error) throw new Error(`delete the login: ${error.message}`);
+      // Already gone: an earlier run, or another one at the same moment, got this far.
+      if (error && error.status !== 404) throw new Error(`delete the login: ${error.message}`);
+    },
+
+    async eraseLoginTraces(userId) {
+      must(
+        await db.rpc("account_erase_login_traces", {
+          p_user: userId,
+          p_identifiers: await known(userId),
+        }),
+        "erase the login history",
+      );
     },
   };
 }

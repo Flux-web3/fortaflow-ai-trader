@@ -7,12 +7,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { deleteAccount, type DeletionPorts } from "../../supabase/functions/account-data/core.ts";
+import type { RecordStore } from "../../supabase/functions/account-data/records.ts";
 import { configured, startEdge, type TestUser } from "./edge-harness.ts";
 
 const { deletionPorts } = (await import(
   join(import.meta.dir, "../../supabase/functions/account-data/adapter.ts")
 )) as {
-  deletionPorts: (db: SupabaseClient, remove: (id: string) => Promise<void>) => DeletionPorts;
+  deletionPorts: (
+    db: SupabaseClient,
+    remove: (id: string) => Promise<void>,
+    stores: readonly RecordStore[],
+  ) => DeletionPorts;
 };
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
@@ -52,7 +57,9 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
   };
   const remove = (user: TestUser) =>
     deleteAccount(
-      deletionPorts(edge.service, () => Promise.reject(new Error("no bridge client"))),
+      deletionPorts(edge.service, () => Promise.reject(new Error("no bridge client")), [
+        { save: async () => {} },
+      ]),
       user.id,
       { proceedWithoutRemote: false },
     );
