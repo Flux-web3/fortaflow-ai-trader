@@ -1,0 +1,12 @@
+# The one release order. migrate.sh, backup-gate.sh and the tests read it; nothing else decides it.
+# Production starts at 0000-0024. Not here, on purpose: 0025 (PR #34), 0026 (volume alerts) and 0027 (journal
+# attribution). They need their own approval. If 0027 is ever wanted, decide it BEFORE 0030 is applied: 0030 adds its
+# CSV-import trigger only when 0027's table exists.
+# version name sha256-of-the-migration sha256-of-its-rollback
+0031 connection_disconnect bade5a5187f0ea2299f84a2d9248bbf42f249a5e9f56ce8029bf3cac58ea5f6b c11981035895a201a115a028c85e2dbbe366e748022f5bbac7158ead2c078a90
+0028 backtest_attempts_and_ops_health ef78ed46da369277b927e95aaf24a668b00c6b106b0c5513d967cfe95c3236f5 b745a995a4653e04b5d9c5143e688f72ef4b9c8d1298d57d0f9e3ba4566ba446
+0029 account_deletion b5cb6e588e869a7c6e7000b22e8e875b5db0081ad64a8c885f0e800c6f8deb7c 388e361a233fec407a820742c658ca0084f3b2f779124978d22957f4dbe0542f
+0030 product_events 9744f6608abe4a25395cf450ef04849f53ef2ee6e7270d02ab98035355a40402 897a3047a65fe0ac36269b091c034c0c6e61486559dc290ec69877d75cbf184f
+0032 deletion_coverage 817ef0affcdcfc9a1c2419c8bfa5d416517546306549dc7e90a7e56a195adf6a 52c6c9bc5e22fba7966eea7053b421c73d7252126f685851116addd31341736f
+0033 deletion_history aba450cf8ed71ab43b9416f95af77149652cff9da4ee9a6ce33ded21c4e780ce e2b40475bf18606b8133472d897096a7e96e80ea784a607aaaa4299c87e6ba1a
+0034 restore_gate 38563e6778886f351e454316ff029964cc4bca86fd366ba385e1e941b41e0355 2a7882e7fe905d1d27452e271e1f90b09d8f52c38c6e2d80ce28b473adc8b9f9

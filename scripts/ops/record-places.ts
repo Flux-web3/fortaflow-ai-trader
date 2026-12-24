@@ -24,6 +24,14 @@ import {
   type DeletionRecord,
   type RecordStore,
 } from "../../supabase/functions/account-data/records.ts";
+import {
+  newestSeal,
+  readSeal,
+  readSeals,
+  SEAL,
+  sealName,
+  type Seal,
+} from "../../supabase/functions/account-data/witness.ts";
 
 /** Left behind by check-record-stores.ts. */
 const PROBE = /^probe-[0-9a-f-]{36}\.txt$/;
@@ -93,6 +101,102 @@ export async function readFolder(dir: string): Promise<Contents> {
     await take(found, name, text).catch(() => found.damaged.push(name));
   }
   return found;
+}
+
+/** What the witness holds. Records do not belong there. */
+export interface WitnessContents {
+  seals: Map<number, string>;
+  markers: Map<string, string>;
+  damaged: string[];
+}
+export async function readWitnessFolder(dir: string): Promise<WitnessContents> {
+  const seals = new Map<number, string>();
+  const { markers, records, damaged } = await readFolder(dir);
+  const strange = [...records.keys()];
+  for (const name of damaged) {
+    if (!SEAL.test(name)) {
+      strange.push(name);
+      continue;
+    }
+    const text = readFileSync(join(dir, name), "utf8");
+    try {
+      seals.set(readSeal(name, text).seal.no, text);
+    } catch {
+      strange.push(name);
+    }
+  }
+  return { seals, markers, damaged: strange };
+}
+/** As readStore(), for the witness. */
+export async function readWitnessStore(
+  store: RecordStore,
+  upTo: number,
+  most: number,
+): Promise<WitnessContents> {
+  const { markers, damaged } = await readStore(store, upTo, most);
+  const seals = await readSeals(store);
+  for (const [no, text] of seals) {
+    try {
+      readSeal(sealName(no), text);
+    } catch {
+      damaged.push(sealName(no));
+      seals.delete(no);
+    }
+  }
+  return { seals, markers, damaged };
+}
+
+/**
+ * What the witness says against these records, in words. Empty: it confirms every one, nothing it
+ * knows is missing, and the newest signed checkpoint fits.
+ */
+export async function witnessProblems(
+  { seals, markers, damaged }: WitnessContents,
+  records: DeletionRecord[],
+  key: string,
+  project: string,
+): Promise<{ said: { no: number | null; problem: string }[]; seal: Seal | null }> {
+  const said = damaged.map((name) => ({
+    no: null as number | null,
+    problem: `${name} is damaged`,
+  }));
+  const here = new Map(records.map((r) => [markerName(Number(r["deletion_no"])), r]));
+  for (const [name, text] of markers) {
+    const no = (JSON.parse(text) as { deletion_no: number }).deletion_no;
+    const record = here.get(name);
+    if (!record) said.push({ no, problem: `deletion ${no} was witnessed and has no record here` });
+    else if (markerOf(record) !== text) {
+      said.push({ no, problem: `deletion ${no} is not the one that was witnessed` });
+    }
+  }
+  let seal: Seal | null = null;
+  try {
+    seal = (await newestSeal(seals, key, project))?.seal ?? null;
+  } catch (error) {
+    said.push({ no: null, problem: (error as Error).message });
+  }
+  for (const [name, record] of here) {
+    // One that was refused because the witness was down never got there, and up to the last one that
+    // was signed the signature is the better word: the witness may be newer than they are.
+    const no = Number(record["deletion_no"]);
+    if (!markers.has(name) && record.status !== "blocked" && no > (seal?.last?.no ?? 0)) {
+      said.push({ no, problem: `deletion ${no} was never witnessed` });
+    }
+  }
+  if (seal?.last) {
+    const { no, chain } = seal.last;
+    if (here.get(markerName(no))?.["chain"] !== chain) {
+      said.push({ no, problem: `deletion ${no}, which was signed, is missing or another one` });
+    }
+    const covered = new Set(records.filter((r) => Number(r["deletion_no"]) <= no).map((r) => r.id));
+    if (covered.size !== seal.deletions) {
+      said.push({
+        no: null,
+        problem: `${covered.size} deletions up to number ${no}, and ${seal.deletions} were signed`,
+      });
+    }
+  }
+  return { said, seal };
 }
 
 const AT_ONCE = 10;

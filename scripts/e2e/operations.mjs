@@ -20,7 +20,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { formHydrated } from "./hydrated.mjs";
 
 const require = createRequire(import.meta.url);
@@ -78,6 +78,56 @@ const database = (sql) => {
   const psql = "psql -h 127.0.0.1 -U postgres -XqAt -v ON_ERROR_STOP=1 -c".split(" ");
   execFileSync("docker", ["exec", "-e", "PGPASSWORD=postgres", container, ...psql, sql]);
 };
+
+/** The six digits an authenticator app shows (RFC 6238). */
+function totp(secret, at = Date.now()) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...secret.replace(/=+$/, "")]
+    .map((c) => alphabet.indexOf(c).toString(2).padStart(5, "0"))
+    .join("");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
+  const mac = createHmac("sha1", key).update(step).digest();
+  const from = mac.at(-1) & 15;
+  return String((mac.readUInt32BE(from) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+const asJson = (part) => JSON.parse(Buffer.from(part, "base64url").toString());
+/** The same token as if Google had signed the person in, made with the local stack's own key. */
+function fromGoogle(jwt) {
+  const claims = asJson(jwt.split(".")[1]);
+  claims.amr = [{ method: "oauth", timestamp: Math.floor(Date.now() / 1000) }];
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const text = `${encode({ alg: "HS256", typ: "JWT" })}.${encode(claims)}`;
+  const mac = createHmac("sha256", process.env.LOCAL_SUPABASE_JWT_SECRET ?? "").update(text);
+  return `${text}.${mac.digest("base64url")}`;
+}
+/** Somebody new, who has finished onboarding. */
+async function newPerson(prefix) {
+  const login = {
+    email: `${prefix}-${randomUUID()}@fortaflow.example.test`,
+    password: randomUUID(),
+  };
+  const made = await (
+    await admin("/auth/v1/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ ...login, email_confirm: true }),
+    })
+  ).json();
+  await admin(`/rest/v1/profiles?id=eq.${made.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ onboarded: true }),
+  });
+  return { ...login, id: made.id };
+}
+const passwordSession = async (who) =>
+  (
+    await admin("/auth/v1/token?grant_type=password", {
+      method: "POST",
+      body: JSON.stringify({ email: who.email, password: who.password }),
+    })
+  ).json();
+const exists = async (id) => (await admin(`/auth/v1/admin/users/${id}`)).status === 200;
 
 const HOUR = 3_600_000;
 function bars(from, to) {
@@ -171,7 +221,7 @@ async function session(who, viewport = { width: 1440, height: 1000 }) {
 }
 
 async function step(name, page, fn) {
-  if (ONLY_DELETE && !/^[CDE]\./.test(name)) return;
+  if (ONLY_DELETE && !/^[CDEFG]\./.test(name)) return;
   try {
     await fn();
   } catch (e) {
@@ -510,6 +560,157 @@ if (!ON) {
     const others = await rows(`strategies?user_id=eq.${A.id}&select=id`);
     record("E6 another person's data is untouched", others.length > 0, `rows=${others.length}`);
   });
+  const withCode = await newPerson("e2e-code");
+  // Set up first: adding it ends every session there is.
+  const { access_token: jwt } = await passwordSession(withCode);
+  const asPerson = async (path, body) =>
+    (
+      await admin(path, {
+        method: "POST",
+        headers: { authorization: `Bearer ${jwt}` },
+        body: JSON.stringify(body),
+      })
+    ).json();
+  const factor = await asPerson("/auth/v1/factors", { factor_type: "totp" });
+  const challenge = await asPerson(`/auth/v1/factors/${factor.id}/challenge`, {});
+  await asPerson(`/auth/v1/factors/${factor.id}/verify`, {
+    challenge_id: challenge.id,
+    code: totp(factor.totp.secret),
+  });
+  // Adding it makes everybody wait a day. That is tested elsewhere; here a day has passed.
+  database(
+    `update public.account_credential_changes set changed_at = now() - interval '25 hours' where user_id = '${withCode.id}'`,
+  );
+  const app = await session(withCode);
+  await step("F. a second step is asked for again", app.page, async () => {
+    const p = app.page;
+    await p.goto(`${APP}/settings`, { waitUntil: "networkidle" });
+    await p.getByRole("button", { name: "Delete my account" }).click();
+    await p.locator("#confirm-code").waitFor({ timeout: 30_000 });
+    await p.locator("#confirm-email").fill(withCode.email);
+    await p.locator("#confirm-password").fill(withCode.password);
+    const button = p.getByRole("button", { name: "Delete permanently" });
+    record("F1 without a code it cannot be sent", await button.isDisabled());
+    const problems = await audit(p, "delete dialog with a code");
+    record(
+      "F2 the code field has no serious axe finding",
+      problems.length === 0,
+      problems.join(" | "),
+    );
+    const next = totp(factor.totp.secret, Date.now() + 30_000);
+    await p.locator("#confirm-code").fill(String((Number(next) + 1) % 1_000_000).padStart(6, "0"));
+    await p.keyboard.press("Enter");
+    const said = p.getByRole("dialog").getByText(/code is not right/);
+    await said.waitFor({ timeout: 30_000 });
+    record("F3 a wrong code deletes nothing", await exists(withCode.id));
+    // Auth takes each code once, and the first one was used to set it up.
+    await p.locator("#confirm-code").fill(totp(factor.totp.secret, Date.now() + 30_000));
+    await p.keyboard.press("Enter");
+    await p.getByText(/Your account and its data were deleted/).waitFor({ timeout: 30_000 });
+    record("F4 with password and code it is deleted", !(await exists(withCode.id)));
+  });
+  await app.context.close();
+
+  const [viaGoogle, stranger] = [await newPerson("e2e-google"), await newPerson("e2e-other")];
+  const tab = await session(viaGoogle);
+  await step("G. somebody who only uses Google", tab.page, async () => {
+    const p = tab.page;
+    database(
+      `insert into auth.identities (provider_id, user_id, identity_data, provider, created_at, updated_at)
+         values ('g-${viaGoogle.id}', '${viaGoogle.id}', '{"sub": "g-${viaGoogle.id}"}', 'google', now(), now());
+       delete from auth.identities where user_id = '${viaGoogle.id}' and provider = 'email';
+       delete from public.account_credential_changes where user_id = '${viaGoogle.id}'`,
+    );
+    // Google itself is not here. What it leads to is: Auth sends the browser back with a session.
+    let asked = "";
+    let back = async () => "";
+    await tab.context.route(`${SB}/auth/v1/settings`, (route) =>
+      route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: { external: { google: true } },
+      }),
+    );
+    await tab.context.route(`${SB}/auth/v1/authorize**`, async (route) => {
+      asked = route.request().url();
+      const to = `${APP}/auth/callback${await back()}`;
+      await route.fulfill({
+        contentType: "text/html",
+        body: `<script>location.replace(${JSON.stringify(to)})</script>`,
+      });
+    });
+    const returnAs = (who) => async () => {
+      const made = await passwordSession(who);
+      return `#${new URLSearchParams({
+        access_token: fromGoogle(made.access_token),
+        refresh_token: made.refresh_token,
+        expires_in: "3600",
+        expires_at: String(made.expires_at),
+        token_type: "bearer",
+      })}`;
+    };
+    const leave = async () => {
+      await p.getByRole("button", { name: "Sign in with Google again" }).click();
+      await p.waitForURL((at) => at.pathname !== "/settings", { timeout: 30_000 }).catch(() => {});
+    };
+    await p.goto(`${APP}/settings`, { waitUntil: "networkidle" });
+    await p.getByRole("button", { name: "Delete my account" }).click();
+    await p.getByRole("button", { name: "Sign in with Google again" }).waitFor({ timeout: 30_000 });
+    record("G1 no password is asked for", (await p.locator("#confirm-password").count()) === 0);
+
+    back = async () => "#error=access_denied&error_description=refused";
+    await leave();
+    await p.getByText(/You cancelled that sign-in/).waitFor({ timeout: 30_000 });
+    record("G2 cancelled at Google: it says so", true);
+    await p.getByRole("link", { name: "Back to settings" }).click();
+    await p.getByRole("dialog").waitFor({ timeout: 30_000 });
+
+    back = returnAs(viaGoogle);
+    await leave();
+    await p.waitForURL((at) => at.pathname === "/settings", { timeout: 30_000 });
+    await p.getByRole("dialog").waitFor({ timeout: 30_000 });
+    const query = new URL(asked).searchParams;
+    record(
+      "G3 back in the dialog, with nothing typed and nothing deleted",
+      (await p.locator("#confirm-email").inputValue()) === "" &&
+        (await p.getByRole("button", { name: "Delete permanently" }).isDisabled()) &&
+        query.get("login_hint") === viaGoogle.email &&
+        (await exists(viaGoogle.id)),
+      `prompt=${query.get("prompt")}`,
+    );
+
+    back = returnAs(stranger);
+    await p.getByRole("button", { name: "Sign in with Google again" }).waitFor({ timeout: 30_000 });
+    await leave();
+    await p.getByText("That is a different account").waitFor({ timeout: 30_000 });
+    record(
+      "G4 another Google account: it says so, and both accounts are there",
+      (await exists(viaGoogle.id)) && (await exists(stranger.id)),
+    );
+
+    // The right one after all.
+    back = returnAs(viaGoogle);
+    const right = await back();
+    await p.evaluate(
+      (id) =>
+        sessionStorage.setItem(
+          "fortaflow-return-to-deletion",
+          JSON.stringify({ userId: id, at: Date.now() }),
+        ),
+      viaGoogle.id,
+    );
+    await p.goto("about:blank");
+    await p.goto(`${APP}/auth/callback${right}`);
+    await p.getByRole("dialog").waitFor({ timeout: 30_000 });
+    await p.locator("#confirm-email").fill(viaGoogle.email);
+    // A click waits until the page knows how they sign in; Enter would not.
+    await p.getByRole("button", { name: "Delete permanently" }).click();
+    await p.getByText(/Your account and its data were deleted/).waitFor({ timeout: 30_000 });
+    record(
+      "G5 signed in with Google just now, it is deleted, and only that account",
+      !(await exists(viaGoogle.id)) && (await exists(stranger.id)),
+    );
+  });
+  await tab.context.close();
 }
 
 await browser.close();

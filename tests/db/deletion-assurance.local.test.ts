@@ -17,6 +17,7 @@ import {
   recordText,
   type DeletionRecord,
 } from "../../supabase/functions/account-data/records.ts";
+import { custodian } from "../../scripts/e2e/test-witness.ts";
 import { ANON, configured, SERVICE, URL_ } from "./edge-harness.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -76,6 +77,14 @@ function store(n: number) {
   let server: Bun.Subprocess;
   const stores = [store(1), store(2), store(3)];
   const setting = JSON.stringify(stores.map((s) => s.setting));
+  const witness = store(4);
+  const by = custodian(new URL(URL_ || "http://none").host);
+  witness.kept.set(...by.seal());
+  const outside = {
+    DELETION_RECORD_STORES: setting,
+    DELETION_WITNESS: JSON.stringify({ ...witness.setting, key: by.key }),
+    DELETION_CHECKPOINT_MAX_AGE_HOURS: "24",
+  };
   const spare: string[] = [];
   const undo: (() => Promise<unknown>)[] = [];
 
@@ -102,7 +111,7 @@ function store(n: number) {
     run(["bun", "scripts/ops/account-deletion.ts", ...args], {
       SUPABASE_URL: URL_,
       SUPABASE_SERVICE_ROLE_KEY: SERVICE,
-      DELETION_RECORD_STORES: setting,
+      ...outside,
     });
 
   beforeAll(async () => {
@@ -119,7 +128,7 @@ function store(n: number) {
       cwd: ROOT,
       stdout: "ignore",
       stderr: "ignore",
-      env: { ...process.env, APP_ORIGIN: ORIGIN, DELETION_RECORD_STORES: setting },
+      env: { ...process.env, APP_ORIGIN: ORIGIN, ...outside },
     });
     for (let i = 0; i < 100; i += 1) {
       if (await fetch(url, { headers: { Origin: ORIGIN } }).catch(() => null)) break;
@@ -132,7 +141,7 @@ function store(n: number) {
   });
   afterAll(async () => {
     server?.kill();
-    for (const s of stores) await s.server.stop(true);
+    for (const s of [...stores, witness]) await s.server.stop(true);
     for (const dir of spare) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -264,7 +273,7 @@ function store(n: number) {
     const [gone, me] = [await person(), await person()];
     expect(await ask(gone)).toMatchObject({ status: "completed" });
     const lost = await last();
-    expect(lost.record_places).toHaveLength(3);
+    expect(lost.record_places).toHaveLength(4); // three stores and the witness
     const saved = await sql(
       `select row_to_json(r) from public.account_deletion_receipts r where id = '${lost.id}'`,
     );
@@ -298,7 +307,7 @@ function store(n: number) {
     stores[2]!.state.up = false;
     expect(await ask(people[0]!)).toMatchObject({ status: "completed" });
     const missed = await last();
-    expect(missed.record_places).toHaveLength(2);
+    expect(missed.record_places).toHaveLength(3);
     stores[2]!.state.up = true;
     expect(stores[2]!.kept.has(markerName(missed.deletion_no))).toBe(false);
     expect(await ask(people[1]!)).toMatchObject({ status: "completed" });
@@ -456,7 +465,12 @@ function store(n: number) {
     }
     expect(await loaded()).toBe("0");
     // Whole records on a database that is open: it says so, and loads nothing.
-    const open = await tool("replay", ...at(dirs.slice(0, 2)), "--known-last", proof);
+    const [seen] = folders(1);
+    expect((await tool("collect", ...at(folders(3)), "--witness", seen!)).code).toBe(0);
+    const [here, with_] = [at(dirs.slice(0, 2)), ["--witness", seen!, "--key", by.key]];
+    const without = await tool("replay", ...here, "--known-last", proof);
+    expect([without.code, without.out]).toEqual([2, expect.stringContaining("Give --witness")]);
+    const open = await tool("replay", ...here, "--known-last", proof, ...with_);
     expect([open.code, open.out]).toEqual([2, expect.stringContaining("it is not closed")]);
     expect(await loaded()).toBe("0");
   }, 60_000);

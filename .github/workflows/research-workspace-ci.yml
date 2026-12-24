@@ -218,3 +218,41 @@ jobs:
       - name: Stop local Supabase
         if: always()
         run: scripts/local-supabase/stack.sh stop
+
+  # Its own job and its own database: it goes from production's 0024 through the whole release and back.
+  release:
+    name: production release rehearsal — migrations, backup, restore acceptance, all switches
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      # The CLI version the local Auth/RLS/E2E evidence was produced with (the repo's
+      # devDependency, 2.115, returned 403 for the seed's service-role write in CI).
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Start local Supabase and seed
+        run: scripts/local-supabase/stack.sh start
+      - name: Every combination of the app's switches; none of them turns deletion on
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          node scripts/e2e/flag-matrix.mjs e2e-flags-out
+      - name: The release from production's state, forwards and back, and what goes wrong on the way
+        run: |
+          scripts/local-supabase/stack.sh reset-at 0024
+          bun scripts/ops/release/rehearse-release.ts
+      - name: Stop local Supabase
+        if: always()
+        run: scripts/local-supabase/stack.sh stop

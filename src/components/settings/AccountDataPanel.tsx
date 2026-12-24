@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,10 @@ import {
   type DeletionOutcome,
 } from "@/lib/services/accountDataService";
 
-type Service = Pick<typeof accountDataService, "exportAll" | "deleteAccount" | "hasPassword">;
+type Service = Pick<
+  typeof accountDataService,
+  "exportAll" | "deleteAccount" | "hasPassword" | "secondStep" | "signInAgain"
+>;
 
 function save(file: Blob, name: string) {
   const url = URL.createObjectURL(file);
@@ -30,7 +33,7 @@ function save(file: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export function ExportPanel({ service }: { service: Service }) {
+export function ExportPanel({ service }: { service: Pick<Service, "exportAll"> }) {
   const run = useMutation({
     mutationFn: () => service.exportAll(),
     onSuccess: ({ file, name }) => save(file, name),
@@ -91,6 +94,8 @@ const NOT_DELETED: Record<NonNullable<DeletionOutcome["reason"]>, string> = {
   coverage_unknown: CANNOT_FINISH,
   copies_remain: CANNOT_FINISH,
   records_conflict: CANNOT_FINISH,
+  history_unproven:
+    "Nothing was deleted, because a person first has to check our records of earlier deletions. Try again later.",
   sessions_failed: "Nothing was deleted, because we could not sign you out everywhere. Try again.",
   record_failed: "Nothing was deleted, because we could not save a record of it. Try again later.",
 };
@@ -98,17 +103,24 @@ const NOT_DELETED: Record<NonNullable<DeletionOutcome["reason"]>, string> = {
 export function DeleteAccountPanel({
   service,
   email,
+  returned = false,
   onDeleted,
 }: {
   service: Service;
   email: string;
+  /** They left this dialog to sign in with Google again, and are back. */
+  returned?: boolean;
   /** Called once the login no longer exists, whether or not every record was confirmed gone. */
   onDeleted: (outcome: DeletionOutcome) => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
   const [proceed, setProceed] = useState(false);
+  useEffect(() => {
+    if (returned) setOpen(true);
+  }, [returned]);
   const how = useQuery({
     queryKey: ["account-has-password", email],
     queryFn: () => service.hasPassword(),
@@ -116,21 +128,35 @@ export function DeleteAccountPanel({
   });
   // Until we know, ask for it: the server refuses an old sign-in either way.
   const needsPassword = how.data !== false;
+  const second = useQuery({
+    queryKey: ["account-second-step", email],
+    queryFn: () => service.secondStep(),
+    enabled: open,
+  });
+  const needsCode = second.data === "totp";
+  const again = useMutation({ mutationFn: () => service.signInAgain() });
   const run = useMutation({
     mutationFn: () =>
       service.deleteAccount({
         confirmEmail: typed,
         password: needsPassword ? password : null,
+        code: needsCode ? code : undefined,
         proceedWithoutRemote: proceed,
       }),
     onSuccess: async (outcome) => {
       if (loginIsGone(outcome)) await onDeleted(outcome);
     },
+    // A code works once.
+    onSettled: () => setCode(""),
   });
   const matches =
     typed.trim().toLowerCase() === email.toLowerCase() &&
     email !== "" &&
-    (!needsPassword || password !== "");
+    (!needsPassword || password !== "") &&
+    // Until we know, go on: the server refuses a sign-in without the second step.
+    second.data !== "other" &&
+    !second.isError &&
+    (!needsCode || /^\d{6}$/.test(code.replace(/\s/g, "")));
   const remoteBlocked = run.data?.reason === "remote_cleanup_failed";
   const problem = run.isError
     ? run.error.message
@@ -155,6 +181,7 @@ export function DeleteAccountPanel({
           if (!next) {
             setTyped("");
             setPassword("");
+            setCode("");
             setProceed(false);
             run.reset();
           }
@@ -215,11 +242,56 @@ export function DeleteAccountPanel({
                 />
               </>
             ) : (
-              <p className="mt-3 type-meta text-on-surface-variant">
-                You sign in without a password here. Unless you signed in just now, sign out, sign
-                in again and come straight back. You are signed out after each attempt.
-              </p>
+              <>
+                <p className="mt-3 type-meta text-on-surface-variant">
+                  You sign in without a password here. To show that it is you, sign in with Google
+                  again and then delete within a few minutes. You come back to this window. You are
+                  signed out after each attempt.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-2"
+                  disabled={again.isPending || run.isPending}
+                  onClick={() => again.mutate()}
+                >
+                  Sign in with Google again
+                </Button>
+                {again.isError ? (
+                  <p role="alert" className="mt-2 type-meta text-destructive">
+                    {again.error.message}
+                  </p>
+                ) : null}
+              </>
             )}
+            {needsCode ? (
+              <>
+                <Label htmlFor="confirm-code" className="mt-3 block">
+                  Code from your authenticator app
+                </Label>
+                <Input
+                  id="confirm-code"
+                  className="mt-1.5"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={7}
+                  value={code}
+                  disabled={run.isPending}
+                  onChange={(event) => setCode(event.target.value)}
+                />
+              </>
+            ) : null}
+            {second.data === "other" ? (
+              <p role="alert" className="mt-3 type-meta text-destructive">
+                Your account has a second sign-in step that this page cannot ask for, so it cannot
+                be deleted here.
+              </p>
+            ) : null}
+            {second.isError ? (
+              <p role="alert" className="mt-3 type-meta text-destructive">
+                We could not check how you sign in. Close this window and try again.
+              </p>
+            ) : null}
           </form>
           {problem ? (
             <p role="alert" className="type-value text-destructive">

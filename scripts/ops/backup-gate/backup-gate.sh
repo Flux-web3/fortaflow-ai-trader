@@ -4,7 +4,10 @@
 # only then keeps it, encrypted.
 #
 #   backup-gate.sh --production   asks for the connection string, the password and a passphrase
-#   backup-gate.sh --rehearse     the same steps against the local test stack (migration 0024)
+#   backup-gate.sh --preflight    only looks: right project, connection, permissions, objects. Takes nothing
+#   backup-gate.sh --rehearse     the same steps as --production against the local test stack
+#
+# The source must be at 0000-0024, or at that plus the first migrations of the release (release/order.txt).
 #
 # Production is only read. Nothing is uploaded. Needs bash, Docker, Node.js (npx), openssl, curl
 # and git; macOS, Linux, or Windows with WSL. What it covers and does not: README.md beside it.
@@ -16,12 +19,8 @@ set +a -euo pipefail
 unset DBPW BKPW AGAIN URL PASTED
 umask 077
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-REF=mviixxdgkwjbkqnsozkr      # Flux-web3's Project
-REGION=eu-west-1
-MIGRATION=0024; LEDGER=25     # what the source must be at
 CLI_VERSION=3.2.0             # the version CI pins
 PG_IMAGE_TAG=17.12.0.000
-CA_SHA256=807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA   # Supabase Root 2021 CA
 PROJECT=fortaflow-restore; DB=supabase_db_$PROJECT; NET=$PROJECT-local-only
 LABEL="label=com.supabase.cli.project=$PROJECT"
 export SUPABASE_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1
@@ -29,8 +28,14 @@ export SUPABASE_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1
 case "${1:-}:$#" in
   --production:1) MODE=production ;;
   --rehearse:1) MODE=rehearsal ;;
-  *) echo "usage: backup-gate.sh --production | --rehearse" >&2; exit 2 ;;
+  --preflight:1) MODE=preflight ;;
+  *) echo "usage: backup-gate.sh --preflight | --production | --rehearse" >&2; exit 2 ;;
 esac
+
+# A file is beside this script in the package, and in its own folder in the repository.
+beside() { local f; for f in "$HERE/$1" "$HERE/$2"; do [ -f "$f" ] && { echo "$f"; return; }; done; return 1; }
+RELEASE="$(beside target.sh ../release/target.sh)" || { echo "STOP  target.sh is missing" >&2; exit 2; }
+. "$RELEASE"; RELEASE="$(dirname "$RELEASE")"
 
 # --- private folders: made here, marked, and the only things this script ever deletes -------------
 private() { local d; d="$(cd "$1" && pwd -P)"; d="$(mktemp -d "${d%/}/fortaflow-gate.XXXXXXXX")"; : > "$d/.fortaflow-gate"; echo "$d"; }
@@ -80,7 +85,7 @@ finish() {
   unset DBPW BKPW AGAIN URL PASTED
   if ! teardown; then code=1; echo "WARNING: the local copy '$PROJECT' could not be removed. It may hold customer data: remove its containers and volumes in Docker." | tee -a "$E"; fi
   wipe "$W" || code=1; wipe "$P" || code=1
-  [ "$KEPT" = 1 ] || echo "Not finished. No backup was kept; what happened is in $E"
+  [ "$KEPT" = 1 ] || [ "$MODE" = preflight ] || echo "Not finished. No backup was kept; what happened is in $E"
   trap - EXIT; exit "$code"
 }
 exec 3>&1
@@ -89,31 +94,52 @@ trap 'finish $?' EXIT; trap 'finish 130' INT; trap 'finish 143' TERM; trap 'fini
 say "FortaFlow backup gate, $MODE, started $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # --- 1. where from: only this project, only its session pooler, only over verified TLS ------------
-if [ $MODE = production ]; then
-  echo "In the Supabase dashboard open the project, choose Connect, then 'Session pooler', and paste"
-  IFS= read -rp "the connection string exactly as shown, WITHOUT your password: " URL || stop "nothing was entered"
-  [[ "$URL" =~ ^postgres(ql)?://([^:@/]+)(:([^@]*))?@([^:/@]+):([0-9]+)/postgres$ ]] || stop "that is not the session pooler connection string"
-  SRC_USER="${BASH_REMATCH[2]}"; PASTED="${BASH_REMATCH[4]}"; SRC_HOST="${BASH_REMATCH[5]}"; SRC_PORT="${BASH_REMATCH[6]}"
-  [[ -z "$PASTED" || "$PASTED" = "[YOUR-PASSWORD]" ]] || stop "leave the password out of the connection string"
-  unset URL PASTED
-  [ "$SRC_USER" = "postgres.$REF" ] || stop "that is a different project or user"
-  [[ "$SRC_HOST" =~ ^aws-[0-9]+-$REGION\.pooler\.supabase\.com$ ]] || stop "that host is not this project's pooler"
-  [ "$SRC_PORT" = 5432 ] || stop "use the SESSION pooler (port 5432)"
+if [ $MODE != rehearsal ]; then
+  ask_target
   SRC_SSL=verify-full; CLI="npx --yes supabase@$CLI_VERSION"
 else
   SRC_USER=postgres SRC_HOST=supabase_db_fortaflow-ai-trader SRC_PORT=5432 SRC_SSL=disable; CLI="${SUPABASE_CLI:-npx --yes supabase@$CLI_VERSION}"
 fi
 
 # --- 2. this computer is ready, and Docker is on this computer -------------------------------------
-beside() { local f; for f in "$HERE/$1" "$HERE/$2"; do [ -f "$f" ] && { echo "$f"; return; }; done; return 1; }
 AUDIT="$(beside connection-audit.sql ../connection-audit.sql)" || stop "connection-audit.sql is missing"
-M31="$(beside 0031_connection_disconnect.sql ../../../supabase/migrations/0031_connection_disconnect.sql)" || stop "migration 0031 is missing"
-CA="$HERE/supabase-root-2021-ca.crt"
-[ "$(openssl x509 -in "$CA" -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//; s/://g')" = "$CA_SHA256" ] || stop "Supabase's certificate beside this script is missing or changed"
+CLOSE="$(beside restore-close.sql ../restore-close.sql)" && OPEN="$(beside restore-open.sql ../restore-open.sql)" || stop "restore-close.sql or restore-open.sql is missing"
+ORDER="$(release_order "$RELEASE/order.txt")" || stop "order.txt is missing or damaged"
+VERSIONS="$(awk '{print $1}' <<<"$ORDER" | paste -sd' ' -)"
+while read -r v name up down; do
+  f="$(beside "${v}_$name.sql" "../../../supabase/migrations/${v}_$name.sql")" && [ "$(sha "$f")" = "$up" ] || stop "migration $v is missing, or is not the file that was tested"
+  f="$(beside "${v}_rollback.sql" "../../../supabase/rollback/${v}_rollback.sql")" && [ "$(sha "$f")" = "$down" ] || stop "the rollback of $v is missing, or is not the file that was tested"
+done <<<"$ORDER"
+CA="$HERE/supabase-root-2021-ca.crt"; check_certificate "$CA"
 for t in docker openssl curl npx; do command -v $t >/dev/null || stop "$t is not installed"; done
 where="${DOCKER_HOST:-$(docker context inspect -f '{{.Endpoints.docker.Host}}' 2>/dev/null || true)}"
 [[ "$where" =~ ^(unix|npipe):// ]] || stop "Docker is not running on this computer; customer data must not be restored elsewhere"
 docker info >/dev/null 2>&1 || stop "Docker is not running"
+
+# What the source is. Reads the answers of preflight.sql, and sets K: how many of the release's migrations it has.
+look() {   # $@ runs psql on the source
+  local out files ledger
+  out="$("$@" -f - < "$RELEASE/preflight.sql")" || stop "could not sign in to the source, or its certificate is not Supabase's"
+  sed 's/^/      /' <<<"$out" | tee -a "$E"
+  [ "$(grep -cE '^(PASS|STOP|NOTYET|NOTE) ' <<<"$out")" = 25 ] || stop "the preflight is incomplete"
+  ! grep -q '^STOP' <<<"$out" || stop "the source is not what it should be"
+  ledger="$("$@" -c "select string_agg(version, ' ' order by version) from supabase_migrations.schema_migrations")" || stop "could not read the ledger"
+  K="$(applied_count "$ledger" "$VERSIONS")" || stop "expected 0000-0024 plus the first migrations of the release ($VERSIONS); it has $ledger"
+  FILES="$(sed -n 's/^NOTE .*does NOT hold: //p' <<<"$out")"; ARMED=0; ! grep -q '^NOTE .*restore gate: armed' <<<"$out" || ARMED=1
+  say "Source: $([ $MODE != rehearsal ] && echo "$REF, over TLS verified against Supabase's own certificate" || echo "LOCAL TEST DATA, not production"); $K of $(wc -w <<<"$VERSIONS" | tr -d ' ') release migrations"
+  [ "$FILES" = 0 ] || [ $MODE = rehearsal ] || say "STOP  there are $FILES uploaded files. A database backup does not contain them; they need their own copy first"
+  if grep -q '^NOTYET' <<<"$out"; then READY=no; else READY=yes; fi
+}
+
+if [ $MODE = preflight ]; then
+  [ -t 0 ] || stop "type the password yourself; it is not read from a file or pipe"
+  IFS= read -rsp "Database password (hidden, not saved): " DBPW; echo; [ -n "$DBPW" ] || stop "no password was entered"
+  peek() { PGPASSWORD="$DBPW" docker run --rm -i -v "$CA:/ca.crt:ro" -e PGPASSWORD -e PGUSER="$SRC_USER" -e PGHOST="$SRC_HOST" -e PGPORT="$SRC_PORT" -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt -e PGCONNECT_TIMEOUT=20 -e PGOPTIONS='-c default_transaction_read_only=on' --entrypoint psql "${SUPABASE_INTERNAL_IMAGE_REGISTRY:-public.ecr.aws}/supabase/postgres:$PG_IMAGE_TAG" -d postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+  look peek
+  [ "$FILES" = 0 ] || stop "copy the uploaded files first"
+  say "RESULT: PREFLIGHT PASSED. Ready for a backup: yes. Ready for migrations after that: $READY. Nothing was copied or changed"
+  exit 0
+fi
 [ -z "$(left)" ] || stop "something named $PROJECT already exists in Docker; look at it first"
 [ "$($CLI --version 2>/dev/null | tail -1)" = "$CLI_VERSION" ] || stop "the Supabase CLI is not $CLI_VERSION"
 
@@ -147,12 +173,8 @@ src() { PGPASSWORD="$DBPW" docker exec -i -e PGPASSWORD -e PGUSER="$SRC_USER" -e
 loc() { docker exec -i -e PGPASSWORD=postgres $DB psql -h 127.0.0.1 -U "$1" -d "$2" -X -q -At -v ON_ERROR_STOP=1 "${@:3}"; }
 
 # --- 4. the source is in the expected state (read only) -------------------------------------------
-facts="$(src psql -d postgres -X -q -At -v ON_ERROR_STOP=1 -c "set default_transaction_read_only = on" -c "select (select max(version) || ' ' || count(*) from supabase_migrations.schema_migrations) || ' ' || split_part(current_setting('server_version'), ' ', 1) || ' ' || (select count(*) from storage.objects)")" || stop "could not sign in to the source, or its certificate is not Supabase's"
-read -r mig led ver files <<<"$facts"
-[ $MODE = production ] && name="$REF, over TLS verified against Supabase's own certificate" || name="LOCAL TEST DATA, not production"
-say "Source: $name; Postgres $ver, migration $mig ($led recorded), $files stored files"
-[ "$mig $led" = "$MIGRATION $LEDGER" ] || stop "expected migration $MIGRATION with $LEDGER recorded"
-[ "$files" = 0 ] || [ $MODE = rehearsal ] || stop "there are $files uploaded files. A database backup does not contain them; they need their own copy first"
+look src psql -d postgres -X -q -At -v ON_ERROR_STOP=1 -c "set default_transaction_read_only = on"
+[ "$FILES" = 0 ] || [ $MODE = rehearsal ] || stop "copy the uploaded files first"
 
 # --- 5. one snapshot: the archive and the reference list describe the same instant -----------------
 AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -170,7 +192,7 @@ pg_dumpall --roles-only --no-role-passwords --lock-wait-timeout=10000 --database
 IN
 unset DBPW    # the source is not contacted again
 docker exec $DB pg_restore -l /tmp/fortaflow.dump > "$W/toc.txt"
-docker cp -q $DB:/tmp/source.txt "$W/source.txt"; docker cp -q $DB:/tmp/roles.sql "$W/roles.sql"
+docker cp -q $DB:/tmp/source.txt "$W/fingerprint.txt"; as_restored "$W/fingerprint.txt" > "$W/source.txt"; docker cp -q $DB:/tmp/roles.sql "$W/roles.sql"
 n() { grep -cE "$1" "$2" || true; }
 say "Backup taken $AT: $(docker exec $DB stat -c %s /tmp/fortaflow.dump) bytes, $(n '^[0-9]' "$W/toc.txt") objects"
 has() { [ "$(n "$1" "$W/toc.txt")" -ge "${3:-1}" ] || stop "missing from the backup: $2"; say "PASS  in the backup: $2"; }
@@ -211,15 +233,22 @@ diff <(grep -vE "$known" "$W/source.txt") <(grep -vE "$known" "$W/archive.txt") 
 say "PASS  archive restored into an empty database: identical, $(n '^rows ' "$W/source.txt") tables by content and $(grep -vE "$known" "$W/source.txt" | grep -vc '^rows ') definitions and permissions"
 say "NOTE  known exception, not compared: permissions on Supabase's own empty schemas graphql and graphql_public"
 
+# Our own triggers on Storage's tables (0032 adds one). Storage's own are in the local stack already.
+ours_on_storage="$(loc supabase_admin gate_archive -c "select coalesce(string_agg(t.tgname, '|'), 'none') from pg_trigger t join pg_proc p on p.oid = t.tgfoid where t.tgrelid::regclass::text like 'storage.%' and p.pronamespace = 'public'::regnamespace")"
+[[ "$ours_on_storage" =~ ^[a-z_|]+$ ]] || stop "a trigger on Storage has an unexpected name"
+# Done with. The gate would rightly report it below as one more copy of everybody.
+docker exec -e PGPASSWORD=postgres $DB dropdb -h 127.0.0.1 -U supabase_admin gate_archive
+
 # --- 7. proof B: a working copy behind real Auth, API and Storage ---------------------------------
 platform='auth|storage|vault|extensions|graphql|graphql_public|pgbouncer|realtime|public'
 ours="$(awk -v p="^($platform)\$" '$1=="schema" && $2 !~ p {print $2}' "$W/source.txt" | paste -sd'|' -)"
 full="$(awk '$1=="rows" && $3>0 && $2 ~ /^(auth|storage|vault)\./ && $2 !~ /migrations$/ {sub(/\./," ",$2); print $2}' "$W/source.txt" | paste -sd'|' -)"
-awk -v o="$ours" -v f="$full" '
+awk -v o="$ours" -v f="$full" -v s="$ours_on_storage" '
   /^;/ {next}
   { line=$0; sub(/^[0-9]+; [0-9]+ [0-9]+ /,"",line) }
   line ~ "^SCHEMA - (" o ") " || line ~ "^ACL - SCHEMA (public|" o ") " {print; next}
   line ~ "^(TABLE DATA|SEQUENCE SET) (auth|storage|vault) " { if (line ~ "^TABLE DATA (" f ") " || line ~ "^SEQUENCE SET auth ") print; next }
+  line ~ "^TRIGGER storage [a-z_]+ (" s ") " {print; next}
   line ~ "^TRIGGER auth " || line ~ "^POLICY (auth|storage) " {print; next}
   line ~ "^[A-Z ]+ (public|" o ") " && line !~ "^(SCHEMA|EVENT TRIGGER|EXTENSION)" {print}
 ' "$W/toc.txt" > "$W/list.txt"
@@ -240,10 +269,15 @@ SQL
 # arrive table by table. Keys the archive adds are still checked when they are added.
 LIST="--exit-on-error --single-transaction -L /tmp/list.txt" restore postgres -e PGOPTIONS='-c session_replication_role=replica' 2> "$W/b.err" || { grep error "$W/b.err" | safe | tee -a "$E"; stop "the working copy did not restore"; }
 loc postgres postgres -c "$RLS"; loc postgres postgres -c "notify pgrst, 'reload schema'"
+# Which function the API asks before each request belongs to a role, so it is not in the archive but in roles.sql.
+if [ $ARMED = 1 ]; then
+  grep -qE "^ALTER ROLE authenticator SET \"?pgrst.db_pre_request\"? TO 'public.request_gate';" "$W/roles.sql" || stop "missing from the backup: the setting that makes a restored copy close itself"
+  loc postgres postgres -c "alter role authenticator set pgrst.db_pre_request = 'public.request_gate'" -c "notify pgrst, 'reload config'"
+fi
 list postgres "$W/copy.txt"
 same() { grep -E "$1" "$W/source.txt" > "$W/x" || stop "nothing to compare: $2"; grep -E "$1" "$W/copy.txt" > "$W/y" || true; diff "$W/x" "$W/y" > "$W/b.diff" || { grep '^[<>]' "$W/b.diff" | safe | tee -a "$E"; stop "the working copy differs: $2"; }; say "PASS  working copy identical: $2 ($(wc -l < "$W/x" | tr -d ' '))"; }
 same "^rows (public|vault|supabase_migrations${ours:+|$ours})\.|^rows auth\.(users|identities|sessions|refresh_tokens|mfa_factors) |^rows storage\.(buckets|objects) " "tables by content"
-same "^(rls|policy|trigger|constraint|index|column|view|type|sequence) (public|supabase_migrations${ours:+|$ours})\.|^policy (auth|storage)\.|^trigger auth\.|^eventtrigger ensure_rls " "tables, policies, triggers and types"
+same "^(rls|policy|trigger|constraint|index|column|view|type|sequence) (public|supabase_migrations${ours:+|$ours})\.|^policy (auth|storage)\.|^trigger auth\.|^trigger storage\.[a-z_]+ ($ours_on_storage) |^eventtrigger ensure_rls " "tables, policies, triggers and types"
 same "^(function|grant|columngrant) (public|supabase_migrations${ours:+|$ours})\.|^schema (public|supabase_migrations${ours:+|$ours}) |^default-grant public " "functions and every permission, none wider"
 same "^role (anon|authenticated|service_role|authenticator) " "the 4 roles the app's API uses, with their limits and memberships"
 loc supabase_admin postgres < "$HERE/behaviour.sql" 2>"$W/beh.err" | tee -a "$E" || { grep ERROR "$W/beh.err" | safe | tee -a "$E"; stop "the copy does not protect its data"; }
@@ -256,6 +290,27 @@ API="$(value API_URL)"; ANON="$(value ANON_KEY)"
 curlq() { curl --noproxy '*' -s --max-time 20 -H "apikey: $ANON" "$@"; }
 code() { curlq -o /dev/null -w '%{http_code}' "$@"; }
 for i in $(seq 1 30); do [ "$(code "$API/rest/v1/profiles?select=id&limit=1" || true)" != 503 ] && break; sleep 1; done
+[ $ARMED = 0 ] || {
+  # Closed before anybody did anything: the backup knows that this is another database.
+  [ "$(loc postgres postgres -c "select public.database_gate_state()")" = closed ] || stop "the copy of an armed database did not close itself"
+  for i in $(seq 1 30); do [ "$(code "$API/rest/v1/profiles?select=id&limit=1" || true)" = 503 ] && break; [ $i != 30 ] || stop "the closed copy still answers the API"; sleep 1; done
+  c="$(code "$API/auth/v1/signup" -H 'content-type: application/json' -d '{"email":"gate-early@example.test","password":"local-gate-early-only"}')"
+  [[ "$c" = 5* || "$c" = 4* ]] || stop "somebody can sign up on the closed copy ($c)"
+  say "PASS  the copy closed itself: no answer from the API and no sign-up"
+  # Opened for the checks below, on this throwaway copy only. A real restore is opened after a replay of the deletions.
+  loc postgres postgres < "$CLOSE" >/dev/null 2>"$W/gate.err" && { echo "set fortaflow.no_deletions_ever = 'on';"; cat "$OPEN"; } | loc postgres postgres >/dev/null 2>>"$W/gate.err" ||
+    { grep ERROR "$W/gate.err" | safe | tee -a "$E"; stop "the copy could not be opened for the checks. It may hold people on record as deleted"; }
+  for i in $(seq 1 30); do [ "$(code "$API/rest/v1/profiles?select=id&limit=1" || true)" = 200 ] && break; sleep 1; done
+  # Closing ended the connections of Auth and Storage; each finds that out on its next calls. Wait for 15 good answers in a row.
+  good=0
+  for i in $(seq 1 120); do
+    a="$(code "$API/auth/v1/token?grant_type=password" -H 'content-type: application/json' -d '{"email":"nobody@example.test","password":"nobody-at-all"}')"
+    b="$(code "$API/storage/v1/object/list/journal-images" -H "authorization: Bearer $ANON" -H 'content-type: application/json' -d '{"prefix":""}')"
+    if [ "$a" = 400 ] && [ "$b" = 200 ]; then good=$((good + 1)); else good=0; sleep 0.2; fi
+    [ $good -lt 15 ] || break
+  done
+  [ $good = 15 ] || stop "Auth or Storage does not come back after the copy was opened"
+}
 person() { curlq "$API/auth/v1/signup" -H 'content-type: application/json' -d "{\"email\":\"gate-$1@example.test\",\"password\":\"local-gate-$1-only\"}"; }
 token() { sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' | head -1; }
 r="$(person a)"; TA="$(token <<<"$r")"; IA="$(sed -n 's/.*"user":{"id":"\([^"]*\)".*/\1/p' <<<"$r")"; r="$(person b)"; TB="$(token <<<"$r")"
@@ -274,21 +329,38 @@ curlq "$O/authenticated/journal-images/$IA/a.png" -H "authorization: Bearer $TA"
 [[ "$(up "$TB" b.png)" = 4* && "$(code "$O/authenticated/journal-images/$IA/a.png" -H "authorization: Bearer $TB")" = 4* && "$(code "$O/public/journal-images/$IA/a.png")" = 4* ]] || stop "another person can reach an image"
 say "PASS  Storage: the owner uploads and reads back an image; another person and the public are refused"
 
-# --- 9. the runbook's rehearsal: migration 0031 on this throwaway copy, never on the source ---------
+# --- 9. the rest of the release on this throwaway copy, never on the source: forwards, back, forwards ----
 audit() {
   loc supabase_admin postgres < "$AUDIT" > "$W/audit.txt" || stop "the audit did not run"
   [ "$(n '^problem\|' "$W/audit.txt")" = 23 ] || stop "the audit is incomplete"
   grep '^problem|' "$W/audit.txt" | grep -v '|0$' | tee -a "$E" | grep . && stop "the audit found problems $1"
   say "PASS  audit $1: all 23 problem counts are 0"
 }
-audit "before 0031"
-docker cp -q "$M31" $DB:/tmp/0031.sql; docker exec -u 0 $DB chmod 644 /tmp/0031.sql
-loc postgres postgres --single-transaction -c "set local lock_timeout = '5s'" -f /tmp/0031.sql -c "insert into supabase_migrations.schema_migrations (version, name) values ('0031', 'connection_disconnect')" >/dev/null 2>"$W/0031.err" || { grep ERROR "$W/0031.err" | safe | tee -a "$E"; stop "0031 does not apply to the copy"; }
-audit "after 0031 on the local copy"
+audit "before the release's migrations"
+PENDING="$(tail -n +$((K + 1)) <<<"$ORDER")"
+step() {   # up|down version name
+  local f row
+  if [ "$1" = up ]; then f="$(beside "$2_$3.sql" "../../../supabase/migrations/$2_$3.sql")"; row="insert into supabase_migrations.schema_migrations (version, name) values ('$2', '$3')"
+  else f="$(beside "$2_rollback.sql" "../../../supabase/rollback/$2_rollback.sql")"; row="delete from supabase_migrations.schema_migrations where version = '$2'"; fi
+  docker cp -q "$f" $DB:/tmp/step.sql; docker exec -u 0 $DB chmod 644 /tmp/step.sql
+  loc postgres postgres --single-transaction -c "set local lock_timeout = '5s'" -f /tmp/step.sql -c "$row" </dev/null >/dev/null 2>"$W/step.err" ||
+    { grep ERROR "$W/step.err" | safe | tee -a "$E"; stop "$2 does not go $1 on the copy"; }
+}
+if [ -n "$PENDING" ]; then
+  list postgres "$W/before.txt"
+  while read -r v name _; do step up "$v" "$name"; done <<<"$PENDING"
+  audit "after $(wc -l <<<"$PENDING" | tr -d ' ') pending migrations on the local copy"
+  while read -r v name _; do step down "$v" "$name"; done < <(tail -r <<<"$PENDING" 2>/dev/null || tac <<<"$PENDING")
+  list postgres "$W/after.txt"
+  diff "$W/before.txt" "$W/after.txt" > "$W/r.diff" || { grep '^[<>]' "$W/r.diff" | safe | tee -a "$E"; stop "rolling the migrations back does not give the same database"; }
+  while read -r v name _; do step up "$v" "$name"; done <<<"$PENDING"
+  say "PASS  on the copy, $(awk '{print $1}' <<<"$PENDING" | paste -sd' ' -) apply in that order, roll back to an identical database, and apply again"
+else
+  say "NOTE  the source already has the whole release; no migration to rehearse"
+fi
 
 # --- 10. encrypt, open again, compare --------------------------------------------------------------
-sha() { openssl dgst -sha256 "$1" | sed 's/.*= *//'; }
-docker cp -q $DB:/tmp/fortaflow.dump "$W/fortaflow.dump"; cp "$W/source.txt" "$W/fingerprint.txt"
+docker cp -q $DB:/tmp/fortaflow.dump "$W/fortaflow.dump"
 (cd "$W" && tar cf bundle.tar fortaflow.dump roles.sql fingerprint.txt)
 aes() { BKP="$BKPW" openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:BKP "$@"; }
 aes -salt -in "$W/bundle.tar" -out "$P/backup.enc" || stop "encryption failed"
@@ -306,9 +378,9 @@ cd /; wipe "$W" || stop "the unencrypted working folder could not be removed"; W
 say "PASS  the local copy and every unencrypted file are removed"
 [ ! -e "$F" ] && mv "$P/backup.enc" "$F" || stop "the encrypted file could not be saved"; KEPT=1
 say "File: $(basename "$F"), $SIZE bytes, SHA-256 $SUM"
-say "Not in it: uploaded files ($files at the time), Auth and email settings, Edge Functions and their secrets, API keys, Vercel settings, role passwords"
+say "Not in it: uploaded files ($FILES at the time), Auth and email settings, Edge Functions and their secrets, API keys, Vercel settings, role passwords"
 if [ $MODE = production ]; then
-  say "RESULT: RESTORED AND VERIFIED ON THIS COMPUTER. The release gate still needs the off-computer copy, a named keeper and approval (release-runbook.md)"
+  say "RESULT: RESTORED AND VERIFIED ON THIS COMPUTER. The release gate still needs the off-computer copy, a named keeper and approval (production-release.md, gate 1)"
 else
   say "RESULT: REHEARSAL PASSED. Test data; this is not a production backup"
 fi

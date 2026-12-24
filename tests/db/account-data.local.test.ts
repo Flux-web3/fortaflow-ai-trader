@@ -5,7 +5,7 @@
  *
  * Skipped visibly without LOCAL_SUPABASE_*; a failure when REQUIRE_LOCAL_SUPABASE=1 (CI).
  */
-import { memoryStore } from "./memory-store.ts";
+import { memoryStore, memoryWitness } from "./memory-store.ts";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -17,6 +17,8 @@ import { deleteAccount, type DeletionPorts } from "../../supabase/functions/acco
 import type { RecordStore } from "../../supabase/functions/account-data/records.ts";
 
 // Loaded by path: check:edge types it against the real client; this config has only a stub.
+import type { Witness } from "../../supabase/functions/account-data/witness.ts";
+
 const { deletionPorts } = (await import(
   join(import.meta.dir, "../../supabase/functions/account-data/adapter.ts")
 )) as {
@@ -24,11 +26,13 @@ const { deletionPorts } = (await import(
     db: SupabaseClient,
     remove: (id: string) => Promise<void>,
     stores: readonly RecordStore[],
+    witness: Witness,
   ) => DeletionPorts;
 };
 const kept = [memoryStore(), memoryStore()];
 
 const URL_ = process.env["LOCAL_SUPABASE_URL"] ?? "";
+const witness = memoryWitness("this project");
 const ANON = process.env["LOCAL_SUPABASE_ANON_KEY"] ?? "";
 const SERVICE = process.env["LOCAL_SUPABASE_SERVICE_ROLE_KEY"] ?? "";
 const configured = Boolean(URL_ && ANON && SERVICE);
@@ -149,7 +153,7 @@ const ok = <T extends { error: unknown }>(r: T): T => {
   test("deletion leaves no row, file or token, and touches nobody else", async () => {
     const [me, other] = await Promise.all([person(3), person(1)]);
     const removed: string[] = [];
-    const ports = deletionPorts(admin, async (id) => void removed.push(id), kept);
+    const ports = deletionPorts(admin, async (id) => void removed.push(id), kept, witness);
     const before = await held(me.id);
     expect(before["storage.objects"]).toBe(3);
     const otherBefore = await held(other.id);
@@ -182,6 +186,7 @@ const ok = <T extends { error: unknown }>(r: T): T => {
         if (!up) throw new Error("bridge down");
       },
       kept,
+      witness,
     );
     const before = await held(me.id);
     const first = await deleteAccount(ports, me.id, { proceedWithoutRemote: false });

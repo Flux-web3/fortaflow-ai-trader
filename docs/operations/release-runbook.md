@@ -1,4 +1,10 @@
-# Release runbook: pull requests #39 to #45 and migrations 0027 to 0033
+# Superseded: release runbook for pull requests #39 to #45
+
+> **Do not release from this page.** The one procedure is [`production-release.md`](production-release.md). This page is kept for its history: the exact heads, how the
+> branches were combined, earlier rehearsals, and what is known about `backup_20261213`.
+>
+> What is out of date in it: it does not know #46 to #48. It says not to deploy `broker`, but #48 changed `broker`. Its "New backup" after migration 0031 could not be made with the
+> script of that time. It has two routes; there is now one tree. It merges #44 before the other migrations; now all seven come first.
 
 **Nothing here has been done on any hosted environment.** No pull request below is merged, no
 migration after 0024 is applied to production and none of these functions is deployed. **No
@@ -16,7 +22,7 @@ Checked on 2026-12-23 against these exact heads. If a head has moved, repeat the
 | #43 | `213b4318097bc59a0ce9663a0495da181a3777a3` | #39 combined with #40, #41 and #42 (merges into #39)                                          |
 | #44 | `c6229a8eb8d59fca7f193f55991606444289e431` | MetaTrader 5 disconnect; 0031. Its code is that of `69651bdbbac8b527c4e04ea755dc6524e87fe8b5` |
 
-**The deletion hardening (0032, and 0033 on top of that) comes after the integration branch**, in its own pull request, based on
+**The deletion hardening (0032, then 0033, then 0034, each in its own pull request on top of the last) comes after the integration branch**, the first based on
 `main` and containing #45's exact head `c67ead10bc49c0c2ae12abdac280058fea8f1039`. Merge it after #45, or instead of it.
 
 Production on that date: app at `c33cd09`, database at 0024 (0000 to 0024), `connector` v5 and
@@ -56,7 +62,8 @@ everything again.
 | 0030           | After 0028                | **After 0027, if 0027 is ever going to be applied**                                      | 0030 adds its CSV-import trigger only if 0027's table exists. Applied the other way round, imports are silently not counted.                                                                                                  |
 | 0032           | After 0029                | Nothing; without 0029 it cannot be applied                                               | Refuses to finish a deletion while any place is unaccounted for. Adds a trigger to `storage.objects`: no file for an account that is gone. Changes no customer row; a 0029 receipt that says "completed" becomes "incomplete" |
 | 0033           | After 0032                | `account-data` **after** it: the function refuses every deletion without it              | Links the deletion receipts, notes when a password, email or phone changes (a small trigger on `auth.users`), and holds uploads for 2 h 10 min after a deletion began. Changes no customer row; numbers earlier receipts      |
-| `account-data` | **No**                    | 0029, 0031, **0032, 0033**, #43, #44, two record stores and the end of `backup_20261213` | **Paused.** It refuses unless `ACCOUNT_DELETION_ENABLED` is `true`. Before 0032 it reported "completed" with copies left                                                                                                      |
+| 0034           | After 0033                | `account-data`, `broker` and `integrations` from the same head, after it                 | A restored copy closes itself, once `gate-arm.sql` is run. Until then it changes nothing for the app, and no deletion is possible. Changes no customer row                                                                    |
+| `account-data` | **No**                    | 0029, 0031, **0032 to 0034**, #43, #44, everything in `deletion-activation-checklist.md` | **Paused.** It refuses unless `ACCOUNT_DELETION_ENABLED` is `true`. Before 0032 it reported "completed" with copies left                                                                                                      |
 | 0026, 0027     | Not part of this release  | Their own runbooks                                                                       | Both features are off. 0025 belongs to #34 and is not on `main`.                                                                                                                                                              |
 
 ## Before anything: a backup that has been restored
@@ -147,7 +154,7 @@ snapshot. What is known, read without changing anything on 24 December 2026:
 3. The owner approves this removal explicitly, in writing.
 4. A named operator, not the person who approved it, runs it: `drop schema backup_20261213 cascade;` in one transaction, after
    checking that it lists only the six tables above.
-5. `select place, problem from public.personal_data_places() where problem is not null;` returns nothing, once 0032 and 0033 are applied.
+5. `select place, problem from public.personal_data_places() where problem is not null;` returns nothing, once 0032 to 0034 are applied.
 
 | Compared again (UTC) | Approved by | Operator | Removed (UTC) |
 | -------------------- | ----------- | -------- | ------------- |
@@ -233,19 +240,19 @@ old app is still live: wait and redeploy, and do not go on.
 `broker` among them. Do not delete a branch that another pull request is based on until that one
 is pointed at `main`.
 
-| Step | Action                                                                                                                                                                                                                                                                                                                              | Check before going on                                              | Undo                                                        |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- |
-| 1    | Merge #40, then #41                                                                                                                                                                                                                                                                                                                 | Smoke test. Do **not** deploy `broker`: it is already this code    | Promote the previous Vercel deployment                      |
-| 2    | Merge `main` into #44, resolve `metatrader.md` (below), CI green                                                                                                                                                                                                                                                                    | The exact head to release is written down                          | None needed                                                 |
-| 3    | Backup section above complete. Apply 0031                                                                                                                                                                                                                                                                                           | Audit before and after: every `problem` row 0                      | `supabase/rollback/0031_rollback.sql`                       |
-| 4    | Deploy `connector`, then `integrations`, from that head                                                                                                                                                                                                                                                                             | Gate B                                                             | Deploy both again from `c33cd09`, **before** undoing step 3 |
-| 5    | Gate A                                                                                                                                                                                                                                                                                                                              | Every row passes                                                   | As steps 4 and 3                                            |
-| 6    | Merge #44                                                                                                                                                                                                                                                                                                                           | Smoke test; disconnect the test connection in the app; audit again | Promote the previous Vercel deployment                      |
-| 7    | Decisions on the notice. Point #42 at `main`, combine (below), CI green, merge                                                                                                                                                                                                                                                      | The notice shows the right date and the MetaTrader 5 text          | Promote the previous Vercel deployment                      |
-| 8    | Combine `main` into #43 (below), CI green. Merge #43 into #39, then #39                                                                                                                                                                                                                                                             | Smoke test. Every SPR-09 switch is still off                       | Promote the previous Vercel deployment                      |
-| 9    | Deploy `coach`, `chart-vision`, `market-data`, `strategy-interpret`, `broker`                                                                                                                                                                                                                                                       | `broker` still answers 410 to a MetaTrader sign-in                 | Deploy the previous commit                                  |
-| 10   | New backup. Apply 0027 if approved, then 0028, 0029, 0030, 0032, 0033                                                                                                                                                                                                                                                               | Each one's own checks                                              | Newest first; see below                                     |
-| 11   | Only when the owner lifts the pause: remove `backup_20261213` (above), set up two record stores and pass `check-record-stores.ts`, make the first checkpoint and put its fingerprint in safe hands, deploy `account-data` with `ALLOWED_ORIGINS`, `DELETION_RECORD_STORES` and `ACCOUNT_DELETION_ENABLED`, turn the app's switch on | Delete a test account that has a paired computer                   | `ACCOUNT_DELETION_ENABLED` off first; then the app's switch |
+| Step | Action                                                                                                                                         | Check before going on                                              | Undo                                                        |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- |
+| 1    | Merge #40, then #41                                                                                                                            | Smoke test. Do **not** deploy `broker`: it is already this code    | Promote the previous Vercel deployment                      |
+| 2    | Merge `main` into #44, resolve `metatrader.md` (below), CI green                                                                               | The exact head to release is written down                          | None needed                                                 |
+| 3    | Backup section above complete. Apply 0031                                                                                                      | Audit before and after: every `problem` row 0                      | `supabase/rollback/0031_rollback.sql`                       |
+| 4    | Deploy `connector`, then `integrations`, from that head                                                                                        | Gate B                                                             | Deploy both again from `c33cd09`, **before** undoing step 3 |
+| 5    | Gate A                                                                                                                                         | Every row passes                                                   | As steps 4 and 3                                            |
+| 6    | Merge #44                                                                                                                                      | Smoke test; disconnect the test connection in the app; audit again | Promote the previous Vercel deployment                      |
+| 7    | Decisions on the notice. Point #42 at `main`, combine (below), CI green, merge                                                                 | The notice shows the right date and the MetaTrader 5 text          | Promote the previous Vercel deployment                      |
+| 8    | Combine `main` into #43 (below), CI green. Merge #43 into #39, then #39                                                                        | Smoke test. Every SPR-09 switch is still off                       | Promote the previous Vercel deployment                      |
+| 9    | Deploy `coach`, `chart-vision`, `market-data`, `strategy-interpret`, `broker`                                                                  | `broker` still answers 410 to a MetaTrader sign-in                 | Deploy the previous commit                                  |
+| 10   | New backup. Apply 0027 if approved, then 0028, 0029, 0030, 0032, 0033, 0034                                                                    | Each one's own checks                                              | Newest first; see below                                     |
+| 11   | Only when the owner lifts the pause: remove `backup_20261213` (above), then `deletion-activation-checklist.md` from its first line to its last | Delete a test account that has a paired computer                   | `ACCOUNT_DELETION_ENABLED` off first; then the app's switch |
 
 Steps 3 to 6 belong in one sitting. Stopping after 3, 4 or 5 is safe: the old app works with the
 new database and functions. Stopping with new functions and no 0031 is not.
@@ -316,7 +323,7 @@ order, except for the CSV-import trigger described above.
   but computers paired to a connection that is disconnected **later** can send again. Prefer
   fixing forward. If the #44 app is live, its privacy text becomes untrue: roll the app back too.
 - 0031 can be rolled back with 0028 to 0030 in place, and they can be rolled back with 0031 in
-  place. Among themselves: 0033, 0032, 0030, 0029, 0028; 0032 refuses while 0033 is there, and 0029 while 0032 is. 0029, 0030, 0032 and 0033 refuse to throw away receipts or
+  place. Among themselves: 0034, 0033, 0032, 0030, 0029, 0028; 0033 refuses while 0034 is there, 0032 while 0033 is, and 0029 while 0032 is. 0029, 0030 and 0032 to 0034 refuse to throw away receipts or
   consents unless told to. Rolling back 0032 brings back the check that misses copies: deletion must be off.
 - A disconnect made in the meantime cannot be undone: the stored key is gone.
 

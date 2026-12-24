@@ -1,5 +1,8 @@
 # Staging: Edge Functions and Auth
 
+> **Not in use.** The staging project does not exist any more. **Never run these commands on production:** a `functions deploy` without a name deploys every function, `vie-alerts`
+> included. Use [`production-release.md`](production-release.md).
+
 How to bring the staging Supabase project (`zmcuxkxtlnxqyigsxhdk`, "fortaflow-staging") to
 parity with production for Edge Functions and Auth, **without copying anything from
 production**. Production is `mviixxdgkwjbkqnsozkr`; nothing in this document is run against it.

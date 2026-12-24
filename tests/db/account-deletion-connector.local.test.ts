@@ -3,13 +3,14 @@
  * (0031): an account is deleted while its own paired computers are sending. The deletion code,
  * the `connector` and `integrations` functions, Auth, Storage and Postgres are all real.
  */
-import { memoryStore } from "./memory-store.ts";
+import { memoryStore, memoryWitness } from "./memory-store.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { deleteAccount, type DeletionPorts } from "../../supabase/functions/account-data/core.ts";
 import type { RecordStore } from "../../supabase/functions/account-data/records.ts";
 import { configured, startEdge, type TestUser } from "./edge-harness.ts";
+import type { Witness } from "../../supabase/functions/account-data/witness.ts";
 
 const { deletionPorts } = (await import(
   join(import.meta.dir, "../../supabase/functions/account-data/adapter.ts")
@@ -18,6 +19,7 @@ const { deletionPorts } = (await import(
     db: SupabaseClient,
     remove: (id: string) => Promise<void>,
     stores: readonly RecordStore[],
+    witness: Witness,
   ) => DeletionPorts;
 };
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -57,11 +59,15 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
     };
   };
   const outside = [memoryStore(), memoryStore()];
+  const witness = memoryWitness("this project");
   const remove = (user: TestUser) =>
     deleteAccount(
-      deletionPorts(edge.service, () => Promise.reject(new Error("no bridge client")), [
-        ...outside,
-      ]),
+      deletionPorts(
+        edge.service,
+        () => Promise.reject(new Error("no bridge client")),
+        [...outside],
+        witness,
+      ),
       user.id,
       { proceedWithoutRemote: false },
     );

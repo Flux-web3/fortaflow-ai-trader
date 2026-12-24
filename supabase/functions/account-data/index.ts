@@ -1,9 +1,10 @@
 /**
- * account-data - delete the caller's own account (FFB-048). Needs migrations 0029, 0031, 0032, 0033.
+ * account-data - delete the caller's own account (FFB-048). Needs migrations 0029 and 0031 to 0034.
  *
  * PAUSED unless ACCOUNT_DELETION_ENABLED is exactly "true". The app's switch only hides the
- * button; this one refuses the request. It also needs DELETION_RECORD_STORES (records.ts), and the
- * two limits in authorize.ts, which have no default.
+ * button; this one refuses the request. It also needs DELETION_RECORD_STORES (records.ts),
+ * DELETION_WITNESS and DELETION_CHECKPOINT_MAX_AGE_HOURS (witness.ts), and the two limits in
+ * authorize.ts. None has a default. In the database, scripts/ops/gate-arm.sql must have been run.
  *
  * WHO. Only the signed-in caller, taken from a token the auth server verifies. No user id is
  * accepted from the body. They must have signed in minutes ago (authorize.ts), not have changed how
@@ -21,6 +22,7 @@ import { deletionPorts } from "./adapter.ts";
 import { changedRecently, claimsOf, limitsFrom, signedInRecently } from "./authorize.ts";
 import { deleteAccount } from "./core.ts";
 import { storesFrom } from "./records.ts";
+import { witnessFrom } from "./witness.ts";
 
 function json(body: unknown, headers: Record<string, string>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -62,7 +64,13 @@ Deno.serve(async (request) => {
     const url = Deno.env.get("SUPABASE_URL");
     const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     if (!url || !key) throw new Error("the function is not configured");
-    const stores = storesFrom(Deno.env.get("DELETION_RECORD_STORES"), url, key);
+    const settings = {
+      stores: Deno.env.get("DELETION_RECORD_STORES"),
+      witness: Deno.env.get("DELETION_WITNESS"),
+      hours: Deno.env.get("DELETION_CHECKPOINT_MAX_AGE_HOURS"),
+    };
+    const stores = storesFrom(settings.stores, url, key);
+    const witness = witnessFrom(settings, url, key);
     const db = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
       global: { fetch: patient },
@@ -94,6 +102,17 @@ Deno.serve(async (request) => {
     if (body["action"] !== "delete" || !sameEmail(body["confirmEmail"], caller.user.email)) {
       log.done("refused", { reason: "not_confirmed" });
       return json({ error: "Type your account's email address to confirm." }, headers, 400);
+    }
+
+    // A restored database is closed, and one without a gate could come back open one day.
+    const gate = await db.rpc("database_gate_state");
+    if (gate.error || gate.data !== "open") {
+      log.done("retryable", { reason: "database_gate" });
+      return json(
+        { error: "Account deletion is not available right now. Nothing was deleted." },
+        headers,
+        503,
+      );
     }
 
     const claims = claimsOf(jwt);
@@ -136,7 +155,7 @@ Deno.serve(async (request) => {
     const result = await deleteAccount(
       // The MetaTrader bridge was removed (F-3), so an old copy there can no longer be
       // deleted from here. Say so and let the person decide, rather than claim it is gone.
-      deletionPorts(db, () => Promise.reject(new Error("no bridge client")), stores),
+      deletionPorts(db, () => Promise.reject(new Error("no bridge client")), stores, witness),
       caller.user.id,
       { proceedWithoutRemote: body["proceedWithoutRemote"] === true },
     );

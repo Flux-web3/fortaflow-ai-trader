@@ -17,6 +17,7 @@ import { EXPORT_TABLES } from "../../src/lib/account/exportRegistry.ts";
 import { exportSource } from "../../src/lib/account/exportSource.ts";
 import { recordOf, recordText } from "../../supabase/functions/account-data/records.ts";
 import { fingerprintOf, writeCheckpoint } from "../../scripts/ops/deletion-checkpoint.ts";
+import { witnessFolder } from "../../scripts/e2e/test-witness.ts";
 import { ANON, configured, SERVICE, URL_ } from "./edge-harness.ts";
 
 const ROOT = join(import.meta.dir, "../..");
@@ -149,7 +150,8 @@ function store(n: number) {
   afterAll(async () => {
     for (const child of servers) child.kill();
     for (const s of stores) await s.server.stop(true);
-    for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+    for (const folder of [...folders, byFolder.dir])
+      rmSync(folder, { recursive: true, force: true });
   });
 
   async function person(files: string[] = []) {
@@ -205,7 +207,8 @@ function store(n: number) {
       SUPABASE_URL: URL_,
       SUPABASE_SERVICE_ROLE_KEY: SERVICE,
     });
-  const recordArgs = folders.flatMap((folder) => ["--records", folder]);
+  const byFolder = witnessFolder(new URL(URL_ || "http://none").host);
+  const recordArgs = [...folders.flatMap((folder) => ["--records", folder]), ...byFolder.args];
 
   /** Refused, nothing removed, and the receipt says where the copy is. */
   async function refused(who: Person, reason: string, place: string) {

@@ -9,9 +9,12 @@ import { join } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { deleteAccount, type DeletionPorts } from "../../supabase/functions/account-data/core.ts";
 import { httpStore, type RecordStore } from "../../supabase/functions/account-data/records.ts";
+import { custodian } from "../../scripts/e2e/test-witness.ts";
 import { ANON, configured, SERVICE, URL_ } from "./edge-harness.ts";
 
 // By path: check:edge types the adapter against the real client; other configs have only a stub.
+import type { Witness } from "../../supabase/functions/account-data/witness.ts";
+
 const { deletionPorts } = (await import(
   join(import.meta.dir, "../../supabase/functions/account-data/adapter.ts")
 )) as {
@@ -19,6 +22,7 @@ const { deletionPorts } = (await import(
     db: SupabaseClient,
     remove: (id: string) => Promise<void>,
     stores: readonly RecordStore[],
+    witness: Witness,
   ) => DeletionPorts;
 };
 const quiet = { auth: { persistSession: false, autoRefreshToken: false } };
@@ -26,7 +30,9 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 (configured ? describe : describe.skip)("every request of a deletion can fail", () => {
   const kept = [new Map<string, string>(), new Map<string, string>()];
-  const servers = kept.map((map) =>
+  // The witness can break like the stores, so it is one more of these.
+  const by = custodian("this project");
+  const servers = [...kept, new Map([by.seal()])].map((map) =>
     Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -75,8 +81,16 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
       throw new Error("the connection broke");
     }) as typeof fetch;
     const db = createClient(URL_, SERVICE, { ...quiet, global: { fetch: send } });
-    const stores = servers.map((s) => httpStore(`http://127.0.0.1:${s.port}`, "t", send));
-    const ports = deletionPorts(db, () => Promise.reject(new Error("no bridge")), stores);
+    const [one, two, witness] = servers.map((s) =>
+      httpStore(`http://127.0.0.1:${s.port}`, "t", send),
+    );
+    const seen = { store: witness!, key: by.key, project: "this project", maxAgeHours: 24 };
+    const ports = deletionPorts(
+      db,
+      () => Promise.reject(new Error("no bridge")),
+      [one!, two!],
+      seen,
+    );
     const said = await deleteAccount(ports, id, { proceedWithoutRemote: false }).catch(() => null);
     return { said, requests: n, broke };
   }

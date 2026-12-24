@@ -1,7 +1,7 @@
 /** FFB-047/048/021: the export, deletion and measurement controls in Settings. */
 import { describe, expect, mock, test } from "bun:test";
 import { withDom } from "./dom";
-import type { DeletionOutcome } from "../../src/lib/services/accountDataService.ts";
+import type { DeletionOutcome, SecondStep } from "../../src/lib/services/accountDataService.ts";
 import type { MeasurementStatus } from "../../src/lib/services/productMeasurementService.ts";
 
 const { render, screen, fireEvent, eventually } = await withDom();
@@ -21,6 +21,8 @@ const show = (node: React.ReactNode) =>
 const never = async () => {
   throw new Error("not expected");
 };
+/** Nobody here has a second step, or leaves for Google, unless a test says so. */
+const plain = { secondStep: async (): Promise<SecondStep> => "none", signInAgain: never };
 
 describe("deletion", () => {
   const open = (answers: (DeletionOutcome | Error)[], hasPassword = true) => {
@@ -32,7 +34,12 @@ describe("deletion", () => {
     const onDeleted = mock(() => {});
     show(
       <DeleteAccountPanel
-        service={{ deleteAccount, exportAll: never, hasPassword: async () => hasPassword }}
+        service={{
+          ...plain,
+          deleteAccount,
+          exportAll: never,
+          hasPassword: async () => hasPassword,
+        }}
         email="Me@Example.test"
         onDeleted={onDeleted}
       />,
@@ -92,6 +99,80 @@ describe("deletion", () => {
     expect(w.deleteAccount.mock.calls[0]?.[0]).toMatchObject({ password: null });
   });
 
+  test("somebody without a password leaves for Google from here, and comes back to the dialog", async () => {
+    const signInAgain = mock(async () => {});
+    const service = { ...plain, signInAgain, deleteAccount: never, exportAll: never };
+    const panel = (returned: boolean) => (
+      <DeleteAccountPanel
+        service={{ ...service, hasPassword: async () => false }}
+        email="me@example.test"
+        returned={returned}
+        onDeleted={() => {}}
+      />
+    );
+    show(panel(true));
+    await eventually(() => screen.getByRole("dialog"));
+    // Coming back deletes nothing by itself: the address still has to be typed.
+    expect(confirm().disabled).toBe(true);
+    fireEvent.click(
+      await eventually(() => screen.getByRole("button", { name: "Sign in with Google again" })),
+    );
+    await eventually(() => expect(signInAgain).toHaveBeenCalledTimes(1));
+  });
+
+  const withStep = (secondStep: () => Promise<SecondStep>, answers: DeletionOutcome[] = []) => {
+    const deleteAccount = mock(async (_: unknown) => answers.shift()!);
+    show(
+      <DeleteAccountPanel
+        service={{
+          ...plain,
+          deleteAccount,
+          exportAll: never,
+          hasPassword: async () => true,
+          secondStep,
+        }}
+        email="me@example.test"
+        onDeleted={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    return deleteAccount;
+  };
+
+  test("a second step is asked for each time", async () => {
+    const sent = withStep(
+      async () => "totp",
+      [{ status: "blocked", reason: "history_unproven", receiptId: "r7", remoteUnresolved: 0 }],
+    );
+    const code = await eventually(() => screen.getByLabelText(/authenticator app/));
+    type("me@example.test");
+    for (const wrong of ["", "12345", "1234567", "12345a"]) {
+      fireEvent.change(code, { target: { value: wrong } });
+      expect([wrong, confirm().disabled]).toEqual([wrong, true]);
+    }
+    fireEvent.change(code, { target: { value: "123 456" } });
+    fireEvent.click(confirm());
+    await eventually(() =>
+      expect(screen.getByRole("alert").textContent).toMatch(/^Nothing was deleted.*r7/),
+    );
+    expect(sent.mock.calls[0]?.[0]).toMatchObject({ password: "secret", code: "123 456" });
+    expect((code as HTMLInputElement).value).toBe("");
+    expect(confirm().disabled).toBe(true);
+  });
+
+  test("a second step it cannot ask for, or cannot find out about, stops it here", async () => {
+    withStep(async () => "other");
+    await eventually(() => screen.getByText(/cannot be deleted here/));
+    type("me@example.test");
+    expect(confirm().disabled).toBe(true);
+  });
+  test("and so does not knowing", async () => {
+    withStep(never);
+    await eventually(() => screen.getByText(/could not check how you sign in/));
+    type("me@example.test");
+    expect(confirm().disabled).toBe(true);
+  });
+
   test("an unreachable server is shown, never taken for success", async () => {
     const w = open([new Error("we do not know whether your account was deleted")]);
     type("me@example.test");
@@ -107,6 +188,7 @@ describe("every ending says whether the account still exists", () => {
     show(
       <DeleteAccountPanel
         service={{
+          ...plain,
           exportAll: never,
           hasPassword: async () => true,
           deleteAccount: async () =>
@@ -123,7 +205,14 @@ describe("every ending says whether the account still exists", () => {
     return onDeleted;
   };
 
-  test.each(["coverage_unknown", "copies_remain", "record_failed", "sessions_failed"] as const)(
+  test.each([
+    "coverage_unknown",
+    "copies_remain",
+    "record_failed",
+    "sessions_failed",
+    "records_conflict",
+    "history_unproven",
+  ] as const)(
     "blocked, %s: nothing was deleted, and the person stays signed in",
     async (reason) => {
       const onDeleted = await ending({ status: "blocked", reason });

@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, Plug, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -15,6 +15,7 @@ import { PreferencesPanel } from "@/components/settings/PreferencesPanel";
 import { DeleteAccountPanel, ExportPanel } from "@/components/settings/AccountDataPanel";
 import { MeasurementPanel } from "@/components/settings/MeasurementPanel";
 import { ACCOUNT_DATA_UI_ENABLED, PRODUCT_MEASUREMENT_ENABLED } from "@/lib/operations/flags";
+import { deletionReturn, forgetDeletion } from "@/lib/account/deletionReturn";
 import { accountDataService, type DeletionOutcome } from "@/lib/services/accountDataService";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { profileService } from "@/lib/services";
@@ -242,6 +243,13 @@ function SettingsPage() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const userId = user?.id;
+  const [returned, setReturned] = useState(false);
+  useEffect(() => {
+    if (!userId || deletionReturn(userId) !== "same") return;
+    forgetDeletion();
+    setReturned(true);
+  }, [userId]);
 
   /** The login is gone: clear this browser, then say what happened on the public page. */
   const afterDeletion = async (outcome: DeletionOutcome) => {
@@ -365,6 +373,7 @@ function SettingsPage() {
                 <DeleteAccountPanel
                   service={accountDataService}
                   email={user?.email ?? ""}
+                  returned={returned}
                   onDeleted={afterDeletion}
                 />
               </SplitSection>

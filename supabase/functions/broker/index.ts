@@ -349,7 +349,18 @@ Deno.serve(async (request) => {
     // Verified against the auth server rather than decoded here: a signature this
     // function does not check is not an identity, and every action below trusts
     // the id it gets.
-    const { data: caller } = jwt ? await db.auth.getUser(jwt) : { data: { user: null } };
+    const { data: caller, error: unknown } = jwt
+      ? await db.auth.getUser(jwt)
+      : { data: { user: null }, error: null };
+    // "Not you" is a 4xx. Anything else is the sign-in service failing to say.
+    if (
+      unknown &&
+      unknown.name !== "AuthSessionMissingError" &&
+      !(unknown.status && unknown.status < 500)
+    ) {
+      log.done("retryable", { action, reason: "auth_unavailable" });
+      return json({ error: "This is not available right now. Try again later." }, 503);
+    }
     const userId = caller.user?.id;
     if (!userId) return json({ error: "Sign in again to manage connected accounts." }, 401);
 
@@ -370,13 +381,23 @@ Deno.serve(async (request) => {
       return json({ url: ctrader.authorizeUrl(redirectUri) });
     }
 
+    // Before cTrader is asked: its code works once, so it must not be spent on a database that is
+    // closed after a restore. An error here is "not now", never "no such connection".
+    if (["connect-ctrader", "sync", "disconnect"].includes(action)) {
+      const { error } = await db.from("broker_connections").select("id").limit(1);
+      if (error) {
+        log.done("retryable", { action, reason: "database_unavailable" });
+        return json({ error: "This is not available right now. Try again later." }, 503);
+      }
+    }
+
     if (action === "connect-ctrader") return await connectCtrader(db, userId, body);
 
     if (action === "sync" || action === "disconnect") {
       const connectionId = str(body["connectionId"]);
       if (!connectionId) throw new BrokerError("Which connection?");
 
-      const { data } = await db
+      const { data, error: unread } = await db
         .from("broker_connections")
         .select("*")
         .eq("id", connectionId)
@@ -384,6 +405,7 @@ Deno.serve(async (request) => {
         // signed-in caller could name any connection id.
         .eq("user_id", userId)
         .maybeSingle();
+      if (unread) throw new Error(`read the connection: ${unread.message}`);
       if (!data) return json({ error: "That connection does not exist." }, 404);
       const connection = data as ConnectionRow;
 

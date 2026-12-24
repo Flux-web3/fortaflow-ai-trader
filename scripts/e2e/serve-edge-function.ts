@@ -14,7 +14,8 @@ import { plugin } from "bun";
 import * as supabaseJs from "@supabase/supabase-js";
 
 const [name, port] = [process.argv[2] ?? "", Number(process.argv[3])];
-if (!["connector", "integrations"].includes(name)) throw new Error("connector or integrations");
+if (!["connector", "integrations", "broker", "vie-alerts"].includes(name))
+  throw new Error("not one of the functions with the service key");
 
 const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost):\d+(\/|$)/;
 if (!LOOPBACK.test(process.env["SUPABASE_URL"] ?? "")) throw new Error("loopback only");

@@ -7,6 +7,9 @@
  * it, on paper for example. The file is also a third copy, so it can rebuild both stores.
  *
  * It says nothing about records made after it. Those have to be confirmed by a person, by number.
+ *
+ * A custodian signs its fingerprint with a key of their own (deletion-seal.ts). The function checks
+ * that signature before every deletion, and the operator's tool takes it in place of the fingerprint.
  */
 import { createHash } from "node:crypto";
 import { readRecord, type DeletionRecord } from "../../supabase/functions/account-data/records.ts";
@@ -51,6 +54,8 @@ export async function openCheckpoint(
 
 const RANK = { started: 0, blocked: 1, incomplete: 1, completed: 2 };
 const parse = (text: string) => (JSON.parse(text) as { record: DeletionRecord }).record;
+/** The records in a checkpoint, already checked by openCheckpoint(). */
+export const recordsIn = (records: Record<string, string>) => Object.values(records).map(parse);
 
 export interface Difference {
   /** In the checkpoint and not here. */
