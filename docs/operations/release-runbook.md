@@ -1,4 +1,10 @@
-# Release runbook: pull requests #39 to #45 and migrations 0027 to 0034
+# Superseded: release runbook for pull requests #39 to #45
+
+> **Do not release from this page.** The one procedure is [`production-release.md`](production-release.md). This page is kept for its history: the exact heads, how the
+> branches were combined, earlier rehearsals, and what is known about `backup_20261213`.
+>
+> What is out of date in it: it does not know #46 to #48. It says not to deploy `broker`, but #48 changed `broker`. Its "New backup" after migration 0031 could not be made with the
+> script of that time. It has two routes; there is now one tree. It merges #44 before the other migrations; now all seven come first.
 
 **Nothing here has been done on any hosted environment.** No pull request below is merged, no
 migration after 0024 is applied to production and none of these functions is deployed. **No

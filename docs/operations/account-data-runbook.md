@@ -107,7 +107,7 @@ two folders on **different disks**, outside any repository, that the two custodi
      commit;                                                    -- any other number: rollback
      ```
 
-     `backup_20261213` is not to be changed at all yet, not even for one person (`release-runbook.md`).
+     `backup_20261213` is not to be changed at all yet, not even for one person (`release-runbook.md`, its section on that copy).
 
    - Other companies. FortaFlow cannot delete there. Tell the person to ask them: Anthropic (what was sent to the AI
      features), and the broker or exchange they connected (Binance, Bybit, Coinbase, cTrader, Kraken, OKX). Yahoo and
@@ -383,10 +383,14 @@ answer is no, and it refuses everybody, our own functions included, without anyb
 
 | It closes by itself                                                                                                         | It does **not**                                                  |
 | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| A dump restored into another database or project                                                                            | A backup from before the gate was armed. It knows nothing of it  |
+| A dump restored into another database of the same project, or into a new project **where the setting below was made first** | A backup from before the gate was armed. It knows nothing of it  |
 | A restore to a point in time, which starts a new timeline (tried on a local Postgres, **not** on Supabase's hosted service) | A copy of the disk started as it was. Nothing in it is different |
 
-So step 1 is never left out. The gate covers the time until then.
+**In a new project, do this before `pg_restore`,** if the backup was made after the gate was armed: `alter role authenticator set pgrst.db_pre_request = 'public.request_gate';`. A dump
+does not carry it (it is in `roles.sql`). Without it, sign-in and uploads are still refused, but **the new project's API does not ask the gate** until step 1 is done. After step 7 run
+`gate-arm.sql`, always, and check that `select public.database_gate_state()` says `open`.
+
+So step 1 is never left out. The gate covers the time until then. The whole order, with an acceptance report, is in [`recovery-certification.md`](recovery-certification.md).
 
 **Supabase itself may move the project** (an upgrade, or their own restore). The gate then closes the running app: every request answers 503 "closed after a restore". That is on purpose, because nobody
 can tell the two apart from inside. Find out what happened from Supabase first. Then go through the steps below; there is no shorter way (DD-19).

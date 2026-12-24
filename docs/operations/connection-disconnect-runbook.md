@@ -32,22 +32,9 @@ Repeating a disconnect is a success and changes nothing.
 
 ## Release order
 
-The exact commands, the two acceptance gates (a real Windows computer, and the hosted functions) and
-the order across pull requests #39 to #44 are in [`release-runbook.md`](release-runbook.md). In short, for #44 by itself:
-
-1. **Back up, and restore that backup**, as in `release-runbook.md`. No verified backup exists yet.
-2. **Audit.** Run `scripts/ops/connection-audit.sql`. It is one read-only select that returns
-   counts. Note the `problem` rows. The migration repairs the first four; stop and
-   investigate if any "owner differs" row is not 0.
-3. **Apply 0031.** It needs 0008, 0012, 0014 and 0017 only, so it applies to production's 0024. It takes short exclusive locks on the `provider_*` and `connector_*` tables. Applying
-   it before 0025-0030 leaves a gap in the ledger: later `supabase db push` runs need
-   `--include-all`.
-4. **Deploy `connector`, then `integrations`**, from the approved head
-   commit of the pull request, with the CLI. `connector` must keep `verify_jwt = false`. Then
-   pass both gates before going on.
-5. **Merge the pull request.** The Vercel project builds every push to `main` as production,
-   so this is what ships the new screens.
-6. **Audit again.** Every `problem` row must be 0.
+Follow [`production-release.md`](production-release.md): migration 0031 in gate 2, `connector` and then `integrations` in gate 3, the hosted checks in gate 4, a real Windows
+computer in gate 5, the app in gate 8. 0031 needs 0008, 0012, 0014 and 0017 only, so it applies to production's 0024. It takes short exclusive locks on the `provider_*` and
+`connector_*` tables, and repairs the first four `problem` rows of the audit.
 
 What happens if the pieces are out of step:
 
@@ -78,19 +65,8 @@ connection that is disconnected **later** can send data again. Prefer fixing for
 
 ## Deleting a FortaFlow account
 
-There is no self-service button on `main`; it is done by hand. Close the connections first,
-in their own transaction, and delete the user second:
-
-```sql
-update public.provider_connections set status = 'disconnected'
- where user_id = '<user id>' and status <> 'disconnected';
-```
-
-Then delete the user in the dashboard (**Authentication → Users**). The rows go by cascade.
-
-Deleting the user while a connector is mid-push also ends with nothing left, but Postgres can
-report a deadlock and cancel the deletion. Nothing is half-deleted; run it again. Disconnecting
-first avoids it. Any device token fails from the moment of commit.
+**Never delete a person in the dashboard or with SQL.** That leaves uploaded files and copies behind, makes no deletion record, and a restored backup would bring the person back without
+anybody knowing. This page used to say otherwise. Use "Delete an account by hand" in [`account-data-runbook.md`](account-data-runbook.md): it also closes the connections first.
 
 Deleting the user removes the record of whether each computer stopped. If the person wants
 that confirmed, do it before the deletion. cTrader access and exchange keys must be removed

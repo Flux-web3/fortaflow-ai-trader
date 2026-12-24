@@ -2,7 +2,10 @@
 
 Takes one complete backup of the production database, proves on your own computer that it restores
 and works, and only then keeps it, encrypted. It only reads production. When to run it, and what
-else the release needs, is in `docs/operations/release-runbook.md`.
+else the release needs, is in `docs/operations/production-release.md` (gate 1).
+
+It accepts production at 0024 and at every step of that release, armed or not. Anything else in the
+ledger, 0026 and 0027 included, stops it.
 
 ## Before you start
 
@@ -14,9 +17,17 @@ else the release needs, is in `docs/operations/release-runbook.md`.
 ## Run it
 
 ```bash
-./backup-gate.sh --rehearse     # optional: test data only; needs the repository's local stack at 0024
+./backup-gate.sh --preflight    # only looks: right project, connection, permissions, objects. Keeps nothing
 ./backup-gate.sh --production
+./backup-gate.sh --rehearse     # optional: test data only; needs the repository's local stack
 ```
+
+**Preflight** answers with one line for each check. `STOP` means that a backup now would be wrong or incomplete.
+`NOTYET` concerns a later gate. `NOTE` tells you something, for example how many uploaded files there are.
+It needs Docker too, and production's password, and reads only.
+
+Without the repository, make a folder with `scripts/ops/release/package.sh <new folder>` and compare its
+`SHA256SUMS` before use. **`fortaflow-backup-gate.zip` and `fortaflow-backup-gate-v2.zip` are out of date: delete them.**
 
 Paste the **Session pooler** connection string from the Supabase dashboard (Connect) without the
 password. Type the password and a new passphrase at the hidden prompts. It takes a few minutes.
