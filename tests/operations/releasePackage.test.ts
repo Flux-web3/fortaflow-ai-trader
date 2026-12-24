@@ -53,7 +53,8 @@ describe("the order", () => {
   test("every migration after production's is in the release or named as not in it", () => {
     const later = readdirSync(join(ROOT, "supabase/migrations"))
       .map((file) => file.slice(0, 4))
-      .filter((version) => version > "0024");
+      .filter((version) => version > "0024")
+      .sort();
     const out = later.filter((version) => !VERSIONS.includes(version));
     expect(out).toEqual(["0026", "0027"]);
     for (const version of out)

@@ -46,6 +46,24 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   let admin: SupabaseClient;
   beforeAll(() => {
     admin = createClient(URL_, SERVICE, quiet);
+    // A history of its own. The first deletion would also copy the records that other files left to these
+    // empty stores, and every one of those requests would be counted below as one to break.
+    const names = Bun.spawnSync(["docker", "ps", "--format", "{{.Names}}"]).stdout.toString();
+    const container = names.split("\n").find((name) => name.startsWith("supabase_db_"))!;
+    const forget = "delete from public.account_deletion_receipts";
+    const done = Bun.spawnSync([
+      "docker",
+      "exec",
+      container,
+      "psql",
+      "-U",
+      "postgres",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-c",
+      forget,
+    ]);
+    if (done.exitCode !== 0) throw new Error(done.stderr.toString());
   });
   afterAll(async () => {
     for (const server of servers) await server.stop(true);
@@ -108,6 +126,7 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const one = async ([at, how]: readonly [number, "never sent" | "answer lost"]) => {
       const who = await person();
       const { said, broke } = await attempt(who.id, at, how);
+      expect([at, how, broke]).not.toEqual([at, how, ""]);
       const what = `request ${at} (${broke}) ${how}: ${said ? `${said.status} ${said.reason ?? ""}` : "an error"}`;
       outcomes.push(said?.status ?? "error");
       const remaining = await left(who);
