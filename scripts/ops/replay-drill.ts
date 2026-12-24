@@ -553,12 +553,11 @@ try {
       /not signed with the key/,
       witnessed((at) => {
         const file = join(at, "seal-2.json");
-        writeFileSync(
-          file,
-          readFileSync(file, "utf8")
-            .replace(/"checkpoint":"./, '"checkpoint":"0')
-            .replace(/"checkpoint":"0(?=0)/, '"checkpoint":"1'),
-        );
+        const text = readFileSync(file, "utf8");
+        // Whatever the letter was, it is another one now.
+        const changed = text.replace(/(?<="checkpoint":")./, (was) => (was === "0" ? "1" : "0"));
+        if (changed === text) throw new Error("the drill changed nothing");
+        writeFileSync(file, changed);
       }),
       records,
     ],

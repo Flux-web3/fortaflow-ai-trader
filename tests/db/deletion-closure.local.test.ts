@@ -164,11 +164,14 @@ function store(n: number, kept = new Map<string, string>()) {
     for (const s of [...stores, witness]) s.state.up = true;
     while (undo.length > 0) await undo.pop()!();
   }, 30_000);
+  /** People that the edge harness made. */
+  const made: string[] = [];
   afterAll(async () => {
     for (const child of children) child.kill();
     for (const s of [...stores, witness]) await s.server.stop(true);
     // The SQL suites that run next count rows.
     await psql("delete from auth.users where email like 'close-%@fortaflow.example.test'");
+    for (const id of made) await psql(`delete from auth.users where id = '${id}'`);
   });
 
   async function person() {
@@ -247,6 +250,7 @@ function store(n: number, kept = new Map<string, string>()) {
         edge.start("integrations", { RUN_JOBS_SECRET: secret }),
       ]);
       const user = await edge.user();
+      made.push(user.id);
       const connectionId = (
         await edge.api(user, { action: "connect", providerId: "metatrader5", credentials: {} })
       ).body.connectionId as string;
