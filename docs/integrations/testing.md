@@ -50,6 +50,15 @@ instead of being waved through by `any` — and `"types": []` keeps Node's `proc
 not that the code runs on Deno; before it existed, `supabase/functions/` was the one region
 nothing checked, because `tsc --noEmit` over the app's `tsconfig.json` never looks at it.
 
+### Tests against the real functions and a real database
+
+`tests/db/` is skipped unless the local stack's environment is exported, and runs in CI through
+`scripts/local-supabase/stack.sh test`. `tests/db/edge-harness.ts` serves the unmodified
+`connector` and `integrations` functions on loopback and can park, refuse or lose any one of
+their database requests, which is how the disconnect races are made to happen every time
+rather than waited for. Exchanges are stubbed; a request to any real host fails.
+`scripts/e2e/mt5-disconnect.mjs` does the same with a browser and the real connector program.
+
 ### The SQL test is not part of `bun test`
 
 `tests/sql/rls.sql` is excluded from the Bun run, and not by oversight: Docker is not
@@ -86,7 +95,7 @@ suite, whose cheapest apparent fix is deleting the test. Rule 4 is the read-only
 module under `integrations/` may combine a mutating HTTP method with an order, trade,
 transfer or withdrawal endpoint, and that one has no exemptions at all. A text scan is the
 right tool because it inspects files no test happens to import and cannot be switched off by
-adding a declaration file. It is also comment-aware: Kraken's authenticated *reads* are
+adding a declaration file. It is also comment-aware: Kraken's authenticated _reads_ are
 genuinely `POST`, so a naive scan would be all false positives, while blanking from the
 first `//` would truncate `"https://api.kraken.com/0/private/AddOrder"` and produce a false
 negative in a security gate.
@@ -95,7 +104,7 @@ negative in a security gate.
 `tests/lib/import/**`, `tests/functions/broker/shared.test.ts`. A mapper is a function from
 provider JSON to a normalised row, so it needs no doubles: give it a fixture, assert on the
 result. This is the only layer that catches a payload the author did not believe in, which
-is why `tests/support/fixtures.ts` insists fixtures are trimmed *real* captures. Trimming
+is why `tests/support/fixtures.ts` insists fixtures are trimmed _real_ captures. Trimming
 rows is fine; trimming fields is how you lose the bug. The bugs that reach production are
 the unpredicted ones — quantities as decimal strings so `a - b` concatenates, microsecond
 timestamps landing a date in 1970, a `commission` field absent rather than zero on a rebated
@@ -140,7 +149,7 @@ interface; a synchronous port would be a seam existing only for the tests, which
 failure mode where the suite is green and the deployed code cannot be written against it.
 `tests/reconcile/**` sits at the same layer, over the module a trader consults when FortaFlow's
 numbers and the venue's disagree, and it is shaped around the second failure direction as much
-as the first: roughly half of it asserts that a discrepancy is *not* reported, because a
+as the first: roughly half of it asserts that a discrepancy is _not_ reported, because a
 reconciler that cries mismatch over a perfectly synced account gets muted, and a muted
 reconciler is not a reconciler. Its provider is a hand-built adapter whose capability list is
 the dial driving the skip behaviour — the clearest example in the suite of a fake adapter, and
@@ -171,13 +180,13 @@ caller could be let in.
 
 The TypeScript side of that is `tests/security/**`, three files with three different jobs.
 `tenancy.test.ts` reads `supabase/migrations/0008_integrations.sql` as text, which is the only
-way to assert that a policy exists on every table and *only* where intended without a database
+way to assert that a policy exists on every table and _only_ where intended without a database
 to run it against. `tenancy-boundary.test.ts` takes the other half — that the application layer
 never asks for another trader's rows and refuses to write across tenants — at the seam where
 the service-role key means nothing else is watching. `connector-pairing.test.ts` covers the
 surface the MetaTrader connector authenticates through, and is worth reading for what a tenancy
 assertion has to establish past the refusal itself: that another trader's row and a row that
-does not exist are refused *identically* — a connection id when minting a pairing code, a device
+does not exist are refused _identically_ — a connection id when minting a pairing code, a device
 id when revoking one — because a distinguishable "not yours" is an existence oracle over other
 traders' devices; that a refusal leaves no row behind and touches nothing of the other trader's;
 that the code is persisted only as a digest and reaches no log line, asserted by stringifying
@@ -225,11 +234,11 @@ are precisely the paths that break in production. Rule 3.1 exists to keep that d
 Two levels are available, answering different questions. `fakeTransport()` stands in for the
 injected `fetchJson`-style transport, where a response is already parsed and a failure is
 already an `IntegrationError`; use it to ask whether the adapter signed correctly, paged until
-done, and mapped the payload. `fakeFetch()` stands in for the global `fetch` the *real*
+done, and mapped the payload. `fakeFetch()` stands in for the global `fetch` the _real_
 transport is built over, where a response is a status, a header bag and a string that may not
 be JSON at all; use it for the transport and the retry ladder, via `replyTruncated`,
 `replyEmpty`, `replyRateLimited`, `replyNetworkError` and `replyTimeout`. Both throw on an
-unscripted request, naming the method, the URL and everything that *was* queued — returning an
+unscripted request, naming the method, the URL and everything that _was_ queued — returning an
 empty body instead would move the failure ten lines into the adapter, where it reads as a
 mapping bug.
 
@@ -248,7 +257,7 @@ Use `inMemoryRepo()` rather than a database, and finish by checking the doubles 
 used:
 
 ```ts
-transport.assertDrained();       // nothing left queued — a pagination loop that stopped early
+transport.assertDrained(); // nothing left queued — a pagination loop that stopped early
 transport.assertAllRoutesUsed(); // every route answered something
 ```
 
@@ -288,7 +297,7 @@ read against the other layer's output. With one row apiece every assertion is `=
 policy that leaks reads as 2 and a policy that over-blocks reads as 0, and the two
 failures are distinguishable at a glance. A fixture with three and four rows would collapse
 both into "the number is wrong". Test the over-block direction explicitly too — a policy
-tight enough to fail a tenant's read of her *own* row is not secure, it is broken.
+tight enough to fail a tenant's read of her _own_ row is not secure, it is broken.
 
 **When a double and production disagree, change the double.** The double exists to stand
 in for production, so a divergence is resolved by moving it towards production, never by
@@ -335,5 +344,5 @@ visible.
 
 **`toNumber` coerces a boolean.** `Number(true)` is `1`, so a provider sending `true` where
 a price was expected books a trade at a price of one. Narrow, but real. Note that the test
-covering it is named for the behaviour that *should* hold while asserting the behaviour that
+covering it is named for the behaviour that _should_ hold while asserting the behaviour that
 does — worth renaming when the underlying function is next touched.

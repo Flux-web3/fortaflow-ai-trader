@@ -20,4 +20,4 @@ __all__ = ["__version__"]
 #: row so support can tell which build a trader is running. Keep it in step with
 #: ``connector/pyproject.toml``; ``connector/tests/test_config.py`` asserts they
 #: match, because a version that only looks right is worse than none at all.
-__version__ = "0.1.0"
+__version__ = "0.2.0"
