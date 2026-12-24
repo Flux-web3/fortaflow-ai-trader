@@ -209,16 +209,21 @@ describe.skipIf(!configured)("real Supabase Auth (local GoTrue)", () => {
 
   test("user switching on one client: B replaces A completely", async () => {
     const c = client();
+    // Other suites (e.g. the browser E2E) may add rows for A or B on the same local stack, so
+    // assert ownership rather than an exact row set: own seeded row present, every row the
+    // caller's, the other user's seeded row absent.
     await c.auth.signInWithPassword({ email: A.email, password: A.password });
-    expect((await c.from("strategies").select("id")).data?.map((r) => r.id)).toEqual([
-      A.strategyId,
-    ]);
+    const asA = (await c.from("strategies").select("id,user_id")).data ?? [];
+    expect(asA.map((r) => r.id)).toContain(A.strategyId);
+    expect(asA.every((r) => r.user_id === A.id)).toBe(true);
+    expect(asA.map((r) => r.id)).not.toContain(B.strategyId);
     await c.auth.signOut();
     await c.auth.signInWithPassword({ email: B.email, password: B.password });
     expect((await c.auth.getUser()).data.user?.id).toBe(B.id);
-    expect((await c.from("strategies").select("id")).data?.map((r) => r.id)).toEqual([
-      B.strategyId,
-    ]);
+    const asB = (await c.from("strategies").select("id,user_id")).data ?? [];
+    expect(asB.map((r) => r.id)).toContain(B.strategyId);
+    expect(asB.every((r) => r.user_id === B.id)).toBe(true);
+    expect(asB.map((r) => r.id)).not.toContain(A.strategyId);
   });
 });
 
@@ -240,9 +245,14 @@ describe.skipIf(!configured)("RLS with two real users (database-enforced)", () =
     expect((await rest("profiles?select=id,onboarded", tokB)).json).toEqual([
       { id: B.id, onboarded: true },
     ]);
-    expect((await rest("strategies?select=id,user_id", tokA)).json).toEqual([
-      { id: A.strategyId, user_id: A.id },
-    ]);
+    // Ownership, not an exact row set (other suites may add A's rows on a shared stack).
+    const rows = (await rest("strategies?select=id,user_id", tokA)).json as Array<{
+      id: string;
+      user_id: string;
+    }>;
+    expect(rows).toContainEqual({ id: A.strategyId, user_id: A.id });
+    expect(rows.every((r) => r.user_id === A.id)).toBe(true);
+    expect(rows.map((r) => r.id)).not.toContain(B.strategyId);
   });
 
   test("ID tampering: A asking for B's rows by id gets nothing", async () => {
