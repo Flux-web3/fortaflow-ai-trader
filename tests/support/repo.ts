@@ -45,6 +45,7 @@
 // retry ladder works at a depth production does not use — and the direction that
 // breaks is the one where the double is more generous, so every test passes and
 // production dead-letters a job that had attempts left.
+import type { DisconnectState } from "../../supabase/functions/integrations/repo/port.ts";
 import { JOB_BACKOFF } from "../../supabase/functions/integrations/sync/backoff.ts";
 
 // Table names and conflict keys come from the engine's own constants, not from string
@@ -408,6 +409,54 @@ export class ScopedRepo extends RepoHandle {
    */
   async clearCursor(accountId: string, capability: string): Promise<number> {
     return this.delete(TABLES.cursors, { account_id: accountId, capability });
+  }
+
+  /** What migration 0031's function does to the stored rows. The write fence is not modelled:
+   *  tests/db/connection-disconnect.local.test.ts proves that against the real database. */
+  async disconnectConnection(connectionId: string): Promise<DisconnectState | undefined> {
+    const row = this.owned(TABLES.connections, { id: connectionId })[0];
+    if (row === undefined) return undefined;
+    const changed = row["status"] !== "disconnected";
+    const now = new Date().toISOString();
+    if (changed)
+      Object.assign(row, { status: "disconnected", last_error: "", disconnected_at: now });
+    await this.delete(TABLES.credentials, { connection_id: connectionId });
+    const devices = this.owned("connector_devices", { connection_id: connectionId });
+    for (const device of devices) device["revoked_at"] ??= now;
+    for (const code of this.owned("connector_pairings", {
+      connection_id: connectionId,
+      claimed_at: null,
+    })) {
+      code["expires_at"] = now;
+    }
+    for (const job of this.owned(TABLES.jobs, { connection_id: connectionId })) {
+      if (["queued", "running", "failed"].includes(String(job["status"]))) {
+        Object.assign(job, { status: "cancelled", locked_until: null, finished_at: now });
+      }
+    }
+    return {
+      changed,
+      providerId: String(row["provider_id"]),
+      disconnectedAt: String(row["disconnected_at"] ?? now),
+      devices: {
+        total: devices.length,
+        confirmed: devices.filter((d) => (d["refused_at"] ?? d["unpaired_at"] ?? null) !== null)
+          .length,
+      },
+      remaining: 0,
+    };
+  }
+
+  async purgeConnection(connectionId: string): Promise<boolean> {
+    return (
+      (await this.delete(TABLES.connections, { id: connectionId, status: "disconnected" })) > 0
+    );
+  }
+
+  private owned(table: string, where: Where): Row[] {
+    return this.repo
+      .table(table)
+      .filter((row) => matchesWhere(row, this.withScope(where, "filter")));
   }
 }
 

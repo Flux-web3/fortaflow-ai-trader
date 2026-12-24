@@ -261,6 +261,21 @@ export interface ConnectorDeviceRow {
 }
 
 /**
+ * A computer whose access has been withdrawn, with what is known about it since. The last two
+ * are the only evidence FortaFlow can have about a program on somebody else's computer.
+ */
+export interface RetiredDeviceRow {
+  id: string;
+  connectionId: string;
+  label: string | null;
+  revokedAt: string;
+  /** It called after that and was refused. Null: it has not called since. */
+  refusedAt: string | null;
+  /** It reported deleting its pairing. Null: it never reported that. */
+  unpairedAt: string | null;
+}
+
+/**
  * Three minutes, from the connector's 60-second heartbeat.
  *
  * `connector/fortaflow_connector/config.py` sets `DEFAULT_HEARTBEAT_SECONDS = 60`, and
@@ -314,6 +329,12 @@ export function deriveDeviceStatus(input: {
   return input.terminalOnline === true ? "connected" : "terminal_offline";
 }
 
+/** One connection's computers: those that can send, and those that no longer can. */
+export interface ConnectorDevices {
+  devices: ConnectorDeviceRow[];
+  retired: RetiredDeviceRow[];
+}
+
 /** A column as a non-empty string, or null. Empty and absent collapse, as they do in the UI. */
 const text = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
@@ -355,15 +376,14 @@ function toDeviceRow(row: Row, nowMs: number): ConnectorDeviceRow {
 }
 
 /**
- * Every live device this caller has, grouped by the connection it belongs to.
+ * Every device this caller has, live and retired, grouped by the connection it belongs to.
  *
  * One query for the whole page rather than one per connection, matching `readConnections`
  * above it: a trader with six connections costs one extra read, not six.
  *
- * A revoked device is dropped rather than listed as offline. Revoking is the trader's own
- * deliberate act and the row survives only so the pairing audit and the unique token hash
- * survive with it — a revoked machine is not a machine that might come back, so leaving
- * it on the card would invite them to wait for something that will never reconnect.
+ * A revoked device is never in `devices`: listing it there as offline would invite the trader
+ * to wait for a machine that can never reconnect. It is in `retired`, which says whether that
+ * computer is known to have stopped.
  *
  * Most recently seen first, nulls last, id as the tie-break. The order is stable so the
  * list does not reshuffle under a trader between two polls of the same data.
@@ -371,7 +391,7 @@ function toDeviceRow(row: Row, nowMs: number): ConnectorDeviceRow {
 export async function readConnectorDevices(input: {
   repo: ScopedRepo;
   clock: ClockLike;
-}): Promise<Map<string, ConnectorDeviceRow[]>> {
+}): Promise<Map<string, ConnectorDevices>> {
   const rows = await input.repo.select(CONNECTOR_TABLES.devices, { user_id: input.repo.owner });
   const nowMs = input.clock.now();
 
@@ -385,12 +405,31 @@ export async function readConnectorDevices(input: {
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
 
-  const byConnection = new Map<string, ConnectorDeviceRow[]>();
-  for (const device of live) {
-    const existing = byConnection.get(device.connectionId);
-    if (existing === undefined) byConnection.set(device.connectionId, [device]);
-    else existing.push(device);
-  }
+  const retired = rows
+    .flatMap((row): RetiredDeviceRow[] => {
+      const revokedAt = text(row["revoked_at"]);
+      if (revokedAt === null) return [];
+      return [
+        {
+          id: String(row["id"] ?? ""),
+          connectionId: String(row["connection_id"] ?? ""),
+          label: text(row["label"]),
+          revokedAt,
+          refusedAt: text(row["refused_at"]),
+          unpairedAt: text(row["unpaired_at"]),
+        },
+      ];
+    })
+    .sort((a, b) => (a.revokedAt < b.revokedAt ? 1 : a.revokedAt > b.revokedAt ? -1 : 0));
+
+  const byConnection = new Map<string, ConnectorDevices>();
+  const entry = (connectionId: string): ConnectorDevices => {
+    let found = byConnection.get(connectionId);
+    if (found === undefined) byConnection.set(connectionId, (found = { devices: [], retired: [] }));
+    return found;
+  };
+  for (const device of live) entry(device.connectionId).devices.push(device);
+  for (const device of retired) entry(device.connectionId).retired.push(device);
   return byConnection;
 }
 

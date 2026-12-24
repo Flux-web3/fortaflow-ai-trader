@@ -19,8 +19,9 @@ cd "$(dirname "$0")/../.."
 
 CLI="${SUPABASE_CLI:-node_modules/.bin/supabase}"
 export SUPABASE_CLI="$CLI"
-# Only the services the app and tests use.
-EXCLUDE="studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta"
+# Only the services the app and tests use. Storage is one of them: account deletion must be
+# proved against real files (SPR-09).
+EXCLUDE="studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta"
 
 load_env() {
   local out
@@ -61,6 +62,12 @@ parity_target() {
     # 0027 depends on neither 0025 nor 0026: proved at main's order (0026) and at
     # production's (0024). Space-separated targets are each run.
     journal_attribution_rollback_parity.sql) echo "0026 0024" ;;
+    # SPR-09 (0028-0030) depends on none of 0025-0027.
+    spr09_rollback_parity.sql) echo "0027 0026 0024" ;;
+    # 0031 depends on none of 0025-0030: proved at main's order (0027) and production's (0024).
+    connection_disconnect_rollback_parity.sql) echo "0030 0027 0024" ;;
+    # 0032 needs 0029 only: proved after everything (0031) and on production's 0024 + 0029.
+    deletion_coverage_rollback_parity.sql) echo "0031 0024" ;;
     *) echo "" ;;
   esac
 }

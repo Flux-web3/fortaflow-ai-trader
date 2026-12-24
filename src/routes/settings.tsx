@@ -12,6 +12,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PreferencesPanel } from "@/components/settings/PreferencesPanel";
+import { DeleteAccountPanel, ExportPanel } from "@/components/settings/AccountDataPanel";
+import { MeasurementPanel } from "@/components/settings/MeasurementPanel";
+import { ACCOUNT_DATA_UI_ENABLED, PRODUCT_MEASUREMENT_ENABLED } from "@/lib/operations/flags";
+import { accountDataService, type DeletionOutcome } from "@/lib/services/accountDataService";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { profileService } from "@/lib/services";
 import { currency } from "@/lib/format";
@@ -237,6 +241,26 @@ function BalanceForm({ saved }: { saved: number | null }) {
 function SettingsPage() {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  /** The login is gone: clear this browser, then say what happened on the public page. */
+  const afterDeletion = async (outcome: DeletionOutcome) => {
+    const { localDataRemoved } = user
+      ? await accountDataService.clearThisDevice(user.id)
+      : { localDataRemoved: false };
+    queryClient.clear();
+    await signOut();
+    await navigate({ to: "/", replace: true });
+    const notes = [
+      outcome.status === "completed"
+        ? "Your account and its data were deleted."
+        : "Your account was deleted, but we could not confirm that every record is gone.",
+      localDataRemoved ? "" : "Clear this site's data in your browser to remove what it kept.",
+      outcome.remoteUnresolved > 0 ? "Change your MetaTrader investor password." : "",
+      `Reference: ${outcome.receiptId}`,
+    ];
+    toast(notes.filter(Boolean).join(" "), { duration: Infinity, closeButton: true });
+  };
 
   return (
     <AppShell title="Settings">
@@ -313,6 +337,39 @@ function SettingsPage() {
               </Link>
             </Button>
           </SplitSection>
+
+          {PRODUCT_MEASUREMENT_ENABLED ? (
+            <SplitSection
+              id="measurement"
+              title="Product measurement"
+              description="Whether we may count the steps you complete. Off unless you allow it."
+            >
+              <MeasurementPanel />
+            </SplitSection>
+          ) : null}
+
+          {ACCOUNT_DATA_UI_ENABLED ? (
+            <>
+              <SplitSection
+                id="export"
+                title="Your data"
+                description="Take a copy of everything held for your account."
+              >
+                <ExportPanel service={accountDataService} />
+              </SplitSection>
+              <SplitSection
+                id="delete-account"
+                title="Delete account"
+                description="Permanently remove your account and its data."
+              >
+                <DeleteAccountPanel
+                  service={accountDataService}
+                  email={user?.email ?? ""}
+                  onDeleted={afterDeletion}
+                />
+              </SplitSection>
+            </>
+          ) : null}
 
           <SplitSection id="session" title="Session" description="Sign out of this device.">
             <Button
