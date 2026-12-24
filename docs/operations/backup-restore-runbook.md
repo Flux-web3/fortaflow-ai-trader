@@ -50,11 +50,11 @@ records from after it was made (`account-data-runbook.md`).
    Supabase project first clear the default grants on `public`, as the script does; otherwise functions
    are open to more people than before.
 5. Read every error. Only the `ensure_rls` event trigger is expected to fail.
-6. Run `scripts/ops/restore-close.sql`, then `scripts/ops/after-restore.sql`, as `postgres`. The first keeps everyone out
-   until step 8 is done. The second puts that trigger back.
+6. Run `scripts/ops/restore-close.sql`, then `scripts/ops/after-restore.sql`, as `postgres`. The first keeps everyone out,
+   also our own functions, until step 9. The second puts that trigger back.
 7. Run `scripts/ops/state-fingerprint.sql` on both, if the old one can still be read, and compare.
 8. **Repeat the deletions** as in "After a restore" in `account-data-runbook.md`, up to its step 6. The replay also reports `backup_20261213` if the backup brought it back.
 9. Restore the images, run the replay again, then run `scripts/ops/restore-open.sql`. It opens the database only if no deleted
-   person is left. Then point the app at the new database and run the smoke test in
+   person is left and the replay was made with a proof (a checkpoint, or the last number and code). Then point the app at the new database and run the smoke test in
    `release-readiness.md`.
 10. Rotate the provider keys if the cause was a compromise. Record what was lost.

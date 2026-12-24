@@ -19,9 +19,39 @@ export interface DeletionRecord {
   [column: string]: unknown;
 }
 
+/**
+ * One place for records. Every kind keeps the same promises, whoever provides it; they are tested
+ * in tests/functions/account-data/store-contract.ts.
+ */
 export interface RecordStore {
-  /** Resolves only when the store holds exactly this text under this name. */
+  /** Which place, for receipts and messages. Never a secret, and never a person's name. */
+  readonly name: string;
+  /**
+   * Resolves only when the store holds exactly this text under this name. Rejects with `Conflict`,
+   * and replaces nothing, when it holds a different record.
+   */
   save(name: string, text: string): Promise<void>;
+  /** The text, or null when the store says that it has none. Rejects when it cannot say. */
+  read(name: string): Promise<string | null>;
+}
+
+/** Two places, or a place and the database, tell different stories. Never retried or repaired. */
+export class Conflict extends Error {}
+
+/** What a store holds under `name` instead of `text`: another record, or rubbish. */
+export function differs(name: string, text: string): Error {
+  try {
+    const { record, deletion_no } = JSON.parse(text) as {
+      record?: { id?: unknown };
+      deletion_no?: unknown;
+    };
+    if (typeof record?.id === "string" || typeof deletion_no === "number") {
+      return new Conflict(`a different record has the name ${name}`);
+    }
+  } catch {
+    // Not a record of ours.
+  }
+  return new Error(`${name} is damaged there`);
 }
 
 /** Keys sorted all the way down, so the same record is the same text wherever it was made. */
@@ -34,10 +64,16 @@ function canonical(value: unknown): unknown {
 
 /**
  * Everything a restore needs, and nothing else: what the person HAD is left out, and so is what
- * only this database knows, the number of copies and whether the row was loaded.
+ * only this database knows, where the copies are and whether the row was loaded.
  */
 export function recordOf(receipt: Record<string, unknown>): DeletionRecord {
-  const { rows_before: _before, record_copies: _copies, loaded_at: _loaded, ...record } = receipt;
+  const {
+    rows_before: _before,
+    record_copies: _copies,
+    record_places: _places,
+    loaded_at: _loaded,
+    ...record
+  } = receipt;
   for (const [key, value] of Object.entries(record)) {
     if (key.endsWith("_at") && typeof value === "string") {
       record[key] = new Date(value).toISOString();
@@ -46,6 +82,12 @@ export function recordOf(receipt: Record<string, unknown>): DeletionRecord {
   return canonical(record) as DeletionRecord;
 }
 export const recordName = (record: DeletionRecord) => `${record.id}.${record.status}.json`;
+
+/** Which receipt has a number, so that a store can be asked without listing what it holds. */
+export const markerName = (no: number) => `no-${no}.json`;
+export const MARKER = /^no-[1-9][0-9]*\.json$/;
+export const markerOf = ({ chain, deletion_no, id }: Record<string, unknown>) =>
+  JSON.stringify({ chain, deletion_no, id });
 
 async function checksum(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -63,15 +105,29 @@ export async function readRecord(name: string, text: string): Promise<DeletionRe
   return record;
 }
 
-/** How many stores confirmed. */
-export async function saveRecord(
+/** Which stores confirmed, and which hold something that contradicts it. */
+export async function saveEverywhere(
   stores: readonly RecordStore[],
   record: DeletionRecord,
-): Promise<number> {
+): Promise<{ places: string[]; conflicts: string[] }> {
   const text = await recordText(record);
-  const results = await Promise.allSettled(stores.map((s) => s.save(recordName(record), text)));
-  return results.filter((r) => r.status === "fulfilled").length;
+  const no = record["deletion_no"];
+  const results = await Promise.allSettled(
+    stores.map(async (store) => {
+      if (typeof no === "number") await store.save(markerName(no), markerOf(record));
+      await store.save(recordName(record), text);
+    }),
+  );
+  const which = (test: (r: PromiseSettledResult<void>) => boolean) =>
+    stores.filter((_, i) => test(results[i]!)).map((s) => s.name);
+  return {
+    places: which((r) => r.status === "fulfilled"),
+    conflicts: which((r) => r.status === "rejected" && r.reason instanceof Conflict),
+  };
 }
+/** How many stores confirmed. */
+export const saveRecord = async (...from: Parameters<typeof saveEverywhere>): Promise<number> =>
+  (await saveEverywhere(...from)).places.length;
 
 const TIMEOUT_MS = 5000;
 
@@ -81,14 +137,29 @@ const TIMEOUT_MS = 5000;
  */
 export function httpStore(url: string, token: string, send: typeof fetch = fetch): RecordStore {
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const at = (name: string) => `${url.replace(/\/+$/, "")}/${name}`;
+  const options = { headers, redirect: "error" as const };
+  const signal = () => AbortSignal.timeout(TIMEOUT_MS);
   return {
+    name: new URL(url).host,
+    async read(name) {
+      const got = await send(at(name), { ...options, signal: signal() });
+      if (got.status === 404) {
+        await got.body?.cancel();
+        return null;
+      }
+      if (!got.ok) {
+        await got.body?.cancel();
+        throw new Error(`the store answered ${got.status}`);
+      }
+      return await got.text();
+    },
     async save(name, text) {
-      const target = `${url.replace(/\/+$/, "")}/${name}`;
-      const options = { headers, redirect: "error" as const };
-      const signal = () => AbortSignal.timeout(TIMEOUT_MS);
+      const target = at(name);
       const there = await send(target, { ...options, signal: signal() });
       if (there.ok) {
-        if ((await there.text()) !== text) throw new Error("a different record has this name");
+        const found = await there.text();
+        if (found !== text) throw differs(name, found);
         return;
       }
       await there.body?.cancel();

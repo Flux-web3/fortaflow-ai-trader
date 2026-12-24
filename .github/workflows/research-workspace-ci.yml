@@ -153,6 +153,9 @@ jobs:
             nohup bun scripts/e2e/serve-account-data.ts 4399 > vite-account-data.log 2>&1 &
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4323/login && break; sleep 2; done
           node scripts/e2e/operations.mjs e2e-operations-on-out on
+          for browser in firefox webkit; do
+            node scripts/e2e/operations.mjs "e2e-operations-$browser-out" delete "$browser"
+          done
           # After the journey, so there are runs with trades to compare.
           scripts/ops/restore-drill.sh
           # Last: it puts a restored backup in the place of the running database.

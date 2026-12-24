@@ -3,6 +3,7 @@
  * (0031): an account is deleted while its own paired computers are sending. The deletion code,
  * the `connector` and `integrations` functions, Auth, Storage and Postgres are all real.
  */
+import { memoryStore } from "./memory-store.ts";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -58,8 +59,8 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
   const remove = (user: TestUser) =>
     deleteAccount(
       deletionPorts(edge.service, () => Promise.reject(new Error("no bridge client")), [
-        { save: async () => {} },
-        { save: async () => {} },
+        memoryStore(),
+        memoryStore(),
       ]),
       user.id,
       { proceedWithoutRemote: false },

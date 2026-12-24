@@ -26,7 +26,8 @@ export interface DeletionOutcome {
     | "copies_remain"
     | "audit_failed"
     | "record_failed"
-    | "sessions_failed";
+    | "sessions_failed"
+    | "records_conflict";
   receiptId: string;
   remoteUnresolved: number;
 }

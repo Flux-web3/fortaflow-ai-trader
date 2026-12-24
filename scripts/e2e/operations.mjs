@@ -14,6 +14,7 @@
  * establish WCAG conformance; docs/operations/release-readiness.md lists what is manual.
  *
  *   node scripts/e2e/operations.mjs <outDir> on|off
+ *   node scripts/e2e/operations.mjs <outDir> delete firefox|webkit    export and deletion only
  */
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -23,11 +24,13 @@ import { randomUUID } from "node:crypto";
 import { formHydrated } from "./hydrated.mjs";
 
 const require = createRequire(import.meta.url);
-const { chromium } = require("playwright");
+const playwright = require("playwright");
 const AXE = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 
 const OUT = process.argv[2] ?? "e2e-operations-out";
-const ON = process.argv[3] === "on";
+const ONLY_DELETE = process.argv[3] === "delete";
+const ON = process.argv[3] === "on" || ONLY_DELETE;
+const chromium = playwright[process.argv[4] ?? "chromium"];
 mkdirSync(OUT, { recursive: true });
 const APP = process.env.E2E_APP_URL ?? `http://127.0.0.1:${ON ? 4323 : 4324}`;
 const FN = process.env.E2E_ACCOUNT_DATA_URL ?? "http://127.0.0.1:4399";
@@ -165,6 +168,7 @@ async function session(who, viewport = { width: 1440, height: 1000 }) {
 }
 
 async function step(name, page, fn) {
+  if (ONLY_DELETE && !/^[CDE]\./.test(name)) return;
   try {
     await fn();
   } catch (e) {

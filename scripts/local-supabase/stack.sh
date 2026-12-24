@@ -68,6 +68,8 @@ parity_target() {
     connection_disconnect_rollback_parity.sql) echo "0030 0027 0024" ;;
     # 0032 needs 0029 only: proved after everything (0031) and on production's 0024 + 0029.
     deletion_coverage_rollback_parity.sql) echo "0031 0024" ;;
+    # 0033 needs 0032: proved at 0032, and on production's 0024 + 0031 + 0029 + 0032.
+    deletion_history_rollback_parity.sql) echo "0032 0024" ;;
     *) echo "" ;;
   esac
 }

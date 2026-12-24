@@ -2,7 +2,14 @@
  *  same code runs in the tests against a real local Auth, database and Storage. */
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.112.3";
 import type { Audit, DeletionPorts } from "./core.ts";
-import { recordOf, REQUIRED_COPIES, saveRecord, type RecordStore } from "./records.ts";
+import { checkHistory, type Receipt } from "./history.ts";
+import {
+  Conflict,
+  recordOf,
+  REQUIRED_COPIES,
+  saveEverywhere,
+  type RecordStore,
+} from "./records.ts";
 
 const PAGE = 100;
 
@@ -36,7 +43,8 @@ async function listFiles(db: SupabaseClient, bucket: string, prefix: string): Pr
   return files;
 }
 
-type Receipt = Record<string, unknown>;
+/** A deletion takes seconds. One still open after this long has stopped. */
+const STOPPED_MS = 10 * 60_000;
 
 export function deletionPorts(
   db: SupabaseClient,
@@ -61,6 +69,7 @@ export function deletionPorts(
       await db.from("account_deletion_receipts").select("*").eq("id", id).single(),
       "read the receipt",
     ) as Receipt;
+  const receipts = () => db.from("account_deletion_receipts").select("*");
 
   return {
     async audit(userId) {
@@ -89,6 +98,41 @@ export function deletionPorts(
       return row.id;
     },
 
+    checkHistory: () =>
+      checkHistory(
+        {
+          async numbered(no) {
+            const rows = must(await receipts().eq("deletion_no", no), "read the history");
+            if ((rows ?? []).length > 1) throw new Conflict(`deletion ${no} is there twice`);
+            return (rows?.[0] as Receipt | undefined) ?? null;
+          },
+          async last() {
+            const rows = must(
+              await receipts()
+                .not("deletion_no", "is", null)
+                .order("deletion_no", { ascending: false })
+                .limit(1),
+              "read the history",
+            );
+            return Number((rows?.[0] as Receipt | undefined)?.["deletion_no"] ?? 0);
+          },
+          settled: (receipt) =>
+            receipt["finished_at"] !== null ||
+            Date.now() - Date.parse(String(receipt["deleting_at"])) > STOPPED_MS,
+          async confirmed(receipt, places) {
+            const known = (receipt["record_places"] as string[] | null) ?? [];
+            must(
+              await db
+                .from("account_deletion_receipts")
+                .update({ record_places: [...new Set([...known, ...places])] })
+                .eq("id", String(receipt["id"])),
+              "note where the record is",
+            );
+          },
+        },
+        stores,
+      ),
+
     async recordStart(id) {
       must(
         await db
@@ -97,7 +141,15 @@ export function deletionPorts(
           .eq("id", id),
         "mark the start",
       );
-      return saveRecord(stores, recordOf(await read(id)));
+      const receipt = await read(id);
+      if (!receipt["deletion_no"] || !receipt["chain"]) {
+        throw new Error("the deletion has no place in the history: is 0033 applied?");
+      }
+      const { places, conflicts } = await saveEverywhere(stores, recordOf(receipt));
+      if (conflicts.length > 0) {
+        throw new Conflict(`${conflicts.join(", ")} already has another deletion with this number`);
+      }
+      return places.length;
     },
 
     async closeReceipt(id, update) {
@@ -113,17 +165,20 @@ export function deletionPorts(
       };
       const open = await read(id);
       // Before deletion began there is nothing a restore would have to repeat.
-      const copies = open["deleting_at"]
-        ? await saveRecord(stores, recordOf({ ...open, ...final }))
-        : 0;
-      if (final.status === "completed" && copies < REQUIRED_COPIES) {
+      const { places, conflicts } = open["deleting_at"]
+        ? await saveEverywhere(stores, recordOf({ ...open, ...final }))
+        : { places: [], conflicts: [] };
+      if (
+        final.status === "completed" &&
+        (conflicts.length > 0 || places.length < REQUIRED_COPIES)
+      ) {
         final.status = "incomplete";
-        final.reason_code = "record_failed";
+        final.reason_code = conflicts.length > 0 ? "records_conflict" : "record_failed";
       }
       must(
         await db
           .from("account_deletion_receipts")
-          .update({ ...final, record_copies: copies })
+          .update({ ...final, record_copies: places.length, record_places: places })
           .eq("id", id),
         "close the receipt",
       );

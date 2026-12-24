@@ -6,6 +6,7 @@ import {
   type DeletionPorts,
   type ReceiptUpdate,
 } from "../../../supabase/functions/account-data/core.ts";
+import { Conflict } from "../../../supabase/functions/account-data/records.ts";
 
 function world(over: Partial<DeletionPorts> = {}, remote: string[] = []) {
   const calls: string[] = [];
@@ -21,6 +22,7 @@ function world(over: Partial<DeletionPorts> = {}, remote: string[] = []) {
       closed.push(u),
       { status: u.status, ...(u.reason ? { reason: u.reason } : {}) }
     ),
+    checkHistory: async () => {},
     recordStart: async () => (calls.push("record"), 2),
     endSessions: async () => void calls.push("sessions"),
     remoteAccounts: async () => remote,
@@ -158,6 +160,25 @@ describe("deleteAccount", () => {
       expect(w.calls.filter((call) => /^(files|user|traces|remote|sessions)/.test(call))).toEqual(
         [],
       );
+    }
+  });
+
+  test("a place that contradicts the database stops it before anything, and is not a mere fault", async () => {
+    const conflict = async () => {
+      throw new Conflict("another story");
+    };
+    for (const [over, reason] of [
+      [{ checkHistory: conflict }, "records_conflict"],
+      [{ checkHistory: fail }, "record_failed"],
+      [{ recordStart: conflict }, "records_conflict"],
+      [{ recordStart: fail }, "record_failed"],
+    ] as const) {
+      const w = world(over);
+      expect(await deleteAccount(w.ports, "u", careful)).toMatchObject({
+        status: "blocked",
+        reason,
+      });
+      for (const step of ["sessions", "files", "user"]) expect(w.calls).not.toContain(step);
     }
   });
 

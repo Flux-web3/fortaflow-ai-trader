@@ -11,6 +11,7 @@ const STORES = ["https://one.test", "https://two.test"];
 const records = new Map<string, string>();
 const calls: string[] = [];
 let enabled: string | undefined = "true";
+let signInSeconds: string | undefined = "300";
 let oldConnections: { external_account_id: string }[] = [];
 let handler: (request: Request) => Promise<Response>;
 
@@ -32,6 +33,8 @@ const token = (age = 0, change: Record<string, unknown> = {}) => {
 };
 let factors: { status: string }[] = [];
 let used: unknown = true;
+let changedAt: unknown = null;
+let authAnswers: () => Response | Promise<Response> = () => reply({ ...user, factors });
 const user = {
   id: "00000000-0000-4000-8000-000000000001",
   aud: "authenticated",
@@ -45,7 +48,9 @@ beforeAll(async () => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     calls.push(`${method} ${url.origin}${url.pathname}`);
-    if (url.pathname.endsWith("/auth/v1/user")) return reply({ ...user, factors });
+    if (url.pathname.endsWith("/auth/v1/user")) return authAnswers();
+    if (url.pathname.endsWith("/rpc/account_credentials_changed_at"))
+      return changedAt === undefined ? reply({ message: "no" }, 500) : reply(changedAt);
     if (url.pathname.endsWith("/rpc/account_use_session"))
       return used === null ? reply({ message: "no" }, 500) : reply(used);
     if (url.pathname.endsWith("/rpc/account_end_sessions"))
@@ -61,10 +66,19 @@ beforeAll(async () => {
       return new Response(records.get(name), { status: records.has(name) ? 200 : 404 });
     }
     if (url.pathname.endsWith("/rpc/account_subject_digest")) return reply("digest");
+    // The history: no deletion before this one.
+    if (url.pathname.endsWith("/account_deletion_receipts") && url.search.includes("deletion_no"))
+      return reply([]);
     if (url.pathname.endsWith("/account_deletion_receipts"))
       return method === "PATCH"
         ? new Response(null, { status: 204 })
-        : reply({ id: "r1", status: "started", deleting_at: "2026-01-01T00:00:00Z" });
+        : reply({
+            id: "r1",
+            status: "started",
+            deleting_at: "2026-01-01T00:00:00Z",
+            deletion_no: 1,
+            chain: "c".repeat(64),
+          });
     if (url.pathname.endsWith("/broker_connections")) return reply(oldConnections);
     if (method === "PATCH" && url.pathname.endsWith("/provider_connections"))
       return new Response(null, { status: 204 });
@@ -80,6 +94,8 @@ beforeAll(async () => {
           SUPABASE_SERVICE_ROLE_KEY: "service",
           ALLOWED_ORIGINS: "http://app.test",
           ACCOUNT_DELETION_ENABLED: enabled,
+          ACCOUNT_DELETION_SIGN_IN_SECONDS: signInSeconds,
+          ACCOUNT_DELETION_HOLD_HOURS: "24",
           DELETION_RECORD_STORES: JSON.stringify(
             STORES.map((url, i) => ({
               url,
@@ -228,6 +244,55 @@ describe("account-data without the MetaTrader bridge", () => {
       }
     } finally {
       used = true;
+    }
+  });
+
+  test("switched on without the approved limits, nothing is even read", async () => {
+    try {
+      signInSeconds = undefined;
+      expect((await remove())["error"]).toBe(
+        "Something went wrong. Nothing was deleted. Try again later.",
+      );
+      expect(calls).toEqual([]);
+    } finally {
+      signInSeconds = "300";
+    }
+  });
+
+  test("a sign-in service that fails is not taken for an answer", async () => {
+    const good = authAnswers;
+    try {
+      for (const [what, answer, says] of [
+        ["500", () => reply({ message: "x" }, 500), /could not check who you are/],
+        ["503", () => new Response("<html>", { status: 503 }), /could not check who you are/],
+        ["cut off", () => Promise.reject(new Error("reset")), /could not check who you are/],
+        ["expired", () => reply({ code: 403, error_code: "bad_jwt" }, 403), /Sign in again/],
+        ["signed out", () => reply({ error_code: "session_not_found" }, 403), /Sign in again/],
+        ["refused", () => reply({ message: "x" }, 401), /Sign in again/],
+        ["nobody", () => reply({}), /Sign in again|Type your|Something went wrong/],
+      ] as const) {
+        authAnswers = answer;
+        expect([what, (await remove())["error"]]).toEqual([what, expect.stringMatching(says)]);
+        expect([what, calls.filter((c) => !c.includes("/auth/v1/user"))]).toEqual([what, []]);
+      }
+    } finally {
+      authAnswers = good;
+    }
+  });
+
+  test("a password changed lately stops it, before the sign-in is used up", async () => {
+    try {
+      for (changedAt of [new Date().toISOString(), "2999-01-01T00:00:00Z", "?"]) {
+        expect(await remove()).toMatchObject({ code: "credentials_changed_recently" });
+        expect(calls.some((c) => c.endsWith("account_use_session"))).toBe(false);
+      }
+      changedAt = undefined; // the database cannot say
+      expect((await remove())["error"]).toMatch(/Nothing was deleted/);
+      expect(deleted()).toEqual([]);
+      changedAt = new Date(Date.now() - 25 * 3600_000).toISOString();
+      expect(await remove()).toMatchObject({ status: "completed" });
+    } finally {
+      changedAt = null;
     }
   });
 
