@@ -164,6 +164,9 @@ async function session(who, viewport = { width: 1440, height: 1000 }) {
   await page.locator("#password").fill(who.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL((url) => url.pathname.startsWith("/dashboard"), { timeout: 30_000 });
+  // The signed-in app has rendered, so the sign-in navigation is over. Firefox and WebKit
+  // abort a goto that starts while it is still going on.
+  await page.getByRole("button", { name: "Account menu" }).waitFor({ timeout: 30_000 });
   return { context, page };
 }
 
