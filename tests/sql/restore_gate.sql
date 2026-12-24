@@ -117,6 +117,8 @@ rollback to unchanged;
 
 create function pg_temp.upload() returns void language sql as $$
   insert into storage.objects (bucket_id, name) values ('journal-images', 'a0340000-0000-4000-8000-00000000000a/' || gen_random_uuid() || '.png') $$;
+-- Only this suite's own hold is counted below. All of it is rolled back at the end.
+delete from public.account_upload_holds;
 select pg_temp.upload();
 select public.account_end_sessions('a0340000-0000-4000-8000-00000000000a');
 select pg_temp.expect('D1 without any receipt', not exists (select 1 from public.account_deletion_receipts where subject_digest = public.account_subject_digest('a0340000-0000-4000-8000-00000000000a')));

@@ -167,6 +167,8 @@ function store(n: number, kept = new Map<string, string>()) {
   afterAll(async () => {
     for (const child of children) child.kill();
     for (const s of [...stores, witness]) await s.server.stop(true);
+    // The SQL suites that run next count rows.
+    await psql("delete from auth.users where email like 'close-%@fortaflow.example.test'");
   });
 
   async function person() {

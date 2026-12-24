@@ -702,7 +702,8 @@ if (!ON) {
     await p.goto(`${APP}/auth/callback${right}`);
     await p.getByRole("dialog").waitFor({ timeout: 30_000 });
     await p.locator("#confirm-email").fill(viaGoogle.email);
-    await p.keyboard.press("Enter");
+    // A click waits until the page knows how they sign in; Enter would not.
+    await p.getByRole("button", { name: "Delete permanently" }).click();
     await p.getByText(/Your account and its data were deleted/).waitFor({ timeout: 30_000 });
     record(
       "G5 signed in with Google just now, it is deleted, and only that account",

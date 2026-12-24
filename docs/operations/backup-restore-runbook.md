@@ -52,7 +52,8 @@ records from after it was made (`account-data-runbook.md`).
 5. Read every error. Only the `ensure_rls` event trigger is expected to fail.
 6. Run `scripts/ops/restore-close.sql`, then `scripts/ops/after-restore.sql`, as `postgres`. The first keeps everyone out,
    also our own functions, until step 9; it has worked when it says `CLOSED`. Do this also if the database already answers "closed after a restore". The second puts that trigger back.
-7. Run `scripts/ops/state-fingerprint.sql` on both, if the old one can still be read, and compare.
+7. Run `scripts/ops/state-fingerprint.sql` on both, if the old one can still be read, and compare. The copy is closed, so these may differ
+   and nothing else: the row of `database_gate`, the policy `closed after a restore ...` and the triggers `a_closed_after_restore`.
 8. **Repeat the deletions** as in "After a restore" in `account-data-runbook.md`, up to its step 6. The replay also reports `backup_20261213` if the backup brought it back.
 9. Restore the images, run the replay again, then run `scripts/ops/restore-open.sql`. It opens the database only if no deleted
    person is left and the replay was made with a proof (a checkpoint, or the last number and code, and the witness). Then point the app at the new database and run the smoke test in

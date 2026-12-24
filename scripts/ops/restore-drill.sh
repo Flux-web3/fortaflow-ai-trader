@@ -42,17 +42,30 @@ grep '^pg_restore: error' "$W/restore.txt" |
 [ -s "$W/errors.txt" ] && { cat "$W/errors.txt"; fail "the restore reported errors"; }
 # So the runbook's step 6 creates it, as its owner. The comparison below fails without this.
 $IN psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d "$DRILL" < scripts/ops/after-restore.sql
-# Closing it and opening it again must leave no trace either.
-for f in restore-close restore-open; do
-  { echo "set fortaflow.no_deletions_ever = 'on';"; cat "scripts/ops/$f.sql"; } |
-    $IN psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d "$DRILL" >/dev/null
-done
 echo "PASS  restored into an empty database"
+state() { sql "$DRILL" -At -c "select public.database_gate_state()"; }
+[ "$(state)" = closed ] || fail "the copy is open to everybody before anybody closed it"
+echo "PASS  the copy closed itself"
 
 sql "$DRILL" < scripts/ops/state-fingerprint.sql > "$W/copy.txt"
 diff "$W/source.txt" "$W/copy.txt" > "$W/diff.txt" || { head -20 "$W/diff.txt"; fail "the copy differs"; }
 rows=$(grep -c '^rows ' "$W/source.txt"); all=$(wc -l < "$W/source.txt")
 echo "PASS  identical: $rows tables by content, $((all - rows)) protections by definition"
+
+# Closing it by hand and opening it again must leave no trace, except which database was opened.
+for f in restore-close restore-open; do
+  { echo "set fortaflow.no_deletions_ever = 'on';"; cat "scripts/ops/$f.sql"; } |
+    $IN psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d "$DRILL" >/dev/null
+  [ "$f" = restore-open ] || [ "$(state)" = closed ] || fail "restore-close.sql did not close it"
+done
+[ "$(state)" = open ] || fail "restore-open.sql did not open it"
+sql "$DRILL" < scripts/ops/state-fingerprint.sql > "$W/opened.txt"
+diff "$W/source.txt" "$W/opened.txt" | grep '^[<>]' > "$W/diff.txt" || true
+if [ "$(wc -l < "$W/diff.txt")" != 2 ] || [ "$(grep -c '^[<>] rows public.database_gate 1 ' "$W/diff.txt")" != 2 ]; then
+  head -20 "$W/diff.txt"
+  fail "closing and opening left something behind"
+fi
+echo "PASS  closed and opened again: only the gate's own row is new"
 
 sql "$DRILL" < scripts/ops/restore-checks.sql || fail "the restored copy does not behave"
 echo "PASS  lineage, isolation, immutability and repeat deletion hold on the copy"
