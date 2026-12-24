@@ -7,6 +7,7 @@
 # Check a folder before using it:   cd <folder> && sha256sum -c SHA256SUMS     (macOS: shasum -a 256 -c SHA256SUMS)
 # A package made before this script existed (one had no README, one stopped at 0024 only) is out of date: do not use it.
 set -euo pipefail
+export LC_ALL=C   # the same order of files on every computer
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"; ROOT="$(cd "$HERE/../../.." && pwd -P)"
 stop() { echo "STOP  $*" >&2; exit 1; }
 . "$HERE/target.sh"
