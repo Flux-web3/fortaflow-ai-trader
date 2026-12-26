@@ -97,19 +97,36 @@ Facts from the code (main `4baf583`):
 
 - **Signup expects a 6-digit email OTP.** `authService.signUpWithEmail` returns `confirmation-required` when there is no session. `confirmSignUpCode` calls `verifyOtp({ email, token, type: "email" })`. `resendSignUpCode` calls `auth.resend({ type: "signup" })`.
 - **`/auth/callback`** has supabase-js redeem a code from the URL (`detectSessionInUrl`, default flow). It serves the OAuth redirect and would also accept a link-style confirmation, but the signup UI asks for a code, not a link.
-- **Google sign-in** pre-checks enabled providers (`getEnabledProviders`) and shows a friendly error when Google is off.
+- **Google sign-in** pre-checks enabled providers (`getEnabledProviders`). Since this change the sign-in page **hides** the Google button, its divider and the Google line on the confirm screen when the project reports Google off (staging today), and keeps them when Google is on or the answer is unknown (`isProviderOffered`, fail-open). No staging Google client is needed for a coherent staging UI.
 - **There is no CAPTCHA token flow** in the frontend. No hCaptcha or Turnstile code exists.
 - **`supabase/config.toml [auth]` is local-development config**, not the hosted settings.
 
-| #   | Setting (Authentication → …)                | Staging target                                                                                                                          | Owner input needed                                                            |
-| --- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| 1   | Emails → SMTP                               | Custom SMTP from an approved provider, with sandbox or test credentials                                                                 | SMTP host, user and password (entered in the dashboard), and a sender address |
-| 2   | Emails → Templates → _Confirm signup_       | Body uses `{{ .Token }}` (6 digits), matching the OTP screen. Keep `{{ .ConfirmationURL }}` only as a secondary link if wanted.         | —                                                                             |
-| 3   | Providers → Email                           | Confirm email **on** (do not disable it as a shortcut). OTP length 6; record OTP expiry.                                                | —                                                                             |
-| 4   | URL Configuration                           | Site URL = stable Preview alias. Redirect URLs include `https://<stable-preview-alias>/auth/callback` (and a preview wildcard if used). | Which alias is canonical for staging                                          |
-| 5   | Providers → Google                          | **Off** until a staging-only Google OAuth client exists. Never reuse production's client.                                               | Approval plus a staging OAuth client                                          |
-| 6   | Attack protection → Leaked passwords (HIBP) | Enable on staging and test a known-breached password                                                                                    | Plan eligibility (see FFB-089)                                                |
-| 7   | Attack protection → CAPTCHA                 | **Leave off** until a frontend CAPTCHA token flow is implemented, or every signup and login breaks                                      | —                                                                             |
-| 8   | Rate limits                                 | Record "minimum interval per user" (production is documented as 420 s in `authService.ts`) and the email-send rate                      | —                                                                             |
+| #   | Setting (Authentication → …)                | Staging target                                                                                                                                                                                                      | Owner input needed                                                            |
+| --- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 1   | Emails → SMTP                               | Custom SMTP from an approved provider, with sandbox or test credentials                                                                                                                                             | SMTP host, user and password (entered in the dashboard), and a sender address |
+| 2   | Emails → Templates → _Confirm signup_       | Paste `supabase/templates/confirm_signup.html` (code `{{ .Token }}` first, link as fallback). **Not** via `supabase config push`, which would also push local-only settings such as `enable_confirmations = false`. | —                                                                             |
+| 3   | Providers → Email                           | Confirm email **on** (do not disable it as a shortcut). OTP length 6; record OTP expiry.                                                                                                                            | —                                                                             |
+| 4   | URL Configuration                           | Site URL = stable Preview alias. Redirect URLs include `https://<stable-preview-alias>/auth/callback` (and a preview wildcard if used).                                                                             | Which alias is canonical for staging                                          |
+| 5   | Providers → Google                          | **Off** (the UI now hides it). Enable only with a staging-only Google OAuth client; never reuse production's client.                                                                                                | Only if Google is wanted on staging: a staging OAuth client                   |
+| 6   | Attack protection → Leaked passwords (HIBP) | Enable on staging and test a known-breached password                                                                                                                                                                | Plan eligibility (see FFB-089)                                                |
+| 7   | Attack protection → CAPTCHA                 | **Leave off** until a frontend CAPTCHA token flow is implemented, or every signup and login breaks                                                                                                                  | —                                                                             |
+| 8   | Rate limits                                 | Record "minimum interval per user" (production is documented as 420 s in `authService.ts`) and the email-send rate                                                                                                  | —                                                                             |
 
 Until SMTP is configured, run authenticated QA with users pre-confirmed through the Admin API (the harness does this). Signup, delivery and OTP can only be accepted once rows 1–3 are done, and **only to approved test inboxes**.
+
+## 7. One coherent sign-up flow
+
+The flow is the 6-digit code:
+
+1. Sign-up returns `confirmation-required`.
+2. The email carries `{{ .Token }}`.
+3. The screen calls `verifyOtp({ type: "email" })`.
+
+The link in the same email is a fallback only. It works only where `/auth/callback` is in
+the project's Redirect URLs.
+
+Production uses the same template and needs the same paste, but only as a separate,
+owner-approved change.
+
+Until rows 1–3 are done on staging, sign-up and OTP stay **Blocked by owner-controlled
+dependency**. Authenticated QA uses Admin-API pre-confirmed fixtures instead.

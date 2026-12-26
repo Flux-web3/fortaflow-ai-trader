@@ -4,7 +4,8 @@ import { Bot, Eye, EyeOff, LineChart, Loader2, MailCheck, ShieldCheck } from "lu
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { authScreenRedirect, leaveOnce } from "@/lib/auth/authRedirect";
 import type { OAuthProvider } from "@/lib/services/authService";
-import { TooSoonError, formatWait } from "@/lib/services/authService";
+import { TooSoonError, formatWait, isProviderOffered } from "@/lib/services/authService";
+import { getEnabledProviders } from "@/lib/supabase/client";
 import { FortaFlowLockup } from "@/components/brand/FortaFlowLogo";
 import { GoogleMark } from "@/components/brand/ProviderIcons";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,9 @@ const highlights = [
 
 /** Which request is in flight, so the button that was pressed is the one that spins. */
 type Pending = OAuthProvider | "email" | "code" | "resend" | null;
+
+/** How long the sign-in page waits for the provider settings before failing open. */
+const GOOGLE_CHECK_MS = 2_500;
 
 /**
  * Which screen the form column is showing. Signing up does not finish on the
@@ -111,6 +115,12 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [cooldown, setCooldown] = useState(0);
+  // Whether to offer Google, from the project's own settings. While the answer is not in
+  // yet the button keeps its place but is invisible, disabled and hidden from assistive
+  // technology: no layout shift where Google is on (production), and no "Continue with
+  // Google" flashing up where it is off (staging). No answer within GOOGLE_CHECK_MS
+  // fails open to "shown" (see isProviderOffered), as does a failed settings call.
+  const [googleOffer, setGoogleOffer] = useState<"checking" | "shown" | "hidden">("checking");
 
   // One request at a time: a second sign-in racing the first can only produce a
   // confusing result, and an OAuth press is about to navigate away regardless.
@@ -143,6 +153,26 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
     });
     if (to) leave(to, true);
   }, [user, isLoading, pathname, leave, exit]);
+
+  useEffect(() => {
+    let live = true;
+    const decide = (offer: "shown" | "hidden") => {
+      if (live) setGoogleOffer((current) => (current === "checking" ? offer : current));
+    };
+    const timer = setTimeout(() => decide("shown"), GOOGLE_CHECK_MS);
+    try {
+      void getEnabledProviders().then((enabled) =>
+        decide(isProviderOffered(enabled, "google") ? "shown" : "hidden"),
+      );
+    } catch {
+      // Supabase is not configured: sign-in surfaces that error itself.
+      decide("shown");
+    }
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, []);
 
   // Counts the resend cooldown down to zero, one second per tick.
   useEffect(() => {
@@ -389,16 +419,20 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                 )}
               </p>
 
-              {/* The point of confirming, stated where it is relevant: from here
+              {googleOffer === "shown" && (
+                <>
+                  {/* The point of confirming, stated where it is relevant: from here
                   on, Google works for this address without a password. */}
-              <div className="mt-7 flex items-start gap-3 rounded-lg border border-outline-variant bg-surface-container p-3.5">
-                <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-on-surface-variant" />
-                <p className="text-[12.5px] leading-relaxed text-on-surface-variant">
-                  Once confirmed, you can sign in either way — this password, or{" "}
-                  <span className="font-medium text-on-surface">Continue with Google</span> using
-                  the same address. Both reach the same account.
-                </p>
-              </div>
+                  <div className="mt-7 flex items-start gap-3 rounded-lg border border-outline-variant bg-surface-container p-3.5">
+                    <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-on-surface-variant" />
+                    <p className="text-[12.5px] leading-relaxed text-on-surface-variant">
+                      Once confirmed, you can sign in either way — this password, or{" "}
+                      <span className="font-medium text-on-surface">Continue with Google</span>{" "}
+                      using the same address. Both reach the same account.
+                    </p>
+                  </div>
+                </>
+              )}
 
               <p className="mt-7 text-center text-[13px] text-on-surface-variant">
                 Wrong address?{" "}
@@ -423,33 +457,46 @@ export function AuthScreen({ initialMode }: { initialMode: "signin" | "signup" }
                   : "Start building structured, testable strategies."}
               </p>
 
-              {/* Full width because Google's own branding guidelines are written
+              {googleOffer !== "hidden" && (
+                <div
+                  data-testid="google-signin"
+                  data-state={googleOffer}
+                  aria-hidden={googleOffer === "checking" || undefined}
+                  className={googleOffer === "checking" ? "invisible" : undefined}
+                >
+                  {/* Full width because Google's own branding guidelines are written
               around it, and "Continue with Google" beside its mark truncates in
               anything narrower than this column. */}
-              <div className="mt-7">
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className="w-full justify-center gap-3 border-outline-variant bg-surface-container-low text-[13.5px] font-semibold text-on-surface hover:bg-surface-container-high hover:text-on-surface"
-                  onClick={() => provider("google")}
-                  disabled={busy}
-                >
-                  {pending === "google" ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <GoogleMark className="h-[18px] w-[18px]" />
-                  )}
-                  Continue with Google
-                </Button>
-              </div>
+                  <div className="mt-7">
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      className="w-full justify-center gap-3 border-outline-variant bg-surface-container-low text-[13.5px] font-semibold text-on-surface hover:bg-surface-container-high hover:text-on-surface"
+                      onClick={() => provider("google")}
+                      disabled={busy || googleOffer === "checking"}
+                    >
+                      {pending === "google" ? (
+                        <Loader2 className="animate-spin" />
+                      ) : (
+                        <GoogleMark className="h-[18px] w-[18px]" />
+                      )}
+                      Continue with Google
+                    </Button>
+                  </div>
 
-              <div className="my-7 flex items-center gap-3">
-                <span className="h-px flex-1 bg-outline-variant" />
-                <span className="label-caps text-on-surface-variant">or</span>
-                <span className="h-px flex-1 bg-outline-variant" />
-              </div>
+                  <div className="my-7 flex items-center gap-3">
+                    <span className="h-px flex-1 bg-outline-variant" />
+                    <span className="label-caps text-on-surface-variant">or</span>
+                    <span className="h-px flex-1 bg-outline-variant" />
+                  </div>
+                </div>
+              )}
 
-              <form onSubmit={submit} className="flex flex-col gap-4">
+              <form
+                onSubmit={submit}
+                // The Google block carries the top margin; without it the form takes it.
+                className={`flex flex-col gap-4 ${googleOffer === "hidden" ? "mt-7" : ""}`}
+              >
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="email">Email</Label>
                   <Input
