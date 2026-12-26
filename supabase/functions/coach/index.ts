@@ -23,11 +23,11 @@
  * hold it.
  */
 
+import { withCors } from "../_shared/cors.ts";
 import {
   type CoachContext,
   type CoachTurn,
   CoachError,
-  cors,
   json,
   LIMITS,
   renderContext,
@@ -332,21 +332,25 @@ async function handle(request: Request): Promise<Response> {
   return json({ configured: true, answer });
 }
 
-Deno.serve(async (request) => {
-  if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
-  if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+Deno.serve(
+  withCors(
+    async (request) => {
+      if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
-  try {
-    return await handle(request);
-  } catch (error) {
-    const known = error instanceof CoachError;
-    const message = known
-      ? error.message
-      : `Something went wrong asking the coach: ${(error as Error).message}`;
-    const retryable = known && error.retryable;
-    // Same contract as the broker and market-data functions: 202 plus a `retryable`
-    // flag in the body, because supabase-js hands the caller a parsed body and not a
-    // status code.
-    return json({ error: message, retryable }, retryable ? 202 : 400);
-  }
-});
+      try {
+        return await handle(request);
+      } catch (error) {
+        const known = error instanceof CoachError;
+        const message = known
+          ? error.message
+          : `Something went wrong asking the coach: ${(error as Error).message}`;
+        const retryable = known && error.retryable;
+        // Same contract as the broker and market-data functions: 202 plus a `retryable`
+        // flag in the body, because supabase-js hands the caller a parsed body and not a
+        // status code.
+        return json({ error: message, retryable }, retryable ? 202 : 400);
+      }
+    },
+    { methods: "POST, OPTIONS", allowedOrigins: () => Deno.env.get("ALLOWED_ORIGINS") },
+  ),
+);

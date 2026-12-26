@@ -22,10 +22,10 @@
  * and the part that will move (execution) has no wiring to unpick.
  */
 
+import { withCors } from "../_shared/cors.ts";
 import {
   type Candle,
   aggregate,
-  cors,
   isTimeframe,
   json,
   MarketDataError,
@@ -183,7 +183,6 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
   return new Response(JSON.stringify(payload), {
     status: 200,
     headers: {
-      ...cors,
       "Content-Type": "application/json",
       // Historical bars for a closed period never change, so this is safe to cache
       // hard — and worth caching, because two years of H1 is the single slowest
@@ -194,29 +193,33 @@ async function handle(body: Record<string, unknown>): Promise<Response> {
   });
 }
 
-Deno.serve(async (request) => {
-  if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
-  if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+Deno.serve(
+  withCors(
+    async (request) => {
+      if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
-  // No JWT check here on purpose. Supabase verifies the token at the gateway before
-  // this code runs (verify_jwt stays at its default of on), and unlike the broker
-  // function there is nothing user-scoped to authorise past that: candles are
-  // public market data, identical for every caller, and reading them reveals
-  // nothing about the trader who asked.
-  try {
-    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    return await handle(body);
-  } catch (error) {
-    const known = error instanceof MarketDataError;
-    const message = known
-      ? error.message
-      : `Something went wrong loading price history: ${(error as Error).message}`;
-    const retryable = known && error.retryable;
-    // 202 for retryable, matching the broker function, so the client can tell
-    // "try again shortly" from "this will never work". The flag is repeated in the
-    // body because supabase-js hands the caller a parsed body and not a status —
-    // without it the client would have to pattern-match the sentence to decide
-    // whether retrying is worth it.
-    return json({ error: message, retryable }, retryable ? 202 : 400);
-  }
-});
+      // No JWT check here on purpose. Supabase verifies the token at the gateway before
+      // this code runs (verify_jwt stays at its default of on), and unlike the broker
+      // function there is nothing user-scoped to authorise past that: candles are
+      // public market data, identical for every caller, and reading them reveals
+      // nothing about the trader who asked.
+      try {
+        const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        return await handle(body);
+      } catch (error) {
+        const known = error instanceof MarketDataError;
+        const message = known
+          ? error.message
+          : `Something went wrong loading price history: ${(error as Error).message}`;
+        const retryable = known && error.retryable;
+        // 202 for retryable, matching the broker function, so the client can tell
+        // "try again shortly" from "this will never work". The flag is repeated in the
+        // body because supabase-js hands the caller a parsed body and not a status —
+        // without it the client would have to pattern-match the sentence to decide
+        // whether retrying is worth it.
+        return json({ error: message, retryable }, retryable ? 202 : 400);
+      }
+    },
+    { methods: "POST, OPTIONS", allowedOrigins: () => Deno.env.get("ALLOWED_ORIGINS") },
+  ),
+);

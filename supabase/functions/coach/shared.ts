@@ -8,16 +8,13 @@
  * it is not interleaved with fetch plumbing.
  */
 
-export const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+// CORS is applied by `withCors` (../_shared/cors.ts) around the whole handler: exact
+// origins from ALLOWED_ORIGINS, never "*". Responses built here carry none themselves.
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...cors, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
   });
 }
 

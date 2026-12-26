@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Fake curl: emulates staging's answers for the runner's checks. FAKE_CORS_BROKEN=<fn>
+# makes that function echo a wildcard, to prove the runner catches it.
+method=GET; url=""; origin=""; auth=""; request_body=""; dump=0; wfmt=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) method=$2; shift 2 ;;
+    -H) case "$2" in Origin:*) origin=${2#Origin: } ;; Authorization:*) auth=1 ;; esac; shift 2 ;;
+    -D) dump=1; shift 2 ;;
+    -w) wfmt=$2; shift 2 ;;
+    -d) request_body=$2; shift 2 ;;
+    -o|-m) shift 2 ;;
+    -s) shift ;;
+    http*) url=$1; shift ;;
+    *) shift ;;
+  esac
+done
+fn=${url##*/}; status=200; body='{}'; acao=""
+case "$url" in *api.anthropic.com*) status=200 ;; esac
+if [ "$method" = OPTIONS ]; then
+  status=204
+  if [[ "$origin" == https://*.vercel.app ]]; then acao=$origin; else status=403; fi
+  [ "${FAKE_CORS_BROKEN:-}" = "$fn" ] && acao="*"
+elif [ "$fn" = connector ]; then
+  if [ "${FAKE_CONNECTOR_500:-}" = "1" ]; then status=500
+  elif [[ "$request_body" == *'"action":"heartbeat"'* ]] && [ -z "$auth" ]; then status=401
+  else status=400
+  fi
+elif [ -z "$auth" ]; then status=401
+elif [ "$fn" = strategy-interpret ]; then body='{"configured":false,"reason":"no key"}'
+fi
+[ "$dump" = 1 ] && { echo "HTTP/2 $status"; [ -n "$acao" ] && echo "access-control-allow-origin: $acao"; echo "vary: Origin"; echo; }
+[ -n "$wfmt" ] && printf '%s' "$status" || { [ "$dump" = 1 ] || printf '%s' "$body"; }

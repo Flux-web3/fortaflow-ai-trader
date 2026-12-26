@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Fake Supabase CLI for the deploy-runner self-test. Records every call; answers the
+# few commands the runner uses. Never contacts anything.
+echo "$*" >>"$FAKE_LOG"
+case "$1 $2" in
+  "--version "*) echo "3.2.0-SELFTEST-FAKE" ;;
+  "secrets list")
+    case "${FAKE_SECRETS:-}" in
+      garbled) echo 'NAME | DIGEST' ;;
+      haskey) echo '[{"name": "SUPABASE_URL"}, {"name": "INTEGRATIONS_ENCRYPTION_KEY"}]' ;;
+      *) echo '[{"name":"SUPABASE_URL"}]' ;;
+    esac ;;
+  "secrets set")
+    f=""; for a in "$@"; do [ "$prev" = "--env-file" ] && f="$a"; prev="$a"; done
+    [ -n "$f" ] && cut -d= -f1 "$f" >>"$FAKE_LOG.secret-names" ;;
+  "functions deploy") [ "${FAKE_FAIL_DEPLOY:-}" = "$3" ] && { echo "boom" >&2; exit 1; }; echo "deployed $3" ;;
+  "functions list")
+    printf '['; sep=""
+    for s in market-data coach chart-vision broker integrations connector strategy-interpret ${FAKE_EXTRA_FN:-}; do
+      j=true; [ "$s" = connector ] && j=false; [ "$s" = "${FAKE_BAD_JWT:-}" ] && j=$([ $j = true ] && echo false || echo true)
+      printf '%s{"slug":"%s","status":"ACTIVE","verify_jwt":%s,"version":3}' "$sep" "$s" "$j"; sep=","
+    done; echo ']' ;;
+  *) echo "fake supabase: unexpected '$*'" >&2; exit 9 ;;
+esac
