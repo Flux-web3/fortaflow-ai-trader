@@ -1,7 +1,7 @@
 -- ===========================================================================
 -- RLS boundary tests for the core trading tables: strategies and their versions,
 -- backtests and everything hanging off them, the journal and its images, alerts,
--- adherence, the legacy broker tables, profiles, and journal-image storage.
+-- adherence, the legacy broker tables, profiles, and the journal-image storage policies.
 --
 -- WHY THIS FILE EXISTS
 -- `tests/sql/rls.sql` covers the integrations tables (provider_* and connector_*)
@@ -15,8 +15,12 @@
 --      other's (confidentiality, per table, both directions).
 --   2. A write that names the other tenant as owner is refused (RLS `with check`).
 --   3. An update or delete aimed at the other tenant's row touches nothing.
---   4. Journal images in `storage.objects` are readable and writable only under the
---      caller's own `<uid>/` prefix.
+--   4. The journal-image storage policies scope every operation to the caller's own
+--      `<uid>/` prefix, for `authenticated` only, on a private bucket. This is read from
+--      the catalogue: the test never writes to `storage.objects`. Supabase's Storage
+--      schema is managed by the Storage API (uploads, moves, deletes go through it, not
+--      SQL), so object behaviour is tested over HTTP in
+--      tests/integration/storage-ownership.test.ts.
 --   5. `save_strategy_version` cannot bump another tenant's strategy.
 --   6. The unauthenticated (`anon`) path sees nothing at all.
 --
@@ -135,10 +139,6 @@ values ('a0000000-0000-4000-8000-00000000000d', 'a0000000-0000-4000-8000-0000000
        ('b0000000-0000-4000-8000-00000000000d', 'b0000000-0000-4000-8000-00000000000b',
         :'bob',   'B-1', now());
 
-insert into storage.objects (bucket_id, name, owner)
-values ('journal-images', :'alice' || '/a0000000-0000-4000-8000-000000000006/chart.png', :'alice'),
-       ('journal-images', :'bob'   || '/b0000000-0000-4000-8000-000000000006/chart.png', :'bob');
-
 -- Read by the plpgsql blocks below, which cannot see psql variables.
 select set_config('fortaflow.alice', :'alice', true);
 select set_config('fortaflow.bob', :'bob', true);
@@ -160,9 +160,7 @@ create temporary view core_rows with (security_invoker = true) as
   union all select 'adherence_violations', user_id from public.adherence_violations
   union all select 'alerts', user_id from public.alerts
   union all select 'broker_connections', user_id from public.broker_connections
-  union all select 'broker_trades', user_id from public.broker_trades
-  union all select 'storage.objects', (storage.foldername(name))[1]::uuid
-    from storage.objects where bucket_id = 'journal-images';
+  union all select 'broker_trades', user_id from public.broker_trades;
 grant select on core_rows to authenticated, anon;
 
 -- The tables that must show the caller exactly one row of their own. broker_credentials
@@ -172,8 +170,7 @@ create temporary table expected_tables (tbl text primary key);
 insert into expected_tables values
   ('profiles'), ('strategies'), ('strategy_versions'), ('backtests'), ('backtest_trades'),
   ('stress_tests'), ('journal_entries'), ('journal_entry_images'), ('trade_adherence'),
-  ('adherence_violations'), ('alerts'), ('broker_connections'), ('broker_trades'),
-  ('storage.objects');
+  ('adherence_violations'), ('alerts'), ('broker_connections'), ('broker_trades');
 grant select on expected_tables to authenticated, anon;
 
 -- ---------------------------------------------------------------------------
@@ -270,18 +267,25 @@ begin
   get diagnostics n = row_count;
   if n <> 0 then raise exception 'RLS FAIL (alice): deleted % of bob''s journal entries', n; end if;
 
-  -- 4. Storage: write into Bob's prefix, and delete his object.
-  begin
-    insert into storage.objects (bucket_id, name)
-    values ('journal-images', bob::text || '/planted.png');
-    refused := false;
-  exception when insufficient_privilege then refused := true;
-  end;
-  if not refused then raise exception 'RLS FAIL (alice): wrote a journal image under bob''s prefix'; end if;
-
-  delete from storage.objects where bucket_id = 'journal-images' and name like bob::text || '/%';
-  get diagnostics n = row_count;
-  if n <> 0 then raise exception 'RLS FAIL (alice): deleted % of bob''s journal images', n; end if;
+  -- 4. Storage policies (catalogue only; no object is written). Every journal-images
+  -- policy is for `authenticated` and compares the first folder of the object name with
+  -- auth.uid(); none is granted to anon or public.
+  select count(*) into n from pg_policies
+   where schemaname = 'storage' and tablename = 'objects'
+     and coalesce(qual, '') || coalesce(with_check, '') like '%journal-images%'
+     and coalesce(qual, '') || coalesce(with_check, '') like '%foldername%'
+     and coalesce(qual, '') || coalesce(with_check, '') like '%auth.uid()%'
+     and roles = array['authenticated']::name[];
+  if n <> 4 then raise exception 'RLS FAIL: % of 4 journal-images policies are owner-folder scoped', n; end if;
+  if exists (select 1 from pg_policies
+              where schemaname = 'storage' and tablename = 'objects'
+                and coalesce(qual, '') || coalesce(with_check, '') like '%journal-images%'
+                and ('anon' = any (roles) or 'public' = any (roles))) then
+    raise exception 'RLS FAIL: a journal-images policy is granted to anon or public';
+  end if;
+  -- Bucket privacy is checked as the owner role in tests/sql/staging_two_tenant_probe.sql:
+  -- read here, under `authenticated`, RLS on storage.buckets could hide the row and make
+  -- the check pass without testing anything.
 
   -- 5. save_strategy_version on Bob's strategy must not succeed.
   begin
