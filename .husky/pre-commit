@@ -1,0 +1,18 @@
+# Checks staged files only and never changes them.
+# Skip once with: git commit --no-verify
+staged() { git diff --cached --name-only --relative --diff-filter=ACMR "$@"; }
+need() {
+  [ -x "$1" ] && return
+  echo "Commit stopped: $1 is missing. Install the project's dependencies and commit again." >&2
+  exit 1
+}
+
+if [ -n "$(staged -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs')" ]; then
+  need node_modules/.bin/eslint
+  staged -z -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' | xargs -0 node_modules/.bin/eslint --max-warnings 0 --no-warn-ignored
+fi
+
+if [ -n "$(staged -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.json' '*.md' '*.yml' '*.yaml' '*.css')" ]; then
+  need node_modules/.bin/prettier
+  staged -z -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.json' '*.md' '*.yml' '*.yaml' '*.css' | xargs -0 node_modules/.bin/prettier --check
+fi
