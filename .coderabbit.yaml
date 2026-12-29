@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+reviews:
+  profile: "assertive"
+  request_changes_workflow: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Review as a strict senior engineer and security reviewer. Prioritize correctness,
+        security, data integrity, reliability, maintainability, accessibility, and regression risk.
+        Treat authentication, authorization, secrets, cryptography, payments, financial/trading
+        logic, personal data, database migrations, background jobs, external integrations,
+        deployment and infrastructure as high-risk surfaces.
+        Require server-side authorization for every protected operation; validate and normalize
+        all untrusted input; use parameterized queries; prevent injection, SSRF, path traversal,
+        privilege escalation, insecure direct object references, race conditions and replay.
+        Check transaction boundaries, idempotency, retries, timeouts, resource limits, failure
+        handling, observability and safe rollback. Never expose secrets or sensitive data.
+        Verify tests cover changed behavior, edge cases, negative paths and regressions.
+        Flag missing tests for meaningful logic changes. Check type safety and error handling.
+        Do not accept TODOs, stubs, skipped tests, weakened assertions, unsafe casts, broad
+        exception swallowing, silent fallbacks or disabled security controls as fixes.
+        Identify breaking API/schema changes and compatibility implications. Explain concrete
+        impact and give actionable remediation for every finding.
+        Do not invent defects; distinguish confirmed bugs from risks and assumptions.
