@@ -1,10 +1,10 @@
 /**
- * strategy-interpret — HTTP entry point. JWT-verified at the gateway (the default; no
- * config.toml exception). Reads ANTHROPIC_API_KEY / ANTHROPIC_MODEL like chart-vision.
+ * strategy-interpret — HTTP entry point, for signed-in people only (_shared/caller.ts). Reads ANTHROPIC_API_KEY / ANTHROPIC_MODEL like chart-vision.
  * Without a key it answers `configured: false`, and the browser says so and falls back to
  * the labelled keyword parser — it never implies the text was read by a model.
  * CORS: exact-origin allowlist from ALLOWED_ORIGINS (corsFor), never "*".
  */
+import { callerOf } from "../_shared/caller.ts";
 import { requestLog } from "../_shared/log.ts";
 import { asInput, corsFor, interpret, InterpretError } from "./shared.ts";
 
@@ -46,6 +46,11 @@ Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers });
   if (request.method !== "POST") return json({ error: "Use POST." }, headers, 405);
   const log = requestLog("strategy-interpret");
+  const caller = await callerOf(request);
+  if (caller.userId === null) {
+    log.done(caller.status === 202 ? "retryable" : "refused", { reason: caller.reason });
+    return json(caller.body, headers, caller.status);
+  }
   try {
     const response = await handle(request, headers);
     log.done("ok");

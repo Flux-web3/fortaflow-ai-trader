@@ -35,6 +35,7 @@ import {
   SYSTEM_PROMPT,
 } from "./shared.ts";
 
+import { callerOf } from "../_shared/caller.ts";
 import { requestLog } from "../_shared/log.ts";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
@@ -165,32 +166,6 @@ function throttle(userId: string, now: number): void {
   }
 }
 
-/**
- * The account making the request, from the already-verified JWT.
- *
- * Not verified again here. Supabase checks the signature at the gateway before this
- * code runs, so by the time the token reaches us its claims are trustworthy and
- * re-doing the cryptography would only add latency. The `sub` claim is read for one
- * purpose — a throttle key — and a caller who could forge it would gain the ability
- * to ask a few more questions, which is not the attack anyone is worried about.
- */
-function accountFrom(request: Request): string {
-  const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  const payload = token.split(".")[1];
-  if (!payload) return "anonymous";
-  try {
-    const normalised = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const decoded = JSON.parse(
-      atob(normalised.padEnd(Math.ceil(normalised.length / 4) * 4, "=")),
-    ) as {
-      sub?: unknown;
-    };
-    return typeof decoded.sub === "string" && decoded.sub ? decoded.sub : "anonymous";
-  } catch {
-    return "anonymous";
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* The model call                                                      */
 /* ------------------------------------------------------------------ */
@@ -292,7 +267,7 @@ async function ask(
 /* Handler                                                             */
 /* ------------------------------------------------------------------ */
 
-async function handle(request: Request): Promise<Response> {
+async function handle(request: Request, userId: string): Promise<Response> {
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
 
   // A 200 rather than an error, because an unset key is a deployment state and not a
@@ -321,7 +296,7 @@ async function handle(request: Request): Promise<Response> {
     throw new CoachError("The statistics bundle is too large to send to the model.");
   }
 
-  throttle(accountFrom(request), Date.now());
+  throttle(userId, Date.now());
 
   const answer = await ask(
     apiKey,
@@ -339,8 +314,13 @@ Deno.serve(async (request) => {
   if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
   const log = requestLog("coach");
+  const caller = await callerOf(request);
+  if (caller.userId === null) {
+    log.done(caller.status === 202 ? "retryable" : "refused", { reason: caller.reason });
+    return json(caller.body, caller.status);
+  }
   try {
-    const response = await handle(request);
+    const response = await handle(request, caller.userId);
     log.done("ok");
     return response;
   } catch (error) {

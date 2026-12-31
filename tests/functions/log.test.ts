@@ -45,6 +45,6 @@ describe("edge log", () => {
       expect(source).toContain("requestLog(");
       expect(source).not.toMatch(/console\.\w+\([^)]*\berror\b/);
     }
-    expect(readdirSync("supabase/functions/_shared")).toEqual(["log.ts"]);
+    expect(readdirSync("supabase/functions/_shared").sort()).toEqual(["caller.ts", "log.ts"]);
   });
 });

@@ -150,19 +150,20 @@ bunx supabase functions deploy integrations --project-ref $R
 
 The tests ran this source under Bun. Supabase runs it under Deno behind its own gateway. **Needs** G4 and two test accounts, never a customer's.
 
-| #   | Check                                                                     | Pass                                                                                  |
-| --- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| B1  | `functions list`                                                          | `connector` above v5, `integrations` above v7, both ACTIVE                            |
-| B2  | `verify_jwt`                                                              | `connector` false, `integrations` true                                                |
-| B3  | Download the deployed source and compare it with the approved commit      | Identical                                                                             |
-| B4  | `POST` to `connector` without a token, then with a made-up one            | 401 with the function's own message, not the gateway's "Missing authorization header" |
-| B5  | `POST` to `integrations` without a token                                  | 401                                                                                   |
-| B6  | Test account: connect MetaTrader 5, disconnect, disconnect again          | 200 each time; `outcome` is `disconnected`, then `already_disconnected`               |
-| B7  | Second test account disconnects the first one's connection                | The same answer as for an id that does not exist. The first connection is unchanged   |
-| B8  | `scripts/ops/connection-audit.sql`                                        | Every `problem` row is 0                                                              |
-| B9  | Function logs for the last hour                                           | No unexpected error. `ZD001` is the write fence working                               |
-| B10 | After G3b: `broker` with a MetaTrader sign-in; then its list of providers | 410; `mt` is false, and cTrader is as before                                          |
-| B11 | After G3b: `account-data` with a signed-in test account                   | 503 "Account deletion is paused. Nothing was deleted." The account still works        |
+| #   | Check                                                                                                          | Pass                                                                                  |
+| --- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| B1  | `functions list`                                                                                               | `connector` above v5, `integrations` above v7, both ACTIVE                            |
+| B2  | `verify_jwt`                                                                                                   | `connector` false, `integrations` true                                                |
+| B3  | Download the deployed source and compare it with the approved commit                                           | Identical                                                                             |
+| B4  | `POST` to `connector` without a token, then with a made-up one                                                 | 401 with the function's own message, not the gateway's "Missing authorization header" |
+| B5  | `POST` to `integrations` without a token                                                                       | 401                                                                                   |
+| B6  | Test account: connect MetaTrader 5, disconnect, disconnect again                                               | 200 each time; `outcome` is `disconnected`, then `already_disconnected`               |
+| B7  | Second test account disconnects the first one's connection                                                     | The same answer as for an id that does not exist. The first connection is unchanged   |
+| B8  | `scripts/ops/connection-audit.sql`                                                                             | Every `problem` row is 0                                                              |
+| B9  | Function logs for the last hour                                                                                | No unexpected error. `ZD001` is the write fence working                               |
+| B10 | After G3b: `broker` with a MetaTrader sign-in; then its list of providers                                      | 410; `mt` is false, and cTrader is as before                                          |
+| B11 | After G3b: `account-data` with a signed-in test account                                                        | 503 "Account deletion is paused. Nothing was deleted." The account still works        |
+| B12 | After G3b: `coach`, `chart-vision` and `strategy-interpret` without a signed-in person, then as a test account | 401 "Sign in again to use this."; then the answer as before                           |
 
 |              |                                                                                                                                                       |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
