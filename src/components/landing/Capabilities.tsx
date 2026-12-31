@@ -102,7 +102,7 @@ const GROUPS: ReadonlyArray<Group> = [
   },
 ];
 
-/** Built-in history, from src/lib/markets/support.ts (mvpBacktestable: true). */
+/** What a strategy can be written for, from src/lib/markets/support.ts (mvpBacktestable: true). */
 const MARKETS = [
   { group: "Crypto", items: ["BTC/USD", "ETH/USD"] },
   { group: "Forex", items: ["EUR/USD", "GBP/USD", "USD/JPY"] },
@@ -155,20 +155,20 @@ export function Capabilities() {
         ))}
       </div>
 
-      {/* Markets, stated precisely: which instruments have built-in history, and what
+      {/* Markets, stated precisely: which instruments a strategy can name, and what
           personal data adds. Replaces a section of six decorative sparklines. */}
       <div className="mt-14 grid gap-6 rounded-xl border border-outline-variant bg-surface-container-low p-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:p-8">
         <div>
           <p className="label-caps text-on-surface-variant">Markets</p>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-on-surface-variant">
-            <span className="font-semibold text-on-surface">Crypto and forex.</span> Built-in
-            historical data for the instruments on the right, plus your own candle files for crypto
-            spot, linear perpetuals and other forex pairs.
+            <span className="font-semibold text-on-surface">Crypto and forex.</span> Write
+            strategies for the instruments on the right, and test them on your own candle files:
+            crypto spot, linear perpetuals and forex pairs.
           </p>
         </div>
         <ul
           className="flex flex-wrap gap-x-8 gap-y-4"
-          aria-label="Instruments with built-in history"
+          aria-label="Instruments you can write strategies for"
         >
           {MARKETS.map((m) => (
             <li key={m.group}>

@@ -2,6 +2,11 @@
 
 Status (22 Nov 2026): **finding plus prepared remediation.** The owner accepted D-1 (Yahoo off) and D-2 (Binance REST owner-only containment). The code is prepared in Draft PR #23, stacked on Draft PR #20; it has not been merged or deployed. Production has not been touched.
 
+> **Update, 31 December 2026.** The live function is still the unrestricted one (v9): every signed-in user can use it,
+> and it still asks Yahoo. The fix is now on the release code in PR #35: Yahoo's adapter is deleted, and Binance
+> answers only `MARKET_DATA_OWNER_USER_ID`. It needs a deployment, with the owner's approval. #23 and #29 are
+> superseded by it, except for exact-origin CORS (#20), which is still open.
+
 ## What was checked, and how
 
 | Check                      | Method                                                     | Result                                                                                                                                                                                                                                                        |

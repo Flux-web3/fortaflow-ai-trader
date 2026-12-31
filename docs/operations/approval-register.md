@@ -82,9 +82,10 @@ Details in [`spr-09-owner-decisions.md`](spr-09-owner-decisions.md).
 
 ## 4. Decisions from this release
 
-| #   | Decision                                                                          | Why it matters                                                                                           | Decided |
-| --- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------- |
-| R-1 | Will 0027 (journal attribution) ever be applied? If yes, before 0030              | After 0030, its CSV imports would silently not be counted. A small new migration could repair that later | Open    |
-| R-2 | Will 0026 (volume alerts) be applied?                                             | It can come at any time, in its own release                                                              | Open    |
-| R-3 | A new Supabase project for a full recovery rehearsal, and its cost                | Without one, recovery is proved only on a local copy                                                     | Open    |
-| R-4 | Deleting the retired functions `metaapi-decommission` and `tickscalper-authorize` | They answer nothing useful. `tickscalper-authorize` is not in this repository: ask who made it           | Open    |
+| #   | Decision                                                                          | Why it matters                                                                                                                                      | Decided |
+| --- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| R-1 | Will 0027 (journal attribution) ever be applied? If yes, before 0030              | After 0030, its CSV imports would silently not be counted. A small new migration could repair that later                                            | Open    |
+| R-2 | Will 0026 (volume alerts) be applied?                                             | It can come at any time, in its own release                                                                                                         | Open    |
+| R-3 | A new Supabase project for a full recovery rehearsal, and its cost                | Without one, recovery is proved only on a local copy                                                                                                | Open    |
+| R-4 | Deleting the retired functions `metaapi-decommission` and `tickscalper-authorize` | They answer nothing useful. `tickscalper-authorize` is not in this repository: ask who made it                                                      | Open    |
+| R-5 | Deploying `market-data` alone and first, and setting `MARKET_DATA_OWNER_USER_ID`  | Stops the live Yahoo collection and closes Binance prices to everybody but the owner. After it, other people can only test on their own price files | Open    |

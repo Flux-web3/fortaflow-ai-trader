@@ -234,9 +234,9 @@ function PrivacyPage() {
           section 6.
         </p>
         <p>
-          <span className="font-semibold text-on-surface">Yahoo Finance and Binance</span> supply
-          historical prices. Our server asks them for an instrument and a period. Nothing in the
-          request identifies you, and your browser does not contact them.
+          <span className="font-semibold text-on-surface">Binance</span> supplies historical crypto
+          prices. Our server asks it for an instrument and a period. Nothing in the request
+          identifies you, and your browser does not contact it.
         </p>
         <p>
           <span className="font-semibold text-on-surface">

@@ -408,8 +408,9 @@ function NewBacktest() {
           title="Configure a run"
           meta={
             <span>
-              Every run is stored against the exact strategy version it tested. Have your own price
-              file? Backtest it on this device under{" "}
+              Every run is stored against the exact strategy version it tested. FortaFlow's own
+              price history is not open to every account. You can always backtest your own price
+              file on this device under{" "}
               <Link to="/data" className="text-primary underline underline-offset-2">
                 Personal data
               </Link>
