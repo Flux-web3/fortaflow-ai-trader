@@ -12,7 +12,7 @@
 
 export const axisStyle = {
   fontSize: 11,
-  fontFamily: "JetBrains Mono, monospace",
+  fontFamily: "'JetBrains Mono Variable', monospace",
   fill: "var(--color-on-surface-variant)",
 };
 
@@ -23,7 +23,7 @@ export const tooltipStyle = {
   boxShadow: "var(--shadow-elevation-2)",
   padding: "8px 10px",
   fontSize: 12,
-  fontFamily: "JetBrains Mono, monospace",
+  fontFamily: "'JetBrains Mono Variable', monospace",
   color: "var(--color-on-surface)",
 };
 

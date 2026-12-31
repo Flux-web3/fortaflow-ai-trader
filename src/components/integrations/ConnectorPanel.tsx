@@ -259,10 +259,10 @@ export function ConnectorPanel({ connection }: { connection: PublicConnection })
               is the other one.
             */}
             <AlertDialogDescription>
-              Its access is revoked, so it stops sending as soon as it next tries. Everything it has
-              already sent — your trades, orders and balances — is kept, and the connection itself
-              stays exactly as it is. If you want that machine back later, pair it again with a new
-              code.
+              Its access is revoked, so FortaFlow refuses it from now on. The connector closes
+              itself the next time it tries to send. Everything it has already sent — your trades,
+              orders and balances — is kept, and the connection itself stays exactly as it is. If
+              you want that machine back later, pair it again with a new code.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

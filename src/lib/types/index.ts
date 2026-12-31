@@ -666,7 +666,6 @@ export interface StrategyDNA {
   bestSession: Session;
   bestTimeframe: Timeframe;
   consistencyScore: number;
-  robustnessScore: number;
   volatilityFit: string;
   tradeFrequency: string;
 }
@@ -931,9 +930,6 @@ export interface StressTestScenarioResult {
   status: "pass" | "warning" | "fail";
 }
 
-export type RobustnessBand =
-  "Robust" | "Moderately Robust" | "Fragile" | "Experimental" | "Overfit Risk";
-
 export interface StressTest {
   backtestId: string;
   strategyName: string;
@@ -948,13 +944,20 @@ export interface StressTest {
     maxDrawdownPct: number;
   };
   results: StressTestScenarioResult[];
-  robustnessScore: number;
-  band: RobustnessBand;
   summary: string;
   disclaimer: string;
 }
 
 /* ---------------- Strategy DNA ---------------- */
+
+/**
+ * Trades taken to regain the peak after the deepest drawdown. `trades` is null whenever
+ * the sample cannot answer: there was no drawdown, or it ends before the peak is regained.
+ */
+export interface DrawdownRecovery {
+  status: "recovered" | "not-recovered" | "no-drawdown";
+  trades: number | null;
+}
 
 export interface StrategyDNAProfile {
   strategyName: string;
@@ -980,7 +983,7 @@ export interface StrategyDNAProfile {
     maxDrawdownR: number;
     maxDrawdownPct: number;
     longestLosingStreak: number;
-    recoveryTrades: number;
+    recovery: DrawdownRecovery;
     avgLossR: number;
   };
   execution: {
@@ -1631,6 +1634,23 @@ export interface PublicConnectorDevice {
  */
 export interface PublicConnectorView {
   devices: PublicConnectorDevice[];
+  /** Computers whose access was withdrawn. Absent from a deployment older than this field. */
+  retired?: PublicRetiredDevice[];
+}
+
+/**
+ * A computer that can no longer send, and what is known about it since. Null means exactly
+ * "not known to have happened": never render it as "has not stopped" or as "has stopped".
+ */
+export interface PublicRetiredDevice {
+  id: string;
+  connectionId: string;
+  label: string | null;
+  revokedAt: string;
+  /** It called after losing access and was refused, which makes the connector stop itself. */
+  refusedAt: string | null;
+  /** It reported deleting its own pairing. */
+  unpairedAt: string | null;
 }
 
 /**
@@ -1661,6 +1681,8 @@ export interface PublicConnection {
   /** When `verify` last succeeded. Null on a connection that has never verified. */
   lastVerifiedAt: string | null;
   lastSyncedAt: string | null;
+  /** When FortaFlow stopped accepting data for it. Absent from an older deployment. */
+  disconnectedAt?: string | null;
   lastError: string;
   accounts: PublicAccount[];
   /** What the last completed sync stored. Null before the first sync finishes. */

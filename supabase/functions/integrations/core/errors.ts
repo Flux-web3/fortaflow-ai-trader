@@ -465,3 +465,22 @@ export function redactDeep(value: unknown, depth = 0): unknown {
   }
   return output;
 }
+
+/**
+ * SQLSTATE raised by migration 0031 when something is written for a connection that has been
+ * disconnected or deleted. The database refuses it, so this holds for a worker or a connector
+ * request that started before the disconnect.
+ */
+export const DISCONNECTED_SQLSTATE = "ZD001";
+
+/**
+ * `auth`, because that is the kind nothing retries: a worker dead-letters the job, and the
+ * connector gets a 401 and stops.
+ */
+export function disconnectedError(): IntegrationError {
+  return new IntegrationError(
+    "auth",
+    "This connection has been disconnected, so nothing more is stored for it. Connect the account again to resume.",
+    { retryable: false },
+  );
+}

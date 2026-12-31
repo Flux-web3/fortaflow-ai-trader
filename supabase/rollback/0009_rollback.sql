@@ -15,9 +15,10 @@
 --   Every backtest run in between goes back to pointing at a version label rather
 --   than at rules.
 --
---   Snapshot both columns first if there is any chance of re-applying:
---     create table strategy_versions_definition_backup as
---       select id, definition, definition_source from public.strategy_versions;
+--   Take a verified, encrypted backup first (scripts/ops/backup-gate) if there is any
+--   chance of re-applying. Do NOT copy the rows into another table or schema here: such a
+--   copy stays behind when a person deletes their account, and 0032 then stops every
+--   deletion until somebody removes it (docs/operations/account-data-runbook.md).
 --
 --   backtests.strategy_version_id is the cheap half — the text label it was
 --   derived from is still in strategy_version, untouched, so dropping the FK loses

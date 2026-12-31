@@ -428,7 +428,11 @@ export function TradeAttributionSection({ entry }: { entry: JournalEntry }) {
         </div>
 
         {pva && version ? (
-          <PlannedVsActualPanel result={pva} versionLabel={`v${version.version}`} />
+          <PlannedVsActualPanel
+            result={pva}
+            versionLabel={`v${version.version}`}
+            entryId={entry.id}
+          />
         ) : attribution.strategyVersionId ? (
           <Skeleton className="h-32 rounded-lg" />
         ) : null}

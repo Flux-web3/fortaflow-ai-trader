@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, PlayCircle, RefreshCw } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { FactList, PageHeader } from "@/components/ui/report";
@@ -15,9 +15,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { CostPreview } from "@/components/backtest/CostPreview";
+import { RunFailure } from "@/lib/backtest/runControl";
 import { RunStages, type RunStage } from "@/components/backtest/RunStages";
 import { backtestService, profileService, strategyService } from "@/lib/services";
-import { marketDataService } from "@/lib/services/marketDataService";
 import { invalidateAfterBacktestRun } from "@/lib/queryInvalidation";
 import { count, shortDate } from "@/lib/format";
 import type { Timeframe } from "@/lib/types";
@@ -225,6 +225,10 @@ function NewBacktest() {
   const [stageIndex, setStageIndex] = useState(0);
   const [dataDetail, setDataDetail] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [failureKind, setFailureKind] = useState<FailureKind>("not-saved");
+  const abort = useRef<AbortController | null>(null);
+  /** A save whose outcome is unknown: retrying with this id cannot store it twice. */
+  const unsettledRun = useRef<{ settings: string; runId: string } | null>(null);
 
   const raw = {
     strategyId,
@@ -248,20 +252,8 @@ function NewBacktest() {
   const capitalForPreview = Number(initialCapital);
 
   /**
-   * Two stages, because two is how many this screen can honestly attest to.
-   *
-   * `backtestService.run` takes no progress callback and `runBacktest` is a synchronous
-   * loop, so the replay, the metrics and the three inserts are one opaque await from
-   * here. Splitting the price fetch out is what makes the first stage real: the bars are
-   * cached by (instrument, timeframe, from, to), so the fetch below warms exactly the
-   * entry the service then reads, and the trader sees the slow step — the one that
-   * retries twice over four seconds against a rate-limited provider — as a step rather
-   * than as a spinner that appears to have hung.
-   *
-   * The second stage's detail names what the engine verifiably does in that await:
-   * costs are charged (engine.ts:347 into the fills at 433 and 504, commission at 435),
-   * each trade is sized from risk and stop distance (engine.ts:508), and the run is
-   * persisted. No stage claims a step the code does not perform.
+   * Three stages, reported by `backtestService.run` as each one really begins. Cancel works
+   * in the first two; once saving starts the run is finished, not abandoned half-written.
    */
   const stages: readonly RunStage[] = [
     {
@@ -272,8 +264,9 @@ function NewBacktest() {
     {
       id: "replay",
       label: "Replaying your strategy bar by bar",
-      detail: "Sizing each trade, charging spread and slippage, then saving the run",
+      detail: "Sizing each trade, charging spread and slippage",
     },
+    { id: "save", label: "Saving the run and its trades" },
   ];
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -283,6 +276,7 @@ function NewBacktest() {
     // The database refuses a run of an unconfirmed version (0022) and so does the service;
     // saying so here, before price data is fetched, is the honest version of that refusal.
     if (eligibility === "unconfirmed") {
+      setFailureKind("not-saved");
       setFailure(
         "This strategy's current version has not been confirmed, so it cannot be backtested. " +
           "Review and confirm it on the strategy page first.",
@@ -310,44 +304,55 @@ function NewBacktest() {
     setDataDetail(null);
 
     const config = parsed.data;
+    // The same settings after a save whose outcome is unknown continue that run; anything
+    // else is a new one.
+    const settings = JSON.stringify(config);
+    const runId =
+      unsettledRun.current?.settings === settings
+        ? unsettledRun.current.runId
+        : crypto.randomUUID();
+    unsettledRun.current = null;
+    const controller = new AbortController();
+    abort.current = controller;
 
     try {
-      const series = await marketDataService.candles({
-        instrument: config.instrument,
-        timeframe: config.timeframe,
-        from: config.periodStart,
-        to: config.periodEnd,
-      });
-      setDataDetail(`${count(series.candles.length)} bars from ${series.sourceLabel}`);
-      setStageIndex(1);
-
-      const backtest = await backtestService.run({
-        strategyId: config.strategyId,
-        instrument: config.instrument,
-        timeframe: config.timeframe,
-        periodStart: config.periodStart,
-        periodEnd: config.periodEnd,
-        initialCapital: config.initialCapital,
-        riskPerTradePct: config.riskPerTradePct,
-        account: {
-          currency: config.accountCurrency,
-          currencySource: accountCurrencyChosen ? "user" : "default",
-          ...(config.conversionRate !== null
-            ? {
-                fixedRate: {
-                  rate: config.conversionRate,
-                  source: `entered by the trader on the run form (${needsRate?.pair ?? "rate"})`,
-                  asOf: today(),
-                },
-              }
-            : {}),
+      const backtest = await backtestService.run(
+        {
+          strategyId: config.strategyId,
+          instrument: config.instrument,
+          timeframe: config.timeframe,
+          periodStart: config.periodStart,
+          periodEnd: config.periodEnd,
+          initialCapital: config.initialCapital,
+          riskPerTradePct: config.riskPerTradePct,
+          account: {
+            currency: config.accountCurrency,
+            currencySource: accountCurrencyChosen ? "user" : "default",
+            ...(config.conversionRate !== null
+              ? {
+                  fixedRate: {
+                    rate: config.conversionRate,
+                    source: `entered by the trader on the run form (${needsRate?.pair ?? "rate"})`,
+                    asOf: today(),
+                  },
+                }
+              : {}),
+          },
+          costs: {
+            spread: config.spread,
+            slippage: config.slippage,
+            commissionPct: config.commissionPct,
+          },
         },
-        costs: {
-          spread: config.spread,
-          slippage: config.slippage,
-          commissionPct: config.commissionPct,
+        {
+          runId,
+          signal: controller.signal,
+          onStage: (stage, detail) => {
+            setStageIndex(["data", "replay", "save"].indexOf(stage));
+            if (detail) setDataDetail(`${count(detail.bars)} bars from ${detail.sourceLabel}`);
+          },
         },
-      });
+      );
 
       toast.success("Backtest complete");
       // Before navigating, so the result screen and everything that lists runs mount
@@ -356,6 +361,17 @@ function NewBacktest() {
       await invalidateAfterBacktestRun(queryClient, config.strategyId);
       navigate({ to: "/backtests/$backtestId", params: { backtestId: backtest.id } });
     } catch (error) {
+      const partlySaved = error instanceof RunFailure && error.partlySaved;
+      if (error instanceof RunFailure && error.resumable)
+        unsettledRun.current = { settings, runId };
+      setFailureKind(
+        partlySaved
+          ? "partly-saved"
+          : error instanceof RunFailure && error.reason === "cancelled_by_user"
+            ? "cancelled"
+            : "not-saved",
+      );
+      if (partlySaved) void invalidateAfterBacktestRun(queryClient, config.strategyId);
       // The services below already write for a trader — they name the instrument, the
       // timeframe the provider will not serve, or the window that fell outside it. The
       // fallback names the same things rather than saying a run "failed", so the sentence
@@ -368,8 +384,10 @@ function NewBacktest() {
       // Kept on the page as well as in a toast: this arrives after a wait long enough to
       // look away from, and a toast that has already timed out explains nothing.
       setFailure(message);
-      toast.error(message);
+      if (error instanceof RunFailure && error.reason === "cancelled_by_user") toast(message);
+      else toast.error(message);
     } finally {
+      abort.current = null;
       setRunning(false);
     }
   }
@@ -392,7 +410,7 @@ function NewBacktest() {
             <span>
               Every run is stored against the exact strategy version it tested. Have your own price
               file? Backtest it on this device under{" "}
-              <Link to="/data" className="text-primary hover:underline">
+              <Link to="/data" className="text-primary underline underline-offset-2">
                 Personal data
               </Link>
               ; it is never uploaded.
@@ -806,6 +824,16 @@ function NewBacktest() {
               />
             </div>
             {running ? <RunStages stages={stages} activeIndex={stageIndex} /> : null}
+            {running && stageIndex < 2 ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                onClick={() => abort.current?.abort()}
+              >
+                Cancel this run
+              </Button>
+            ) : null}
 
             {failure && !running ? (
               <div
@@ -814,12 +842,13 @@ function NewBacktest() {
               >
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-                  <span className="label-caps text-destructive">This run did not happen</span>
+                  <span className="label-caps text-destructive">
+                    {FAILURE_COPY[failureKind].title}
+                  </span>
                 </div>
                 <p className="mt-2 type-value text-on-surface-variant">{failure}</p>
                 <p className="mt-2 type-meta text-on-surface-variant">
-                  Nothing was saved to your library, so the settings above are still exactly what
-                  you entered.
+                  {FAILURE_COPY[failureKind].next}
                 </p>
               </div>
             ) : null}
@@ -845,6 +874,24 @@ function NewBacktest() {
     </AppShell>
   );
 }
+
+type FailureKind = "not-saved" | "partly-saved" | "cancelled";
+
+/** What an ended run left behind, said exactly: "nothing was saved" only when that is known. */
+const FAILURE_COPY: Record<FailureKind, { title: string; next: string }> = {
+  "not-saved": {
+    title: "This run did not happen",
+    next: "Nothing was saved to your library, so the settings above are still exactly what you entered.",
+  },
+  "partly-saved": {
+    title: "This run was not fully saved",
+    next: "Your library may show it as unfinished; do not rely on that copy. Your settings are unchanged, so you can run it again.",
+  },
+  cancelled: {
+    title: "Run cancelled",
+    next: "Nothing was saved to your library. Your settings are unchanged.",
+  },
+};
 
 /**
  * One numbered step of the run configuration: what it is on the left, its fields on the

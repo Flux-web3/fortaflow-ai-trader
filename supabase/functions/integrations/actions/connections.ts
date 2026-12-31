@@ -42,17 +42,12 @@
  * someone else's connection, which is a device on a stranger's account.
  */
 
-import type { Row } from "../repo/port.ts";
+import type { DisconnectState, Row } from "../repo/port.ts";
 import { CONFLICT_KEYS, TABLES } from "../repo/tables.ts";
-import type { ConnectorDeviceRow } from "../repo/connector.ts";
-import {
-  findDevice,
-  mintPairing,
-  readConnectorDevices,
-  revokeDevice,
-} from "../repo/connector.ts";
+import type { ConnectorDevices } from "../repo/connector.ts";
+import { findDevice, mintPairing, readConnectorDevices, revokeDevice } from "../repo/connector.ts";
 import type { RuntimeContext } from "../runtime.ts";
-import { loadAccounts, loadConnection, openAdapter, storeCredential } from "../runtime.ts";
+import { loadAccounts, loadLiveConnection, openAdapter, storeCredential } from "../runtime.ts";
 import type { ProviderDescriptor } from "../core/capabilities.ts";
 import type { ProviderAdapter } from "../core/adapter.ts";
 import type { ProviderAccount, VerifyResult } from "../core/types.ts";
@@ -96,9 +91,7 @@ export interface ActionContext extends RuntimeContext {
  * device list and rendering nothing at all, without a component having to know which
  * providers can have a connector in the first place.
  */
-export interface ConnectorView {
-  devices: ConnectorDeviceRow[];
-}
+export type ConnectorView = ConnectorDevices;
 
 /**
  * A connection as the browser reads it, plus its devices.
@@ -457,7 +450,9 @@ async function persist(
 
   const connectionId = String(connection["id"] ?? "");
   if (connectionId === "") {
-    throw dataIntegrityError("A connection was stored without an id, so nothing can be hung off it.");
+    throw dataIntegrityError(
+      "A connection was stored without an id, so nothing can be hung off it.",
+    );
   }
 
   try {
@@ -514,9 +509,7 @@ async function writeAccounts(
   const rows = result.accounts.map((account) =>
     accountRow(connectionId, account, result.providerName),
   );
-  await ctx.repo
-    .scoped(ctx.caller.userId)
-    .upsert(TABLES.accounts, rows, CONFLICT_KEYS.accounts);
+  await ctx.repo.scoped(ctx.caller.userId).upsert(TABLES.accounts, rows, CONFLICT_KEYS.accounts);
 }
 
 /* ------------------------------------------------------------------ */
@@ -555,9 +548,8 @@ export async function connectionsAction(
 
   return {
     connections: connections.map((connection) => {
-      const devices = devicesByConnection.get(connection.id);
-      if (devices === undefined || devices.length === 0) return connection;
-      return { ...connection, connector: { devices } };
+      const connector = devicesByConnection.get(connection.id);
+      return connector === undefined ? connection : { ...connection, connector };
     }),
   };
 }
@@ -648,7 +640,7 @@ async function verifyConnection(
   ctx: ActionContext,
   connectionId: string,
 ): Promise<VerifiedConnection> {
-  const connection = await loadConnection(ctx, connectionId);
+  const connection = await loadLiveConnection(ctx, connectionId);
   const providerId = String(connection["provider_id"] ?? "");
   const repo = ctx.repo.scoped(ctx.caller.userId);
   const adapter = await openAdapter(ctx, { connection });
@@ -703,107 +695,142 @@ async function verifyConnection(
 /* ------------------------------------------------------------------ */
 
 /**
- * Remove a connection, and decide what happens to the history behind it.
+ * What is known about access at the provider's end, which is a separate question from whether
+ * FortaFlow has disconnected. Nothing here is assumed: each value names its evidence.
  *
- * TWO GENUINELY DIFFERENT OPERATIONS BEHIND ONE FLAG.
- * `purge: true` deletes the connection row, and `ON DELETE CASCADE` takes the credential,
- * the accounts, and every order, execution, position, balance, transaction and instrument
- * hanging off them. That is one statement in the database and it is not recoverable.
- *
- * `purge: false` deletes only the credential and marks the connection `disconnected`. The
- * trader's trades stay exactly where they are. This is the case that matters: a journal is
- * the thing FortaFlow exists to keep, and "I am revoking this API key" and "delete two
- * years of my trading history" are not the same sentence. Making the destructive reading
- * the default — or inferring it from a missing field — is how a trader loses their journal
- * to a checkbox they did not see, so an absent `purge` means the safe one.
- *
- * WHY THE CREDENTIAL GOES IN BOTH CASES
- * A disconnected connection that still holds a sealed key is a stored secret with nothing
- * using it, and the reason the trader clicked disconnect is usually that they no longer
- * want it held. The credential is deleted through the service handle, because
- * `provider_credentials` has RLS enabled and deliberately no policy — see migration 0008
- * §3 — so a scoped delete would match zero rows and report success.
- *
- * WHY QUEUED JOBS ARE CANCELLED FIRST
- * A worker tick that claims a job for a connection whose credential has just been deleted
- * fails on decryption and records a sync error against a connection the trader has already
- * removed. Cancelling is a status write on rows this trader owns, and it runs before
- * anything is deleted so the window in which a tick can claim one is as small as it can be.
+ * - `nothing_to_revoke`  MetaTrader, and no computer was ever paired.
+ * - `connector_stopped`  every paired computer called after losing access and was refused, or
+ *                        reported deleting its pairing.
+ * - `awaiting_connector` at least one paired computer has done neither yet. It cannot send
+ *                        anything, but it may still be running and still holds a dead token.
+ * - `manual`             an exchange API key. No supported exchange lets a read-only key be
+ *                        deleted through its API, so it works there until the trader deletes it.
+ * - `unknown`            the connection was already gone, and what was known went with it.
  */
-export async function disconnectAction(
-  ctx: ActionContext,
-): Promise<{ ok: true; warning: string | null }> {
-  const connectionId = requireString(ctx.body, "connectionId");
-  const purge = optionalBoolean(ctx.body, "purge") ?? false;
+export type ProviderSideState =
+  "nothing_to_revoke" | "connector_stopped" | "awaiting_connector" | "manual" | "unknown";
 
-  const connection = await loadConnection(ctx, connectionId);
-  const repo = ctx.repo.scoped(ctx.caller.userId);
-
-  await cancelQueuedJobs(ctx, connectionId);
-
-  // The reason for deleting a credential is that it should stop existing, so a failure
-  // here must not be swallowed — the trader would be told the key was removed while it
-  // sat in the table. It is deleted before the connection row in the purge case too,
-  // rather than left to the cascade, so that this is true on both paths.
-  await ctx.repo
-    .service("delete a credential the trader asked to remove")
-    .delete(TABLES.credentials, { connection_id: connectionId, user_id: ctx.caller.userId });
-
-  if (purge) {
-    await repo.delete(TABLES.connections, { id: connectionId });
-    ctx.log.info("Removed a connection and its history.", {
-      providerId: String(connection["provider_id"] ?? ""),
-      connectionId,
-    });
-    return { ok: true, warning: null };
-  }
-
-  await repo.update(
-    TABLES.connections,
-    { id: connectionId },
-    { status: "disconnected", last_error: "" },
-  );
-
-  ctx.log.info("Disconnected a connection and kept its history.", {
-    providerId: String(connection["provider_id"] ?? ""),
-    connectionId,
-  });
-
-  return {
-    ok: true,
-    warning:
-      "Your imported trading history has been kept. Reconnect this provider with a new key " +
-      "to resume syncing, or remove it again with the delete option to erase the history too.",
-  };
+export interface DisconnectResult {
+  ok: true;
+  /** `already_*`: an earlier request had done it. Still a success. */
+  outcome: "disconnected" | "already_disconnected" | "deleted" | "already_removed";
+  disconnectedAt: string | null;
+  /** False with `purge` requested means the deletion failed after the disconnect succeeded. */
+  historyDeleted: boolean;
+  providerSide: { state: ProviderSideState; computers: number; confirmed: number };
+  warning: string | null;
 }
 
 /**
- * Stop anything queued for a connection that is about to lose its credential.
+ * Disconnect, and optionally delete the history behind it.
  *
- * Only `queued` rows are touched. A `running` job holds a lease and is mid-write; marking
- * it cancelled underneath its worker would give one job two owners and leave whichever
- * finished second writing a status over the other. It will fail on its next credential
- * read instead, which is a bounded and already-handled outcome.
+ * The database does it in one transaction (migration 0031): the credential is deleted, paired
+ * computers are revoked, unused codes expire, open jobs are cancelled, and any write that was
+ * on its way is refused. This reads back that nothing is left before saying it worked. If that
+ * transaction fails, nothing has changed and the request fails: there is no half-done state.
  *
- * A failure is logged rather than thrown. The disconnect itself is what the trader asked
- * for, and refusing to remove their key because a status write failed would be the wrong
- * trade: the jobs fail harmlessly once the credential is gone.
+ * `purge` deletes the connection with its accounts and every synced row, and is a second step.
+ * If only that step fails, the trader is told exactly that. Absent means keep the history.
+ *
+ * Asking again is a success. After a purge there is no row left to tell "yours, already
+ * deleted" from "never existed" or "somebody else's", and all three get the same answer.
  */
-async function cancelQueuedJobs(ctx: ActionContext, connectionId: string): Promise<void> {
-  try {
-    await ctx.repo
-      .scoped(ctx.caller.userId)
-      .update(
-        TABLES.jobs,
-        { connection_id: connectionId, status: "queued" },
-        { status: "cancelled", finished_at: systemClock.iso() },
-      );
-  } catch (error) {
-    ctx.log.warn("Could not cancel the queued jobs of a connection being removed.", {
-      connectionId,
-      error: redact(String(error)),
-    });
+export async function disconnectAction(ctx: ActionContext): Promise<DisconnectResult> {
+  const connectionId = requireString(ctx.body, "connectionId");
+  const purge = optionalBoolean(ctx.body, "purge") ?? false;
+  const repo = ctx.repo.scoped(ctx.caller.userId);
+
+  const state = await repo.disconnectConnection(connectionId);
+  if (state === undefined) {
+    return {
+      ok: true,
+      outcome: "already_removed",
+      disconnectedAt: null,
+      historyDeleted: true,
+      providerSide: { state: "unknown", computers: 0, confirmed: 0 },
+      warning: null,
+    };
   }
+  if (state.remaining !== 0) {
+    throw new Error(`disconnect left ${state.remaining} live rows behind`);
+  }
+
+  const providerSide = providerSideOf(state);
+  let historyDeleted = false;
+  let purgeFailed = false;
+  if (purge) {
+    try {
+      // False means a concurrent request deleted it first, which is what was asked for.
+      await repo.purgeConnection(connectionId);
+      historyDeleted = true;
+    } catch (error) {
+      purgeFailed = true;
+      ctx.log.error("A connection was disconnected but its history could not be deleted.", {
+        connectionId,
+        error: redact(String(error)),
+      });
+    }
+  }
+
+  const outcome = historyDeleted
+    ? "deleted"
+    : state.changed
+      ? "disconnected"
+      : "already_disconnected";
+  ctx.log.info("Disconnected a connection.", {
+    providerId: state.providerId,
+    connectionId,
+    outcome,
+    providerSide: providerSide.state,
+  });
+
+  const sentences = [
+    purgeFailed
+      ? "Disconnected, but its history could not be deleted. Nothing new will be stored. Try deleting it again."
+      : null,
+    providerSentence(state, providerSide.state),
+    // Always said when it is true: a page loaded before this version reads "no warning" as
+    // "everything was deleted".
+    historyDeleted || purgeFailed ? null : "The imported history has been kept.",
+  ].filter((sentence) => sentence !== null);
+
+  return {
+    ok: true,
+    outcome,
+    disconnectedAt: state.disconnectedAt,
+    historyDeleted,
+    providerSide,
+    warning: sentences.length === 0 ? null : sentences.join(" "),
+  };
+}
+
+function providerSideOf(state: DisconnectState): DisconnectResult["providerSide"] {
+  const { total, confirmed } = state.devices;
+  const connector =
+    providers.has(state.providerId) &&
+    providers.descriptor(state.providerId).auth.kind === "connector";
+  const known: ProviderSideState = !connector
+    ? "manual"
+    : total === 0
+      ? "nothing_to_revoke"
+      : confirmed === total
+        ? "connector_stopped"
+        : "awaiting_connector";
+  return { state: known, computers: total, confirmed };
+}
+
+/** The half FortaFlow cannot do, in words. Null when there is nothing left to do. */
+function providerSentence(state: DisconnectState, known: ProviderSideState): string | null {
+  if (known === "manual") {
+    const name = providers.has(state.providerId)
+      ? providers.descriptor(state.providerId).name
+      : "the provider";
+    return `FortaFlow has deleted its copy of your API key, but the key itself still works at ${name} until you delete it there.`;
+  }
+  if (known === "awaiting_connector") {
+    return "FortaFlow no longer accepts anything from your paired computer, but has not yet confirmed that the connector on it has stopped. To finish there, close it and run: python -m fortaflow_connector unpair";
+  }
+  return null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -834,9 +861,10 @@ async function cancelQueuedJobs(ctx: ActionContext, connectionId: string): Promi
 export async function connectorPairAction(ctx: ActionContext): Promise<ConnectorPairResult> {
   const connectionId = requireString(ctx.body, "connectionId");
 
-  // Throws "that connection does not exist" for a connection that is not this caller's.
+  // Throws "that connection does not exist" for a connection that is not this caller's, and
+  // refuses one that has been disconnected: a new code would let a computer back in.
   // Nothing below runs until it has passed.
-  await loadConnection(ctx, connectionId);
+  await loadLiveConnection(ctx, connectionId);
 
   const { code, expiresAt } = await mintPairing({
     repo: ctx.repo.scoped(ctx.caller.userId),

@@ -16,12 +16,12 @@
 --   stop and target lines, and fall back to the entry marker `traded_at` still
 --   supports.
 --
---   Snapshot first if there is any chance of re-applying:
---     create table backtest_trades_geometry_backup as
---       select id, exit_time, stop_price, target_price, units
---         from public.backtest_trades;
+--   Take a verified, encrypted backup first (scripts/ops/backup-gate) if there is any
+--   chance of re-applying. Do NOT copy the rows into another table or schema here: such a
+--   copy stays behind when a person deletes their account, and 0032 then stops every
+--   deletion until somebody removes it (docs/operations/account-data-runbook.md).
 --
---   Re-applying 0011 afterwards restores the columns as NULL; the backup above is the
+--   Re-applying 0011 afterwards restores the columns as NULL; that backup is the
 --   only thing that restores the values.
 
 alter table public.backtest_trades

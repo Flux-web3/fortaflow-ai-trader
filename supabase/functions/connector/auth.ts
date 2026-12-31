@@ -28,7 +28,7 @@ import { IntegrationError } from "../integrations/core/errors.ts";
 import type { Db } from "./shared.ts";
 import { readBearer, sha256Hex } from "./shared.ts";
 import type { Device } from "./repo.ts";
-import { deviceByTokenHash } from "./repo.ts";
+import { deviceByTokenHash, noteRefused, revokedError } from "./repo.ts";
 
 /** A 401 whose message never contains the credential that produced it. */
 function unauthorised(message: string): IntegrationError {
@@ -42,8 +42,15 @@ function unauthorised(message: string): IntegrationError {
  * scope. It is never logged, never put in an error message, and never returned. The
  * lookup is by hash equality against a unique indexed column, so the stored form is
  * useless to anyone who reads the table.
+ *
+ * `allowRevoked` is for `unpair` alone: a computer reporting that it deleted its pairing has
+ * usually been revoked already, and that report can only ever reduce access.
  */
-export async function authenticateDevice(db: Db, request: Request): Promise<Device> {
+export async function authenticateDevice(
+  db: Db,
+  request: Request,
+  options: { allowRevoked: boolean } = { allowRevoked: false },
+): Promise<Device> {
   const token = readBearer(request);
   if (token === "") {
     throw unauthorised(
@@ -57,10 +64,9 @@ export async function authenticateDevice(db: Db, request: Request): Promise<Devi
       "This device token is not recognised. Pair this connector again from the Integrations page.",
     );
   }
-  if (device.revokedAt !== null) {
-    throw unauthorised(
-      "This device was removed from your FortaFlow account. Pair it again if you still want it to send data.",
-    );
+  if (device.revokedAt !== null && !options.allowRevoked) {
+    await noteRefused(db, device);
+    throw revokedError();
   }
   return device;
 }

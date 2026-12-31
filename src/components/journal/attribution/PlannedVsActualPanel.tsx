@@ -1,3 +1,4 @@
+import { usePresentationEvent } from "@/hooks/use-presentation-event";
 import { Frame } from "@/components/ui/report";
 import {
   NOT_CHECKED,
@@ -34,10 +35,13 @@ const DEVIATION_TEXT: Record<NonNullable<CheckResult["deviation"]>, string> = {
 export function PlannedVsActualPanel({
   result,
   versionLabel,
+  entryId,
 }: {
   result: PvaResult;
   versionLabel: string;
+  entryId?: string;
 }) {
+  usePresentationEvent("planned_vs_actual_viewed", entryId);
   return (
     <Frame
       title="Planned versus actual"

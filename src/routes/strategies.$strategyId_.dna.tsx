@@ -22,6 +22,7 @@ import { backtestService, dnaService } from "@/lib/services";
 import { count, percent, ratio, rMultiple, toneFor } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { StrategyDNAProfile } from "@/lib/types";
+import { combineSameBar, sameBarSentence, storedRunSameBar } from "@/lib/backtest/sameBar";
 
 export const Route = createFileRoute("/strategies/$strategyId_/dna")({
   head: () => ({
@@ -192,6 +193,9 @@ function StrategyDNAPage() {
   const risk = data.risk;
 
   const runCount = (runs ?? []).filter((b) => b.trades.length).length;
+  // Decision A + E: the pooled trades' same-bar count, from the same runs the profile pools.
+  // Left off until the run list has loaded, like the count above.
+  const sameBar = runs ? combineSameBar(runs.map(storedRunSameBar)) : null;
   // Until the run list has loaded the count is unknown, so it is left off rather
   // than guessed at.
   const sampleNote = runCount
@@ -284,6 +288,13 @@ function StrategyDNAPage() {
               },
             ]}
           />
+
+          {sameBar ? (
+            <p className="text-sm text-on-surface-variant" data-testid="dna-same-bar">
+              {sameBarSentence(sameBar, "the pooled trades")}
+              {sameBar.affected ? " Every breakdown below counts those trades as stops." : null}
+            </p>
+          ) : null}
 
           {/*
             Placed after the figures and before the breakdowns, because it qualifies both
@@ -461,7 +472,15 @@ function StrategyDNAPage() {
                     label: "Longest losing streak",
                     value: `${risk.longestLosingStreak} trades`,
                   },
-                  { label: "Trades to recover a trough", value: risk.recoveryTrades },
+                  {
+                    label: "Trades to recover the deepest trough",
+                    value:
+                      risk.recovery.status === "recovered"
+                        ? `${risk.recovery.trades} trades`
+                        : risk.recovery.status === "not-recovered"
+                          ? "Not recovered in this sample"
+                          : "No drawdown in this sample",
+                  },
                   { label: "Average loss", value: perTradeR(risk.avgLossR), tone: "negative" },
                 ]}
               />

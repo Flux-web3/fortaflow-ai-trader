@@ -14,8 +14,10 @@ import {
 } from "@/components/ui/report";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePresentationEvent } from "@/hooks/use-presentation-event";
 import { stressScenarioService } from "@/lib/services/stressScenarioService";
 import { SCENARIOS, type ScenarioMetrics, type ScenarioOutcome } from "@/lib/stress/scenarios";
+import { sameBarFromCounts, sameBarSentence } from "@/lib/backtest/sameBar";
 import { count, percent, rMultiple } from "@/lib/format";
 
 /**
@@ -75,6 +77,13 @@ const COLUMNS: {
     label: "Max drawdown",
     value: (m) => percent(m.maxDrawdownPct),
     delta: (d) => signed(d.maxDrawdownPct, (x) => `${x.toFixed(1)} pts`),
+  },
+  {
+    // Decision A + E: how many trades the stop-first same-bar rule decided in each scenario.
+    key: "sameBarStops",
+    label: "Same-bar stops",
+    value: (m) => count(m.sameBarStops),
+    delta: (d) => signed(d.sameBarStops, String),
   },
 ];
 
@@ -217,6 +226,10 @@ function StressPage() {
     queryFn: () => stressScenarioService.run(backtestId),
     retry: false,
   });
+  usePresentationEvent(
+    "stress_scenario_completed",
+    data?.state === "ready" ? backtestId : undefined,
+  );
 
   const header = (title: string, meta?: ReactNode) => (
     <PageHeader
@@ -313,6 +326,13 @@ function StressPage() {
                 </span>
               </Callout>
             ) : null}
+            <p className="-mt-2 max-w-3xl text-sm text-on-surface-variant">
+              {sameBarSentence(
+                sameBarFromCounts(data.suite.baseline.sameBarStops, data.suite.baseline.trades),
+                "the baseline",
+              )}{" "}
+              The Same-bar stops column gives the same count for every scenario.
+            </p>
             <Frame
               title="Scenario results"
               meta="value, then change vs baseline"

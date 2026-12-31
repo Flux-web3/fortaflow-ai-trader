@@ -11,7 +11,7 @@ Status: **verified locally**, on the official Supabase CLI stack. It runs only o
 | PostgREST                                     | via Kong 54321 | profile, strategy and RLS checks       |
 | Kong                                          | 54321          | the single API URL                     |
 
-Studio, Storage, Realtime, Edge Runtime, analytics, Supavisor, Mailpit and postgres-meta are excluded because nothing here uses them. Storage-backed tests (journal images) therefore cover the `storage.objects` RLS rules at the SQL level only, not through the Storage API.
+Studio, Realtime, Edge Runtime, analytics, Supavisor, Mailpit and postgres-meta are excluded because nothing here uses them. Storage runs since SPR-09, because account deletion must be proved against real files.
 
 ## Commands
 

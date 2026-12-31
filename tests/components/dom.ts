@@ -4,13 +4,18 @@
  * when it is imported, dynamically, after this) and removes it in afterAll, so suites that
  * assert there is no `window` keep their environment.
  */
-import { afterAll, afterEach } from "bun:test";
+import { afterAll, afterEach, mock } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 export async function withDom() {
   if (!GlobalRegistrator.isRegistered)
     GlobalRegistrator.register({ url: "http://localhost:3000/" });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  // Radix picks this hook once, at import: a no-op when there is no document. If a suite
+  // without a DOM happened to import Radix first, portals (dialogs, menus) would never mount
+  // here. File order differs between machines, so give it the browser's choice explicitly.
+  const { useLayoutEffect } = await import("react");
+  mock.module("@radix-ui/react-use-layout-effect", () => ({ useLayoutEffect }));
   const rtl = await import("@testing-library/react");
   afterEach(() => rtl.cleanup());
   afterAll(async () => {

@@ -371,6 +371,29 @@ export class ResearchStore {
     return n;
   }
 
+  /**
+   * Remove everything this owner has here, unfinished imports, history and runs included.
+   * Other people who use this browser keep theirs.
+   */
+  async purgeOwner(ownerUserId: string): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction(["datasets", "sessions", "runs"], "readwrite");
+    const finished = done(tx);
+    const datasetIds: string[] = [];
+    for (const name of ["datasets", "sessions", "runs"] as const) {
+      const store = tx.objectStore(name);
+      const rows = (await req(store.getAll())) as Record<string, string>[];
+      for (const row of rows) {
+        if (row["ownerUserId"] !== ownerUserId) continue;
+        const key = row[store.keyPath as string]!;
+        if (name === "datasets") datasetIds.push(key);
+        store.delete(key);
+      }
+    }
+    await finished;
+    for (const id of datasetIds) await this.deleteChunks(id);
+  }
+
   private async deleteChunks(datasetId: string, batch = 50): Promise<number> {
     const db = await this.open();
     let deleted = 0;

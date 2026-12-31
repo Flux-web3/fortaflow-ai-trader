@@ -22,12 +22,11 @@
 --   backfilled from jsonb rather than from a re-sync. That is the whole reason `raw`
 --   exists (0008:399-404).
 --
---   Snapshot the devices first if there is any chance of re-applying, or every trader
---   re-pairs:
---     create table connector_devices_backup as
---       select * from public.connector_devices;
---     create table connector_pairings_backup as
---       select * from public.connector_pairings;
+--   Take a verified, encrypted backup first (scripts/ops/backup-gate) if there is any
+--   chance of re-applying, or every trader re-pairs. Do NOT copy the rows into another
+--   table or schema here: such a copy stays behind when a person deletes their account, and
+--   0032 then stops every deletion until somebody removes it
+--   (docs/operations/account-data-runbook.md).
 --
 -- ORDER MATTERS
 --   The queue functions go back FIRST. They are the mechanism that advances every

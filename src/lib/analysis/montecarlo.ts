@@ -8,7 +8,7 @@ import type {
   MonteCarloResult,
   MonteCarloRuinLevel,
   MonteCarloSimulation,
-} from "@/lib/types";
+} from "../types";
 
 /**
  * Monte Carlo resampling of a backtest's own realised R-multiples.

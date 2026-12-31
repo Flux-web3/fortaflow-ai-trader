@@ -34,6 +34,7 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "paths": { "@/*": ["./src/*"] },
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,
@@ -61,9 +62,9 @@
   // in `broker/index.ts` and the other Deno entry points, which legitimately do use
   // `Deno` and `npm:` specifiers and would fail this config by design.
   //
-  // No `paths` aliases, deliberately. Bun resolves aliases from the root
-  // `tsconfig.json` rather than from whichever config tsc was pointed at, so an
-  // alias declared here would typecheck and then fail to resolve at runtime. Tests
-  // import the code under test by relative path, which both tools agree on.
-  "include": ["tests/**/*.ts", "edge-globals.d.ts"]
+  // Tests import the code under test by relative path. The alias above is for what that code imports itself: it is the
+  // same one as in the root `tsconfig.json`, which is where Bun reads it, so the two cannot come apart. A test holds
+  // them equal (tests/architecture/testability.test.ts). Without it, tsc could not follow these imports: 48 errors
+  // sat in the baseline, and everything behind them was unchecked `any`.
+  "include": ["tests/**/*.ts", "edge-globals.d.ts", "src/env.d.ts"]
 }

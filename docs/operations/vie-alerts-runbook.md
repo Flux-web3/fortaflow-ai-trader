@@ -1,5 +1,8 @@
 # Runbook — VIE volume alerts (FFR-070): activation, verification, rollback
 
+> **Not part of the current release** ([`production-release.md`](production-release.md)). There is no staging project, so the staging stages below cannot be done as written. A backup is gate 1 of
+> that page.
+
 **Nothing in this runbook has been done on any hosted environment.** Each numbered stage
 needs its own explicit owner approval before anyone runs it. Do the stages in order.
 Staging must pass before production is proposed.

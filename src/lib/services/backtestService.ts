@@ -14,6 +14,17 @@ import { rulesOfVersion } from "@/lib/backtest/versionRules";
 import { buildBacktestSummary } from "@/lib/backtest/summary";
 import { validateCosts, type CostInput } from "@/lib/backtest/costs";
 import type { AccountSettings } from "@/lib/backtest/instruments";
+import { instrumentSpec } from "@/lib/backtest/instrument";
+import {
+  assertNotCutShort,
+  assertWindowWithinLimit,
+  reasonOf,
+  RunFailure,
+  throwIfCancelled,
+  withDeadline,
+  type AttemptStage,
+} from "@/lib/backtest/runControl";
+import { attemptRecorder } from "@/lib/services/backtestAttemptService";
 import { buildManifest, serverFeedSemantics } from "@/lib/backtest/manifest";
 import { marketDataService } from "@/lib/services/marketDataService";
 import { strategyService } from "@/lib/services/strategyService";
@@ -55,6 +66,22 @@ export interface BacktestConfig {
   /** FFB-010: the trader's cost overrides; anything not given is the default estimate. */
   costs?: CostInput;
 }
+
+/** How the caller follows and stops one attempt (FFB-023). All optional. */
+export interface RunOptions {
+  /**
+   * The id the stored run will have. Reusing it after a save whose outcome is unknown
+   * continues that run instead of storing a second copy of it.
+   */
+  runId?: string;
+  /** Aborting stops the run at the next point where stopping leaves nothing half-written. */
+  signal?: AbortSignal;
+  /** Called as each awaited step really begins. */
+  onStage?: (stage: AttemptStage, detail?: { bars: number; sourceLabel: string }) => void;
+}
+
+/** Let the browser paint the stage and deliver a pending Cancel click before a long step. */
+const yieldToPage = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export const backtestService = {
   /**
@@ -111,8 +138,40 @@ export const backtestService = {
    * trades and shows an empty table — and nothing downstream could tell that apart
    * from a real result. The final update doubles as the read, so the extra statement
    * costs a round trip, not a query.
+   *
+   * The attempt itself is recorded separately (backtestAttemptService), because a run that
+   * fails before its first write otherwise leaves no trace that anyone could count.
    */
-  async run(config: BacktestConfig): Promise<Backtest> {
+  async run(config: BacktestConfig, options: RunOptions = {}): Promise<Backtest> {
+    const runId = options.runId ?? crypto.randomUUID();
+    // A resumed save is a new attempt at the same run, so the two ids are separate.
+    const attempt = attemptRecorder(crypto.randomUUID());
+    let stage: AttemptStage = "data";
+    const enter: NonNullable<RunOptions["onStage"]> = (next, detail) => {
+      stage = next;
+      options.onStage?.(next, detail);
+    };
+    attempt.begin(config.timeframe);
+    try {
+      const run = await backtestService.execute(config, runId, options.signal, enter, attempt);
+      attempt.finish("succeeded", { backtestId: run.id });
+      return run;
+    } catch (error) {
+      const reason = reasonOf(error, stage);
+      attempt.finish(reason === "cancelled_by_user" ? "cancelled" : "failed", { reason });
+      throw error;
+    }
+  },
+
+  /** The run itself. Call {@link run}: it records the attempt around this. */
+  async execute(
+    config: BacktestConfig,
+    runId: string,
+    signal: AbortSignal | undefined,
+    enter: NonNullable<RunOptions["onStage"]>,
+    attempt: ReturnType<typeof attemptRecorder>,
+  ): Promise<Backtest> {
+    enter("data");
     const userId = await requireUserId();
     const strategy = await strategyService.get(config.strategyId);
     if (!strategy) throw new Error("Strategy not found");
@@ -166,7 +225,8 @@ export const backtestService = {
     // Checked here so nothing is fetched or computed for a run the database would refuse
     // anyway; the database check stays the authority (a direct request meets it too).
     if (!confirmation) {
-      throw new Error(
+      throw new RunFailure(
+        "not_eligible",
         `Version ${strategy.version} of this strategy has not been confirmed. Review it and ` +
           `confirm it on the strategy page, then run the backtest.`,
       );
@@ -184,14 +244,32 @@ export const backtestService = {
     // number to run with (FFB-010).
     const costCheck = validateCosts(config.instrument, config.costs ?? {});
     if (!costCheck.ok) throw new Error(costCheck.errors.map((e) => e.message).join(" "));
+    const isCrypto = instrumentSpec(config.instrument).assetClass === "crypto";
+    assertWindowWithinLimit(
+      config.instrument,
+      config.timeframe,
+      config.periodStart,
+      config.periodEnd,
+      isCrypto,
+    );
+    throwIfCancelled(signal);
     const startedAt = nowIso();
 
-    const series = await marketDataService.candles({
-      instrument: config.instrument,
-      timeframe: config.timeframe,
-      from: config.periodStart,
-      to: config.periodEnd,
-    });
+    attempt.stage("data");
+    const series = await withDeadline(
+      marketDataService.candles({
+        instrument: config.instrument,
+        timeframe: config.timeframe,
+        from: config.periodStart,
+        to: config.periodEnd,
+      }),
+      { signal },
+    );
+    assertNotCutShort(series.candles, config.timeframe, config.periodEnd);
+    enter("replay", { bars: series.candles.length, sourceLabel: series.sourceLabel });
+    attempt.stage("replay", { provider: series.provider, bars: series.candles.length });
+    await yieldToPage();
+    throwIfCancelled(signal);
 
     // When the provider could not reach as far back as asked, the engine is told the
     // window it actually got. CAGR divides by elapsed time, and crediting a strategy
@@ -297,37 +375,83 @@ export const backtestService = {
       diagnostics,
     };
 
+    // The last point where stopping leaves nothing behind. From the insert on, the run is
+    // written to the end: a cancelled half-write would be worse than a finished one.
+    await yieldToPage();
+    throwIfCancelled(signal);
+    enter("save");
+    attempt.stage("save");
+
     const supabase = getSupabase();
-    const { data: created, error: insertError } = await supabase
+    const { error: insertError } = await supabase
       .from("backtests")
-      .insert(toBacktestInsert(draft, userId))
-      .select("id")
-      .single();
+      .insert({ id: runId, ...toBacktestInsert(draft, userId) });
 
-    if (insertError) fail("start the backtest", insertError);
-    const backtestId = (created as { id: string }).id;
+    let tradesSaved = false;
+    if (insertError) {
+      if (insertError.code !== "23505") {
+        // With a database code the insert was refused; without one the answer was lost, and
+        // the row may be there. Retrying with the same id settles it either way.
+        throw new RunFailure(
+          "save_failed",
+          `Could not start the backtest: ${insertError.message}`,
+          !insertError.code,
+        );
+      }
+      // This id was already stored: an earlier try's answer was lost. Continue that run.
+      const { data: earlier, error: earlierError } = await supabase
+        .from("backtests")
+        .select(BACKTEST_COLUMNS)
+        .eq("id", runId)
+        .maybeSingle();
+      const row = earlier ? toBacktest(earlier as unknown as BacktestRow) : null;
+      if (earlierError || !row || row.strategyVersionId !== versionRowId) {
+        throw new RunFailure("save_failed", "Could not continue saving this backtest.", true);
+      }
+      if (row.status === "complete") return row;
+      tradesSaved = row.trades.length > 0;
+      if (row.status === "failed" || (tradesSaved && row.trades.length !== result.trades.length)) {
+        throw new RunFailure(
+          "save_failed",
+          "The earlier try at this backtest was saved incomplete. Run it again as a new backtest.",
+          true,
+          false,
+        );
+      }
+    }
 
-    if (result.trades.length) {
+    if (result.trades.length && !tradesSaved) {
       const { error: tradesError } = await supabase
         .from("backtest_trades")
-        .insert(toBacktestTradeInserts(result.trades, backtestId, userId));
+        .insert(toBacktestTradeInserts(result.trades, runId, userId));
 
       if (tradesError) {
         // Best effort — the throw below is the outcome that matters, and a status
         // update that also fails should not replace the error explaining why.
-        await supabase.from("backtests").update({ status: "failed" }).eq("id", backtestId);
-        fail("save the backtest's trades", tradesError);
+        // Once marked failed the run is final; if the mark did not land it can be resumed.
+        const { error: markError } = await supabase
+          .from("backtests")
+          .update({ status: "failed" })
+          .eq("id", runId);
+        throw new RunFailure(
+          "save_failed",
+          `Could not save the backtest's trades: ${tradesError.message}`,
+          true,
+          markError !== null,
+        );
       }
     }
 
     const { data, error } = await supabase
       .from("backtests")
       .update({ status: "complete" })
-      .eq("id", backtestId)
+      .eq("id", runId)
       .select(BACKTEST_COLUMNS)
       .single();
 
-    if (error) fail("finish the backtest", error);
+    if (error) {
+      throw new RunFailure("save_failed", `Could not finish the backtest: ${error.message}`, true);
+    }
 
     // The library lists each strategy with a headline win rate and profit factor.
     // Those are now this: the strategy's most recent measured result. Best effort on

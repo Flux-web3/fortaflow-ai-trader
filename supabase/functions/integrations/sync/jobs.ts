@@ -548,11 +548,17 @@ export async function runJobs(input: WorkerTickInput): Promise<{
     }
 
     try {
-      await service.update(TABLES.jobs, where, {
+      const started = await service.update(TABLES.jobs, where, {
         [JOB_COLUMNS.status]: "running",
         [JOB_COLUMNS.startedAt]: asText(row[JOB_COLUMNS.startedAt]) ?? input.clock.iso(),
         [JOB_COLUMNS.error]: null,
       });
+      // The job stopped being ours between the claim and here: cancelled by a disconnect, or
+      // reclaimed. Running it anyway would call the provider for nothing.
+      if (started === 0) {
+        log.info("sync job was cancelled or reclaimed before it started", { jobId });
+        continue;
+      }
 
       const report = await input.runSync({
         userId,

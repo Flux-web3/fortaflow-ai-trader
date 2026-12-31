@@ -49,6 +49,27 @@ export function getSupabase(): SupabaseClient {
   return client;
 }
 
+/**
+ * Sign in once more, beside the app's own session, for something that must not rest on an old one.
+ * Kept in memory only, under another name, so it neither replaces nor listens to the first.
+ *
+ * @throws when the password is wrong.
+ */
+export async function freshSignIn(email: string, password: string): Promise<SupabaseClient> {
+  if (!url || !publishableKey) throw new Error(configurationError);
+  const fresh = createClient(url, publishableKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      storageKey: "fortaflow-fresh-sign-in",
+    },
+  });
+  const { error } = await fresh.auth.signInWithPassword({ email, password });
+  if (error) throw error;
+  return fresh;
+}
+
 /** Which sign-in methods the project has switched on, keyed by provider name. */
 export type EnabledProviders = Readonly<Record<string, boolean>>;
 

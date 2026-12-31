@@ -38,6 +38,7 @@ import {
   describeBrokerFailure,
   scrubProviderIds,
   summariseStoredFailure,
+  type BrokerFailureKind,
 } from "../../../src/lib/services/brokerFailure.ts";
 
 /** The exact message production returned. Do not tidy it up. */
@@ -223,7 +224,7 @@ describe("the messages the broker function itself sends", () => {
    * provider's suggested server list, so the function passes it through for the parser
    * above to read rather than replacing it.
    */
-  const translated: readonly (readonly [string, string, string])[] = [
+  const translated: readonly (readonly [string, string, BrokerFailureKind])[] = [
     [
       "E_AUTH",
       "The broker rejected that login and password. If you are using your investor (read-only) password, check it has not been reset — changing the master password clears it.",

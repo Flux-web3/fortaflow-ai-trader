@@ -137,6 +137,21 @@ def load_registration() -> DeviceRegistration:
     )
 
 
+def delete_registration() -> bool:
+    """Delete the token file, and a half-written one. False if there was nothing to delete."""
+    path = state_path()
+    deleted = False
+    for target in (path, path.parent / (path.name + ".tmp")):
+        try:
+            target.unlink()
+            deleted = True
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise PairingStoreError(f"could not delete {target}: {exc}") from exc
+    return deleted
+
+
 def _restrict_acl(path: Path) -> None:
     """Windows only: limit the file to the current user and SYSTEM. Best effort."""
     if not sys.platform.startswith("win"):

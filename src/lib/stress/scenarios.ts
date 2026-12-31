@@ -18,6 +18,7 @@ import type { BacktestRunResult } from "../backtest/engine";
 import { replayRules, type ReplayInput } from "../backtest/replay";
 import type { Candle } from "../marketData/types";
 import { MIN_TRADES_FOR_RATES } from "../backtest/metricAudit";
+import { storedRunSameBar } from "../backtest/sameBar";
 
 export const STRESS_SUITE_VERSION = "st-1";
 /** Each half of a split must have at least this many bars (indicator warm-up + a test). */
@@ -116,6 +117,11 @@ export interface ScenarioMetrics {
   expectancyR: number;
   winRatePct: number;
   maxDrawdownPct: number;
+  /**
+   * Trades the stop-first same-bar rule decided (exit `stop-same-bar-as-target`), disclosed per
+   * scenario because a cost or timing shock can move trades onto or off such bars (decision A + E).
+   */
+  sameBarStops: number;
 }
 
 export type ScenarioOutcome =
@@ -145,6 +151,8 @@ const pick = (r: BacktestRunResult): ScenarioMetrics => ({
   expectancyR: r.metrics.expectancy,
   winRatePct: r.metrics.winRate,
   maxDrawdownPct: r.metrics.maxDrawdownPct,
+  // The engine records every trade's exit reason in diagnostics.tradeDetails.
+  sameBarStops: storedRunSameBar(r).affected,
 });
 const diff = (a: ScenarioMetrics, b: ScenarioMetrics): ScenarioMetrics => {
   const r = (x: number) => Math.round(x * 100) / 100;
@@ -154,6 +162,7 @@ const diff = (a: ScenarioMetrics, b: ScenarioMetrics): ScenarioMetrics => {
     expectancyR: r(a.expectancyR - b.expectancyR),
     winRatePct: r(a.winRatePct - b.winRatePct),
     maxDrawdownPct: r(a.maxDrawdownPct - b.maxDrawdownPct),
+    sameBarStops: a.sameBarStops - b.sameBarStops,
   };
 };
 

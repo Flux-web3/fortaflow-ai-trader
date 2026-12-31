@@ -28,15 +28,15 @@ Function can call to read a trader's account.
 So reading an MT account requires a process that speaks the terminal protocol, running
 somewhere, for that account. The only question is whose process it is.
 
-| Option | What it means | Verdict |
-| --- | --- | --- |
-| **Trader-hosted connector** | A program we ship, running on the trader's own Windows PC or VPS, attached to the terminal they already log into | **Chosen.** No vendor fee, no third party holding a broker password, and the terminal is one the trader keeps working anyway |
-| Self-built bridge fleet | We operate the Windows machines: terminal installs per broker server, process supervision, session recovery, a protocol that moves when MetaQuotes ships a build | Months of infrastructure before the first trade is read, and the failure mode is a silently stopped terminal rather than an HTTP status |
-| Hosted bridge (MetaApi) | A third party runs the terminals and puts REST in front of them | Per-account monthly cost, and the trader's broker password goes to a third party |
-| Manual statement import | The trader uploads an exported statement | Free, and not synced — which is the one thing the product is |
+| Option                      | What it means                                                                                                                                                    | Verdict                                                                                                                                 |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Trader-hosted connector** | A program we ship, running on the trader's own Windows PC or VPS, attached to the terminal they already log into                                                 | **Chosen.** No vendor fee, no third party holding a broker password, and the terminal is one the trader keeps working anyway            |
+| Self-built bridge fleet     | We operate the Windows machines: terminal installs per broker server, process supervision, session recovery, a protocol that moves when MetaQuotes ships a build | Months of infrastructure before the first trade is read, and the failure mode is a silently stopped terminal rather than an HTTP status |
+| Hosted bridge (MetaApi)     | A third party runs the terminals and puts REST in front of them                                                                                                  | Per-account monthly cost, and the trader's broker password goes to a third party                                                        |
+| Manual statement import     | The trader uploads an exported statement                                                                                                                         | Free, and not synced — which is the one thing the product is                                                                            |
 
 The trader-hosted option was previously rejected on operations grounds: a thousand connected
-traders would be a thousand terminals for *us* to install, restart and upgrade. That argument
+traders would be a thousand terminals for _us_ to install, restart and upgrade. That argument
 only holds if we run the machines. We do not. The trader already runs a terminal, already keeps
 it logged in, and — if they trade from a VPS, as most serious MT5 traders do — already keeps it
 switched on. What we ship is a 1,600-line Python package that attaches to it, not a fleet.
@@ -83,13 +83,13 @@ unavailable. Three independent mechanisms make that true, and none of them is a 
 `import MetaTrader5` in the tree (`:61`). It resolves exactly eighteen names off the package
 through `_bind()`, and `ALLOWLIST` (`:99-120`) is the complete set:
 
-| Group | Allowlisted |
-| --- | --- |
-| Session | `initialize`, `shutdown`, `version`, `last_error`, `terminal_info` |
-| Account | `account_info` |
-| Open state | `positions_get`, `positions_total`, `orders_get`, `orders_total` |
-| History | `history_deals_get`, `history_deals_total`, `history_orders_get`, `history_orders_total` |
-| Symbols | `symbol_info`, `symbol_info_tick`, `symbols_get`, `symbols_total` |
+| Group      | Allowlisted                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| Session    | `initialize`, `shutdown`, `version`, `last_error`, `terminal_info`                       |
+| Account    | `account_info`                                                                           |
+| Open state | `positions_get`, `positions_total`, `orders_get`, `orders_total`                         |
+| History    | `history_deals_get`, `history_deals_total`, `history_orders_get`, `history_orders_total` |
+| Symbols    | `symbol_info`, `symbol_info_tick`, `symbols_get`, `symbols_total`                        |
 
 Anything absent is unreachable: `__getattr__` (`:159-165`) raises `ReadOnlyViolation` rather
 than falling through to the package, so the module is not a passthrough and a function
@@ -116,7 +116,7 @@ file under `connector/` (`:42-47`) and fails if `MetaTrader5` is imported anywhe
 `mt5_readonly.py`, or if any of the strings in `FORBIDDEN` (`:33-39`) — `order_send`,
 `order_check`, `order_calc_margin`, `order_calc_profit`, `.login(` — appears in code.
 Comments are blanked before the scan and the allowlist module's own exclusion docstring is
-exempt, so the rule can be *explained* in prose without tripping itself. The forbidden
+exempt, so the rule can be _explained_ in prose without tripping itself. The forbidden
 strings are deliberately spelled as adjacent literals (`"order" "_send"`) so the test file
 contains no forbidden substring and needs no exemption of its own; do not tidy them.
 
@@ -134,11 +134,11 @@ from `config.py` and the trader's own command line.
 Three responses exist, and every one is destructured into a frozen dataclass with named
 fields. `KNOWN_RESPONSE_FIELDS` (`client.py:155-159`) is the whole vocabulary:
 
-| Action | Fields the connector will read |
-| --- | --- |
-| `pair` | `deviceToken`, `connectionId`, `expectedLogin`, `expectedServer` |
-| `heartbeat` | `ok` |
-| `ingest` | `ok`, `runId`, `accepted` |
+| Action      | Fields the connector will read                                   |
+| ----------- | ---------------------------------------------------------------- |
+| `pair`      | `deviceToken`, `connectionId`, `expectedLogin`, `expectedServer` |
+| `heartbeat` | `ok`                                                             |
+| `ingest`    | `ok`, `runId`, `accepted`                                        |
 
 Anything else is logged **by name only, never by value** (`_report_unexpected`, `:192-205`)
 and discarded, which is how an attempt to grow a command channel becomes visible instead of
@@ -156,7 +156,7 @@ carry a section arguing against the first "just one small remote-config field", 
 `syncIntervalSeconds`, `pauseUntil` and `requestFullResync` are each harmless alone and that
 is precisely the problem.
 
-### What this guarantee is *not*
+### What this guarantee is _not_
 
 The terminal the connector attaches to is a session the trader authenticated themselves, and
 that session is fully trade-capable. There is no broker-side refusal underneath any of this.
@@ -180,7 +180,7 @@ There are two credentials in this design and neither of them is an MT5 password.
 **The one that does not exist.** The trader never gives FortaFlow their MT5 login, master
 password or investor password. `Mt5Adapter.attach()` calls `terminal.initialize()` with no
 arguments (`adapters/mt5.py:291`) and attaches to whatever session is already open, then
-*reads* `account_info().login` to check it is the right account. `login` is absent from the
+_reads_ `account_info().login` to check it is the right account. `login` is absent from the
 allowlist for exactly this reason (`mt5_readonly.py:31-37`): a connector that could call it
 would need somewhere to keep a password, and the point is that there is nowhere. `config.py:15-23`
 carries the matching instruction — there is no setting that could carry one, and do not add
@@ -227,7 +227,7 @@ Pairing is the only moment the two halves meet, and the code is the whole securi
    `__main__.py` passes it straight to the client and never echoes it; request bodies are never
    logged.
 4. **The Edge Function claims it.** `pair.ts` is the only route with no `Authorization` header,
-   because the code *is* the credential. It hashes the code and calls
+   because the code _is_ the credential. It hashes the code and calls
    `claim_connector_pairing(...)` (`0012:481-493`), which does all four checks — hash matches,
    not expired, not already claimed, and wins the race — inside the `where` clause of one
    statement, and writes the `connector_devices` row in the same statement via a second
@@ -239,13 +239,32 @@ Pairing is the only moment the two halves meet, and the code is the whole securi
 5. **The response is a token and two facts.** `deviceToken`, `connectionId`, and
    `expectedLogin` / `expectedServer` from `expectedIdentity()`. Those last two are facts the
    connector compares the terminal against, not instructions to change anything.
-6. **Tenancy is fixed from that moment.** `claim_connector_pairing` *returns* `user_id` and
+6. **Tenancy is fixed from that moment.** `claim_connector_pairing` _returns_ `user_id` and
    `connection_id` because the Edge Function has no user id at that point and must not take one
    from a request body. Every later write is stamped from the device row — `connector/index.ts:30-36`
    states the invariant, and a `user_id` in a body is ignored rather than validated.
 
 Revocation is the `connector-revoke` action, idempotent, and sets `revoked_at` rather than
-deleting the row so a token can never be re-issued by collision.
+deleting the row so a token can never be re-issued by collision. A trigger keeps it set
+(migration 0031).
+
+### Disconnecting
+
+`connector-revoke` retires one computer. `disconnect` ends the connection: in one transaction
+it revokes every device, expires unused codes, cancels open jobs and marks the connection
+`disconnected`, which is final. From that commit the database itself refuses any write for the
+connection (SQLSTATE `ZD001`), so a push that was already being processed stores nothing more,
+and no code minted earlier can pair a computer. A push that had not finished keeps what it had
+already stored.
+
+FortaFlow has no channel to the connector, so it cannot close the program or delete
+`device.json`. It records two kinds of evidence instead: `connector_devices.refused_at` (the
+device called after losing access and got a 401, on which the connector exits) and
+`unpaired_at` (`python -m fortaflow_connector unpair` deleted the local token and said so).
+With neither, the UI says "Not confirmed yet". The `unpair` action accepts a revoked token,
+stores only that timestamp, and answers `{ ok: true }`.
+
+Operations, release order and account deletion: `docs/operations/connection-disconnect-runbook.md`.
 
 ### The two tables
 
@@ -266,24 +285,24 @@ over a window of `window_to - history_days`, where `DEFAULT_HISTORY_DAYS` is 30.
 are declared as specs and the wire names are `_camel()` translations of the terminal's
 attribute names:
 
-| Group | Spec | Fields emitted |
-| --- | --- | --- |
-| Account | `_ACCOUNT` (`:198-206`) | `login`, `tradeMode`, `leverage`, `limitOrders`, `marginSoMode`, `marginMode`, `currencyDigits`, `tradeAllowed`, `tradeExpert`, `fifoClose`, `balance`, `credit`, `profit`, `equity`, `margin`, `marginFree`, `marginLevel`, `marginSoCall`, `marginSoSo`, `marginInitial`, `marginMaintenance`, `assets`, `liabilities`, `commissionBlocked`, `name`, `server`, `currency`, `company`, plus `platform` |
-| Positions | `_POSITION` (`:208-217`) | `ticket`, `identifier`, `time`, `timeUpdate`, `timeMsc`, `timeUpdateMsc`, `magic`, `reason`, `volume`, `priceOpen`, `priceCurrent`, `swap`, `profit`, `sl`, `tp`, `symbol`, `comment`, `externalId`, `type` |
-| Orders | `_ORDER` (`:219-228`) | `ticket`, `positionId`, `positionById`, `timeSetup`, `timeDone`, `timeExpiration`, `timeSetupMsc`, `timeDoneMsc`, `magic`, `reason`, `typeTime`, `typeFilling`, `volumeInitial`, `volumeCurrent`, `priceOpen`, `priceCurrent`, `sl`, `tp`, `priceStoplimit`, `symbol`, `comment`, `externalId`, `type`, `state` |
-| Deals (fills) | `_DEAL` (`:230-238`) | `ticket`, `order`, `positionId`, `time`, `timeMsc`, `magic`, `reason`, `volume`, `price`, `commission`, `swap`, `profit`, `fee`, `symbol`, `comment`, `externalId`, `type`, `entry` |
+| Group         | Spec                     | Fields emitted                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account       | `_ACCOUNT` (`:198-206`)  | `login`, `tradeMode`, `leverage`, `limitOrders`, `marginSoMode`, `marginMode`, `currencyDigits`, `tradeAllowed`, `tradeExpert`, `fifoClose`, `balance`, `credit`, `profit`, `equity`, `margin`, `marginFree`, `marginLevel`, `marginSoCall`, `marginSoSo`, `marginInitial`, `marginMaintenance`, `assets`, `liabilities`, `commissionBlocked`, `name`, `server`, `currency`, `company`, plus `platform` |
+| Positions     | `_POSITION` (`:208-217`) | `ticket`, `identifier`, `time`, `timeUpdate`, `timeMsc`, `timeUpdateMsc`, `magic`, `reason`, `volume`, `priceOpen`, `priceCurrent`, `swap`, `profit`, `sl`, `tp`, `symbol`, `comment`, `externalId`, `type`                                                                                                                                                                                             |
+| Orders        | `_ORDER` (`:219-228`)    | `ticket`, `positionId`, `positionById`, `timeSetup`, `timeDone`, `timeExpiration`, `timeSetupMsc`, `timeDoneMsc`, `magic`, `reason`, `typeTime`, `typeFilling`, `volumeInitial`, `volumeCurrent`, `priceOpen`, `priceCurrent`, `sl`, `tp`, `priceStoplimit`, `symbol`, `comment`, `externalId`, `type`, `state`                                                                                         |
+| Deals (fills) | `_DEAL` (`:230-238`)     | `ticket`, `order`, `positionId`, `time`, `timeMsc`, `magic`, `reason`, `volume`, `price`, `commission`, `swap`, `profit`, `fee`, `symbol`, `comment`, `externalId`, `type`, `entry`                                                                                                                                                                                                                     |
 
 Orders are the concatenation of the open book and the history window in one collection.
 
 Four coercions in that module are load-bearing and look like details, and the module docstring
 argues each one:
 
-- **`sl` / `tp` of `0.0` means *not set*.** The terminal has no null, so an untouched stop
+- **`sl` / `tp` of `0.0` means _not set_.** The terminal has no null, so an untouched stop
   arrives as zero, and emitting it verbatim would report an unset stop as a stop at zero — which,
   shown to a trader, claims their downside is unprotected in the wrong direction. The `level`
-  coercion maps it to `None`. Same for ticket-shaped integers: `position_by_id == 0` means *no
-  attached position*.
-- **`profit` on a position is the unrealised figure only.** Realised-per-position is *absent*,
+  coercion maps it to `None`. Same for ticket-shaped integers: `position_by_id == 0` means _no
+  attached position_.
+- **`profit` on a position is the unrealised figure only.** Realised-per-position is _absent_,
   not zero and not a copy; it can only be rebuilt by grouping history deals on `positionId`,
   which needs more history than the window holds, so it is left to the server.
   `POSITION_PROFIT_NOTE` says so on every batch containing a position.
@@ -326,16 +345,16 @@ deployment can offer MT5" — never "this trader's connector is running". The co
 to answer the second question, and `deriveDeviceStatus` (`repo/connector.ts:298-310`) answers it
 from two columns:
 
-| State | Condition | What it means to the trader |
-| --- | --- | --- |
-| **Connected** | heartbeat within `DEVICE_STALE_AFTER_MS` (3 minutes) **and** `terminal_online === true` | Connector running, terminal reachable, data current |
-| **MT Terminal Offline** | heartbeat fresh, `terminal_online` false or null | The machine is alive and reporting; MetaTrader is closed or signed out |
-| **Offline** | `last_seen_at` stale, null, or unparseable | The connector is not reporting in at all — the PC or VPS is off, asleep, or the program was closed |
+| State                   | Condition                                                                               | What it means to the trader                                                                        |
+| ----------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Connected**           | heartbeat within `DEVICE_STALE_AFTER_MS` (3 minutes) **and** `terminal_online === true` | Connector running, terminal reachable, data current                                                |
+| **MT Terminal Offline** | heartbeat fresh, `terminal_online` false or null                                        | The machine is alive and reporting; MetaTrader is closed or signed out                             |
+| **Offline**             | `last_seen_at` stale, null, or unparseable                                              | The connector is not reporting in at all — the PC or VPS is off, asleep, or the program was closed |
 
 The distinction between the last two is the whole reason the connector heartbeats before it
 syncs. `service.py:1-10` puts it directly: a trader whose VPS died and a trader who closed MT5
 need different instructions, and only the connector can tell those two apart. So
-`run_once()` (`:148-197`) attaches first, catches `TerminalUnavailable` as a *state to report*,
+`run_once()` (`:148-197`) attaches first, catches `TerminalUnavailable` as a _state to report_,
 sends the heartbeat with `terminal_online=False`, and returns without syncing. A terminal-offline
 pass is a successful pass.
 
@@ -356,7 +375,7 @@ Three details worth knowing:
 
 ### Fatal versus retried
 
-`run_forever()` (`service.py:114-146`) has exactly one *revocation* exit: `DeviceRevoked`,
+`run_forever()` (`service.py:114-146`) has exactly one _revocation_ exit: `DeviceRevoked`,
 raised on HTTP 401, returns exit code 2 and stops — retrying would hammer the endpoint forever
 with a credential that will never work again. Beyond that, `client.py` sets
 `retryable = status >= 500 or status == 429`, so every other 4xx is a non-retryable
@@ -379,12 +398,12 @@ alternative to failing is matching everything, which hands one trader another's 
 The trader-facing version of this is `connector/README.md`, written for somebody in a Command
 Prompt. In summary:
 
-| Step | Command |
-| --- | --- |
-| Install | `pip install .` from the `connector` folder |
+| Step                     | Command                                               |
+| ------------------------ | ----------------------------------------------------- |
+| Install                  | `pip install .` from the `connector` folder           |
 | Pair (once per computer) | `python -m fortaflow_connector pair --code YOUR-CODE` |
-| Run | `python -m fortaflow_connector run` |
-| Check pairing | `python -m fortaflow_connector run --once` |
+| Run                      | `python -m fortaflow_connector run`                   |
+| Check pairing            | `python -m fortaflow_connector run --once`            |
 
 Requirements are a Windows machine that stays on, MT5 installed on that same machine and logged
 in, and Python 3.10+ on `PATH`. Optional flags: `--api-url` (defaults to `DEFAULT_API_URL`) and
@@ -412,11 +431,11 @@ the economic point of the whole rewrite. Under the hosted bridge, an account was
 running in a datacentre and it billed every month whether or not anybody read it — so an account
 connected in January and never looked at again cost the same as one synced hourly, abandoned
 connections were pure loss, and free-tier users were the expensive ones. Cost was a function of
-*accounts*, which is the one axis a growing product cannot afford to pay on.
+_accounts_, which is the one axis a growing product cannot afford to pay on.
 
 The connector moves that cost to the trader's own machine, which they were already running.
 What remains on FortaFlow's side is Edge Function invocations and database writes — a function
-of *activity*, exactly like every exchange provider in this layer.
+of _activity_, exactly like every exchange provider in this layer.
 
 There is also no quota to model. `RATE_LIMIT` in `descriptor.ts:87-97` declares
 `limit: 120, windowMs: 60_000` with `usageHeader: null` and a note saying in as many words that
@@ -437,15 +456,15 @@ environment variable, read at `integrations/index.ts:164`.
 `identifyCaller` (`:184-219`) decides all four cases in one place, before `identify()` is
 reached:
 
-| Presented | Outcome |
-| --- | --- |
-| A verified secret on `run-jobs` | The scheduler. Claims jobs **globally**, across tenants |
-| A verified secret on any other action | Refused, naming the actions that accept it, so the credential cannot become a general-purpose service-role bypass |
-| A secret that does not verify | Refused outright, and never falls through to the user path — that fallback is the vulnerability this shape exists to make unrepresentable |
-| No secret | `identify()`, which demands a user JWT and claims only that user's jobs |
+| Presented                             | Outcome                                                                                                                                   |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| A verified secret on `run-jobs`       | The scheduler. Claims jobs **globally**, across tenants                                                                                   |
+| A verified secret on any other action | Refused, naming the actions that accept it, so the credential cannot become a general-purpose service-role bypass                         |
+| A secret that does not verify         | Refused outright, and never falls through to the user path — that fallback is the vulnerability this shape exists to make unrepresentable |
+| No secret                             | `identify()`, which demands a user JWT and claims only that user's jobs                                                                   |
 
 `UNATTENDED_ACTIONS` is `new Set(["run-jobs"])` (`:138`). A rejected credential is refused with
-the same message whether or not `RUN_JOBS_SECRET` is set; the unset case is *logged* by variable
+the same message whether or not `RUN_JOBS_SECRET` is set; the unset case is _logged_ by variable
 name so an unconfigured deployment is diagnosable without the response becoming an oracle. The
 scheduler identity owns no trader and carries an empty user id deliberately, so a future handler
 reaching for `caller.userId` resolves to no rows rather than to somebody else's.
@@ -479,20 +498,13 @@ MT4 support, so there is nothing behind an MT4 pairing:
 
 MT4 returns as a **separate future integration behind the same provider abstraction**. The
 preferred approach is a read-only MQL4 expert advisor feeding the same wire format through the
-same tables, with statement/CSV import as the fallback. MetaApi stays available as an optional
-premium cloud connector for the MT4 case — see the note below.
+same tables, with statement/CSV import as the fallback.
 
 ## Note for readers who remember MetaApi
 
-MetaApi is no longer the mechanism. It is not deleted from the roadmap, though:
-
-**MetaApi remains a possible OPTIONAL future cloud connector.** The case for it is the trader
-who will not keep a Windows machine on — a hosted terminal is the only way to sync that account
-at all — and the MT4 trader, since MetaApi serves both platforms. If it comes back it comes back
-as one provider option among several behind the same abstraction, priced into a premium tier
-because the per-account fee is real, and never as the default path. It would not reintroduce
-forwarding a broker password for connector-backed accounts, because those accounts never send
-one.
+MetaApi is gone, and by owner decision neither it nor another paid per-account bridge is to come
+back (30 November and 19 December 2026). The removal, and what is left for the owner to do, is
+recorded in [`f3-broker-function-metaapi.md`](../operations/f3-broker-function-metaapi.md).
 
 State of the tree at the time of writing, so nobody is surprised: `providers/metatrader/` is fully
 converted — descriptor, payloads, mappers, `scalars.ts` and `symbols.ts` speak the connector wire
@@ -501,54 +513,48 @@ holds a descriptor, verifies without a credential, and refuses every pull with a
 the connector already delivered the data. `trades.ts` is salvaged round-turn pairing logic that
 nothing calls yet. MT4 is constructible but unregistered.
 
-What is left of MetaApi is outside this directory: `supabase/functions/broker/metaapi.ts` and the
-legacy `broker` function still exist, `src/lib/services/brokerService.ts` still reaches for them,
-and `.env.example` still documents `METAAPI_TOKEN` and `METAAPI_REGION` while documenting no
-`RUN_JOBS_SECRET` at all. Those come out in the removal phase, deliberately in that order — code
-first and the secret last, because unsetting the token while a code path can still call MetaApi
-would write infrastructure errors into `broker_connections.last_error` on every retry and could
-orphan a still-billed hosted account behind a failing delete. Note that `broker/shared.ts` and
-`broker/ctrader.ts` are not MetaApi and must survive: cTrader runs through them.
+`supabase/functions/broker/` now serves cTrader only, through `ctrader.ts` and `shared.ts`. Its
+MetaTrader actions answer 410.
 
 The live ingest path goes through none of it — the connector Edge Function writes `provider_*`
 rows directly.
 
 ## Failure modes a trader will actually hit
 
-| What happened | Where it surfaces | What FortaFlow says and does |
-| --- | --- | --- |
-| MT5 closed, or open but signed out | `attach()` raises `TerminalUnavailable`; heartbeat carries `terminalOnline: false` | Card reads **MT Terminal Offline**. The connector logs "MetaTrader is not available right now", keeps heartbeating and picks up on its own. Not an error and not a retry |
-| The whole machine is off, asleep or the program was closed | No heartbeat; `last_seen_at` goes stale | Card reads **Offline**. History stays visible and the next sync catches up from where it left off |
-| The terminal is signed in to a different account | `verify()` raises `AccountMismatch` | Refuses to sync and says which login was paired and which was found. Not retried, not fatal — the heartbeat already recorded the login, so the mismatch is visible after the fact |
-| Device revoked in the web app | HTTP 401 → `DeviceRevoked` | The only revocation exit: the loop stops with exit code 2 and tells the trader to pair again |
-| Any other 4xx from the endpoint | Non-retryable `ConnectorError` | The loop stops with exit code 1, having logged the server's message. This is why the server maps every transient condition to 5xx or 429 |
-| FortaFlow down, network out, 500, 429 | Retryable | Exponential backoff, 5s to 300s, fully jittered so the fleet does not return in lockstep |
-| Pairing code wrong, expired, already used, or lost the race | `pair` | One indistinguishable message: codes are single-use and expire shortly, generate a new one. Nothing tells a guesser which case they hit |
-| Re-pairing a computer that already has a token | `pair` without `--force` | Refused, because the new token would replace the stored one |
-| A terminal read returns the package's `None` | `_rows()` | Read as empty for that window **and** a batch note naming the call and `last_error()`, because empty-because-error and empty-because-nothing look identical otherwise |
-| Enum integer the connector does not have a table for | Any batch containing one | Forwarded raw with `RAW_ENUM_NOTE` on the batch, rather than silently mislabelled |
-| `python` not recognised | Install | Python was installed without "Add Python to PATH"; reinstall with the box ticked |
+| What happened                                                  | Where it surfaces                                                                  | What FortaFlow says and does                                                                                                                                                      |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| MT5 closed, or open but signed out                             | `attach()` raises `TerminalUnavailable`; heartbeat carries `terminalOnline: false` | Card reads **MT Terminal Offline**. The connector logs "MetaTrader is not available right now", keeps heartbeating and picks up on its own. Not an error and not a retry          |
+| The whole machine is off, asleep or the program was closed     | No heartbeat; `last_seen_at` goes stale                                            | Card reads **Offline**. History stays visible and the next sync catches up from where it left off                                                                                 |
+| The terminal is signed in to a different account               | `verify()` raises `AccountMismatch`                                                | Refuses to sync and says which login was paired and which was found. Not retried, not fatal — the heartbeat already recorded the login, so the mismatch is visible after the fact |
+| Device retired, or the connection disconnected, in the web app | HTTP 401 → `DeviceRevoked`                                                         | The only revocation exit: the loop stops with exit code 2 and tells the trader to pair again                                                                                      |
+| Any other 4xx from the endpoint                                | Non-retryable `ConnectorError`                                                     | The loop stops with exit code 1, having logged the server's message. This is why the server maps every transient condition to 5xx or 429                                          |
+| FortaFlow down, network out, 500, 429                          | Retryable                                                                          | Exponential backoff, 5s to 300s, fully jittered so the fleet does not return in lockstep                                                                                          |
+| Pairing code wrong, expired, already used, or lost the race    | `pair`                                                                             | One indistinguishable message: codes are single-use and expire shortly, generate a new one. Nothing tells a guesser which case they hit                                           |
+| Re-pairing a computer that already has a token                 | `pair` without `--force`                                                           | Refused, because the new token would replace the stored one                                                                                                                       |
+| A terminal read returns the package's `None`                   | `_rows()`                                                                          | Read as empty for that window **and** a batch note naming the call and `last_error()`, because empty-because-error and empty-because-nothing look identical otherwise             |
+| Enum integer the connector does not have a table for           | Any batch containing one                                                           | Forwarded raw with `RAW_ENUM_NOTE` on the batch, rather than silently mislabelled                                                                                                 |
+| `python` not recognised                                        | Install                                                                            | Python was installed without "Add Python to PATH"; reinstall with the box ticked                                                                                                  |
 
 ## Where things live
 
-| Path | Owns |
-| --- | --- |
-| `connector/fortaflow_connector/mt5_readonly.py` | The only permitted `import MetaTrader5`; the 18-name allowlist and its deny-by-default `__getattr__` |
-| `connector/tests/test_readonly.py` | The build gate that greps the whole connector tree for the terminal package and the forbidden trading symbols |
-| `connector/fortaflow_connector/client.py` | The outbound-only transport, `KNOWN_RESPONSE_FIELDS`, header redaction, status-to-exception mapping |
-| `connector/fortaflow_connector/service.py` | The loop: heartbeat-then-sync, the three states, jittered backoff, exit codes |
-| `connector/fortaflow_connector/adapters/mt5.py` | The translator: terminal attributes to wire fields, enum widening, unset-stop handling |
-| `connector/fortaflow_connector/config.py`, `pairing.py` | Non-secret settings versus the device token, and the `device.json` store |
-| `connector/fortaflow_connector/__main__.py` | The `pair` / `run` CLI, which is a published interface |
-| `supabase/functions/connector/index.ts` | The three actions and the three invariants; no route returns a command |
-| `supabase/functions/connector/pair.ts` | Code-to-token exchange, the four checks, the single `badCode()` message |
-| `supabase/functions/connector/heartbeat.ts` | Liveness onto the device row; the constant `{ ok: true }` |
-| `supabase/functions/connector/ingest.ts`, `ingest-map.ts`, `ingest-rows.ts` | Batch to `provider_*` rows, conflict keys, the `provider_sync_jobs` row for the run |
-| `supabase/functions/integrations/repo/connector.ts` | Pairing code generation and TTL, `deriveDeviceStatus`, the device projection that never carries `token_hash` |
-| `supabase/functions/integrations/actions/connections.ts` | `connector-pair` and `connector-revoke` |
-| `supabase/migrations/0012_mt5_connector.sql` | `connector_pairings`, `connector_devices`, the promoted MetaTrader columns, RLS, `claim_connector_pairing` |
-| `providers/metatrader/descriptor.ts` | The two descriptors, `kind: "connector"`, capabilities, the trader-facing limitations |
-| `tests/sql/rls.sql` | The RLS boundary run, including deny-all on both connector tables |
+| Path                                                                        | Owns                                                                                                          |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `connector/fortaflow_connector/mt5_readonly.py`                             | The only permitted `import MetaTrader5`; the 18-name allowlist and its deny-by-default `__getattr__`          |
+| `connector/tests/test_readonly.py`                                          | The build gate that greps the whole connector tree for the terminal package and the forbidden trading symbols |
+| `connector/fortaflow_connector/client.py`                                   | The outbound-only transport, `KNOWN_RESPONSE_FIELDS`, header redaction, status-to-exception mapping           |
+| `connector/fortaflow_connector/service.py`                                  | The loop: heartbeat-then-sync, the three states, jittered backoff, exit codes                                 |
+| `connector/fortaflow_connector/adapters/mt5.py`                             | The translator: terminal attributes to wire fields, enum widening, unset-stop handling                        |
+| `connector/fortaflow_connector/config.py`, `pairing.py`                     | Non-secret settings versus the device token, and the `device.json` store                                      |
+| `connector/fortaflow_connector/__main__.py`                                 | The `pair` / `run` CLI, which is a published interface                                                        |
+| `supabase/functions/connector/index.ts`                                     | The three actions and the three invariants; no route returns a command                                        |
+| `supabase/functions/connector/pair.ts`                                      | Code-to-token exchange, the four checks, the single `badCode()` message                                       |
+| `supabase/functions/connector/heartbeat.ts`                                 | Liveness onto the device row; the constant `{ ok: true }`                                                     |
+| `supabase/functions/connector/ingest.ts`, `ingest-map.ts`, `ingest-rows.ts` | Batch to `provider_*` rows, conflict keys, the `provider_sync_jobs` row for the run                           |
+| `supabase/functions/integrations/repo/connector.ts`                         | Pairing code generation and TTL, `deriveDeviceStatus`, the device projection that never carries `token_hash`  |
+| `supabase/functions/integrations/actions/connections.ts`                    | `connector-pair`, `connector-revoke` and `disconnect`                                                         |
+| `supabase/migrations/0012_mt5_connector.sql`                                | `connector_pairings`, `connector_devices`, the promoted MetaTrader columns, RLS, `claim_connector_pairing`    |
+| `providers/metatrader/descriptor.ts`                                        | The two descriptors, `kind: "connector"`, capabilities, the trader-facing limitations                         |
+| `tests/sql/rls.sql`                                                         | The RLS boundary run, including deny-all on both connector tables                                             |
 
 ## Unverified, and stated rather than guessed
 
