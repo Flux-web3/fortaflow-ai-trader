@@ -104,11 +104,7 @@ describe("the order", () => {
       if (!file.endsWith(".ts") || file.startsWith("vie-alerts")) continue;
       const text = read(`supabase/functions/${file}`);
       for (const m of text.matchAll(/\(\s*"([A-Z]+_[A-Z0-9_]+)"/g))
-        if (
-          /^(SUPABASE|INTEGRATIONS|ACCOUNT|DELETION|CTRADER|ANTHROPIC|MARKET|RUN|ALLOWED)_/.test(
-            m[1]!,
-          )
-        )
+        if (/^(SUPABASE|INTEGRATIONS|ACCOUNT|DELETION|CTRADER|ANTHROPIC|RUN|ALLOWED)_/.test(m[1]!))
           names.add(m[1]!);
     }
     expect(names.size).toBeGreaterThan(17);

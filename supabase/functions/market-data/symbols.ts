@@ -7,8 +7,20 @@
  * file is the single place that knows the translations, so the engine, the UI and
  * the adapters can all keep speaking trader notation.
  *
- * `yahoo` is still the answer for everything but crypto, so that the caller can say "no licensed source" instead of
- * "unknown instrument". Nothing asks Yahoo any more: see policy.ts.
+ * Two providers, chosen because neither needs an API key or a signup:
+ *
+ *  - Binance for crypto. Free, no key, minute bars going back years, and the
+ *    deepest spot liquidity in the asset class — so its prices are the closest
+ *    thing to a reference for a crypto backtest.
+ *  - Yahoo for everything else: forex, metals, indices, equities. Free, no key,
+ *    decades of daily bars, and intraday back far enough for MVP (see the note on
+ *    window limits in yahoo.ts).
+ *
+ * Neither is a substitute for a paid feed at execution-grade resolution, and the
+ * app says so on the backtest — Yahoo intraday in particular is consolidated
+ * rather than tick-accurate. What they are is real, which the previous engine's
+ * Math.random() was not, and free, which means a trader can validate a strategy
+ * before deciding whether the product is worth paying a data bill for.
  */
 
 export type ProviderId = "binance" | "yahoo";

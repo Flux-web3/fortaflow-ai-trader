@@ -34,6 +34,7 @@ describe("privacy notice", () => {
     // Host → the name a reader will find. A new host fails until it is added and disclosed.
     const companies: [RegExp, string][] = [
       [/(^|\.)anthropic\.com$/, "Anthropic"],
+      [/(^|\.)yahoo\.com$/, "Yahoo Finance"],
       [/(^|\.)binance(future)?\.(com|vision)$/, "Binance"],
       [/(^|\.)bybit\.com$/, "Bybit"],
       [/(^|\.)coinbase\.com$/, "Coinbase"],

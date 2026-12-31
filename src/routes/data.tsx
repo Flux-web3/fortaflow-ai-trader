@@ -219,11 +219,12 @@ function PersonalData() {
             <Callout title="Your files never leave this browser.">
               Files you import here stay <strong>in this browser on this device</strong>. They are
               not uploaded to FortaFlow, not shared with other users and not shown to anyone else.
-              Use only data you are entitled to use for your own research. The prices behind{" "}
+              Use only data you are entitled to use for your own research. Server price data is
+              separate: see{" "}
               <Link to="/backtests/new" className="text-primary underline underline-offset-2">
                 New backtest
-              </Link>{" "}
-              are separate, and not open to every account.
+              </Link>
+              .
             </Callout>
             <StoragePanel status={workspace.data ?? null} error={workspace.error} />
           </aside>

@@ -9,15 +9,16 @@
  *
  *   1. `mvpBacktestable` — inside the MVP's crypto/forex boundary, so a run of it is
  *      in scope for MVP validation.
- *   2. `dataSource` — which provider the market-data function would call for it, and for
- *      whom (supabase/functions/market-data/policy.ts). Null: no licensed source, so it
- *      can only be tested on a person's own price file.
+ *   2. `dataSource` — which free public provider the market-data function would call
+ *      for it today (supabase/functions/market-data/symbols.ts). Having a source is not
+ *      the same as being in scope.
  *   3. `dataRightsApproved` — whether commercial use of that provider's data has been
  *      approved. No licensing decision has been made, so this is false for every
  *      instrument; it is a field so the answer has somewhere to go when it exists.
  *   4. its market category, so an interest can be matched to what exists.
  *
- * Metals (XAU/USD) and indices (US100) sit outside the MVP boundary: they stay selectable in the backtest form, where they always were, and are
+ * Metals (XAU/USD) and indices (US100) have a data source but sit outside the MVP
+ * boundary: they stay selectable in the backtest form, where they always were, and are
  * labelled as outside MVP coverage rather than silently enabled or silently removed.
  */
 
@@ -29,7 +30,7 @@ export interface InstrumentSupport {
   /** Inside the MVP crypto/forex boundary. */
   mvpBacktestable: boolean;
   /** The provider the market-data function uses today, or null if none. */
-  dataSource: "Binance (public market data, owner only)" | null;
+  dataSource: "Binance (public market data)" | "Yahoo Finance (public chart data)" | null;
   /** Commercial data rights approved. No decision has been made: always false. */
   dataRightsApproved: false;
 }
@@ -39,49 +40,49 @@ export const INSTRUMENT_SUPPORT: readonly InstrumentSupport[] = [
     instrument: "EUR/USD",
     market: "Forex",
     mvpBacktestable: true,
-    dataSource: null,
+    dataSource: "Yahoo Finance (public chart data)",
     dataRightsApproved: false,
   },
   {
     instrument: "GBP/USD",
     market: "Forex",
     mvpBacktestable: true,
-    dataSource: null,
+    dataSource: "Yahoo Finance (public chart data)",
     dataRightsApproved: false,
   },
   {
     instrument: "USD/JPY",
     market: "Forex",
     mvpBacktestable: true,
-    dataSource: null,
+    dataSource: "Yahoo Finance (public chart data)",
     dataRightsApproved: false,
   },
   {
     instrument: "BTC/USD",
     market: "Crypto",
     mvpBacktestable: true,
-    dataSource: "Binance (public market data, owner only)",
+    dataSource: "Binance (public market data)",
     dataRightsApproved: false,
   },
   {
     instrument: "ETH/USD",
     market: "Crypto",
     mvpBacktestable: true,
-    dataSource: "Binance (public market data, owner only)",
+    dataSource: "Binance (public market data)",
     dataRightsApproved: false,
   },
   {
     instrument: "XAU/USD",
     market: "Metals",
     mvpBacktestable: false,
-    dataSource: null,
+    dataSource: "Yahoo Finance (public chart data)",
     dataRightsApproved: false,
   },
   {
     instrument: "US100",
     market: "Indices",
     mvpBacktestable: false,
-    dataSource: null,
+    dataSource: "Yahoo Finance (public chart data)",
     dataRightsApproved: false,
   },
 ];

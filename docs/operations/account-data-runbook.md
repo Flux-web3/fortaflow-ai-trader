@@ -110,8 +110,8 @@ two folders on **different disks**, outside any repository, that the two custodi
      `backup_20261213` is not to be changed at all yet, not even for one person (`release-runbook.md`, its section on that copy).
 
    - Other companies. FortaFlow cannot delete there. Tell the person to ask them: Anthropic (what was sent to the AI
-     features), and the broker or exchange they connected (Binance, Bybit, Coinbase, cTrader, Kraken, OKX).
-     Binance also supplies prices; no account detail is sent for that. Supabase and Vercel keep request logs, which can contain
+     features), and the broker or exchange they connected (Binance, Bybit, Coinbase, cTrader, Kraken, OKX). Yahoo and
+     Binance also supply prices; no account detail is sent for that. Supabase and Vercel keep request logs, which can contain
      the person's random id, for as long as their plans say.
    - Copies this cannot see: downloads, spreadsheets, support messages, other computers. Ask each person with
      access, and note their answers.
