@@ -21,9 +21,9 @@ import type { BrokerConnection, BrokerPlatform, BrokerTrade } from "@/lib/types"
  * Split down the middle on purpose. Reads go straight to Postgres through RLS —
  * they are ordinary table queries and routing them through a function would add a
  * cold start to every page load. Everything that touches a provider goes through
- * the `broker` Edge Function, because the MetaApi token and the cTrader client
- * secret cannot exist in a browser: anything shipped to the client is public, and
- * that token can read every account under this app's MetaApi subscription.
+ * the `broker` Edge Function, because the cTrader client secret cannot exist in a
+ * browser: anything shipped to the client is public. The function no longer accepts
+ * MetaTrader sign-in details (it answers 410); MT5 uses the connector instead.
  *
  * The one thing this file must never do is write to broker_trades. Those rows are
  * a mirror of what the broker says happened; the RLS policy is select-only, and an
@@ -232,11 +232,9 @@ export const brokerService = {
    *
    * The deletion is one statement against broker_connections; the trades and any
    * stored tokens go with it by ON DELETE CASCADE (migration 0006), so it cannot
-   * half-happen. For MT the account is also deleted from MetaApi, which is what
-   * stops the trader's broker password living on at a third party.
+   * half-happen. No third party is contacted.
    *
-   * @returns warning set when the provider-side removal did not complete. Local
-   *   data is gone regardless.
+   * @returns warning is always null now that no provider-side step can fail.
    */
   disconnect(connectionId: string): Promise<{ ok: true; warning: string | null }> {
     return call<{ ok: true; warning: string | null }>({ action: "disconnect", connectionId });

@@ -176,7 +176,8 @@ from (values ('profiles'), ('strategies'), ('broker_connections'), ('broker_cred
              ('provider_instruments'), ('provider_orders'), ('provider_executions'),
              ('provider_positions'), ('provider_balances'), ('provider_transactions'),
              ('provider_sync_cursors'), ('provider_sync_jobs'), ('connector_devices'),
-             ('connector_pairings'), ('strategy_drafts')) e(tbl)
+             ('connector_pairings'), ('strategy_drafts'), ('vie_watchlists'), ('vie_alert_rules'),
+             ('vie_alert_events'), ('vie_alert_deliveries')) e(tbl)
 where not exists (
   select 1 from pg_trigger tg
    where tg.tgrelid = to_regclass('public.' || e.tbl)
@@ -254,6 +255,23 @@ insert into public.broker_connections (id, user_id, platform, account_login)
 values (:'alice_broker', :'alice', 'mt5', '1001');
 insert into public.broker_credentials (connection_id, user_id)
 values (:'alice_broker', :'alice');
+
+-- 0026 (FFR-070): watchlist, alert rule, alert event and delivery for Alice.
+insert into public.vie_watchlists (id, user_id, name)
+values ('aaaaaaaa-0000-4000-8000-0000000000e1', :'alice', 'Alice VIE watchlist');
+insert into public.vie_alert_rules (id, user_id, watchlist_id, name, timeframe, min_multiple,
+                                    cooldown_minutes, expiry_minutes)
+values ('aaaaaaaa-0000-4000-8000-0000000000e2', :'alice', 'aaaaaaaa-0000-4000-8000-0000000000e1',
+        'Alice rule', '5m', 3, 60, 30);
+insert into public.vie_alert_events (id, user_id, rule_id, rule_version, signal_rule_id, signal_rule_version,
+  market_key, product_type, base_asset, quote_asset, timeframe, dedupe_key, episode_start, last_window_start,
+  expires_at, severity, synthetic, title, body, evidence)
+values ('aaaaaaaa-0000-4000-8000-0000000000e3', :'alice', 'aaaaaaaa-0000-4000-8000-0000000000e2', 1,
+        'vie.rvol-7d-mean', 1, 'spot:BTC/USDT', 'spot', 'BTC', 'USDT', '5m',
+        'vie1:' || repeat('a', 64), now(), now(), now() + interval '30 minutes', 'threshold', true,
+        'Seed', 'Seed', '{"schema": "fortaflow.vie-alert-evidence/1"}'::jsonb);
+insert into public.vie_alert_deliveries (event_id, user_id)
+values ('aaaaaaaa-0000-4000-8000-0000000000e3', :'alice');
 
 select set_config('adv.alice', :'alice', true);
 

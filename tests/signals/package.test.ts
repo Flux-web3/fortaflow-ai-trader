@@ -21,9 +21,12 @@ test("the engine package exports the documented API", () => {
     "closedBarsOnly",
     "aggregate",
     "alignAsOf",
+    "plannedVsActual",
+    "tallyChecks",
   ]) {
     expect(typeof (E as Record<string, unknown>)[name]).toBe("function");
   }
   expect(E.ENGINE_VERSION).toBe("1.5.0");
   expect(E.SIGNALS_VERSION).toBe("1.0.0");
+  expect(E.PVA_VERSION).toBe("pva-1");
 });

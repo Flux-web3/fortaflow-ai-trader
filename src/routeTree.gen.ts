@@ -39,6 +39,10 @@ import { Route as JournalNewRouteImport } from './routes/journal.new'
 import { Route as StrategiesIndexRouteImport } from './routes/strategies.index'
 import { Route as StrategiesStrategyIdRouteImport } from './routes/strategies.$strategyId'
 import { Route as StrategiesNewRouteImport } from './routes/strategies.new'
+import { Route as VieAlertsIndexRouteImport } from './routes/vie-alerts.index'
+import { Route as VieAlertsAlertIdRouteImport } from './routes/vie-alerts.$alertId'
+import { Route as VieAlertsLogRouteImport } from './routes/vie-alerts.log'
+import { Route as VieAlertsSetupRouteImport } from './routes/vie-alerts.setup'
 import { Route as AccountsConnectionsConnectionIdRouteImport } from './routes/accounts.connections.$connectionId'
 import { Route as BacktestsBacktestIdMonteCarloRouteImport } from './routes/backtests.$backtestId_.monte-carlo'
 import { Route as BacktestsBacktestIdStressTestRouteImport } from './routes/backtests.$backtestId_.stress-test'
@@ -194,6 +198,26 @@ const StrategiesNewRoute = StrategiesNewRouteImport.update({
   path: '/strategies/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VieAlertsIndexRoute = VieAlertsIndexRouteImport.update({
+  id: '/vie-alerts/',
+  path: '/vie-alerts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VieAlertsAlertIdRoute = VieAlertsAlertIdRouteImport.update({
+  id: '/vie-alerts/$alertId',
+  path: '/vie-alerts/$alertId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VieAlertsLogRoute = VieAlertsLogRouteImport.update({
+  id: '/vie-alerts/log',
+  path: '/vie-alerts/log',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VieAlertsSetupRoute = VieAlertsSetupRouteImport.update({
+  id: '/vie-alerts/setup',
+  path: '/vie-alerts/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AccountsConnectionsConnectionIdRoute =
   AccountsConnectionsConnectionIdRouteImport.update({
     id: '/accounts/connections/$connectionId',
@@ -244,11 +268,15 @@ export interface FileRoutesByFullPath {
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
+  '/vie-alerts/$alertId': typeof VieAlertsAlertIdRoute
+  '/vie-alerts/log': typeof VieAlertsLogRoute
+  '/vie-alerts/setup': typeof VieAlertsSetupRoute
   '/accounts/': typeof AccountsIndexRoute
   '/alerts/': typeof AlertsIndexRoute
   '/backtests/': typeof BacktestsIndexRoute
   '/journal/': typeof JournalIndexRoute
   '/strategies/': typeof StrategiesIndexRoute
+  '/vie-alerts/': typeof VieAlertsIndexRoute
   '/accounts/connections/$connectionId': typeof AccountsConnectionsConnectionIdRoute
   '/backtests/$backtestId/monte-carlo': typeof BacktestsBacktestIdMonteCarloRoute
   '/backtests/$backtestId/stress-test': typeof BacktestsBacktestIdStressTestRoute
@@ -280,11 +308,15 @@ export interface FileRoutesByTo {
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
+  '/vie-alerts/$alertId': typeof VieAlertsAlertIdRoute
+  '/vie-alerts/log': typeof VieAlertsLogRoute
+  '/vie-alerts/setup': typeof VieAlertsSetupRoute
   '/accounts': typeof AccountsIndexRoute
   '/alerts': typeof AlertsIndexRoute
   '/backtests': typeof BacktestsIndexRoute
   '/journal': typeof JournalIndexRoute
   '/strategies': typeof StrategiesIndexRoute
+  '/vie-alerts': typeof VieAlertsIndexRoute
   '/accounts/connections/$connectionId': typeof AccountsConnectionsConnectionIdRoute
   '/backtests/$backtestId/monte-carlo': typeof BacktestsBacktestIdMonteCarloRoute
   '/backtests/$backtestId/stress-test': typeof BacktestsBacktestIdStressTestRoute
@@ -317,11 +349,15 @@ export interface FileRoutesById {
   '/journal/new': typeof JournalNewRoute
   '/strategies/$strategyId': typeof StrategiesStrategyIdRoute
   '/strategies/new': typeof StrategiesNewRoute
+  '/vie-alerts/$alertId': typeof VieAlertsAlertIdRoute
+  '/vie-alerts/log': typeof VieAlertsLogRoute
+  '/vie-alerts/setup': typeof VieAlertsSetupRoute
   '/accounts/': typeof AccountsIndexRoute
   '/alerts/': typeof AlertsIndexRoute
   '/backtests/': typeof BacktestsIndexRoute
   '/journal/': typeof JournalIndexRoute
   '/strategies/': typeof StrategiesIndexRoute
+  '/vie-alerts/': typeof VieAlertsIndexRoute
   '/accounts/connections/$connectionId': typeof AccountsConnectionsConnectionIdRoute
   '/backtests/$backtestId_/monte-carlo': typeof BacktestsBacktestIdMonteCarloRoute
   '/backtests/$backtestId_/stress-test': typeof BacktestsBacktestIdStressTestRoute
@@ -355,11 +391,15 @@ export interface FileRouteTypes {
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
+    | '/vie-alerts/$alertId'
+    | '/vie-alerts/log'
+    | '/vie-alerts/setup'
     | '/accounts/'
     | '/alerts/'
     | '/backtests/'
     | '/journal/'
     | '/strategies/'
+    | '/vie-alerts/'
     | '/accounts/connections/$connectionId'
     | '/backtests/$backtestId/monte-carlo'
     | '/backtests/$backtestId/stress-test'
@@ -391,11 +431,15 @@ export interface FileRouteTypes {
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
+    | '/vie-alerts/$alertId'
+    | '/vie-alerts/log'
+    | '/vie-alerts/setup'
     | '/accounts'
     | '/alerts'
     | '/backtests'
     | '/journal'
     | '/strategies'
+    | '/vie-alerts'
     | '/accounts/connections/$connectionId'
     | '/backtests/$backtestId/monte-carlo'
     | '/backtests/$backtestId/stress-test'
@@ -427,11 +471,15 @@ export interface FileRouteTypes {
     | '/journal/new'
     | '/strategies/$strategyId'
     | '/strategies/new'
+    | '/vie-alerts/$alertId'
+    | '/vie-alerts/log'
+    | '/vie-alerts/setup'
     | '/accounts/'
     | '/alerts/'
     | '/backtests/'
     | '/journal/'
     | '/strategies/'
+    | '/vie-alerts/'
     | '/accounts/connections/$connectionId'
     | '/backtests/$backtestId_/monte-carlo'
     | '/backtests/$backtestId_/stress-test'
@@ -464,11 +512,15 @@ export interface RootRouteChildren {
   JournalNewRoute: typeof JournalNewRoute
   StrategiesStrategyIdRoute: typeof StrategiesStrategyIdRoute
   StrategiesNewRoute: typeof StrategiesNewRoute
+  VieAlertsAlertIdRoute: typeof VieAlertsAlertIdRoute
+  VieAlertsLogRoute: typeof VieAlertsLogRoute
+  VieAlertsSetupRoute: typeof VieAlertsSetupRoute
   AccountsIndexRoute: typeof AccountsIndexRoute
   AlertsIndexRoute: typeof AlertsIndexRoute
   BacktestsIndexRoute: typeof BacktestsIndexRoute
   JournalIndexRoute: typeof JournalIndexRoute
   StrategiesIndexRoute: typeof StrategiesIndexRoute
+  VieAlertsIndexRoute: typeof VieAlertsIndexRoute
   AccountsConnectionsConnectionIdRoute: typeof AccountsConnectionsConnectionIdRoute
   BacktestsBacktestIdMonteCarloRoute: typeof BacktestsBacktestIdMonteCarloRoute
   BacktestsBacktestIdStressTestRoute: typeof BacktestsBacktestIdStressTestRoute
@@ -687,6 +739,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StrategiesNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/vie-alerts/': {
+      id: '/vie-alerts/'
+      path: '/vie-alerts'
+      fullPath: '/vie-alerts/'
+      preLoaderRoute: typeof VieAlertsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vie-alerts/$alertId': {
+      id: '/vie-alerts/$alertId'
+      path: '/vie-alerts/$alertId'
+      fullPath: '/vie-alerts/$alertId'
+      preLoaderRoute: typeof VieAlertsAlertIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vie-alerts/log': {
+      id: '/vie-alerts/log'
+      path: '/vie-alerts/log'
+      fullPath: '/vie-alerts/log'
+      preLoaderRoute: typeof VieAlertsLogRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vie-alerts/setup': {
+      id: '/vie-alerts/setup'
+      path: '/vie-alerts/setup'
+      fullPath: '/vie-alerts/setup'
+      preLoaderRoute: typeof VieAlertsSetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/accounts/connections/$connectionId': {
       id: '/accounts/connections/$connectionId'
       path: '/accounts/connections/$connectionId'
@@ -744,11 +824,15 @@ const rootRouteChildren: RootRouteChildren = {
   JournalNewRoute: JournalNewRoute,
   StrategiesStrategyIdRoute: StrategiesStrategyIdRoute,
   StrategiesNewRoute: StrategiesNewRoute,
+  VieAlertsAlertIdRoute: VieAlertsAlertIdRoute,
+  VieAlertsLogRoute: VieAlertsLogRoute,
+  VieAlertsSetupRoute: VieAlertsSetupRoute,
   AccountsIndexRoute: AccountsIndexRoute,
   AlertsIndexRoute: AlertsIndexRoute,
   BacktestsIndexRoute: BacktestsIndexRoute,
   JournalIndexRoute: JournalIndexRoute,
   StrategiesIndexRoute: StrategiesIndexRoute,
+  VieAlertsIndexRoute: VieAlertsIndexRoute,
   AccountsConnectionsConnectionIdRoute: AccountsConnectionsConnectionIdRoute,
   BacktestsBacktestIdMonteCarloRoute: BacktestsBacktestIdMonteCarloRoute,
   BacktestsBacktestIdStressTestRoute: BacktestsBacktestIdStressTestRoute,

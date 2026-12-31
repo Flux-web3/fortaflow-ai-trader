@@ -45,6 +45,8 @@ jobs:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile
+      - name: MetaTrader connector tests (Python, no terminal)
+        run: cd connector && python3 -m unittest discover -s tests -t .
       - name: Unit, integration and VIE tests (DB suite skips here; it runs in the supabase job)
         run: bun test tests
       - run: bun run typecheck
@@ -111,16 +113,38 @@ jobs:
       - name: Real-auth browser E2E against the local stack
         run: |
           eval "$(scripts/local-supabase/stack.sh env)"
+          # The FFR-070 volume-alerts UI is off unless a build sets VITE_VIE_ALERTS_UI_ENABLED=true.
+          # This server turns it on (the local stack has migration 0026)...
+          VITE_VIE_ALERTS_UI_ENABLED=true \
           VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
             nohup npx vite dev --host 127.0.0.1 --port 4319 > vite.log 2>&1 &
+          # ...and this one is the production default: the flag absent.
+          env -u VITE_VIE_ALERTS_UI_ENABLED \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4320 > vite-vie-off.log 2>&1 &
+          # SPR-08: the journal attribution UI is off unless VITE_JOURNAL_ATTRIBUTION_UI_ENABLED=true.
+          # This server turns it on (the local stack has migration 0027); the two above leave it unset.
+          VITE_JOURNAL_ATTRIBUTION_UI_ENABLED=true \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4321 > vite-journal-on.log 2>&1 &
           for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4319/login && break; sleep 2; done
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4320/login && break; sleep 2; done
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4321/login && break; sleep 2; done
           node scripts/e2e/research-workspace.mjs e2e-out
           node scripts/e2e/strategy-builder.mjs e2e-sb1-out
+          node scripts/e2e/vie-alerts.mjs e2e-vie-out
+          node scripts/e2e/vie-alerts-disabled.mjs e2e-vie-off-out
+          node scripts/e2e/journal-attribution.mjs e2e-journal-on-out
       - name: Firefox and WebKit smoke (Strategy Builder, real auth)
         run: |
           npx playwright install --with-deps firefox webkit
           eval "$(scripts/local-supabase/stack.sh env)"
           node scripts/e2e/cross-browser-smoke.mjs e2e-xb-out firefox,webkit
+      - name: No page contacts another host; bundled fonts load (Chromium, Firefox, WebKit)
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          E2E_APP_URL=http://127.0.0.1:4320 \
+            node scripts/e2e/external-requests.mjs e2e-external-out chromium,firefox,webkit
       - name: Stored-run report, comparison and stress (SPR-06/07; Chromium, Firefox, WebKit)
         run: |
           eval "$(scripts/local-supabase/stack.sh env)"
@@ -128,6 +152,56 @@ jobs:
           for engine in chromium firefox webkit; do
             node scripts/e2e/stored-run-report.mjs "e2e-stored-out/$engine" "$IDS" "$engine"
           done
+      - name: MetaTrader 5 disconnect (real functions and connector; Chromium, Firefox, WebKit)
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          node scripts/e2e/mt5-disconnect.mjs e2e-mt5-out chromium,firefox,webkit
+      - name: SPR-09 switches on — cancel, export, delete, accessibility; then the restore and replay drills
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          VITE_ACCOUNT_DATA_UI_ENABLED=true \
+          VITE_BACKTEST_ATTEMPTS_ENABLED=true \
+          VITE_PRODUCT_MEASUREMENT_ENABLED=true \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4323 > vite-operations-on.log 2>&1 &
+          APP_ORIGIN=http://127.0.0.1:4323 \
+            nohup bun scripts/e2e/serve-account-data.ts 4399 > vite-account-data.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4323/login && break; sleep 2; done
+          node scripts/e2e/operations.mjs e2e-operations-on-out on
+          # Both run whatever the first says; either failing fails the step.
+          failed=0
+          for browser in firefox webkit; do
+            node scripts/e2e/operations.mjs "e2e-operations-$browser-out" delete "$browser" || failed=1
+          done
+          [ "$failed" = 0 ]
+          # After the journey, so there are runs with trades to compare.
+          scripts/ops/restore-drill.sh
+          # Last: it puts a restored backup in the place of the running database.
+          bun scripts/ops/replay-drill.ts
+      - name: SPR-09 switches off against a database at 0024 (production's state)
+        run: |
+          scripts/local-supabase/stack.sh reset-at 0024
+          eval "$(scripts/local-supabase/stack.sh env)"
+          env -u VITE_ACCOUNT_DATA_UI_ENABLED -u VITE_BACKTEST_ATTEMPTS_ENABLED \
+              -u VITE_PRODUCT_MEASUREMENT_ENABLED \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4324 > vite-operations-off.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4324/login && break; sleep 2; done
+          node scripts/e2e/operations.mjs e2e-operations-off-out off
+      - name: SPR-08 flag off against a database WITHOUT migration 0027 (production's state)
+        run: |
+          # Rebuild the local database at 0026, run the production-default build (flag unset)
+          # and watch every request; then put the database back at the latest migration.
+          scripts/local-supabase/stack.sh reset-at 0026
+          eval "$(scripts/local-supabase/stack.sh env)"
+          env -u VITE_JOURNAL_ATTRIBUTION_UI_ENABLED \
+          VITE_SUPABASE_URL="$LOCAL_SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$LOCAL_SUPABASE_ANON_KEY" \
+            nohup npx vite dev --host 127.0.0.1 --port 4322 > vite-journal-off.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://127.0.0.1:4322/login && break; sleep 2; done
+          status=0
+          node scripts/e2e/journal-attribution-disabled.mjs e2e-journal-off-out || status=$?
+          scripts/local-supabase/stack.sh reset
+          exit $status
       - name: Mocked UI regression (labelled mocked; no Supabase)
         # Not always(): after a job timeout the Chromium install is skipped and this step
         # then fails on a missing browser, which reads as a UI regression (run 50408573149).
@@ -145,10 +219,57 @@ jobs:
           path: |
             e2e-out
             e2e-sb1-out
+            e2e-vie-out
+            e2e-vie-off-out
+            e2e-journal-on-out
+            e2e-journal-off-out
             e2e-xb-out
+            e2e-operations-on-out
+            e2e-operations-off-out
+            e2e-external-out
             e2e-stored-out
+            e2e-mt5-out
             e2e-mock-out
+            vite*.log
           retention-days: 14
+      - name: Stop local Supabase
+        if: always()
+        run: scripts/local-supabase/stack.sh stop
+
+  # Its own job and its own database: it goes from production's 0024 through the whole release and back.
+  release:
+    name: production release rehearsal — migrations, backup, restore acceptance, all switches
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      # The CLI version the local Auth/RLS/E2E evidence was produced with (the repo's
+      # devDependency, 2.115, returned 403 for the seed's service-role write in CI).
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.2.0
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Start local Supabase and seed
+        run: scripts/local-supabase/stack.sh start
+      - name: Every combination of the app's switches; none of them turns deletion on
+        run: |
+          eval "$(scripts/local-supabase/stack.sh env)"
+          node scripts/e2e/flag-matrix.mjs e2e-flags-out
+      - name: The release from production's state, forwards and back, and what goes wrong on the way
+        run: |
+          scripts/local-supabase/stack.sh reset-at 0024
+          bun scripts/ops/release/rehearse-release.ts
       - name: Stop local Supabase
         if: always()
         run: scripts/local-supabase/stack.sh stop

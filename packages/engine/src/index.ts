@@ -18,6 +18,7 @@
 export { ENGINE_VERSION } from "../../../src/lib/backtest/engine";
 export { SIGNALS_VERSION } from "../../../src/lib/signals/evaluate";
 export { INSTRUMENT_REGISTRY_VERSION } from "../../../src/lib/backtest/instruments";
+export { PVA_VERSION } from "../../../src/lib/journalAttribution/plannedVsActual";
 
 // 2. Live signals on closed bars
 export {
@@ -95,6 +96,19 @@ export {
   convertPine,
   type ConvertResult as PineConvertResult,
 } from "../../../src/lib/strategy/pine/convert";
+
+// 4. Planned versus actual: one journalled trade against the exact confirmed version
+export {
+  plannedVsActual,
+  tallyChecks,
+  NOT_CHECKED as PVA_NOT_CHECKED,
+  CHECK_LABELS as PVA_CHECK_LABELS,
+  type PvaTrade,
+  type PvaResult,
+  type CheckResult as PvaCheckResult,
+  type CheckId as PvaCheckId,
+  type CheckStatus as PvaCheckStatus,
+} from "../../../src/lib/journalAttribution/plannedVsActual";
 
 // Shared domain types
 export type {

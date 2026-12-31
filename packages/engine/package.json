@@ -1,6 +1,6 @@
 {
   "name": "@fortaflow/engine",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "FortaFlow's quant engine, strategy spec, plain-language strategy capture and live signal evaluation, shared with SPATIUM.",
   "private": true,
   "type": "module",

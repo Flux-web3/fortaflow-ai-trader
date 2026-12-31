@@ -19,6 +19,27 @@ interface ImportMetaEnv {
    * absolute, which LinkedIn, X and Facebook require. When unset they stay root-relative.
    */
   readonly VITE_SITE_URL?: string;
+  /**
+   * Optional, fail-closed. Exactly "true" shows the FFR-070 volume-alerts UI; anything
+   * else (including unset) hides it. Set it only where migration 0026 is applied. Not an
+   * access control: see src/lib/vieAlerts/flag.ts.
+   */
+  readonly VITE_VIE_ALERTS_UI_ENABLED?: string;
+  /**
+   * Optional, fail-closed. Exactly "true" shows the SPR-08 journal attribution UI (version
+   * attribution, trade times and zones, the identity-based CSV import, planned versus
+   * actual, event history); anything else (including unset) keeps the pre-SPR-08 journal.
+   * Set it only where migration 0027 is applied. Not an access control: see
+   * src/lib/journalAttribution/flag.ts.
+   */
+  readonly VITE_JOURNAL_ATTRIBUTION_UI_ENABLED?: string;
+  /**
+   * Optional, fail-closed (SPR-09, src/lib/operations/flags.ts). Exactly "true" turns each on;
+   * set one only where its migration is applied: 0029 + the account-data function, 0028, 0030.
+   */
+  readonly VITE_ACCOUNT_DATA_UI_ENABLED?: string;
+  readonly VITE_BACKTEST_ATTEMPTS_ENABLED?: string;
+  readonly VITE_PRODUCT_MEASUREMENT_ENABLED?: string;
 }
 
 interface ImportMeta {

@@ -256,9 +256,9 @@ export function useConnectorPairMutation() {
  * Retire one paired machine, leaving the connection and its history intact.
  *
  * Invalidates the connections list because the device it revoked is read from there, and
- * the refetch is what makes the row disappear: `readConnectorDevices` filters
- * `revoked_at is null`, so a revoked machine is dropped from the projection rather than
- * listed in a revoked state — which is also why `ConnectorDeviceStatus` has no such member.
+ * the refetch is what makes the row disappear: `readConnectorDevices` moves a revoked
+ * machine out of `devices` and into `retired`, which only a disconnected connection shows —
+ * which is also why `ConnectorDeviceStatus` has no such member.
  * The reasoning is on that function: a revoked machine is not one that might come back, so
  * leaving it on the page would invite the trader to wait for a reconnection that cannot
  * happen. Without this invalidation the row would simply sit there until the next poll.

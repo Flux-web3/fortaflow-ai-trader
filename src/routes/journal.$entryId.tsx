@@ -20,6 +20,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { adherenceService, journalService } from "@/lib/services";
 import { currency, percent, rMultiple, shortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { JOURNAL_ATTRIBUTION_UI_ENABLED } from "@/lib/journalAttribution/flag";
+import { TradeAttributionSection } from "@/components/journal/attribution/TradeAttributionSection";
 
 export const Route = createFileRoute("/journal/$entryId")({
   head: () => ({
@@ -216,6 +218,8 @@ function TradeReview() {
             </p>
           </Frame>
         </div>
+
+        {JOURNAL_ATTRIBUTION_UI_ENABLED ? <TradeAttributionSection entry={data} /> : null}
 
         <ReportSection
           id="adherence"

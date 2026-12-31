@@ -17,6 +17,8 @@
  * trader.
  */
 
+import { DISCONNECTED_SQLSTATE, disconnectedError } from "../integrations/core/errors.ts";
+
 import type { Db } from "./shared.ts";
 import type { Device, Row } from "./repo.ts";
 
@@ -27,6 +29,7 @@ interface Result<T> {
 
 function unwrap<T>(operation: string, table: string, result: Result<T>): T {
   if (result.error) {
+    if (result.error.code === DISCONNECTED_SQLSTATE) throw disconnectedError();
     const { code, message, details, hint } = result.error;
     throw new Error(
       `${operation} on ${table} failed${code ? ` [${code}]` : ""}: ${message}` +
@@ -47,7 +50,8 @@ const WRITE_CHUNK = 300;
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
-  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
+  for (let index = 0; index < items.length; index += size)
+    out.push(items.slice(index, index + size));
   return out;
 }
 
@@ -62,10 +66,13 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 export async function upsertAccount(db: Db, device: Device, row: Row): Promise<string> {
   const query = db
     .from("provider_accounts")
-    .upsert({ ...row, user_id: device.userId, connection_id: device.connectionId }, {
-      onConflict: "user_id,connection_id,external_id",
-      ignoreDuplicates: false,
-    })
+    .upsert(
+      { ...row, user_id: device.userId, connection_id: device.connectionId },
+      {
+        onConflict: "user_id,connection_id,external_id",
+        ignoreDuplicates: false,
+      },
+    )
     .select("id")
     .limit(1);
   const rows = unwrap("upsert", "provider_accounts", (await query) as Result<Row[]>) ?? [];

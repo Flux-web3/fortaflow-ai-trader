@@ -205,7 +205,7 @@ export const authService = {
    * on this side arranges that. It is only safe, and only leaves the password
    * working afterwards, when the address was confirmed; see supabase/README.md.
    */
-  async signInWithProvider(provider: OAuthProvider): Promise<void> {
+  async signInWithProvider(provider: OAuthProvider, email?: string): Promise<void> {
     // Asked before the redirect rather than handled after it: signInWithOAuth
     // builds the URL locally and always succeeds, so a provider that is switched
     // off is only rejected once the browser has left the app, and the rejection
@@ -224,7 +224,8 @@ export const authService = {
         // Without this Google signs straight back in as whoever the browser is
         // already holding, which is the wrong account for anyone with a personal
         // and a work login, and gives them no way to say so.
-        queryParams: { prompt: "select_account" },
+        // An address marks the account to pick; the person can still pick another.
+        queryParams: { prompt: "select_account", ...(email ? { login_hint: email } : {}) },
       },
     });
     if (error) throw new Error(friendlyAuthError(error.message));

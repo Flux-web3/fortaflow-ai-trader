@@ -35,6 +35,8 @@ import {
   SYSTEM_PROMPT,
 } from "./shared.ts";
 
+import { requestLog } from "../_shared/log.ts";
+
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
 const DEFAULT_MODEL = "claude-sonnet-5";
@@ -336,14 +338,19 @@ Deno.serve(async (request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (request.method !== "POST") return json({ error: "Use POST." }, 405);
 
+  const log = requestLog("coach");
   try {
-    return await handle(request);
+    const response = await handle(request);
+    log.done("ok");
+    return response;
   } catch (error) {
     const known = error instanceof CoachError;
     const message = known
       ? error.message
-      : `Something went wrong asking the coach: ${(error as Error).message}`;
+      : "Something went wrong asking the coach. Try again shortly.";
     const retryable = known && error.retryable;
+    if (known) log.done(retryable ? "retryable" : "refused", { reason: "known" });
+    else log.unexpected(error);
     // Same contract as the broker and market-data functions: 202 plus a `retryable`
     // flag in the body, because supabase-js hands the caller a parsed body and not a
     // status code.

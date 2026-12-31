@@ -18,6 +18,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { journalService, strategyService } from "@/lib/services";
+import { journalAttributionService } from "@/lib/services/journalAttributionService";
+import { JOURNAL_ATTRIBUTION_UI_ENABLED } from "@/lib/journalAttribution/flag";
+import { explainWriteError } from "@/lib/journalAttribution/attribution";
+import { TradeTimeFields } from "@/components/journal/attribution/TradeTimeFields";
+import {
+  browserZone,
+  resolveDeclared,
+  type ZoneDeclaration,
+} from "@/components/journal/attribution/timeInput";
+import { VersionPicker } from "@/components/journal/attribution/VersionPicker";
 import { invalidateAfterJournalChange } from "@/lib/queryInvalidation";
 import { phraseCondition } from "@/lib/strategy/ruleLanguage";
 import type { Direction, Session, TradeOutcome } from "@/lib/types";
@@ -73,6 +83,25 @@ function NewJournalEntry() {
   const [marketConditions, setMarketConditions] = useState("");
   const [saving, setSaving] = useState(false);
 
+  // SPR-08, only with VITE_JOURNAL_ATTRIBUTION_UI_ENABLED: when the trade happened (as a
+  // wall clock plus the zone it was read in), the risk actually taken, the initial stop
+  // and the exact confirmed version it was taken under. Off: none of this is shown or sent.
+  const attribution = JOURNAL_ATTRIBUTION_UI_ENABLED;
+  const [enteredLocal, setEnteredLocal] = useState("");
+  const [exitedLocal, setExitedLocal] = useState("");
+  const [zone, setZone] = useState<ZoneDeclaration>(() => ({ kind: "iana", zone: browserZone() }));
+  const [actualRisk, setActualRisk] = useState("");
+  const [stopPrice, setStopPrice] = useState("");
+  const [versionId, setVersionId] = useState("");
+  const { data: strategyDetail } = useQuery({
+    queryKey: ["strategy", strategyId],
+    queryFn: () => strategyService.get(strategyId),
+    enabled: attribution && strategyId !== "",
+  });
+  const enteredResolved = attribution ? resolveDeclared(enteredLocal, zone) : undefined;
+  const exitedResolved = attribution ? resolveDeclared(exitedLocal, zone) : undefined;
+  const enteredAt = enteredResolved?.ok ? enteredResolved.instant : null;
+
   const strategy = strategies?.find((s) => s.id === strategyId);
   // `phraseCondition` rather than the triple, because a rule the trader wrote as a sentence
   // carries an empty subject and value — assembling those by hand puts a blank checkbox on
@@ -100,10 +129,34 @@ function NewJournalEntry() {
       toast.error("Fill in the entry price, exit price and position size before saving.");
       return;
     }
+    const risk = actualRisk.trim() === "" ? null : Number(actualRisk);
+    const stop = stopPrice.trim() === "" ? null : Number(stopPrice);
+    if (attribution) {
+      if (!enteredResolved || !enteredResolved.ok) {
+        toast.error("Enter a valid entry time in a valid time zone before saving.");
+        return;
+      }
+      if (exitedResolved && !exitedResolved.ok) {
+        toast.error("The exit time is not valid in that time zone.");
+        return;
+      }
+      if (risk !== null && !(risk > 0 && risk <= 100)) {
+        toast.error("Risk taken must be more than 0% and at most 100%.");
+        return;
+      }
+      if (stop !== null && !(direction === "long" ? stop < entry && stop > 0 : stop > entry)) {
+        toast.error("The initial stop must be on the loss side of the entry price.");
+        return;
+      }
+    }
     setSaving(true);
     try {
-      await journalService.create({
-        date: new Date().toISOString(),
+      const draft = {
+        date: attribution
+          ? exitedResolved?.ok
+            ? exitedResolved.instant
+            : enteredAt!
+          : new Date().toISOString(),
         instrument,
         direction,
         ...(strategy ? { strategyId: strategy.id } : {}),
@@ -120,13 +173,32 @@ function NewJournalEntry() {
         rulesFollowed: ruleList.map((rule) => ({ rule, followed: !broken.includes(rule) })),
         notes,
         marketConditions,
-      });
+      };
+      if (attribution) {
+        await journalAttributionService.createManual(
+          { ...draft, riskPct: risk ?? 0 },
+          {
+            enteredLocal,
+            exitedLocal: exitedLocal === "" ? null : exitedLocal,
+            timeZoneKind: zone.kind,
+            timeZone: zone.kind === "utc" ? "UTC" : zone.zone,
+            actualRiskPct: risk,
+            stopPrice: stop,
+            strategyVersionId: strategy && versionId !== "" ? versionId : null,
+          },
+        );
+      } else {
+        await journalService.create(draft);
+      }
       toast.success("Trade logged");
       // The journal is the only table any of this comes from: the list we are about to
       // navigate to, its own stats panel, the dashboard, the analytics view and all
       // three adherence views are each derived from it on read.
       await invalidateAfterJournalChange(queryClient);
       navigate({ to: "/journal" });
+    } catch (error) {
+      if (!attribution) throw error;
+      toast.error(explainWriteError(error as { message?: string; hint?: string; code?: string }));
     } finally {
       setSaving(false);
     }
@@ -141,7 +213,17 @@ function NewJournalEntry() {
   const resultFields: [string, string, number, (n: number) => void, number][] = [
     ["pnl", "P&L (USD)", pnl, setPnl, 1],
     ["r-multiple", "R multiple", rMultipleValue, setRMultiple, 0.1],
-    ["risk-pct", "Risk (%)", riskPct, setRiskPct, 0.1],
+    // With attribution on, the risk taken is entered (optionally, blank = not recorded) in
+    // the "Timing and plan" section instead, so this legacy field is not shown twice.
+    ...(attribution
+      ? []
+      : ([["risk-pct", "Risk (%)", riskPct, setRiskPct, 0.1]] as [
+          string,
+          string,
+          number,
+          (n: number) => void,
+          number,
+        ][])),
   ];
 
   return (
@@ -188,7 +270,13 @@ function NewJournalEntry() {
                   htmlFor="strategy"
                   hint={strategy ? undefined : "None picked: logged as discretionary."}
                 >
-                  <Select value={strategyId} onValueChange={setStrategyId}>
+                  <Select
+                    value={strategyId}
+                    onValueChange={(id) => {
+                      setStrategyId(id);
+                      setVersionId("");
+                    }}
+                  >
                     <SelectTrigger id="strategy">
                       <SelectValue placeholder="Discretionary" />
                     </SelectTrigger>
@@ -224,6 +312,68 @@ function NewJournalEntry() {
                 </Field>
               </div>
             </FormSection>
+
+            {attribution ? (
+              <FormSection
+                id="timing"
+                title="Timing and plan"
+                description="When the trade happened, in the zone you read the times in, and what you planned. The database converts the times to UTC and refuses a time that never happened or happened twice."
+              >
+                <div className="grid gap-5">
+                  <TradeTimeFields
+                    entered={enteredLocal}
+                    exited={exitedLocal}
+                    zone={zone}
+                    onEntered={setEnteredLocal}
+                    onExited={setExitedLocal}
+                    onZone={setZone}
+                  />
+                  <div className="grid gap-5 md:grid-cols-2">
+                    <Field
+                      label="Risk taken (% of equity)"
+                      htmlFor="actual-risk"
+                      hint="Leave blank if you did not record it."
+                    >
+                      <Input
+                        id="actual-risk"
+                        type="number"
+                        inputMode="decimal"
+                        step={0.001}
+                        value={actualRisk}
+                        onChange={(e) => setActualRisk(e.target.value)}
+                        className="data-mono tabular-nums"
+                      />
+                    </Field>
+                    <Field
+                      label="Initial stop price"
+                      htmlFor="stop-price"
+                      hint="Where the stop was when you entered. Blank if none."
+                    >
+                      <Input
+                        id="stop-price"
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        value={stopPrice}
+                        onChange={(e) => setStopPrice(e.target.value)}
+                        className="data-mono tabular-nums"
+                      />
+                    </Field>
+                  </div>
+                  <VersionPicker
+                    versions={strategyDetail?.versions ?? []}
+                    enteredAt={enteredAt}
+                    value={versionId}
+                    onChange={setVersionId}
+                    disabledReason={
+                      strategy
+                        ? undefined
+                        : "Pick a strategy first to attribute this trade to one of its versions."
+                    }
+                  />
+                </div>
+              </FormSection>
+            ) : null}
 
             <FormSection
               id="execution"

@@ -21,7 +21,13 @@ import { supabaseRepo } from "./repo/db.ts";
 import { fetchTransport, isConfigured, readConfig, type IntegrationsConfig } from "./config.ts";
 import { retryingTransport } from "./core/http.ts";
 import type { Transport } from "./core/adapter.ts";
-import { badRequest, IntegrationError, isIntegrationError, redact, redactDeep } from "./core/errors.ts";
+import {
+  badRequest,
+  IntegrationError,
+  isIntegrationError,
+  redact,
+  redactDeep,
+} from "./core/errors.ts";
 import { providers } from "./providers/index.ts";
 import type { LimiterLike, LoggerLike } from "./sync/ports.ts";
 import { systemClock } from "./sync/ports.ts";
@@ -89,6 +95,10 @@ export interface Caller {
   token: string;
 }
 
+/** Our own sign-in service or database does not answer, or is closed after a restore. */
+const unavailable = () =>
+  new IntegrationError("providerDown", "This is not available right now. Try again later.");
+
 /**
  * Who is asking, verified.
  *
@@ -130,6 +140,11 @@ async function identify(request: Request, config: IntegrationsConfig): Promise<C
   });
 
   const { data, error } = await client.auth.getUser(token);
+  // "Not you" is a 4xx. Anything else is the sign-in service failing to say, which is what it does
+  // while a database is being closed or replaced: a sign-in must not be called expired for that.
+  if (error && error.name !== "AuthSessionMissingError" && !(error.status && error.status < 500)) {
+    throw unavailable();
+  }
   if (error || !data.user) {
     throw new IntegrationError("auth", "That sign-in has expired. Sign in again.", {
       retryable: false,
@@ -368,8 +383,7 @@ export const ROUTES: Record<string, Handler> = {
    * of the no-provider-conditionals rule: a seventh provider gets a working form
    * without a component being touched.
    */
-  providers: () =>
-    Promise.resolve({ providers: providers.publicDescriptors(isConfigured) }),
+  providers: () => Promise.resolve({ providers: providers.publicDescriptors(isConfigured) }),
 
   /**
    * Hand over a credential: check it against the provider, then store it sealed.
@@ -607,11 +621,13 @@ export async function handleRequest(request: Request): Promise<Response> {
     }
 
     const { caller, unattended } = await identifyCaller(request, config, action, log);
-    const repo = supabaseRepo(
-      createClient(config.supabaseUrl, config.serviceRoleKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      }),
-    );
+    const db = createClient(config.supabaseUrl, config.serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    // Before any provider is asked: a database that is closed after a restore may hold the keys of
+    // somebody who deleted their account.
+    if ((await db.from("provider_connections").select("id").limit(1)).error) throw unavailable();
+    const repo = supabaseRepo(db);
 
     const result = await handler({
       request,

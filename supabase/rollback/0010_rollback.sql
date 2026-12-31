@@ -13,10 +13,10 @@
 --   first live account on the first connected connection, which is what a new
 --   account gets anyway. Nothing synced, journalled or backtested depends on it.
 --
---   Snapshot first if there is any chance of re-applying:
---     create table profiles_active_account_backup as
---       select id, active_account_id from public.profiles
---        where active_account_id is not null;
+--   Take a verified, encrypted backup first (scripts/ops/backup-gate) if there is any
+--   chance of re-applying. Do NOT copy the rows into another table or schema here: such a
+--   copy stays behind when a person deletes their account, and 0032 then stops every
+--   deletion until somebody removes it (docs/operations/account-data-runbook.md).
 
 -- ---------------------------------------------------------------------------
 -- 1. The trigger, then its function

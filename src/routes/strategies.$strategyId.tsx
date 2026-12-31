@@ -45,6 +45,8 @@ import { cn } from "@/lib/utils";
 import { VersionConfirmation } from "@/components/strategy/builder/VersionConfirmation";
 import { describeSpec } from "@/lib/strategy/spec/describe";
 import { currentVersionRow } from "@/lib/strategy/versionLabel";
+import { JOURNAL_ATTRIBUTION_UI_ENABLED } from "@/lib/journalAttribution/flag";
+import { StrategyAttributionSummary } from "@/components/journal/attribution/StrategyAttributionSummary";
 
 /*
  * `actionKindLabel` used to live here. It is now `phraseActionKind` in
@@ -930,6 +932,11 @@ function StrategyDetail() {
                 ))}
               </ol>
             </Frame>
+            {JOURNAL_ATTRIBUTION_UI_ENABLED ? (
+              <div className="mt-6">
+                <StrategyAttributionSummary strategy={strategy} />
+              </div>
+            ) : null}
           </TabsContent>
 
           <TabsContent value="backtests" className="mt-6">

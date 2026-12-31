@@ -20,6 +20,7 @@
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
 import type { Candle, CandlesResponse } from "@/lib/marketData/types";
 import type { Timeframe } from "@/lib/types";
+import { PRICE_REQUEST_TIMEOUT_MS } from "@/lib/backtest/runControl";
 
 export interface CandlesRequest {
   /** Trader notation — "EUR/USD", "XAU/USD", "US100". The function translates it. */
@@ -75,7 +76,7 @@ async function messageFrom(error: unknown): Promise<string> {
 async function fetchOnce(request: CandlesRequest): Promise<CandlesResponse> {
   const { data, error } = await getSupabase().functions.invoke<
     CandlesResponse | { error: string; retryable?: boolean }
-  >("market-data", { body: request });
+  >("market-data", { body: request, timeout: PRICE_REQUEST_TIMEOUT_MS });
 
   if (error) throw new Error(await messageFrom(error));
 

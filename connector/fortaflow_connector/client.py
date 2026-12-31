@@ -7,8 +7,8 @@ socket the server can write to, never subscribes to anything, and never acts on
 anything in a response body. It decides when to sync from :mod:`config` and the
 trader's own command line -- local state, on the trader's own machine.
 
-Three responses come back. ``pair`` returns a token and the account this device
-is allowed to read; ``heartbeat`` and ``ingest`` return receipts. Every one of
+Four responses come back. ``pair`` returns a token and the account this device
+is allowed to read; ``heartbeat``, ``ingest`` and ``unpair`` return receipts. Every one of
 them is destructured here into a frozen dataclass with named fields, and any
 other field in the body is logged by name and discarded. Nothing in a response
 reaches a decision.
@@ -156,6 +156,7 @@ KNOWN_RESPONSE_FIELDS: dict[str, frozenset[str]] = {
     "pair": frozenset({"deviceToken", "connectionId", "expectedLogin", "expectedServer"}),
     "heartbeat": frozenset({"ok"}),
     "ingest": frozenset({"ok", "runId", "accepted"}),
+    "unpair": frozenset({"ok"}),
 }
 
 
@@ -335,6 +336,12 @@ class ConnectorClient:
             accepted=accepted if isinstance(accepted, dict) else {},
         )
 
+    def unpair(self, device_token: str) -> None:
+        """Tell FortaFlow this device deleted its own pairing. Returning means it knows."""
+        payload = self._post("unpair", {"action": "unpair"}, token=device_token)
+        if payload.get("ok") is not True:
+            raise ApiError(200, "the server did not confirm the removal")
+
     def _post(self, action: str, body: dict[str, Any], *, token: str | None) -> dict[str, Any]:
         """The single egress point. Every status-to-exception rule lives here."""
         encoded = json.dumps(body, default=str).encode("utf-8")
@@ -359,7 +366,9 @@ class ConnectorClient:
             raise DeviceRevoked(
                 401,
                 "this device is no longer authorised. Reconnect this computer in "
-                "FortaFlow under Settings, then Connections, and pair again.",
+                "FortaFlow under Settings, then Connections, and pair again. If you "
+                "disconnected it on purpose, run 'python -m fortaflow_connector unpair' "
+                "to remove what is left on this computer.",
             )
         if status >= 400:
             message = _server_message(raw)

@@ -75,7 +75,7 @@ export function ConnectionCard({
       </p>
       {pulled ? <p className="mt-1 type-meta text-on-surface-variant">Holding {pulled}.</p> : null}
 
-      {connection.lastError ? (
+      {connection.lastError && connection.status !== "disconnected" ? (
         <ConnectionErrorLine error={connection.lastError} retryingNow={retryingNow} compact />
       ) : null}
     </Link>

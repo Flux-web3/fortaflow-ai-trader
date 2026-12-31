@@ -11,9 +11,9 @@
  *
  * Not an action, not a "please do X", not any field a connector could interpret as an
  * instruction. `pair` returns a token and the account identity the trader already
- * configured. `heartbeat` returns the constant `{ ok: true }`. `ingest` returns counts
- * of what was stored. That is the complete vocabulary this server can speak to a
- * connector.
+ * configured. `heartbeat` and `unpair` return the constant `{ ok: true }`. `ingest`
+ * returns counts of what was stored. That is the complete vocabulary this server can
+ * speak to a connector.
  *
  * The consequence is the point: a FortaFlow server that has been COMPLETELY
  * COMPROMISED — database, secrets, this source — still cannot make a connector place a
@@ -71,9 +71,13 @@ import { authenticateDevice } from "./auth.ts";
 import { pairAction } from "./pair.ts";
 import { heartbeatAction } from "./heartbeat.ts";
 import { ingestAction } from "./ingest.ts";
+import { noteRefused, recordUnpaired } from "./repo.ts";
 
-/** The three actions, and there is deliberately no fourth. */
-const ACTIONS = ["pair", "heartbeat", "ingest"] as const;
+/**
+ * Every action. All of them are the connector telling the server something: none returns an
+ * instruction, and `unpair` can only withdraw the caller's own access.
+ */
+const ACTIONS = ["pair", "heartbeat", "ingest", "unpair"] as const;
 
 /**
  * Which status an `ErrorKind` is worth to a connector.
@@ -254,7 +258,10 @@ function errorResponse(error: unknown, requestId: string): Response {
   if (isIntegrationError(error)) {
     const status = STATUS[error.kind] ?? 500;
     log({ level: "warn", requestId, event: "error", kind: error.kind, status });
-    return json({ error: { kind: error.kind, message: redact(error.message), retryable: error.retryable } }, status);
+    return json(
+      { error: { kind: error.kind, message: redact(error.message), retryable: error.retryable } },
+      status,
+    );
   }
   log({
     level: "error",
@@ -287,7 +294,9 @@ export async function handleRequest(request: Request): Promise<Response> {
     const body = await readBody(request);
     const action = readAction(request, body);
     if (!(ACTIONS as readonly string[]).includes(action)) {
-      throw badRequest(`"${action}" is not something this function does. It answers: ${ACTIONS.join(", ")}.`);
+      throw badRequest(
+        `"${action}" is not something this function does. It answers: ${ACTIONS.join(", ")}.`,
+      );
     }
 
     const db = serviceClient(readConfig());
@@ -302,13 +311,23 @@ export async function handleRequest(request: Request): Promise<Response> {
       return json(result, 200);
     }
 
-    const device = await authenticateDevice(db, request);
+    const device = await authenticateDevice(db, request, { allowRevoked: action === "unpair" });
     // Logged by device id, never by token. The id is a database key, not a credential:
     // it grants nothing on its own and it is what makes an incident traceable.
     log({ level: "info", requestId, action, deviceId: device.id, event: "authenticated" });
 
-    if (action === "heartbeat") return json(await heartbeatAction(db, device, body), 200);
-    return json(await ingestAction(db, device, body), 200);
+    if (action === "unpair") {
+      await recordUnpaired(db, device);
+      return json({ ok: true }, 200);
+    }
+    try {
+      if (action === "heartbeat") return json(await heartbeatAction(db, device, body), 200);
+      return json(await ingestAction(db, device, body), 200);
+    } catch (error) {
+      // Disconnected or retired while this request was running: this 401 is what stops it.
+      if (isIntegrationError(error) && error.kind === "auth") await noteRefused(db, device);
+      throw error;
+    }
   } catch (error) {
     return errorResponse(error, requestId);
   }

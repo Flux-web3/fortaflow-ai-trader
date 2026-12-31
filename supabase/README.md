@@ -659,42 +659,28 @@ not open accounts with brokers — a trader connects an account they already hav
 Worth being precise about how that is guaranteed, because the two platforms
 guarantee it differently:
 
-| Platform   | Enforced by                                                        |
-| ---------- | ------------------------------------------------------------------ |
-| cTrader    | **Spotware.** The `accounts` scope is view-only.                   |
-| MetaTrader | **The broker,** via the investor password. Not by MetaApi's token. |
+| Platform     | Enforced by                                                                  |
+| ------------ | ---------------------------------------------------------------------------- |
+| cTrader      | **Spotware.** The `accounts` scope is view-only.                             |
+| MetaTrader 5 | **The connector,** which only sends. FortaFlow holds no MetaTrader password. |
 
 For cTrader the platform does the work. With the `accounts` scope the docs say an
 app "will be able to access account information and statistics" but "performing
 trading operations will be impossible", so the restriction holds regardless of
 what our code asks for.
 
-MetaTrader has no equivalent. Checked on 2026-08-21, MetaApi documents a single
-account-wide `auth-token` with no scopes, roles or read-only variant, so
-`METAAPI_TOKEN` is capable of trading every account under the subscription even
-though nothing in FortaFlow calls a trade endpoint. Two things close that gap, and
-the second is the one that actually counts:
-
-1. No code path in `supabase/functions/broker/` places an order. Real, but it is a
-   property of our code, and code changes.
-2. **The trader connects with their investor password,** which the broker issues
-   as read-only and its own server refuses orders on. That holds even if the token
-   leaked or the code changed, because the refusal comes from the broker.
-
-So the investor password is not a nicety in the UI copy — it is the enforcement
-mechanism for MetaTrader. The `/accounts` page asks for it by name and says why.
+MetaTrader has no equivalent scope, which is why FortaFlow no longer collects a
+MetaTrader password: see step b.
 
 ### What runs where, and why
 
 |                              | Runs in                  | Holds                                      |
 | ---------------------------- | ------------------------ | ------------------------------------------ |
 | `/accounts` page             | the browser              | nothing secret; reads its own rows via RLS |
-| `supabase/functions/broker/` | a Supabase Edge Function | all five secrets below                     |
+| `supabase/functions/broker/` | a Supabase Edge Function | the secrets below                          |
 
-Three things can never be in the browser bundle: the MetaApi token (which _could_
-trade every account under the subscription, since MetaApi issues no read-only
-variant), the cTrader client secret, and the trader's own broker password. That
-alone would justify a server.
+The cTrader client secret and the trader's OAuth tokens can never be in the
+browser bundle. That alone would justify a server.
 
 cTrader forces it a second time. Its API is not REST — it is a socket, and the
 JSON flavour listens on **port 5036**. A runtime that only permits outbound HTTPS
@@ -717,75 +703,18 @@ Both child tables reference `broker_connections (id)` with `on delete cascade`.
 That is the whole of the disconnect guarantee: one `delete` and the trades and
 tokens go with it. It cannot half-happen and no application code can forget it.
 
-MT4/MT5 accounts get **no `broker_credentials` row at all** — the investor
-password is handed to MetaApi once and never stored here.
+MT4/MT5 accounts have **no `broker_credentials` row at all**.
 
-### b. MetaApi, for MetaTrader 4 and 5 (paid)
+### b. MetaTrader: not through this function
 
-MetaTrader has no HTTP API. Reaching an account means running the MetaTrader
-terminal itself somewhere and talking to it, which is what MetaApi rents out.
+MetaTrader used to go through MetaApi, a paid bridge that held the trader's broker
+password under one trade-capable token. That was removed on 19 December 2026
+(`docs/operations/f3-broker-function-metaapi.md`). `connect-mt`, and `sync` for an
+old MetaTrader row, answer 410. Do not set `METAAPI_TOKEN`, and do not add another
+paid bridge.
 
-Sign up at `https://metaapi.cloud`, then **Settings → API access tokens → new
-token**. Copy the token once; it is not shown again.
-
-Do not go hunting for a read-only option on that screen — as of 2026-08-21 MetaApi
-does not document one, and the token you get can trade. Keep it only as a function
-secret, and rely on the investor password for the read-only guarantee (see
-_Read-only, and what enforces it_ above). If their token screen has since grown a
-scope or permission selector, use the narrowest one that still allows reading
-account information and history deals.
-
-Pricing as shown on their site on 2026-08-21:
-
-| Plan                  | Cost                                                              |
-| --------------------- | ----------------------------------------------------------------- |
-| 7-day trial           | free, "can be activated only once"                                |
-| Regular subscription  | **$30 per month**, excluding VAT/GST, **one MT account included** |
-| Extended subscription | $100 per month — dedicated servers, priority support              |
-
-Per-account API usage is billed on top of the subscription; their pricing page
-renders "API access pricing is temporarily unavailable" rather than a number, so
-confirm the per-account rate in their dashboard before connecting several.
-
-`METAAPI_REGION` is optional and defaults to `new-york`. It decides which of their
-data centres a **new** account is created in, which is most of the sync latency, so
-set it to the region closest to the broker's server. Only `new-york` and `london`
-are public — the other ids that appear in MetaApi's own docs samples (`vint-hill`,
-`us-west`, `singapore`) do not resolve as client-API hosts.
-
-It is deliberately **not** used to read an account back. The region is a property
-of the account, MetaApi assigns one whether we ask or not, and a replica can sit in
-a different region from its primary — so `ensureReady` reads the region off the
-account and every client-API call is built from that. Changing this secret
-therefore does not orphan accounts that were created under the old value.
-
-**First connection to any given broker server takes one to three minutes**, and
-that is normal rather than a fault. Two separate waits are involved and they fail
-differently:
-
-- MetaApi answers `202` to provisioning while it works out the broker's settings.
-  The code specifically avoids provisioning a second (billable) copy while waiting.
-- Then the account exists but the terminal behind it has not logged in to the
-  broker yet. Reading it in that window returns `504` with "It seems like the
-  account … is not connected to broker yet". `ensureReady` checks
-  `state === DEPLOYED` and `connectionStatus === CONNECTED` — on the account or any
-  replica — before any read is attempted, which is what MetaApi's own SDK does
-  (`waitConnected`, 300s ceiling, 1s interval).
-
-Throughout both, the row sits at `pending` with an **empty** `last_error` and the
-card shows _Starting up_. That emptiness is load-bearing: `last_error` is what the
-card draws as the reason an account needs attention, so a provider saying "come
-back in a minute" must never be written there. An Edge Function cannot hold a
-request open for three minutes, so the waiting happens on the client — `/accounts`
-re-invokes `sync` while a connection is `pending` rather than only re-reading the
-row.
-
-Not implemented, and the documented next step if an account reaches `DEPLOYED` but
-never `CONNECTED`: the provisioning `symbol` field, which MetaApi documents as "for
-G1 accounts only and only in case your MT account fails to connect to broker". It
-is not sent speculatively because it has to name a symbol the broker actually
-lists, and broker suffixes vary (`EURUSD`, `EURUSD.ecn`, …) — guessing one would
-trade a diagnosable failure for an undiagnosable one.
+MetaTrader 5 uses the `connector` function (`docs/integrations/metatrader.md`).
+MetaTrader 4 cannot be connected. CSV import covers both.
 
 ### c. cTrader Open API, for cTrader (free, but gated on approval)
 
@@ -834,7 +763,7 @@ through the same authorisation URI. That is why _Authorise with cTrader_ stays o
 `/accounts` after the first connection — re-running it is the remedy, and repeat
 grants are harmless because connections are upserted.
 
-### d. Set the five secrets on the function
+### d. Set the cTrader secrets on the function
 
 Never in `.env`, and never prefixed `VITE_` — anything with that prefix is
 compiled into the JavaScript every visitor downloads.
@@ -851,10 +780,6 @@ npx supabase link --project-ref mviixxdgkwjbkqnsozkr
 ```
 
 ```bash
-npx supabase secrets set METAAPI_TOKEN=<the-token-from-step-b>
-```
-
-```bash
 npx supabase secrets set CTRADER_CLIENT_ID=<from-step-c> CTRADER_CLIENT_SECRET=<from-step-c>
 ```
 
@@ -862,9 +787,8 @@ npx supabase secrets set CTRADER_CLIENT_ID=<from-step-c> CTRADER_CLIENT_SECRET=<
 into every Edge Function automatically — there is nothing to set for those, and
 nothing to paste anywhere.
 
-Each platform is independent. With only `METAAPI_TOKEN` set, MetaTrader works and
-cTrader is hidden; with only the cTrader pair, the reverse. The `providers` action
-reports which are configured, so the page never shows a button that cannot work.
+The `providers` action reports whether the cTrader pair is set. It always reports
+MetaTrader as unavailable from this function.
 
 ### e. Deploy the function
 
@@ -872,10 +796,9 @@ reports which are configured, so the page never shows a button that cannot work.
 npx supabase functions deploy broker
 ```
 
-One function, six actions (`providers`, `connect-mt`, `ctrader-url`,
-`connect-ctrader`, `sync`, `disconnect`) — because all six need the same caller
-identity, the same connection row and the same service-role client, and six
-deploys is five more than anyone wants to run.
+One function, several actions (`providers`, `ctrader-url`, `connect-ctrader`,
+`sync`, `disconnect`), because they all need the same caller identity, connection
+row and service-role client. `connect-mt` still exists only to answer 410.
 
 JWT verification stays at its default of on. The function then verifies the token
 a second time itself, with `auth.getUser`, and takes `user_id` from the result —
@@ -886,24 +809,22 @@ the only thing between one trader and another's history.
 
 `/accounts` in the app is the real test. Before connecting anything:
 
-- Both platform options hidden → no secrets are set, or the function is not
+- cTrader shown as not set up → its secrets are not set, or the function is not
   deployed.
 - _Sign in again to manage connected accounts_ → the function is up and rejecting
   an anonymous call, which is correct.
 
-Then connect a **demo** account first. For MetaTrader, use the **investor
-password** (MetaTrader → Tools → Options → Server, or the broker's client area):
-it can read the account and cannot trade it, so a mistake here cannot cost money.
-The server name must match exactly what MetaTrader shows, including the part after
-the dash — `E_SRV_NOT_FOUND` almost always means a typo there.
+Then connect a cTrader **demo** account first.
 
 ### What disconnecting removes
 
+This is the `broker` function, which serves cTrader. MetaTrader 5 through the connector, and the
+exchanges, behave differently:
+`docs/operations/connection-disconnect-runbook.md`.
+
 - Every `broker_trades` row for that account — by cascade, not by application code.
 - The `broker_credentials` row, if it is a cTrader connection.
-- The MetaApi account itself, so the broker password does not live on at a third
-  party. If MetaApi is unreachable the disconnect still completes and reports a
-  warning: refusing would trap the trader's data here, which is worse.
+- Nothing at the broker. The person can also withdraw access in their cTrader ID.
 - Journal entries are untouched. They are the trader's own writing, not a mirror
   of anything.
 
@@ -1096,7 +1017,9 @@ keep working unchanged.
 
 Eleven tables, in dependency order. Every one of them carries `user_id` referencing
 `auth.users (id) on delete cascade`, and `on delete cascade` runs the whole way down,
-so disconnecting is one `DELETE` of the `provider_connections` row.
+so deleting a connection with its history is one `DELETE` of the `provider_connections` row.
+Disconnecting **without** deleting the history is `disconnect_provider_connection()` (migration
+`0031`): see `docs/operations/connection-disconnect-runbook.md`.
 
 - **`provider_connections`** — one credential grant: `provider_id` (the descriptor
   id, text rather than an enum so a new provider is a code deploy), `label`,
@@ -1317,17 +1240,16 @@ naming the missing variable rather than sending `""` into a Supabase client and
 producing "unauthorized" from three layers down. Blank and whitespace-only values
 count as absent.
 
-| Variable                               | Required               | What it is for                                                                                                                                                   |
-| -------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SUPABASE_URL`                         | Yes — auto-injected    | The project the function talks to.                                                                                                                               |
-| `SUPABASE_ANON_KEY`                    | Yes — auto-injected    | The request-scoped client, which carries the caller's JWT and therefore their RLS.                                                                               |
-| `SUPABASE_SERVICE_ROLE_KEY`            | Yes — auto-injected    | The queue worker and the credential store. Bypasses RLS; read lazily by `repo/db.ts`.                                                                            |
-| `INTEGRATIONS_ENCRYPTION_KEY`          | **Yes — you must set** | Base64 of the 32-byte AES key that seals `provider_credentials`. No default, and none is possible.                                                               |
-| `INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS` | No                     | The outgoing key during a rotation, so credentials sealed under it still open.                                                                                   |
-| `INTEGRATIONS_ALLOWED_ORIGINS`         | For any browser caller | Comma-separated origins the function will return CORS headers for. Never `*`.                                                                                    |
-| `INTEGRATIONS_TIMEOUT_MS`              | No — defaults to 15000 | Per-request timeout for provider calls.                                                                                                                          |
-| `INTEGRATIONS_MAX_ATTEMPTS`            | No — defaults to 3     | Total attempts per provider request, including the first.                                                                                                        |
-| `METAAPI_TOKEN`                        | Only for MetaTrader    | The MetaApi bearer token. Named in the MetaTrader descriptor's `serverSecrets`, so the registry can report the provider as unconfigured without ever reading it. |
+| Variable                               | Required               | What it is for                                                                                     |
+| -------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------- |
+| `SUPABASE_URL`                         | Yes — auto-injected    | The project the function talks to.                                                                 |
+| `SUPABASE_ANON_KEY`                    | Yes — auto-injected    | The request-scoped client, which carries the caller's JWT and therefore their RLS.                 |
+| `SUPABASE_SERVICE_ROLE_KEY`            | Yes — auto-injected    | The queue worker and the credential store. Bypasses RLS; read lazily by `repo/db.ts`.              |
+| `INTEGRATIONS_ENCRYPTION_KEY`          | **Yes — you must set** | Base64 of the 32-byte AES key that seals `provider_credentials`. No default, and none is possible. |
+| `INTEGRATIONS_ENCRYPTION_KEY_PREVIOUS` | No                     | The outgoing key during a rotation, so credentials sealed under it still open.                     |
+| `INTEGRATIONS_ALLOWED_ORIGINS`         | For any browser caller | Comma-separated origins the function will return CORS headers for. Never `*`.                      |
+| `INTEGRATIONS_TIMEOUT_MS`              | No — defaults to 15000 | Per-request timeout for provider calls.                                                            |
+| `INTEGRATIONS_MAX_ATTEMPTS`            | No — defaults to 3     | Total attempts per provider request, including the first.                                          |
 
 `INTEGRATIONS_BUDGET_MS` (default `50000`) is also read: it is how long one invocation
 may spend before it stops starting new work and returns what it has, kept well inside
@@ -1402,8 +1324,7 @@ section used to describe. `run-jobs` **is** registered — `ROUTES` in
 `supabase/functions/integrations/index.ts` carries all eleven actions and the function
 is deployed — but `identify()` runs before every handler and requires a bearer token
 that `auth.getUser()` resolves to a **real user**. A service-role key does not satisfy
-it: a service-role JWT carries no user, so `data.user` is null and the call returns
-401. A `net.http_post` cron holding the service-role key therefore gets an
+it: a service-role JWT carries no user, so `data.user` is null and the call returns 401. A `net.http_post` cron holding the service-role key therefore gets an
 authentication failure rather than a tick, and no amount of scheduling will fix that.
 
 The mismatch is worth stating plainly because the fix is a design decision, not a
@@ -1417,17 +1338,17 @@ open.
 
 ### Checking it works
 
-| What to run                                                                       | What you should see                                                                                                             |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `bunx supabase db push` from the project directory                                | Every statement applied, and a second run reporting nothing left to do. `0008` is idempotent.                                   |
-| `curl` a `provider_executions?select=id&limit=1` with the anon key                | `[]` — the table resolved and RLS matched no rows for an anonymous caller. `PGRST205` means the migration is not applied.       |
-| The same probe against `provider_credentials`, signed in as a real user           | `[]`, always, for every caller. Anything else means a policy has been added and the credential store is exposed.                |
-| `select tablename, policyname from pg_policies where tablename like 'provider_%'` | Ten rows, all named `read own rows`, and **no row for `provider_credentials`**.                                                 |
-| `select relname, relrowsecurity from pg_class where relname like 'provider_%'`    | `relrowsecurity` true for all eleven.                                                                                           |
-| `POST` the function with `{"action":"providers"}` and a valid bearer token        | A descriptor per provider, each with a `configured` flag reflecting whether its `serverSecrets` are set on this deployment.     |
-| `POST` `{"action":"run-jobs"}`                                                    | `{ ran, remaining, failed }` when called with a signed-in user's token. With a service-role key instead: 401 — `identify()` requires a token resolving to a real user.  |
-| `POST` `{"action":"run-jobs"}` twice at the same instant                          | Two responses, and each job `ran` at most once across the pair. A doubled `ran` count means the lease is not holding.           |
-| `select status, count(*) from provider_sync_jobs group by status`                 | No row stuck in `running` with `locked_until` in the past for longer than a lease. One that is means no tick is reclaiming.     |
+| What to run                                                                       | What you should see                                                                                                                                                    |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bunx supabase db push` from the project directory                                | Every statement applied, and a second run reporting nothing left to do. `0008` is idempotent.                                                                          |
+| `curl` a `provider_executions?select=id&limit=1` with the anon key                | `[]` — the table resolved and RLS matched no rows for an anonymous caller. `PGRST205` means the migration is not applied.                                              |
+| The same probe against `provider_credentials`, signed in as a real user           | `[]`, always, for every caller. Anything else means a policy has been added and the credential store is exposed.                                                       |
+| `select tablename, policyname from pg_policies where tablename like 'provider_%'` | Ten rows, all named `read own rows`, and **no row for `provider_credentials`**.                                                                                        |
+| `select relname, relrowsecurity from pg_class where relname like 'provider_%'`    | `relrowsecurity` true for all eleven.                                                                                                                                  |
+| `POST` the function with `{"action":"providers"}` and a valid bearer token        | A descriptor per provider, each with a `configured` flag reflecting whether its `serverSecrets` are set on this deployment.                                            |
+| `POST` `{"action":"run-jobs"}`                                                    | `{ ran, remaining, failed }` when called with a signed-in user's token. With a service-role key instead: 401 — `identify()` requires a token resolving to a real user. |
+| `POST` `{"action":"run-jobs"}` twice at the same instant                          | Two responses, and each job `ran` at most once across the pair. A doubled `ran` count means the lease is not holding.                                                  |
+| `select status, count(*) from provider_sync_jobs group by status`                 | No row stuck in `running` with `locked_until` in the past for longer than a lease. One that is means no tick is reclaiming.                                            |
 
 If a freshly applied column or table still reports `PGRST204` or `PGRST205`, suspect
 PostgREST's schema cache before suspecting the migration — the same trap documented for

@@ -12,6 +12,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { formHydrated } from "./hydrated.mjs";
 
 const require = createRequire(import.meta.url);
 const pw = require("playwright");
@@ -52,31 +53,11 @@ const check = async (label, fn) => {
 
 await check("sign in", async () => {
   await page.goto(`${APP}/login`, { waitUntil: "networkidle" });
-  // A fill that lands before React hydrates the form is wiped when it hydrates (seen in
-  // Firefox CI on PR #35: the failure screenshot shows both fields empty). Only that case is
-  // retried: if the fields still hold what was typed, the sign-in itself failed, and so do we.
-  for (let attempt = 1; ; attempt++) {
-    await page.locator("#email").fill("trader.a@fortaflow.example.test");
-    await page.locator("#password").fill("local-only-trader-a-1");
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    const arrived = await page
-      .waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 10_000 })
-      .then(
-        () => true,
-        () => false,
-      );
-    if (arrived) break;
-    const wiped =
-      (await page
-        .locator("#email")
-        .inputValue()
-        .catch(() => "x")) === "";
-    if (!wiped || attempt >= 3) {
-      await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 20_000 });
-      break;
-    }
-    console.log(`note  sign-in form was reset before submit (attempt ${attempt}); filling again`);
-  }
+  await formHydrated(page, "#email");
+  await page.locator("#email").fill("trader.a@fortaflow.example.test");
+  await page.locator("#password").fill("local-only-trader-a-1");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((u) => u.pathname.startsWith("/dashboard"), { timeout: 30_000 });
   // The signed-in app has rendered, so the sign-in navigation is over (as in the smoke).
   await page.getByRole("button", { name: "Account menu" }).waitFor({ timeout: 30_000 });
 });

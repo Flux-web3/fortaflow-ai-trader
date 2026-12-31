@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bell,
   BookOpen,
   Bot,
@@ -11,6 +12,8 @@ import {
   Plug,
   Settings,
 } from "lucide-react";
+
+import { VIE_ALERTS_UI_ENABLED } from "@/lib/vieAlerts/flag";
 
 /**
  * Every destination in the app's navigation, tagged with the group it belongs to.
@@ -39,7 +42,7 @@ import {
  * pointed at `/settings`, so the rail listed one destination three times under
  * three different names and two of the labels were false.
  */
-export const primaryNav = [
+const allNav = [
   { group: "workspace", to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { group: "workspace", to: "/strategies", label: "Strategies", icon: Network },
   { group: "workspace", to: "/backtests", label: "Backtests", icon: History },
@@ -55,11 +58,25 @@ export const primaryNav = [
    * a single link below a divider, in its own colour, outside every group.
    */
   { group: "analysis", to: "/analytics", label: "Analytics", icon: LineChart },
+  // FFR-070: unusual crypto turnover, with evidence. A clue to investigate, not a signal to
+  // trade, so it sits with analysis rather than with the trader's own workspace records.
+  { group: "analysis", to: "/vie-alerts", label: "Volume alerts", icon: Activity },
   { group: "analysis", to: "/copilot", label: "AI Coach", icon: Bot },
   // Configured once and then forgotten, unlike everything above it.
   { group: "account", to: "/accounts", label: "Accounts", icon: Plug },
   { group: "account", to: "/settings", label: "Settings", icon: Settings },
 ] as const;
+
+/**
+ * The navigation for a build. Volume alerts appear only when their UI is switched on
+ * (VITE_VIE_ALERTS_UI_ENABLED=true, see src/lib/vieAlerts/flag.ts): a production build
+ * made before migration 0026 is applied must not link to pages it cannot serve.
+ */
+export function navFor(flags: { vieAlertsUi: boolean }) {
+  return allNav.filter((item) => item.to !== "/vie-alerts" || flags.vieAlertsUi);
+}
+
+export const primaryNav = navFor({ vieAlertsUi: VIE_ALERTS_UI_ENABLED });
 
 export const navGroups = [
   { id: "workspace", label: "Workspace" },

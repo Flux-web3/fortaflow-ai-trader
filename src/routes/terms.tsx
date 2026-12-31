@@ -32,7 +32,7 @@ export const Route = createFileRoute("/terms")({
 
 function TermsPage() {
   return (
-    <LegalLayout title="Terms of Service" lastUpdated="24 August 2026">
+    <LegalLayout title="Terms of Service" lastUpdated="23 December 2026">
       <Section heading="1. Agreement to these terms">
         <p>
           These terms govern your use of FortaFlow (the "Service"). By creating an account or using
@@ -184,9 +184,9 @@ function TermsPage() {
         </p>
         <p>
           Your strategy content is private to your account. We do not sell it, and we do not publish
-          it or share it with other users. The Privacy Policy describes the one case where content
-          you submit leaves our infrastructure — when you use an AI feature, which sends what you
-          asked about to our AI provider in order to answer.
+          it or share it with other users. The Privacy Policy names the companies that handle your
+          data. Content you submit goes to our AI provider only when you use an AI feature; the AI
+          coach also sends a summary of your strategies and results in order to answer.
         </p>
         <p>
           The Service itself — the software, its interface, the FortaFlow name and mark — remains
@@ -235,7 +235,7 @@ function TermsPage() {
       <Section heading="10. Suspension and termination">
         <p>
           You can stop using the Service at any time. The Privacy Policy explains what you can
-          delete yourself and how to ask for your account and its data to be deleted.
+          delete yourself and what cannot be deleted in the app yet.
         </p>
         <p>
           We may suspend or terminate an account that breaches these terms, that is being used

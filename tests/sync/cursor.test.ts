@@ -99,6 +99,12 @@ class StoredCursors implements ScopedRepo {
   clearCursor(): Promise<void> {
     return this.#unreached("clearCursor");
   }
+  disconnectConnection(): Promise<undefined> {
+    return this.#unreached("disconnectConnection");
+  }
+  purgeConnection(): Promise<boolean> {
+    return this.#unreached("purgeConnection");
+  }
 
   #candidates(table: string, where: Where): Row[] {
     if (table !== TABLES.cursors) {

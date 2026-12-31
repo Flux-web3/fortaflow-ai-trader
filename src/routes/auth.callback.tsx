@@ -1,11 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import {
   FortaFlowLockup,
   FortaFlowMark,
   FortaFlowWordmark,
 } from "@/components/brand/FortaFlowLogo";
+import { deletionReturn, forgetDeletion } from "@/lib/account/deletionReturn";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 
@@ -76,19 +77,34 @@ function AuthCallback() {
   const { user, isLoading } = useAuth();
   const navigate = useNavigate();
   const [failure, setFailure] = useState<string | null>(null);
+  /** They left to delete one account and came back in another. */
+  const [another, setAnother] = useState(false);
+  const refused = useRef(false);
 
   // Read the URL once, on the client. The fragment never reaches the server, and
   // supabase-js clears the query as it redeems the code, so this has to happen
   // before anything else gets a chance to tidy up.
   useEffect(() => {
     const providerError = readProviderError(window.location.search, window.location.hash);
-    if (providerError) setFailure(providerError);
+    if (providerError) {
+      refused.current = true;
+      setFailure(providerError);
+    }
   }, []);
 
   useEffect(() => {
     // Signed in. Onboarding is the destination for a brand-new account, which is
     // most of the traffic through here — an OAuth sign-in is often a sign-up.
-    if (user) navigate({ to: user.onboarded ? "/dashboard" : "/onboarding", replace: true });
+    if (!user) return;
+    const back = deletionReturn(user.id);
+    // Refused at Google, but still signed in from before: say so instead of going on as if it had worked.
+    if (back && refused.current) return;
+    if (back === "other") return setAnother(true);
+    if (back === "same") {
+      navigate({ to: "/settings", replace: true });
+      return;
+    }
+    navigate({ to: user.onboarded ? "/dashboard" : "/onboarding", replace: true });
   }, [user, navigate]);
 
   useEffect(() => {
@@ -128,7 +144,32 @@ function AuthCallback() {
             {failure}
           </p>
           <Button asChild className="mt-6">
-            <Link to="/login">Back to sign in</Link>
+            {user ? (
+              <Link to="/settings">Back to settings</Link>
+            ) : (
+              <Link to="/login">Back to sign in</Link>
+            )}
+          </Button>
+        </div>
+      </main>
+    );
+  }
+
+  if (another) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-6">
+        <div role="alert" className="w-full max-w-md text-center">
+          <h1 className="font-display text-xl font-bold text-on-surface">
+            That is a different account
+          </h1>
+          <p className="mt-2 text-balance text-sm leading-relaxed text-on-surface-variant">
+            You left to delete one account and signed in to another: {user?.email}. Nothing was
+            deleted. To delete the first one, sign out and sign in with its Google account.
+          </p>
+          <Button asChild className="mt-6">
+            <Link to="/dashboard" onClick={forgetDeletion}>
+              Continue with this account
+            </Link>
           </Button>
         </div>
       </main>

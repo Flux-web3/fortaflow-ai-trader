@@ -43,6 +43,9 @@ import {
 } from "@/lib/import";
 import { journalService, strategyService } from "@/lib/services";
 import { invalidateAfterJournalChange } from "@/lib/queryInvalidation";
+import { readUploadedText } from "@/lib/import/readUpload";
+import { JOURNAL_ATTRIBUTION_UI_ENABLED } from "@/lib/journalAttribution/flag";
+import { AttributedImport } from "@/components/journal/attribution/AttributedImport";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/journal/import")({
@@ -61,7 +64,9 @@ export const Route = createFileRoute("/journal/import")({
       },
     ],
   }),
-  component: ImportTrades,
+  // SPR-08: with VITE_JOURNAL_ATTRIBUTION_UI_ENABLED the identity-based, atomic importer
+  // (migration 0027). Off: the legacy importer below, unchanged.
+  component: JOURNAL_ATTRIBUTION_UI_ENABLED ? AttributedImport : ImportTrades,
 });
 
 /** The sentinel for "no column chosen". Radix Select cannot hold an empty value. */
@@ -69,39 +74,6 @@ const UNMAPPED = "none";
 
 const num = (value: number, digits = 2) =>
   value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
-
-/**
- * Reads the upload as text, honouring UTF-16.
- *
- * `file.text()` alone would be enough if brokers wrote UTF-8, and most do. MetaTrader
- * on a non-Latin Windows locale does not: it writes UTF-16LE, where every ASCII
- * character is followed by a NUL byte. Decoded as UTF-8 the header "Ticket" arrives
- * as "T\0i\0c\0k\0e\0t\0", which matches no broker profile and no generic header, so
- * a perfectly valid export fails at column detection with nothing on screen to
- * explain it.
- */
-async function readUploadedText(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const first = bytes[0];
-  const second = bytes[1];
-
-  if (first === 0xff && second === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
-  if (first === 0xfe && second === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-
-  // No BOM, so fall back to the shape of the bytes: interleaved NULs in the first
-  // stretch of the file mean two-byte characters whichever way round they are.
-  const head = bytes.subarray(0, 128);
-  const nuls = head.reduce((count, byte) => (byte === 0 ? count + 1 : count), 0);
-  if (nuls > head.length / 4) {
-    const oddNuls = head.reduce(
-      (count, byte, index) => (byte === 0 && index % 2 === 1 ? count + 1 : count),
-      0,
-    );
-    return new TextDecoder(oddNuls > nuls / 2 ? "utf-16le" : "utf-16be").decode(bytes);
-  }
-
-  return new TextDecoder("utf-8").decode(bytes);
-}
 
 function ImportTrades() {
   const navigate = useNavigate();

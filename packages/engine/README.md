@@ -1,4 +1,4 @@
-# @fortaflow/engine 1.5.0
+# @fortaflow/engine 1.6.0
 
 FortaFlow's quant engine, strategy spec, plain-language strategy capture and live signal
 evaluation, packaged so SPATIUM (VIE-MAVI) and FortaFlow run the same calculations. The
@@ -12,10 +12,10 @@ package rather than copy the code.
 # in fortaflow-ai-trader
 cd packages/engine
 bun run build          # dist/index.js (ESM bundle) + dist/types (declarations)
-npm pack               # fortaflow-engine-1.5.0.tgz
+npm pack               # fortaflow-engine-1.6.0.tgz
 
 # in the consumer (Node >= 20, ESM; works with "moduleResolution": "NodeNext" or "Bundler")
-npm install ./fortaflow-engine-1.5.0.tgz
+npm install ./fortaflow-engine-1.6.0.tgz
 ```
 
 The only runtime dependency is `@noble/hashes`. No Supabase, React, network or Deno code
@@ -70,8 +70,18 @@ held on that close. It is not buy/sell advice and places no order.
 DST-aware, weekend closure). Candles are `[openTimeMs, open, high, low, close, volume]`,
 strictly increasing, closed bars only.
 
+## Planned versus actual (`pva-1`)
+
+`plannedVsActual(definition, trade)` compares one journalled trade with the stored
+definition of the exact confirmed version it is attributed to: instrument, direction,
+session, risk per trade (an exact target, not a maximum), stop distance (pips or percent,
+on the instrument's quote grid) and flat-by-UTC-day-end. Each check is `matched`,
+`deviated`, `not-evaluable` (with the reason) or `not-applicable`; no tolerance is applied.
+`PVA_NOT_CHECKED` lists the plan fields it deliberately does not compare. Store
+`PVA_VERSION` with any persisted result.
+
 ## Versioning
 
 `ENGINE_VERSION` (calculations), `SIGNALS_VERSION` (signal evaluation) and
-`INSTRUMENT_REGISTRY_VERSION` are exported. Store them with every alert so a result can be
+`INSTRUMENT_REGISTRY_VERSION` and `PVA_VERSION` are exported. Store them with every alert so a result can be
 reproduced. Bump the package version with any change to the exported surface.

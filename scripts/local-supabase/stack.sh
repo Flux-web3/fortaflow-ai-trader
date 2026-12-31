@@ -4,6 +4,7 @@
 #   scripts/local-supabase/stack.sh start     # start (Postgres, GoTrue, PostgREST, Kong), migrate, seed
 #   scripts/local-supabase/stack.sh reset     # drop + re-apply every migration, then re-seed
 #   scripts/local-supabase/stack.sh seed      # (re)seed users A and B
+#   scripts/local-supabase/stack.sh reset-at V  # rebuild at migration V (e.g. 0026), then seed
 #   scripts/local-supabase/stack.sh test      # Auth/RLS test (real stack) + the repo SQL suites
 #   scripts/local-supabase/stack.sh env       # print LOCAL_SUPABASE_* exports (contains local keys)
 #   scripts/local-supabase/stack.sh stop      # stop and discard the stack (no backup)
@@ -18,8 +19,12 @@ cd "$(dirname "$0")/../.."
 
 CLI="${SUPABASE_CLI:-node_modules/.bin/supabase}"
 export SUPABASE_CLI="$CLI"
-# Only the services the app and tests use.
-EXCLUDE="studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta"
+# Only the services the app and tests use. Storage is one of them: account deletion must be
+# proved against real files (SPR-09).
+EXCLUDE="studio,imgproxy,realtime,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta"
+
+# Second factors, for the deletion tests. Not in config.toml: that file could be pushed to a project.
+export SUPABASE_AUTH_MFA_TOTP_ENROLL_ENABLED=true SUPABASE_AUTH_MFA_TOTP_VERIFY_ENABLED=true
 
 load_env() {
   local out
@@ -39,6 +44,17 @@ load_env() {
 
 db_container() { docker ps --format '{{.Names}}' | grep '^supabase_db_' | head -1; }
 
+# Seeds only once PostgREST serves the migrated schema (see api-schema.mjs: a reset can
+# leave it with a cache from part-way through the migrations).
+seed_users() {
+  # The gate as production will have it once account deletion is on, so every suite runs through it.
+  docker exec -i -e PGPASSWORD=postgres "$(db_container)" sh -c \
+    'if [ "$(psql -h 127.0.0.1 -U postgres -XAtc "select to_regclass('"'public.database_gate'"') is not null")" = t ]; then psql -h 127.0.0.1 -U postgres -Xq -v ON_ERROR_STOP=1; fi' \
+    < scripts/ops/gate-arm.sql
+  node scripts/local-supabase/api-schema.mjs "$(db_container)"
+  node scripts/local-supabase/seed.mjs
+}
+
 # Rollback-parity suites prove a rollback restores the catalog to its pre-migration state,
 # so each needs a database AT the migration before its own. At the latest migration they
 # are reported as NOT RUN (never as a pass); `stack.sh parity` rebuilds the database at
@@ -49,6 +65,20 @@ parity_target() {
     confirmation_rollback_parity.sql) echo 0021 ;;
     lineage_rollback_parity.sql) echo 0022 ;;
     spec_rollback_parity.sql) echo 0023 ;;
+    vie_alerts_rollback_parity.sql) echo 0024 ;;
+    # 0027 depends on neither 0025 nor 0026: proved at main's order (0026) and at
+    # production's (0024). Space-separated targets are each run.
+    journal_attribution_rollback_parity.sql) echo "0026 0024" ;;
+    # SPR-09 (0028-0030) depends on none of 0025-0027.
+    spr09_rollback_parity.sql) echo "0027 0026 0024" ;;
+    # 0031 depends on none of 0025-0030: proved at main's order (0027) and production's (0024).
+    connection_disconnect_rollback_parity.sql) echo "0030 0027 0024" ;;
+    # 0032 needs 0029 only: proved after everything (0031) and on production's 0024 + 0029.
+    deletion_coverage_rollback_parity.sql) echo "0031 0024" ;;
+    # 0033 needs 0032: proved at 0032, and on production's 0024 + 0031 + 0029 + 0032.
+    deletion_history_rollback_parity.sql) echo "0032 0024" ;;
+    # 0034 needs 0033: proved at 0033, and on production's 0024 + 0031 + 0029 + 0032 + 0033.
+    restore_gate_rollback_parity.sql) echo "0033 0024" ;;
     *) echo "" ;;
   esac
 }
@@ -56,7 +86,8 @@ parity_target() {
 copy_repo() {
   local c="$1"
   docker exec "$c" rm -rf /tmp/repo
-  docker exec "$c" mkdir -p /tmp/repo/tests /tmp/repo/supabase
+  docker exec "$c" mkdir -p /tmp/repo/tests /tmp/repo/supabase /tmp/repo/scripts
+  docker cp scripts/ops "$c":/tmp/repo/scripts/ >/dev/null
   docker cp tests/sql "$c":/tmp/repo/tests/ >/dev/null
   docker cp supabase/migrations "$c":/tmp/repo/supabase/ >/dev/null
   docker cp supabase/rollback "$c":/tmp/repo/supabase/ >/dev/null
@@ -67,6 +98,12 @@ run_suite() {
   local c="$1" n="$2"
   docker exec -e PGOPTIONS="-c storage.allow_delete_query=true" -w /tmp/repo "$c" \
     psql -U postgres -v ON_ERROR_STOP=1 -q -f "tests/sql/$n" >/dev/null 2>/tmp/sql-$$.err
+}
+
+# The first line that says why a suite failed: its own FAIL message when there is one
+# (a suite may print an expected, tested refusal before it), else the first ERROR.
+suite_error() {
+  { grep -m1 'FAIL' /tmp/sql-$$.err || grep -m1 ERROR /tmp/sql-$$.err; } | cut -c1-200
 }
 
 sql_suites() {
@@ -101,7 +138,7 @@ sql_suites() {
       # §3 onwards did not run here. The same failure occurs at 0023 (before 0024).
       echo "SQL $n: KNOWN-ENV-DIFF (§3 not run: local postgres is not a superuser; §1-§2 passed)"
     else
-      echo "SQL $n: FAIL — $(grep -m1 ERROR /tmp/sql-$$.err | cut -c1-200)"; fail=1
+      echo "SQL $n: FAIL — $(suite_error)"; fail=1
     fi
   done
   rm -f /tmp/sql-$$.err
@@ -113,27 +150,35 @@ sql_suites() {
 parity_suites() {
   local fail=0 f n v c
   for f in tests/sql/*_rollback_parity.sql; do
-    n="$(basename "$f")"; v="$(parity_target "$n")"
-    [ -n "$v" ] || { echo "PARITY $n: no target version known"; fail=1; continue; }
-    "$CLI" db reset --local --version "$v" >/dev/null 2>&1 || { echo "PARITY $n: could not reset to $v"; fail=1; continue; }
-    c="$(db_container)"; copy_repo "$c"
-    if run_suite "$c" "$n"; then echo "PARITY $n (at $v): PASS"
-    else echo "PARITY $n (at $v): FAIL — $(grep -m1 ERROR /tmp/sql-$$.err | cut -c1-200)"; fail=1; fi
+    n="$(basename "$f")"
+    [ -n "$(parity_target "$n")" ] || { echo "PARITY $n: no target version known"; fail=1; continue; }
+    for v in $(parity_target "$n"); do
+      "$CLI" db reset --local --version "$v" >/dev/null 2>&1 || { echo "PARITY $n: could not reset to $v"; fail=1; continue; }
+      c="$(db_container)"; copy_repo "$c"
+      if run_suite "$c" "$n"; then echo "PARITY $n (at $v): PASS"
+      else echo "PARITY $n (at $v): FAIL — $(suite_error)"; fail=1; fi
+    done
   done
   rm -f /tmp/sql-$$.err
-  "$CLI" db reset --local >/dev/null 2>&1 && node scripts/local-supabase/seed.mjs
+  "$CLI" db reset --local >/dev/null 2>&1 && seed_users
   return $fail
 }
 
 case "${1:-}" in
   start)
     "$CLI" start -x "$EXCLUDE"
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
   reset)
     "$CLI" db reset --local
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
   seed)
-    node scripts/local-supabase/seed.mjs ;;
+    seed_users ;;
+  reset-at)
+    # Rebuild the local database at an EARLIER migration and seed it, e.g. 0026 for the
+    # SPR-08 flag-off E2E (a database without 0027, as production is). Local only.
+    [ -n "${2:-}" ] || { echo "usage: stack.sh reset-at <migration version>"; exit 1; }
+    "$CLI" db reset --local --version "$2"
+    seed_users ;;
   test)
     load_env
     node scripts/local-supabase/seed.mjs --check
