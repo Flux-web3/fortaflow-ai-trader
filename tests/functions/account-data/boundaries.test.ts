@@ -38,15 +38,7 @@ test("every other company the server can send something to is in the runbook", (
     "okx.com",
   ]);
   const runbook = readFileSync(join(ROOT, "docs/operations/account-data-runbook.md"), "utf8");
-  for (const name of [
-    "Anthropic",
-    "Binance",
-    "Bybit",
-    "Coinbase",
-    "cTrader",
-    "Kraken",
-    "OKX",
-  ])
+  for (const name of ["Anthropic", "Binance", "Bybit", "Coinbase", "cTrader", "Kraken", "OKX"])
     expect(runbook).toContain(name);
 });
 
